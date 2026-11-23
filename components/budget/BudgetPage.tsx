@@ -10,7 +10,7 @@ import { getOrgShortName } from '../../services/orgConfig';
 import { safeLocalStorage } from '../../utils/safeLocalStorage';
 import sampleBudgetHierarchy from './sampleBudgetHierarchy.json';
 import { matchManualEntriesToProposals, buildManualEntryFromProposal, isProposalEntered } from './proposalMatch';
-import { moveNode, rollupAmount, balanceAndRatio, resolveOwnAmount } from './budgetTree';
+import { moveNode, rollupAmount, balanceAndRatio, resolveOwnAmount, withZeroAmounts } from './budgetTree';
 import type { DropPosition } from './budgetTree';
 import { reconcileBudget } from './reconcile';
 import type { ReconcilePlan } from './reconcile';
@@ -34,6 +34,8 @@ import {
     getPlanYear,
     availableYears,
     resolveInitialYear,
+    encodeStoredYear,
+    decodeStoredYear,
     copyPlansToYear,
     migrateBudgetPlansMap,
     normalizeHiddenItemKeys,
@@ -843,15 +845,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const [modalState, setModalState] = useState<{ isOpen: boolean; department: string; budgetItem: string; seedAmount: number } | null>(null);
     const [uploadDate, setUploadDate] = useState<string | null>(null);
     const [activeTab, setActiveTab] = useState<'status' | 'history' | 'manual' | 'reconcile'>('status');
-    // 선택 연도 (2026/2027 분리). 저장된 연도가 있으면 그 연도, 없으면 올해.
-    const initialStoredYear = (() => {
-        const stored = Number(safeLocalStorage.getItem('budget_selected_year'));
-        return stored >= 1900 && stored <= 2100 ? stored : null;
-    })();
-    const [selectedYear, setSelectedYear] = useState<number>(initialStoredYear ?? new Date().getFullYear());
-    const storedYearRef = useRef<number | null>(initialStoredYear);
-    const yearInitializedRef = useRef(false);
-    const loadStartedRef = useRef(false);
+    const [selectedYear, setSelectedYear] = useState<number>(() =>
+        resolveInitialYear(decodeStoredYear(safeLocalStorage.getItem('budget_selected_year'))));
+    const [treeReadyYear, setTreeReadyYear] = useState<number | null>(null);
     const [historySearch, setHistorySearch] = useState('');
     const [sortConfig, setSortConfig] = useState<{ key: keyof BudgetTransaction | null; direction: 'asc' | 'desc' }>({ key: null, direction: 'asc' });
     const [draggedItem, setDraggedItem] = useState<{ id: string, department: string, budgetItem: string, order: number } | null>(null);
@@ -918,10 +914,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             try {
                 if (apiClient.isAvailable()) {
                     // Parallel load with independent retries
-                    const [loadedTransactions, metadata, loadedHierarchy, loadedPlans] = await Promise.all([
+                    const [loadedTransactions, metadata, loadedPlans] = await Promise.all([
                         withRetry(() => apiClient.getBudgetTransactions(), 'Transactions'),
                         withRetry(() => apiClient.getBudgetMetadata(), 'Metadata'),
-                        withRetry(() => apiClient.getBudgetHierarchy(), 'Hierarchy'),
                         withRetry(() => apiClient.getBudgetPlans(), 'Plans')
                     ]);
 
@@ -943,14 +938,6 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         if (metadata.customGroupNames) {
                             try { setCustomGroupNames(JSON.parse(metadata.customGroupNames)); } catch (e) { }
                         }
-                    }
-
-                    if (loadedHierarchy && Array.isArray(loadedHierarchy) && loadedHierarchy.length > 0) {
-                        setHierarchyData(loadedHierarchy);
-                    } else {
-                        const savedH = safeLocalStorage.getItem('budget_hierarchy_backup');
-                        if (savedH) setHierarchyData(JSON.parse(savedH));
-                        else setHierarchyData(sampleBudgetHierarchy as any);
                     }
 
                     if (loadedPlans && Object.keys(loadedPlans).length > 0) {
@@ -975,7 +962,6 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 } else {
                     const saved = safeLocalStorage.getItem('budget_transactions');
                     if (saved) setTransactions(JSON.parse(saved));
-                    setHierarchyData(sampleBudgetHierarchy as any);
                 }
             } catch (error) {
                 console.error('[BudgetPage] 전체 데이터 로딩 중 치명적 오류:', error);
@@ -988,22 +974,34 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         return () => { isMounted = false; };
     }, []);
 
-    // 연도 초기값 보정: 저장된 연도가 없고 올해 데이터가 없으면 데이터가 있는 가장 최근 해로
     useEffect(() => {
-        if (isLoadingData) {
-            loadStartedRef.current = true;
+        let active = true;
+        setTreeReadyYear(null);
+        setHierarchyData([]);
+        setUndoStack([]);
+        const legacyFallback = () => {
+            const savedH = safeLocalStorage.getItem('budget_hierarchy_backup');
+            return savedH ? JSON.parse(savedH) : (sampleBudgetHierarchy as any);
+        };
+        if (!apiClient.isAvailable()) {
+            setHierarchyData(selectedYear === LEGACY_PLAN_YEAR ? legacyFallback() : []);
             return;
         }
-        if (!loadStartedRef.current || yearInitializedRef.current) return;
-        const resolved = resolveInitialYear(transactions, budgetPlans, storedYearRef.current);
-        if (resolved !== selectedYear) setSelectedYear(resolved);
-        yearInitializedRef.current = true;
-    }, [isLoadingData, transactions, budgetPlans]);
+        apiClient.getBudgetHierarchy(selectedYear).then(res => {
+            if (!active) return;
+            const tree = Array.isArray(res?.tree) ? res.tree : [];
+            setHierarchyData(tree.length > 0 || selectedYear !== LEGACY_PLAN_YEAR ? tree : legacyFallback());
+            setTreeReadyYear(selectedYear);
+        }).catch(err => {
+            console.error('[BudgetPage] 예산 구조 불러오기 실패:', err);
+            if (active) showToast('예산 구조를 불러오지 못했습니다. 새로고침해 주세요.');
+        });
+        return () => { active = false; };
+    }, [selectedYear]);
 
     const handleYearChange = (year: number) => {
         setSelectedYear(year);
-        safeLocalStorage.setItem('budget_selected_year', String(year));
-        yearInitializedRef.current = true;
+        safeLocalStorage.setItem('budget_selected_year', encodeStoredYear(year));
     };
 
     // Get all unique budget items from transactions and current plans
@@ -1163,7 +1161,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     }
                 };
 
-                await retrySave(() => apiClient.saveBudgetHierarchy(hierarchyData), 'Hierarchy');
+                if (treeReadyYear === selectedYear) {
+                    await retrySave(() => apiClient.saveBudgetHierarchy(hierarchyData, selectedYear), 'Hierarchy');
+                }
                 await retrySave(() => apiClient.saveBudgetMetadata({
                     uploadDate: uploadDate?.split(' (')[0] || new Date().toLocaleString('ko-KR'),
                     uploader: currentUser.name,
@@ -1173,7 +1173,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 }), 'Metadata');
                 
                 // 로컬 백업
-                safeLocalStorage.setItem('budget_hierarchy_backup', JSON.stringify(hierarchyData));
+                if (selectedYear === LEGACY_PLAN_YEAR) safeLocalStorage.setItem('budget_hierarchy_backup', JSON.stringify(hierarchyData));
                 showToast('예산 구조가 성공적으로 저장되었습니다.');
             }
             setIsHierarchyEditMode(false);
@@ -1580,8 +1580,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         setUndoStack(ps => [{ action: 'Move Item', data: hierarchyData, timestamp: Date.now() }, ...ps].slice(0, 20));
         safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(result.tree));
 
-        if (apiClient.isAvailable()) {
-            apiClient.saveBudgetHierarchy(result.tree).catch(err => {
+        if (apiClient.isAvailable() && treeReadyYear === selectedYear) {
+            apiClient.saveBudgetHierarchy(result.tree, selectedYear).catch(err => {
                 console.error('Sync failed:', err);
                 showToast('서버 저장 중 오류가 발생했습니다.');
             });
@@ -2028,9 +2028,16 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         safeLocalStorage.setItem('budget_plans', JSON.stringify(newPlans));
         if (apiClient.isAvailable()) {
             try {
+                const source = await apiClient.getBudgetHierarchy(copySourceYear);
+                const tree = withZeroAmounts(Array.isArray(source?.tree) ? source.tree : []);
                 await apiClient.saveBudgetPlans(newPlans);
+                await apiClient.saveBudgetHierarchy(tree, selectedYear);
+                setHierarchyData(tree);
+                setTreeReadyYear(selectedYear);
             } catch (e) {
                 console.warn('[BudgetPage] 복사본 서버 저장 실패:', e);
+                showToast('복사본을 서버에 저장하지 못했습니다. 다시 시도해 주세요.');
+                return;
             }
         }
         showToast(`${selectedYear}년 과목 구조 ${Object.keys(copied).length}개를 복사했습니다.`);
@@ -3333,8 +3340,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                 setBudgetPlans(normalizedPlans);
                                                 setHiddenItems(normalizedHidden);
                                                 
-                                                // Sync with hierarchy immediately
-                                                syncHierarchyWithPlans(normalizedPlans);
+                                                syncHierarchyWithPlans(Object.fromEntries(
+                                                    Object.entries(normalizedPlans).filter(([key, plan]) => getPlanYear(plan, key) === selectedYear)
+                                                ));
                                                 
                                                 safeLocalStorage.setItem('budget_plans', JSON.stringify(normalizedPlans));
                                                 safeLocalStorage.setItem('budget_hidden_items', JSON.stringify(normalizedHidden));

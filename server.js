@@ -3843,8 +3843,25 @@ app.post('/api/budget/metadata', requireAuth, async (req, res) => {
     res.json({ success: true });
 });
 
+const LEGACY_BUDGET_HIERARCHY_YEAR = 2026;
+const budgetHierarchyFile = (year) => year === LEGACY_BUDGET_HIERARCHY_YEAR ? 'BudgetHierarchy' : `BudgetHierarchy_${year}`;
+const parseBudgetYearQuery = (value) => {
+    if (value === undefined) return null;
+    const year = Number(value);
+    return Number.isInteger(year) && year >= LEGACY_BUDGET_HIERARCHY_YEAR && year <= 2100 ? year : NaN;
+};
+const budgetHierarchyFileExists = (year) => fs.existsSync(path.join(DATA_DIR, `${budgetHierarchyFile(year)}.json`));
+
 app.get('/api/budget/hierarchy', requireAuth, (req, res) => {
-    res.json(getData('BudgetHierarchy', []));
+    const year = parseBudgetYearQuery(req.query.year);
+    if (year === null) return res.json(getData('BudgetHierarchy', []));
+    if (Number.isNaN(year)) return res.status(400).json({ success: false, error: '연도 형식이 올바르지 않습니다.' });
+    for (let y = year; y > LEGACY_BUDGET_HIERARCHY_YEAR; y--) {
+        if (budgetHierarchyFileExists(y)) {
+            return res.json({ year, tree: getData(budgetHierarchyFile(y), []), sourceYear: y });
+        }
+    }
+    res.json({ year, tree: getData('BudgetHierarchy', []), sourceYear: LEGACY_BUDGET_HIERARCHY_YEAR });
 });
 
 app.post('/api/budget/hierarchy', requireAuth, async (req, res) => {
@@ -3856,7 +3873,9 @@ app.post('/api/budget/hierarchy', requireAuth, async (req, res) => {
         }
 
         if (rejectUnexpectedShape(res, req.body, 'array')) return;
-        const success = await persistData('BudgetHierarchy', req.body);
+        const year = parseBudgetYearQuery(req.query.year);
+        if (Number.isNaN(year)) return res.status(400).json({ success: false, error: '연도 형식이 올바르지 않습니다.' });
+        const success = await persistData(year === null ? 'BudgetHierarchy' : budgetHierarchyFile(year), req.body);
         // [NAS FIX] Don't return 400 even if success is false, as saveData is now always returning true or handled
         res.json({ success: true });
     } catch (error) {

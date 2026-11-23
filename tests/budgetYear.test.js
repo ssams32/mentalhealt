@@ -127,24 +127,20 @@ describe('budgetYear - 연도 목록·초기 연도', () => {
         assert.deepEqual(dataYears([], {}), []);
     });
 
-    it('11. resolveInitialYear: 저장된 연도가 최우선', () => {
-        assert.equal(resolveInitialYear([tx2026], plans2026, 2027), 2027);
+    it('11. resolveInitialYear: 올해 안에 고른 연도가 최우선', () => {
+        assert.equal(resolveInitialYear(2027), 2027);
     });
 
-    it('12. resolveInitialYear: 저장된 연도가 없으면 올해 데이터가 있을 때 올해', () => {
-        assert.equal(resolveInitialYear([tx2026], plans2026, null), 2026);
+    it('12. resolveInitialYear: 고른 연도가 없으면 올해', () => {
+        assert.equal(resolveInitialYear(null), new Date().getFullYear());
     });
 
-    it('13. resolveInitialYear: 올해 데이터가 없으면 데이터가 있는 가장 최근 해', () => {
-        // 올해는 2026년이고 데이터는 2026년만 있음 -> 2026. (2027년 데이터만 있는 가짜 상황은
-        // 올해가 2027년일 때와 같아 따로 재현이 어려우므로, 2025년 데이터만 있는 경우로 확인)
-        const tx2025 = { id: 't0', date: '2025-03-01', year: 2025, amount: 1000 };
-        const plans2025 = { '2025_증진_여비': { ...plan2026b, year: 2025 } };
-        assert.equal(resolveInitialYear([tx2025], plans2025, null), 2025);
+    it('13. resolveInitialYear: 지난해 데이터만 있어도 올해 화면부터 연다 (해가 바뀌면 새해)', () => {
+        assert.equal(resolveInitialYear(undefined), new Date().getFullYear());
     });
 
-    it('14. resolveInitialYear: 데이터가 아예 없으면 올해', () => {
-        assert.equal(resolveInitialYear([], {}, null), new Date().getFullYear());
+    it('14. resolveInitialYear: 잘못된 값은 무시하고 올해', () => {
+        assert.equal(resolveInitialYear(1800), new Date().getFullYear());
     });
 });
 

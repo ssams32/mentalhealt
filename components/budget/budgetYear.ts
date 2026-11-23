@@ -203,24 +203,20 @@ export function availableYears(
     return Array.from(years).sort((a, b) => b - a);
 }
 
-/**
- * 처음 보여줄 연도를 정한다.
- * 1. 저장된 연도가 있으면 그 연도 (사용자 선택이 최우선).
- * 2. 올해 데이터가 있으면 올해.
- * 3. 올해 데이터가 없으면 데이터가 있는 가장 최근 해 (1월 1일에 갑자기 빈 화면이 뜨지 않게).
- * 4. 데이터가 아예 없으면 올해.
- */
-export function resolveInitialYear(
-    transactions: BudgetTransaction[] | null | undefined,
-    plans: Record<string, BudgetPlanLike> | null | undefined,
-    storedYear?: number | null
-): number {
-    const currentYear = new Date().getFullYear();
-    if (isValidYear(storedYear)) return Number(storedYear);
-    const years = dataYears(transactions, plans);
-    if (years.length === 0) return currentYear;
-    if (years.includes(currentYear)) return currentYear;
-    return years[0];
+/** 처음 보여줄 연도: 올해 안에 직접 고른 연도가 있으면 그 연도, 없으면 올해. */
+export function resolveInitialYear(storedYear?: number | null): number {
+    return isValidYear(storedYear) ? Number(storedYear) : new Date().getFullYear();
+}
+
+export function encodeStoredYear(year: number): string {
+    return `${year}@${new Date().getFullYear()}`;
+}
+
+/** 고른 연도는 고른 그 해 안에서만 기억한다. 해가 바뀌면 새해 화면부터 연다. */
+export function decodeStoredYear(raw: string | null | undefined): number | null {
+    const match = /^(\d{4})@(\d{4})$/.exec(raw || '');
+    if (!match || Number(match[2]) !== new Date().getFullYear()) return null;
+    return isValidYear(Number(match[1])) ? Number(match[1]) : null;
 }
 
 /** 해당 연도의 계획이 몇 개인지 센다. */

@@ -133,3 +133,11 @@ export function resolveOwnAmount(
     if (plan.budgetAmount) return plan.budgetAmount;
     return isLegacyYear ? hierarchyAmount : 0;
 }
+
+export function withZeroAmounts<T extends { amount?: number; children?: T[] }>(tree: T[]): T[] {
+    return tree.map(node => ({
+        ...node,
+        amount: 0,
+        ...(node.children ? { children: withZeroAmounts(node.children) } : {}),
+    }));
+}

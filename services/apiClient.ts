@@ -303,8 +303,8 @@ class ApiClient {
     }
 
     // Budget
-    async getBudgetHierarchy(): Promise<any[]> { return this.request<any[]>('/budget/hierarchy'); }
-    async saveBudgetHierarchy(hierarchy: any[]): Promise<any> { return this.request('/budget/hierarchy', { method: 'POST', body: JSON.stringify(hierarchy) }); }
+    async getBudgetHierarchy(year: number): Promise<{ year: number; tree: any[]; sourceYear: number }> { return this.request(`/budget/hierarchy?year=${year}`); }
+    async saveBudgetHierarchy(hierarchy: any[], year: number): Promise<any> { return this.request(`/budget/hierarchy?year=${year}`, { method: 'POST', body: JSON.stringify(hierarchy) }); }
     async getBudgetPlans(): Promise<Record<string, any>> { return this.request<Record<string, any>>('/budget/plans'); }
     async saveBudgetPlans(plans: Record<string, any>): Promise<any> { return this.request('/budget/plans', { method: 'POST', body: JSON.stringify(plans) }); }
     async getBudgetTransactions(): Promise<any[]> { return this.request<any[]>('/budget/transactions'); }
