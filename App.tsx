@@ -78,6 +78,14 @@ const isPermissionFlagGranted = (value: any): boolean => {
     return false;
 };
 
+const hasOnlineSurveyAccess = (user: User | null): boolean =>
+    Boolean(user && user.status === 'active' && (
+        user.role === 'admin' ||
+        (Array.isArray(user.permissions)
+            ? user.permissions.includes('ONLINE_SURVEY_ACCESS')
+            : isPermissionFlagGranted((user.permissions as any)?.ONLINE_SURVEY_ACCESS))
+    ));
+
 function App() {
     const [currentUser, setCurrentUser] = useState<User | null>(() => {
         try {
@@ -418,7 +426,7 @@ function App() {
 
     // Periodic fetch for online survey badge count (red menu badge)
     useEffect(() => {
-        if (!currentUser) return;
+        if (!hasOnlineSurveyAccess(currentUser)) return;
 
         fetchSurveyStats();
         const sInterval = setInterval(fetchSurveyStats, 30000);
@@ -709,9 +717,13 @@ function App() {
             };
 
 
+            let savedReferral = newReferral;
             if (apiClient.isAvailable()) {
-                // 1. Primary Action: Create the record
-                await apiClient.createSuicideAttempter(sanitizedReferral);
+                const created = await apiClient.createSuicideAttempter(sanitizedReferral);
+                if (created?.record?.uid && created.record.uid !== newReferral.uid) {
+                    savedReferral = { ...newReferral, uid: created.record.uid };
+                    showToast(`일련번호 ${newReferral.uid}가 이미 사용 중이라 ${created.record.uid}로 등록했습니다.`);
+                }
 
                 // 2. Secondary Action: Log activity (Don't let this fail the whole UI flow)
                 try {
@@ -721,9 +733,9 @@ function App() {
                 }
             }
 
-            setSuicideAttempterReferrals(prev => [newReferral, ...prev]);
-            showToast('신규 자살시도자가 등록되었습니다.');
-            return newReferral;
+            setSuicideAttempterReferrals(prev => [savedReferral, ...prev]);
+            if (savedReferral === newReferral) showToast('신규 자살시도자가 등록되었습니다.');
+            return savedReferral;
         } catch (error) {
             console.error('[App] handleAddNewSAReferral error:', error);
             showToast(`등록 실패: ${error instanceof Error ? error.message : '서버 오류'}`);
@@ -1028,12 +1040,7 @@ function App() {
                 />;
             }
             case 'surveyManagement': {
-                const isSurveyPermitted = currentUser && currentUser.status === 'active' && (
-                    currentUser.role === 'admin' ||
-                    (Array.isArray(currentUser.permissions)
-                        ? currentUser.permissions.includes('ONLINE_SURVEY_ACCESS')
-                        : isPermissionFlagGranted((currentUser.permissions as any)?.ONLINE_SURVEY_ACCESS))
-                );
+                const isSurveyPermitted = hasOnlineSurveyAccess(currentUser);
 
                 if (!isSurveyPermitted) {
                     setTimeout(() => {

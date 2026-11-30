@@ -49,7 +49,7 @@ export function normalizeBudgetItem(name?: string): string {
     return name.trim().replace(/[\s\u00A0]*외[\s\u00A0]*\d+[\s\u00A0]*건.*$/, '').trim();
 }
 
-function normalizeBudgetItemBeforeSuffixOnlyRule(name: string): string {
+export function normalizeBudgetItemBeforeSuffixOnlyRule(name: string): string {
     let normalized = name.trim();
     if (normalized.includes(' 외 ')) {
         normalized = normalized.split(' 외 ')[0].trim();
@@ -283,7 +283,8 @@ export function migrateBudgetPlansMap<T extends BudgetPlanLike>(
     Object.entries(plans || {}).forEach(([key, plan]) => {
         if (!plan || !plan.department || !plan.budgetItem) return;
         const year = getPlanYear(plan, key);
-        const newKey = toBudgetKey(year, plan.department, plan.budgetItem);
+        const keyUnderOldRule = toBudgetKey(year, plan.department, normalizeBudgetItemBeforeSuffixOnlyRule(plan.budgetItem));
+        const newKey = key === keyUnderOldRule ? key : toBudgetKey(year, plan.department, plan.budgetItem);
         if (!newKey) return;
         if (newKey !== key) changed = true;
         if (!isValidYear(plan.year)) changed = true;

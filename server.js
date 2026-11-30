@@ -2594,11 +2594,20 @@ app.get('/api/suicideattempters', requireAuth, (req, res) => {
 });
 
 app.post('/api/suicideattempters', requireAuth, async (req, res) => {
-    const sa = req.body;
+    const sa = { ...(req.body || {}) };
     const records = getData('SuicideAttempters', []);
+    const trashed = getData('Trash', []).filter(t => t && t._trashSource === 'SuicideAttempters');
+    const takenUids = new Set([...records, ...trashed].map(r => r && r.uid).filter(Boolean));
+    if (!sa.uid || takenUids.has(sa.uid)) {
+        const year = (/^(\d{4})-/.exec(String(sa.uid || '')) || [])[1] || String(new Date().getFullYear());
+        const maxSeq = [...takenUids]
+            .filter(uid => String(uid).startsWith(`${year}-`))
+            .reduce((max, uid) => Math.max(max, parseInt(String(uid).split('-')[1], 10) || 0), 0);
+        sa.uid = `${year}-${String(maxSeq + 1).padStart(3, '0')}`;
+    }
     records.push(sa);
     await persistData('SuicideAttempters', records);
-    res.json({ success: true });
+    res.json({ success: true, record: sa });
 });
 
 // ISP ACHIEVEMENT CACHE
@@ -3848,7 +3857,7 @@ const budgetHierarchyFile = (year) => year === LEGACY_BUDGET_HIERARCHY_YEAR ? 'B
 const parseBudgetYearQuery = (value) => {
     if (value === undefined) return null;
     const year = Number(value);
-    return Number.isInteger(year) && year >= LEGACY_BUDGET_HIERARCHY_YEAR && year <= 2100 ? year : NaN;
+    return Number.isInteger(year) && year >= 2000 && year <= 2100 ? year : NaN;
 };
 const budgetHierarchyFileExists = (year) => fs.existsSync(path.join(DATA_DIR, `${budgetHierarchyFile(year)}.json`));
 
@@ -3856,12 +3865,19 @@ app.get('/api/budget/hierarchy', requireAuth, (req, res) => {
     const year = parseBudgetYearQuery(req.query.year);
     if (year === null) return res.json(getData('BudgetHierarchy', []));
     if (Number.isNaN(year)) return res.status(400).json({ success: false, error: '연도 형식이 올바르지 않습니다.' });
-    for (let y = year; y > LEGACY_BUDGET_HIERARCHY_YEAR; y--) {
-        if (budgetHierarchyFileExists(y)) {
-            return res.json({ year, tree: getData(budgetHierarchyFile(y), []), sourceYear: y });
-        }
+    const zeroAmounts = (nodes) => nodes.map(node => ({
+        ...node,
+        amount: 0,
+        ...(Array.isArray(node.children) ? { children: zeroAmounts(node.children) } : {}),
+    }));
+    const borrowed = (sourceYear, tree) => res.json({ year, tree: sourceYear === year ? tree : zeroAmounts(tree), sourceYear });
+    if (year !== LEGACY_BUDGET_HIERARCHY_YEAR && budgetHierarchyFileExists(year)) {
+        return borrowed(year, getData(budgetHierarchyFile(year), []));
     }
-    res.json({ year, tree: getData('BudgetHierarchy', []), sourceYear: LEGACY_BUDGET_HIERARCHY_YEAR });
+    for (let y = year - 1; y > LEGACY_BUDGET_HIERARCHY_YEAR; y--) {
+        if (budgetHierarchyFileExists(y)) return borrowed(y, getData(budgetHierarchyFile(y), []));
+    }
+    borrowed(LEGACY_BUDGET_HIERARCHY_YEAR, getData('BudgetHierarchy', []));
 });
 
 app.post('/api/budget/hierarchy', requireAuth, async (req, res) => {

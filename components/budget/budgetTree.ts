@@ -121,16 +121,15 @@ export function balanceAndRatio(amount: number, execution: number): { balance: n
 
 /**
  * A node's own budget amount for the selected year (before any rollup of its children).
- * The hierarchy amount is the pre-year-split store, i.e. the legacy year's amount, so it is used when the
- * selected year has no plan, or when the legacy year's plan amount is still the default 0.
+ * The hierarchy amount is the pre-year-split store, i.e. the legacy year's amount, so only the legacy year
+ * falls back to it; any other year without a plan amount has a budget of 0.
  */
 export function resolveOwnAmount(
     plan: { budgetAmount?: number } | undefined,
     hierarchyAmount: number,
     isLegacyYear: boolean
 ): number {
-    if (!plan) return hierarchyAmount;
-    if (plan.budgetAmount) return plan.budgetAmount;
+    if (plan?.budgetAmount) return plan.budgetAmount;
     return isLegacyYear ? hierarchyAmount : 0;
 }
 

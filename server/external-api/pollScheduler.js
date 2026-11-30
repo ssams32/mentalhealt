@@ -96,9 +96,10 @@ export class HomepagePollScheduler {
       this._timer = null;
       if (generation !== this._generation) return;
       await this._runCycle();
-      if (generation === this._generation && this._enabled && !this._running) {
+      if (generation !== this._generation) return;
+      if (this._enabled) {
         this._scheduleNext(this._intervalSeconds * 1000);
-      } else if (generation === this._generation) {
+      } else {
         this._chainActive = false;
       }
     }, delayMs);

@@ -328,18 +328,17 @@ class ApiClient {
             user, action, details,
             timestamp: new Date().toLocaleString('ko-KR')
         };
-        // Dual audit logging: /activity (dedicated ActivityLogs.json) & /logs fallback
         try {
-            await this.request('/activity', { method: 'POST', body: JSON.stringify({ user, action, details }) });
+            return await this.request('/activity', { method: 'POST', body: JSON.stringify({ user, action, details }) });
         } catch (e) {
             console.warn('[AuditLog] /activity failed, falling back to /logs:', e);
+            return this.createLog({ ...activityLog, logId: activityLog.id } as ActivityLog);
         }
-        return this.createLog(activityLog);
     }
 
     // Suicide Attempters
     async getSuicideAttempters(): Promise<SuicideAttempterReferral[]> { return this.request<SuicideAttempterReferral[]>('/suicideattempters'); }
-    async createSuicideAttempter(sa: SuicideAttempterReferral): Promise<any> { return this.request('/suicideattempters', { method: 'POST', body: JSON.stringify(sa) }); }
+    async createSuicideAttempter(sa: SuicideAttempterReferral): Promise<{ success: boolean; record: SuicideAttempterReferral }> { return this.request('/suicideattempters', { method: 'POST', body: JSON.stringify(sa) }); }
     async updateSuicideAttempter(sa: SuicideAttempterReferral): Promise<any> { return this.request('/suicideattempters', { method: 'PUT', body: JSON.stringify(sa) }); }
     async deleteSuicideAttempter(id: string): Promise<any> { return this.request(`/suicideattempters/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
     async deleteSuicideAttemptersBulk(uids: string[]): Promise<any> { return this.request('/suicideattempters/bulk-delete', { method: 'POST', body: JSON.stringify({ uids }) }); }

@@ -1161,9 +1161,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     }
                 };
 
-                if (treeReadyYear === selectedYear) {
-                    await retrySave(() => apiClient.saveBudgetHierarchy(hierarchyData, selectedYear), 'Hierarchy');
+                if (treeReadyYear !== selectedYear) {
+                    throw new Error(`${selectedYear}년 예산 구조를 아직 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.`);
                 }
+                await retrySave(() => apiClient.saveBudgetHierarchy(hierarchyData, selectedYear), 'Hierarchy');
                 await retrySave(() => apiClient.saveBudgetMetadata({
                     uploadDate: uploadDate?.split(' (')[0] || new Date().toLocaleString('ko-KR'),
                     uploader: currentUser.name,
@@ -1580,7 +1581,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         setUndoStack(ps => [{ action: 'Move Item', data: hierarchyData, timestamp: Date.now() }, ...ps].slice(0, 20));
         safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(result.tree));
 
-        if (apiClient.isAvailable() && treeReadyYear === selectedYear) {
+        if (apiClient.isAvailable() && treeReadyYear !== selectedYear) {
+            showToast(`${selectedYear}년 예산 구조를 아직 불러오지 못해 이동을 저장하지 못했습니다. 새로고침해 주세요.`);
+        } else if (apiClient.isAvailable()) {
             apiClient.saveBudgetHierarchy(result.tree, selectedYear).catch(err => {
                 console.error('Sync failed:', err);
                 showToast('서버 저장 중 오류가 발생했습니다.');

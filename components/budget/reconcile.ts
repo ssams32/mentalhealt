@@ -1,5 +1,5 @@
 import type { BudgetTransaction } from '../../types';
-import { getPlanYear, getTransactionYear, normalizeBudgetItem, normalizeDepartmentName } from './budgetYear';
+import { getPlanYear, getTransactionYear, normalizeBudgetItem, normalizeBudgetItemBeforeSuffixOnlyRule, normalizeDepartmentName } from './budgetYear';
 
 export interface ReconcileEntry {
     id: string;
@@ -51,10 +51,13 @@ export const MANUAL_TRANSACTION_TYPE = '수기입력';
 const APPROVAL_TAG = /\[([^\]]+)\]/;
 const MAX_SUGGESTIONS = 3;
 
-const sameCell = (plan: ReconcilePlan, proposal: BudgetTransaction) =>
-    normalizeDepartmentName(plan.department) === normalizeDepartmentName(proposal.department) &&
-    normalizeBudgetItem(plan.budgetItem) !== '' &&
-    normalizeBudgetItem(plan.budgetItem) === normalizeBudgetItem(proposal.budgetItem);
+const sameCell = (plan: ReconcilePlan, proposal: BudgetTransaction) => {
+    const planItem = normalizeBudgetItem(plan.budgetItem);
+    const proposalItem = proposal.budgetItem || '';
+    return normalizeDepartmentName(plan.department) === normalizeDepartmentName(proposal.department) &&
+        planItem !== '' &&
+        (planItem === normalizeBudgetItem(proposalItem) || planItem === normalizeBudgetItemBeforeSuffixOnlyRule(proposalItem));
+};
 
 const isRealEntry = (entry: ReconcileEntry) =>
     !entry.isPlaceholder && (Number(entry.amount) !== 0 || (entry.description || '').trim() !== '');

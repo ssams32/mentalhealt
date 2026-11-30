@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Referral, User, Attachment, Note, ReferralNote, Team } from '../../types';
 import { GENDER_OPTIONS, DIAGNOSIS_OPTIONS, CRI_LEVELS, INTERVENTION_GUIDE_TEXT, ACTION_RESULT_OPTIONS } from '../../constants';
+
+const CUSTOM_DIAGNOSIS = '__custom__';
 import { getTeams, getRegions, getReferralPaths, getSubTeamsFor } from '../../services/orgConfig';
 import {
     X, Check, Save, Share2, Printer, AlertCircle, FileText, Download, Trash2,
@@ -59,6 +61,10 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
 }) => {
     // 폼 전체 데이터를 관리하는 상태
     const [formData, setFormData] = useState<Partial<Referral>>({});
+    const [diagnosisTypedByHand, setDiagnosisTypedByHand] = useState(false);
+    const diagnosisRecordKey = formData.referralId || formData.clientId || '';
+    useEffect(() => setDiagnosisTypedByHand(false), [diagnosisRecordKey]);
+    const isCustomDiagnosis = diagnosisTypedByHand || (!!formData.diagnosisName && !DIAGNOSIS_OPTIONS.includes(formData.diagnosisName));
     // 첨부파일 모달의 표시 여부를 관리하는 상태
     const [isAttachmentModalOpen, setIsAttachmentModalOpen] = useState(false);
     const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
@@ -958,20 +964,24 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                         <div className="flex gap-2">
                             <select
                                 name="diagnosisName"
-                                value={DIAGNOSIS_OPTIONS.includes(formData.diagnosisName || '') ? formData.diagnosisName : '기타질환'}
+                                value={isCustomDiagnosis ? CUSTOM_DIAGNOSIS : (formData.diagnosisName || '')}
                                 onChange={(e) => {
                                     const val = e.target.value;
+                                    const typedByHand = val === CUSTOM_DIAGNOSIS;
+                                    setDiagnosisTypedByHand(typedByHand);
                                     setFormData(prev => {
-                                        const updated = { ...prev, diagnosisName: val === '기타질환' ? '' : val };
+                                        const updated = { ...prev, diagnosisName: typedByHand ? '' : val };
                                         if (isEditing) triggerAutoSave(updated);
                                         return updated;
                                     });
                                 }}
                                 className={`${inputClass} !w-1/2 border-rose-200 focus:ring-rose-500/20 shadow-sm`}
                             >
+                                <option value="" disabled>선택하세요</option>
                                 {DIAGNOSIS_OPTIONS.map(d => <option key={d} value={d}>{d}</option>)}
+                                <option value={CUSTOM_DIAGNOSIS}>직접 입력…</option>
                             </select>
-                            {(formData.diagnosisName === '' || !DIAGNOSIS_OPTIONS.includes(formData.diagnosisName || '')) && (
+                            {isCustomDiagnosis && (
                                 <input
                                     type="text"
                                     value={formData.diagnosisName || ''}
@@ -984,7 +994,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                         });
                                     }}
                                     className={`${inputClass} !flex-1 animate-in slide-in-from-left-2 border-rose-200 focus:ring-rose-500/20 shadow-sm`}
-                                    placeholder="직접 입력"
+                                    placeholder="진단명 직접 입력"
                                 />
                             )}
                         </div>
