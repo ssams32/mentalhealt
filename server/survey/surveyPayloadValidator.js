@@ -4,6 +4,7 @@
  * allowlisted field sets, and strict SBQ-R safety gate.
  */
 
+import { CAPE15_FREQUENCY_CUTOFF_MEAN } from './capeScoring.js';
 import {
     SURVEY_ERROR_CODES,
     SUPPORTED_PAYLOAD_SCHEMA_VERSIONS,
@@ -1429,6 +1430,7 @@ export class SurveyPayloadValidator {
         if (Array.isArray(responses) && responses.length === 15) {
             let frequencySum = 0;
             let distressSum = 0;
+            let endorsedCount = 0;
             for (let i = 0; i < 15; i++) {
                 const item = responses[i];
                 if (!item || typeof item !== 'object') {
@@ -1437,51 +1439,33 @@ export class SurveyPayloadValidator {
                         `CAPE-15 response ${i + 1} must be an object with frequency and distress`
                     );
                 }
-                const frequency = typeof item.frequency === 'number' ? item.frequency : null;
-                const distress = typeof item.distress === 'number' ? item.distress : null;
-
-                if (frequency === null || frequency < 0 || frequency > 3 || !Number.isInteger(frequency)) {
+                const frequency = item.frequency;
+                if (!Number.isInteger(frequency) || frequency < 0 || frequency > 3) {
                     throw new SurveyOperationError(
                         SURVEY_ERROR_CODES.INVALID_PAYLOAD_SCHEMA,
                         `CAPE-15 response ${i + 1} frequency must be an integer between 0 and 3 (got ${frequency})`
                     );
                 }
-                if (distress === null || distress < 0 || distress > 3 || !Number.isInteger(distress)) {
+                frequencySum += frequency + 1;
+                if (frequency === 0) continue;
+                const distress = item.distress;
+                if (!Number.isInteger(distress) || distress < 0 || distress > 3) {
                     throw new SurveyOperationError(
                         SURVEY_ERROR_CODES.INVALID_PAYLOAD_SCHEMA,
                         `CAPE-15 response ${i + 1} distress must be an integer between 0 and 3 (got ${distress})`
                     );
                 }
-                frequencySum += frequency;
-                distressSum += distress;
-            }
-
-            if (frequencySum < 0 || frequencySum > 45) {
-                throw new SurveyOperationError(
-                    SURVEY_ERROR_CODES.INVALID_PAYLOAD_SCHEMA,
-                    `CAPE-15 frequencySum must be between 0 and 45 (got ${frequencySum})`
-                );
-            }
-            if (distressSum < 0 || distressSum > 45) {
-                throw new SurveyOperationError(
-                    SURVEY_ERROR_CODES.INVALID_PAYLOAD_SCHEMA,
-                    `CAPE-15 distressSum must be between 0 and 45 (got ${distressSum})`
-                );
+                distressSum += distress + 1;
+                endorsedCount += 1;
             }
 
             const frequencyMean = frequencySum / 15;
-            const distressMean = distressSum / 15;
-
-            // Auto-populate if not provided
             if (assessment.frequencySum === undefined) assessment.frequencySum = frequencySum;
             if (assessment.distressSum === undefined) assessment.distressSum = distressSum;
             if (assessment.frequencyMean === undefined) assessment.frequencyMean = frequencyMean;
-            if (assessment.distressMean === undefined) assessment.distressMean = distressMean;
-
-            // Set risk flag if either mean >= 1.47
-            const isRisk = frequencyMean >= 1.47 || distressMean >= 1.47;
+            if (assessment.distressMean === undefined) assessment.distressMean = endorsedCount > 0 ? distressSum / endorsedCount : null;
             if (assessment.riskFlag === undefined) {
-                assessment.riskFlag = isRisk;
+                assessment.riskFlag = frequencyMean >= CAPE15_FREQUENCY_CUTOFF_MEAN;
             }
         }
     }

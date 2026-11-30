@@ -9,6 +9,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { jsPDF } from 'jspdf';
+import { readCape15 } from './capeScoring.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -436,15 +437,12 @@ export class SurveyReportGenerator {
                 format: (d) => {
                     if (!hasSensitiveConsent) return { score: '검사결과 미전송', result: '민감정보 미동의', note: '평균 1.47' };
                     if (!d) return { score: '검사 미실시', result: '해당 없음', note: '평균 1.47' };
-                    const freqMean = d.frequencyMean !== undefined && d.frequencyMean !== null
-                        ? (typeof d.frequencyMean === 'number' ? d.frequencyMean.toFixed(2) : d.frequencyMean)
-                        : (d.frequencySum ? (d.frequencySum / 15).toFixed(2) : '-');
-                    const distressMean = d.distressMean !== undefined && d.distressMean !== null
-                        ? (typeof d.distressMean === 'number' ? d.distressMean.toFixed(2) : d.distressMean)
-                        : (d.distressSum ? (d.distressSum / 15).toFixed(2) : '-');
-                    const isRisk = (parseFloat(freqMean) >= 1.47) || (parseFloat(distressMean) >= 1.47);
-                    const res = d.riskFlag || isRisk ? '추가 확인 권장' : '선별 기준점 미만';
-                    return { score: `빈도 평균 ${freqMean} / 고통 평균 ${distressMean}`, result: res, note: '평균 1.47' };
+                    const cape = readCape15(d);
+                    return {
+                        score: `빈도 평균 ${cape.frequencyMeanText} / 고통 평균 ${cape.distressMeanText}`,
+                        result: cape.isAboveCutoff ? '추가 확인 권장' : '선별 기준점 미만',
+                        note: '빈도 평균 1.47',
+                    };
                 }
             },
             {
@@ -550,25 +548,17 @@ export class SurveyReportGenerator {
                 return startY + 75;
             }
 
-            const freqMean = data.frequencyMean !== undefined && data.frequencyMean !== null
-                ? (typeof data.frequencyMean === 'number' ? data.frequencyMean.toFixed(2) : data.frequencyMean)
-                : (data.frequencySum ? (data.frequencySum / 15).toFixed(2) : '-');
-            const distressMean = data.distressMean !== undefined && data.distressMean !== null
-                ? (typeof data.distressMean === 'number' ? data.distressMean.toFixed(2) : data.distressMean)
-                : (data.distressSum ? (data.distressSum / 15).toFixed(2) : '-');
-            const freqSum = data.frequencySum ?? data.frequencySum ?? '-';
-            const distressSum = data.distressSum ?? data.distressSum ?? '-';
-            const isRisk = data.riskFlag || (parseFloat(freqMean) >= 1.47) || (parseFloat(distressMean) >= 1.47);
+            const cape = readCape15(data);
 
             doc.setFontSize(9);
             doc.setTextColor(30, 41, 59);
-            doc.text(`빈도 평균 점수: ${freqMean}점`, 24, startY + 15);
-            doc.text(`고통 평균 점수: ${distressMean}점`, 95, startY + 15);
-            doc.text(`판정: ${isRisk ? '추가 확인 권장' : '선별 기준점 미만'}`, 138, startY + 15);
+            doc.text(`빈도 평균 점수: ${cape.frequencyMeanText}점`, 24, startY + 15);
+            doc.text(`고통 평균 점수: ${cape.distressMeanText}${cape.distressMean === null ? '' : '점'}`, 95, startY + 15);
+            doc.text(`판정: ${cape.isAboveCutoff ? '추가 확인 권장' : '선별 기준점 미만'}`, 138, startY + 15);
 
             doc.setFontSize(7.5);
             doc.setTextColor(100, 116, 139);
-            doc.text('채점 정책: CAPE_15_FREQUENCY_DISTRESS_MEAN (빈도 평균 ≥ 1.47 또는 고통 평균 ≥ 1.47 시 추가 확인 권장)', 24, startY + 21);
+            doc.text('채점: 문항 1~4점, 빈도 평균 ≥ 1.47 시 추가 확인 권장. 고통 평균은 경험한 문항만 평균 (Capra 2013, Bukenaite 2017)', 24, startY + 21);
 
             // Table mini header
             doc.setFillColor(226, 232, 240);

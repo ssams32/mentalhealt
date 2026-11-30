@@ -7,6 +7,7 @@ import express from 'express';
 import { SURVEY_ASSIGNMENT_PRIORITY, NOTIFICATION_TYPES, SURVEY_ERROR_CODES, CAMPAIGN_CODE_PATTERN } from './surveyConstants.js';
 import { hasOnlineSurveyAccess, hasSurveyAssignmentAccess } from '../permissions/voiceCapabilities.js';
 import { getKstDateRangeUtcBoundaries, formatKstDateTime, canAccessReferralAttachment } from './kstUtils.js';
+import { readCape15 } from './capeScoring.js';
 
 /**
  * Validates and normalizes campaign filter inputs for import list and export endpoints (Calibration 4).
@@ -226,14 +227,9 @@ export function deriveScaleSeverities(assessment) {
                         label = score >= 7 ? '고위험군' : '저위험군';
                     }
                 }
-                if (!label && scale === 'cape-15' && (scaleData.riskFlag !== undefined || scaleData.frequencyMean !== undefined || scaleData.distressMean !== undefined)) {
-                    const freqMean = Number(scaleData.frequencyMean) || (scaleData.frequencySum ? scaleData.frequencySum / 15 : 0);
-                    const distressMean = Number(scaleData.distressMean) || (scaleData.distressSum ? scaleData.distressSum / 15 : 0);
-                    if (freqMean >= 1.47 || distressMean >= 1.47 || scaleData.riskFlag === true) {
-                        label = '추가 확인 권장';
-                    } else {
-                        label = '선별 기준점 미만';
-                    }
+                if (!label && scale === 'cape-15') {
+                    const cape = readCape15(scaleData);
+                    if (cape.hasResult) label = cape.isAboveCutoff ? '추가 확인 권장' : '선별 기준점 미만';
                 }
                 if (!label && scale === 'ces-d' && (scaleData.totalScore !== undefined || scaleData.score !== undefined || scaleData.riskFlag !== undefined)) {
                     const score = Number(scaleData.totalScore ?? scaleData.score);
