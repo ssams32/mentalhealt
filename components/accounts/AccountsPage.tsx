@@ -532,7 +532,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
     return (
         <PageContainer
             title={currentUser.role === 'admin' ? '관리자 페이지' : '계정 관리'}
-            subtitle={currentUser.role === 'admin' ? "사용자·권한, 기관 설정, 홈페이지 API 연동" : "시스템 사용자 목록 (관리자만 수정 가능)"}
+            subtitle={currentUser.role === 'admin' ? "계정 관리, 홈페이지 API 관리, 기관 설정" : "시스템 사용자 목록 (관리자만 수정 가능)"}
             headerContent={
                 <div className="flex items-center gap-3">
                     <button onClick={handleOpenChangePasswordModal} className="bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 px-[13px] py-[8px] rounded-xl font-bold text-sm shadow-sm transition flex items-center gap-2">
@@ -574,14 +574,16 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                     onClick={() => setActiveTab('users')}
                     className={`px-[13px] py-[8px] rounded-xl text-sm font-bold transition-all ${activeTab === 'users' ? 'bg-white text-indigo-600 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}`}
                 >
-                    사용자 관리
+                    {currentUser.role === 'admin' ? '계정 관리' : '사용자 관리'}
                 </button>
-                <button
-                    onClick={() => setActiveTab('activity')}
-                    className={`px-[13px] py-[8px] rounded-xl text-sm font-bold transition-all ${activeTab === 'activity' ? 'bg-white text-indigo-600 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}`}
-                >
-                    활동 로그
-                </button>
+                {currentUser.role === 'admin' && (
+                    <button
+                        onClick={() => setActiveTab('externalApi')}
+                        className={`px-[13px] py-[8px] rounded-xl text-sm font-bold transition-all ${activeTab === 'externalApi' ? 'bg-white text-indigo-600 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}`}
+                    >
+                        홈페이지 API 관리
+                    </button>
+                )}
                 {currentUser.role === 'admin' && (
                     <button
                         onClick={() => setActiveTab('org')}
@@ -590,14 +592,12 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                         기관 설정
                     </button>
                 )}
-                {currentUser.role === 'admin' && (
-                    <button
-                        onClick={() => setActiveTab('externalApi')}
-                        className={`px-[13px] py-[8px] rounded-xl text-sm font-bold transition-all ${activeTab === 'externalApi' ? 'bg-white text-indigo-600 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}`}
-                    >
-                        홈페이지 API 연동
-                    </button>
-                )}
+                <button
+                    onClick={() => setActiveTab('activity')}
+                    className={`px-[13px] py-[8px] rounded-xl text-sm font-bold transition-all ${activeTab === 'activity' ? 'bg-white text-indigo-600 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}`}
+                >
+                    활동 로그
+                </button>
             </div>
 
             {currentUser.role === 'user' ? (

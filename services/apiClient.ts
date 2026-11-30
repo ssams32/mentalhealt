@@ -603,6 +603,13 @@ class ApiClient {
         });
     }
 
+    async getSurveyReadiness(): Promise<{
+        readiness: Record<'trackAUrlConfigured' | 'serviceAuthConfigured' | 'privateKeyReadableAndParseable' | 'workerIdConfigured', boolean>;
+        mode: string;
+    }> {
+        return this.request('/surveys/readiness');
+    }
+
     async getSurveySyncStatus(): Promise<{
         success: boolean;
         autoSyncEnabled: boolean;

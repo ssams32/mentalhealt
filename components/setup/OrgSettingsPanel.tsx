@@ -14,6 +14,97 @@ const labelCls = "block text-xs font-bold text-slate-400 mb-1 ml-1";
  * - 저장 후 새로고침 시 전체 화면에 반영 (orgConfig 캐시)
  * - teams가 비게 되는 저장은 서버에서 거부됨
  */
+const RECEIVE_SETTING_LABELS = {
+    trackAUrlConfigured: '설문 서버 주소(TRACK_A_BASE_URL)',
+    serviceAuthConfigured: '서버 간 비밀번호(TRACK_B_SERVICE_SECRET)',
+    privateKeyReadableAndParseable: '개인키 파일(SURVEY_PRIVATE_KEY_PATH)',
+    workerIdConfigured: '수신기 이름(TRACK_B_WORKER_ID)',
+} as const;
+
+const SYNC_RESULT_LABELS: Record<string, string> = {
+    SUCCESS: '성공',
+    PARTIAL_SUCCESS: '일부 실패',
+    FAILED: '실패',
+    ERROR: '오류',
+};
+
+type StatusTone = 'ok' | 'warn' | 'off';
+const TONE_CLS: Record<StatusTone, string> = {
+    ok: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    warn: 'bg-amber-50 text-amber-700 border-amber-200',
+    off: 'bg-slate-50 text-slate-500 border-slate-200',
+};
+
+const StatusRow: React.FC<{ title: string; tone: StatusTone; badge: string; children?: React.ReactNode }> = ({ title, tone, badge, children }) => (
+    <div className="flex flex-col md:flex-row md:items-start gap-2 py-3 border-b border-slate-100 last:border-0">
+        <div className="md:w-40 shrink-0 text-sm font-bold text-slate-600">{title}</div>
+        <span className={`self-start shrink-0 px-2.5 py-0.5 rounded-full border text-xs font-bold ${TONE_CLS[tone]}`}>{badge}</span>
+        <div className="text-xs text-slate-500 leading-relaxed">{children}</div>
+    </div>
+);
+
+const SurveyConnectionStatus: React.FC<{ savedUrl: string }> = ({ savedUrl }) => {
+    const [readiness, setReadiness] = useState<Awaited<ReturnType<typeof apiClient.getSurveyReadiness>> | null>(null);
+    const [sync, setSync] = useState<Awaited<ReturnType<typeof apiClient.getSurveySyncStatus>> | null>(null);
+    const [loadFailed, setLoadFailed] = useState(false);
+
+    useEffect(() => {
+        Promise.all([apiClient.getSurveyReadiness(), apiClient.getSurveySyncStatus()])
+            .then(([r, s]) => { setReadiness(r); setSync(s); })
+            .catch(() => setLoadFailed(true));
+    }, []);
+
+    const missing = readiness
+        ? (Object.keys(RECEIVE_SETTING_LABELS) as (keyof typeof RECEIVE_SETTING_LABELS)[]).filter(k => !readiness.readiness[k])
+        : [];
+    const isTestMode = readiness?.mode === 'mock';
+
+    return (
+        <div className="rounded-2xl border border-slate-200 p-5 bg-slate-50/40" data-testid="survey-connection-status">
+            <h4 className="text-sm font-black text-slate-800 mb-1">온라인 설문 연결 상태</h4>
+            <p className="text-xs text-slate-400 mb-3">설문 응답이 이 의뢰대장으로 들어오려면 아래 세 가지가 모두 준비되어야 합니다.</p>
+
+            <StatusRow title="① 설문 배포 주소" tone={savedUrl ? 'ok' : 'warn'} badge={savedUrl ? '입력됨' : '미입력'}>
+                {savedUrl ? (
+                    <a href={savedUrl} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline break-all">{savedUrl} (새 창에서 열기)</a>
+                ) : '위 칸에 우리 센터 설문 주소를 입력하고 저장해야 캠페인 링크·QR이 만들어집니다.'}
+            </StatusRow>
+
+            {loadFailed || !readiness || !sync ? (
+                <StatusRow title="② 응답 수신 설정" tone="off" badge={loadFailed ? '확인 불가' : '확인 중'}>
+                    {loadFailed ? '서버 상태를 불러오지 못했습니다.' : '불러오는 중입니다.'}
+                </StatusRow>
+            ) : (
+                <>
+                    <StatusRow
+                        title="② 응답 수신 설정"
+                        tone={isTestMode || missing.length ? 'warn' : 'ok'}
+                        badge={isTestMode ? '테스트 모드' : missing.length ? '설정 필요' : '설정됨'}
+                    >
+                        {isTestMode
+                            ? 'NAS 서버가 테스트 모드(SURVEY_TRACK_A_MODE=mock)로 실행 중이라 실제 설문 응답을 받지 않습니다.'
+                            : missing.length
+                                ? `NAS 서버 설정에 빠진 항목: ${missing.map(k => RECEIVE_SETTING_LABELS[k]).join(', ')}`
+                                : 'NAS 서버에 설문 서버 주소·비밀번호·개인키가 설정되어 있습니다.'}
+                        {' '}이 항목은 화면이 아니라 NAS의 docker-compose 설정에서 바꿉니다.
+                    </StatusRow>
+                    <StatusRow
+                        title="③ 자동 가져오기"
+                        tone={!sync.autoSyncEnabled ? 'off' : sync.lastResult === 'SUCCESS' ? 'ok' : sync.lastResult ? 'warn' : 'off'}
+                        badge={!sync.autoSyncEnabled ? '꺼짐' : sync.lastResult ? SYNC_RESULT_LABELS[sync.lastResult] || sync.lastResult : '기록 없음'}
+                    >
+                        {!sync.autoSyncEnabled
+                            ? '자동 가져오기가 꺼져 있습니다(SURVEY_AUTO_IMPORT_ENABLED). 온라인 설문관리에서 수동으로 가져올 수 있습니다.'
+                            : sync.lastSyncAt
+                                ? `마지막 확인 ${new Date(sync.lastSyncAt).toLocaleString('ko-KR')} · 가져온 응답 ${sync.lastImportedCount}건${sync.lastFailedCount ? ` · 실패 ${sync.lastFailedCount}건` : ''} · ${sync.intervalMinutes}분마다 확인`
+                                : `${sync.intervalMinutes}분마다 확인합니다. 아직 확인한 기록이 없습니다.`}
+                    </StatusRow>
+                </>
+            )}
+        </div>
+    );
+};
+
 const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
@@ -26,6 +117,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
     const [regionsText, setRegionsText] = useState('');
     const [pathsText, setPathsText] = useState('');
     const [surveyPublicUrl, setSurveyPublicUrl] = useState('');
+    const [savedSurveyUrl, setSavedSurveyUrl] = useState('');
 
     useEffect(() => {
         apiClient.getSettings().then((s: any) => {
@@ -38,6 +130,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             setRegionsText((s.regions || []).join('\n'));
             setPathsText((s.referralPaths || []).join('\n'));
             setSurveyPublicUrl(s.surveyPublicUrl || '');
+            setSavedSurveyUrl(s.surveyPublicUrl || '');
         }).catch(() => {
             const c = getOrgConfig();
             setOrgName(c.orgName); setOrgShortName(c.orgShortName); setRegion(c.region);
@@ -45,6 +138,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             setSubTeamsText(c.subTeams.join(', '));
             setRegionsText(c.regions.join('\n')); setPathsText(c.referralPaths.join('\n'));
             setSurveyPublicUrl(c.surveyPublicUrl);
+            setSavedSurveyUrl(c.surveyPublicUrl);
         }).finally(() => setLoading(false));
     }, []);
 
@@ -70,6 +164,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
                 referralPaths: pathsText.split('\n').map(s => s.trim()).filter(Boolean),
                 surveyPublicUrl: surveyPublicUrl.trim(),
             });
+            setSavedSurveyUrl(surveyPublicUrl.trim());
             await refreshOrgConfig();
             showToast?.('저장되었습니다. 새로고침 후 전체 화면에 반영됩니다.', 'success');
         } catch (e: any) {
@@ -136,6 +231,8 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
                 />
                 <p className="text-xs text-slate-400 mt-1 ml-1">우리 센터가 Vercel에 올린 설문 주소입니다. 캠페인 링크·QR이 이 주소로 만들어지며, 비워 두면 링크가 만들어지지 않습니다.</p>
             </div>
+
+            <SurveyConnectionStatus savedUrl={savedSurveyUrl} />
 
             <div className="flex justify-end">
                 <button onClick={handleSave} disabled={saving} className="px-8 py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 transition shadow-lg shadow-blue-600/20 disabled:opacity-50">

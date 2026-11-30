@@ -111,8 +111,28 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
 
                     {/* Navigation */}
                     <nav className="flex-1 px-3 space-y-1 overflow-y-auto custom-scrollbar">
+                        {currentUser.role === 'admin' && (() => {
+                            const isActive = activePage === 'accounts';
+                            const AdminIcon = PAGE_ICONS.accounts;
+                            return (
+                                <button
+                                    onClick={() => setActivePage('accounts')}
+                                    title={isCollapsed ? '관리자 페이지' : ''}
+                                    className={`w-full flex items-center ${isCollapsed ? 'justify-center py-3' : 'justify-start px-4 py-3.5'} mb-3 rounded-xl transition-all duration-200 font-bold shadow-sm
+                                    ${isActive ? 'bg-slate-900 text-white' : 'bg-slate-800 text-white hover:bg-slate-900'}`}
+                                >
+                                    <AdminIcon size={22} className="shrink-0" />
+                                    {!isCollapsed && (
+                                        <span className="ml-3 flex flex-col items-start leading-tight">
+                                            <span className="text-[15px]">관리자 페이지</span>
+                                            <span className="text-[11px] font-medium text-slate-300">계정 관리 · 홈페이지 API · 기관 설정</span>
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })()}
                         {(['home', 'referrals', 'suicideAttempters', 'caseAnalysis', 'voiceCalls', 'surveyManagement', 'data', 'reports', 'budget', 'assets', 'accounts'] as Page[]).filter(p => {
-                            if (p === 'accounts') return true;
+                            if (p === 'accounts') return currentUser.role !== 'admin';
                             if (p === 'caseAnalysis') return true; // 모든 실무 직원이 사례분석시스템 메뉴 접근 가능
                             if (p === 'voiceCalls') {
                                 if (!VOICE_CALLS_VISIBLE) return false;
@@ -136,7 +156,7 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
                             return true;
                         }).map((page) => {
                             const config = PAGES_CONFIG[page];
-                            const pageTitle = page === 'voiceCalls' ? '음성 녹음 분석(AI)' : page === 'accounts' && currentUser.role === 'admin' ? '관리자 페이지' : (config?.title || '');
+                            const pageTitle = page === 'voiceCalls' ? '음성 녹음 분석(AI)' : (config?.title || '');
                             const isActive = activePage === page;
                             const IconComponent = PAGE_ICONS[page];
 
