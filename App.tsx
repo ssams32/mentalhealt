@@ -724,13 +724,6 @@ function App() {
                     savedReferral = { ...newReferral, uid: created.record.uid };
                     showToast(`일련번호 ${newReferral.uid}가 이미 사용 중이라 ${created.record.uid}로 등록했습니다.`);
                 }
-
-                // 2. Secondary Action: Log activity (Don't let this fail the whole UI flow)
-                try {
-                    await apiClient.logActivity(currentUser?.name || 'Unknown', '자살시도자 등록', `신규 등록: ${newReferral.name}`);
-                } catch (logError) {
-                    console.warn('⚠️ [App] Activity logging failed (non-critical):', logError);
-                }
             }
 
             setSuicideAttempterReferrals(prev => [savedReferral, ...prev]);
@@ -873,9 +866,6 @@ function App() {
         }
 
         setSuicideAttempterReferrals(prev => prev.map(r => r.uid === updatedReferral.uid ? updatedReferral : r));
-
-        apiClient.logActivity(currentUser?.name || 'Unknown', '자살시도자 수정', `정보 수정: ${updatedReferral.name} (${updatedReferral.uid})`)
-            .catch(logError => console.warn('[App] Activity logging failed (non-critical):', logError));
 
         return updatedReferral;
     }, [currentUser, showToast]);

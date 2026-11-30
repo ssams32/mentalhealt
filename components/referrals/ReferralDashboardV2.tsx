@@ -596,9 +596,8 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
 
             // [Track B] 다운로드 감사 로그 기록
             try {
-                const operatorName = currentUser?.name || currentUser?.id || '사용자';
                 const logDetails = `의뢰대장 엑셀 다운로드 [${exportScope} ${referrals.length}건] (팀: ${selectedTeam}, 검색: "${searchTerm || '없음'}")`;
-                await apiClient.logActivity(operatorName, 'EXCEL_EXPORT', logDetails);
+                await apiClient.logActivity('의뢰 관리', '엑셀 내보내기', logDetails);
             } catch (logErr) {
                 console.warn('⚠️ 감사 로그 전송 실패:', logErr);
             }

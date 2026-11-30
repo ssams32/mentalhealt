@@ -6,7 +6,7 @@
  * contains NO test-only code, NO test-only routes, and NO environment backdoors.
  *
  * server.js wires it with its own getData/persistData/referralAuditLogger closures:
- *   const { mutateReferrals } = createReferralMutationEngine({ getData, persistData, referralAuditLogger });
+ *   const { mutateReferrals } = createReferralMutationEngine({ getData, persistData, referralAuditLogger, onCommitted });
  */
 import crypto from 'crypto';
 
@@ -61,7 +61,7 @@ export const restoreCacheInPlace = (targetArray, snapshotArray) => {
  * 3. Post-mutation pre-persist integrity verification (F1)
  * 4. In-place cache rollback on integrity violation or persist failure
  */
-export function createReferralMutationEngine({ getData, persistData, referralAuditLogger }) {
+export function createReferralMutationEngine({ getData, persistData, referralAuditLogger, onCommitted }) {
     const referralsMutex = new AsyncMutex();
 
     const mutateReferrals = async (options, mutationFn) => {
@@ -181,6 +181,14 @@ export function createReferralMutationEngine({ getData, persistData, referralAud
             } catch (persistErr) {
                 restoreCacheInPlace(referrals, snapshot);
                 throw persistErr;
+            }
+
+            if (onCommitted) {
+                try {
+                    await onCommitted({ actorUserId: options.actorUserId, before: snapshot, after: referrals });
+                } catch (logErr) {
+                    console.error('❌ referral change log failed:', logErr.message);
+                }
             }
 
             return result;

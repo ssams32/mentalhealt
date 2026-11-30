@@ -18,6 +18,7 @@ import { createAuthRouter } from './server/auth/authRouter.js';
 import { createCorsOptions } from './server/config/corsPolicy.js';
 import { getEffectiveVoiceCapabilities, hasOnlineSurveyAccess } from './server/permissions/voiceCapabilities.js';
 import { createReferralMutationEngine, restoreCacheInPlace } from './server/referralMutationEngine.js';
+import { createActivityLog, referralChangeEntries } from './server/activity/activityLog.js';
 import { requireVoiceCapability, requireRole } from './server/permissions/permissionMiddleware.js';
 
 // --- Track A7 & Voice Management: Authenticated Audio Streaming & Call Management ---
@@ -527,7 +528,14 @@ const isSameIdentifierValue = (incoming, current) => {
  * verbatim so test harnesses can drive it directly without the HTTP server).
  * Behavior is identical: same mutex, snapshot, verification, rollback, persist.
  */
-const { mutateReferrals } = createReferralMutationEngine({ getData, persistData, referralAuditLogger });
+const activityLog = createActivityLog({ getData, persistData });
+const { mutateReferrals } = createReferralMutationEngine({
+    getData,
+    persistData,
+    referralAuditLogger,
+    onCommitted: ({ actorUserId, before, after }) => activityLog.record(actorUserId, referralChangeEntries(before, after)),
+});
+app.use('/api', activityLog.routeRecorder);
 
 // ==========================================
 // 🔐 TRACK A1/A2: AUTHENTICATION & SESSIONS
@@ -4015,25 +4023,16 @@ app.put('/api/logs', requireAuth, (req, res) => {
     res.json({ success: true });
 });
 
+app.get('/api/activity', requireAdmin, (req, res) => {
+    const { user, kind, q, from, to, limit } = req.query;
+    res.json(activityLog.list({ user, kind, q, from, to, limit }));
+});
+
 app.post('/api/activity', requireAuth, async (req, res) => {
-    try {
-        const { user, action, details } = req.body;
-        const activityLogs = getData('ActivityLogs', []);
-        activityLogs.push({
-            id: `act_${Date.now()}`,
-            user: user || 'Unknown',
-            action: action || '',
-            details: details || '',
-            timestamp: new Date().toLocaleString('ko-KR')
-        });
-        // 최대 5000개 유지
-        if (activityLogs.length > 5000) activityLogs.splice(0, activityLogs.length - 5000);
-        await persistData('ActivityLogs', activityLogs);
-        res.json({ success: true });
-    } catch (err) {
-        console.error('❌ POST /api/activity error:', err);
-        res.status(500).json({ success: false, error: err.message });
-    }
+    const { menu, action, details } = req.body || {};
+    if (!action) return res.status(400).json({ success: false, error: 'action이 필요합니다.' });
+    await activityLog.record(req.auth.id, [{ menu, action: String(action), details: details ? String(details) : '' }]);
+    res.json({ success: true });
 });
 
 // ─── 📎 FILE UPLOAD ────────────────────────────────────────────────────────

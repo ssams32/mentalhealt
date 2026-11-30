@@ -130,7 +130,6 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                 showToast(`${idsToDelete.length}건이 삭제되었습니다.`);
                 setAllReferrals(prev => prev.filter(r => !selectedIds.has(r.uid)));
                 setSelectedIds(new Set());
-                await apiClient.logActivity(currentUser.name, '자살시도자 일괄 삭제', `${idsToDelete.length}건 삭제`);
             } else {
                 // Background GAS fallback if needed, though apiClient handles mapping
                 setAllReferrals(prev => prev.filter(r => !selectedIds.has(r.uid)));

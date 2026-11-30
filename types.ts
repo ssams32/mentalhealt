@@ -57,6 +57,26 @@ export interface ActivityLog {
 
 export type AnyLog = Log | ActivityLog;
 
+export interface ActivityEntry {
+    kind: 'access' | 'work';
+    at: string;
+    userId: string;
+    user: string;
+    menu: string;
+    action: string;
+    target: string;
+    details: string;
+}
+
+export interface ActivityFilters {
+    user?: string;
+    kind?: '' | ActivityEntry['kind'];
+    q?: string;
+    from?: string;
+    to?: string;
+    limit?: number;
+}
+
 export interface ReferralNote {
     id: string;
     content: string;

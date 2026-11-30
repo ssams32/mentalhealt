@@ -1,4 +1,4 @@
-import { User, Log, Referral, SuicideAttempterReferral, ToDo, CalendarEvent, Note, ActivityLog, WebsiteReferralSummary,
+import { User, Log, Referral, SuicideAttempterReferral, ToDo, CalendarEvent, Note, ActivityLog, ActivityEntry, ActivityFilters, WebsiteReferralSummary,
     ExternalApiConfig, ExternalApiStatus, ExternalApiHistoryItem, ExternalApiTestResult, ExternalApiSyncJob
 } from '../types';
 import { classifyIncomingReferral, ReferralMatchKind } from '../utils/clientIdentity';
@@ -322,18 +322,13 @@ class ApiClient {
     async getLogs(): Promise<Log[]> { return this.request<Log[]>('/logs'); }
     async createLog(log: Log | ActivityLog): Promise<any> { return this.request('/logs', { method: 'POST', body: JSON.stringify(log) }); }
     async updateLog(log: Log): Promise<any> { return this.request('/logs', { method: 'PUT', body: JSON.stringify(log) }); }
-    async logActivity(user: string, action: string, details: string): Promise<any> {
-        const activityLog: ActivityLog = {
-            id: `act_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-            user, action, details,
-            timestamp: new Date().toLocaleString('ko-KR')
-        };
-        try {
-            return await this.request('/activity', { method: 'POST', body: JSON.stringify({ user, action, details }) });
-        } catch (e) {
-            console.warn('[AuditLog] /activity failed, falling back to /logs:', e);
-            return this.createLog({ ...activityLog, logId: activityLog.id } as ActivityLog);
-        }
+    async logActivity(menu: string, action: string, details: string): Promise<any> {
+        return this.request('/activity', { method: 'POST', body: JSON.stringify({ menu, action, details }) });
+    }
+
+    async getActivity(filters: ActivityFilters): Promise<{ total: number; entries: ActivityEntry[] }> {
+        const params = new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== '' && v !== undefined).map(([k, v]) => [k, String(v)]));
+        return this.request(`/activity?${params}`);
     }
 
     // Suicide Attempters

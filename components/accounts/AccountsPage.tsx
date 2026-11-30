@@ -5,6 +5,7 @@ import PageContainer from '../layout/PageContainer';
 import { getTeams, getTeamsConfig } from '../../services/orgConfig';
 import OrgSettingsPanel from '../setup/OrgSettingsPanel';
 import ExternalApiAdminPage from '../externalApi/ExternalApiAdminPage';
+import ActivityLogPanel from './ActivityLogPanel';
 import { VOICE_CALLS_VISIBLE } from '../../constants';
 import { apiClient } from '../../services/apiClient';
 import * as XLSX from 'xlsx';
@@ -207,12 +208,11 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
         };
     }, [users]);
 
-    const sessionLogs = useMemo(() => logs.filter(l => l.loginTime && !l.action).sort((a, b) => new Date(b.loginTime).getTime() - new Date(a.loginTime).getTime()), [logs]);
-    const activityLogs = useMemo(() => logs.filter(l => l.action).sort((a, b) => {
-        const timeA = a.timestamp || a.loginTime || 0;
-        const timeB = b.timestamp || b.loginTime || 0;
-        return new Date(timeB).getTime() - new Date(timeA).getTime();
-    }), [logs]);
+    const [activityUser, setActivityUser] = useState('');
+    const showActivityOf = (userId: string) => {
+        setActivityUser(userId);
+        setActiveTab('activity');
+    };
 
     const handleOpenAddModal = () => {
         setNewUser({ role: 'user', status: 'active', team: (getTeams()[0] || '') as Team });
@@ -592,12 +592,14 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                         기관 설정
                     </button>
                 )}
-                <button
-                    onClick={() => setActiveTab('activity')}
-                    className={`px-[13px] py-[8px] rounded-xl text-sm font-bold transition-all ${activeTab === 'activity' ? 'bg-white text-indigo-600 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}`}
-                >
-                    활동 로그
-                </button>
+                {currentUser.role === 'admin' && (
+                    <button
+                        onClick={() => setActiveTab('activity')}
+                        className={`px-[13px] py-[8px] rounded-xl text-sm font-bold transition-all ${activeTab === 'activity' ? 'bg-white text-indigo-600 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}`}
+                    >
+                        활동 로그
+                    </button>
+                )}
             </div>
 
             {currentUser.role === 'user' ? (
@@ -778,6 +780,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                                                     <div className="flex items-center gap-3">
                                                         <button onClick={() => handleOpenEditModal(u)} className="text-blue-600 font-bold text-xs hover:underline">수정</button>
                                                         <button onClick={() => handleResetPassword(u.id)} className="text-green-600 font-bold text-xs hover:underline">비번초기화</button>
+                                                        <button onClick={() => showActivityOf(u.id)} className="text-slate-600 font-bold text-xs hover:underline">기록</button>
                                                         <button onClick={() => handleDeleteUser(u.id)} className="text-red-500 font-bold text-xs hover:underline">삭제</button>
                                                     </div>
                                                 ) : (
@@ -906,6 +909,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                                                 <div className="flex items-center gap-3">
                                                     <button onClick={() => handleOpenEditModal(u)} className="min-h-[44px] px-2 text-blue-600 font-bold hover:underline">수정</button>
                                                     <button onClick={() => handleResetPassword(u.id)} className="min-h-[44px] px-2 text-green-600 font-bold hover:underline">비번초기화</button>
+                                                    <button onClick={() => showActivityOf(u.id)} className="min-h-[44px] px-2 text-slate-600 font-bold hover:underline">기록</button>
                                                     <button onClick={() => handleDeleteUser(u.id)} className="min-h-[44px] px-2 text-red-500 font-bold hover:underline">삭제</button>
                                                 </div>
                                             )}
@@ -916,67 +920,9 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                         )}
                     </div>
 
-                    <div className="bg-white p-8 rounded-[2.5rem] shadow-sm border border-slate-100">
-                        <h3 className="text-lg font-extrabold text-slate-900 mb-6">최근 접속 기록</h3>
-                        <div className="overflow-x-auto overflow-y-auto max-h-[50vh] custom-scrollbar">
-                            <table className="w-full text-sm text-left text-slate-600">
-                                <thead className="bg-white sticky top-0 z-10 text-xs text-slate-400 uppercase font-bold border-b border-slate-100">
-                                    <tr>
-                                        <th className="pb-3 px-4">사용자 ID</th>
-                                        <th className="pb-3 px-4">로그인 시간</th>
-                                        <th className="pb-3 px-4">로그아웃 시간</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-50">
-                                    {sessionLogs.slice(0, 10).map(log => (
-                                        <tr key={log.logId}>
-                                            <td className="py-3 px-4 font-bold text-slate-800">{log.userId}</td>
-                                            <td className="py-3 px-4 text-slate-500 font-mono text-xs">{log.loginTime}</td>
-                                            <td className="py-3 px-4 text-slate-500 font-mono text-xs">{log.logoutTime || '접속 중'}</td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
                 </>
             ) : activeTab === 'activity' ? (
-                <div className="bg-white rounded-[2.5rem] shadow-sm border border-slate-100 overflow-x-auto overflow-y-auto max-h-[65vh] custom-scrollbar">
-                    <table className="w-full text-sm text-left text-slate-600">
-                        <thead className="bg-slate-50 sticky top-0 z-10 text-xs text-slate-400 font-extrabold uppercase tracking-wider border-b border-slate-100">
-                            <tr>
-                                <th className="px-8 py-5">시간</th>
-                                <th className="px-8 py-5">사용자</th>
-                                <th className="px-8 py-5">작업</th>
-                                <th className="px-8 py-5">상세 내용</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-50">
-                            {activityLogs.length > 0 ? (
-                                activityLogs.map(log => (
-                                    <tr key={log.logId || log.id} className="hover:bg-slate-50/80 transition">
-                                        <td className="px-8 py-5 text-slate-400 font-mono text-xs whitespace-nowrap">{log.timestamp || log.loginTime}</td>
-                                        <td className="px-8 py-5 font-bold text-slate-900">{log.userId || (log as any).user}</td>
-                                        <td className="px-8 py-5">
-                                            <span className={`px-3 py-1 text-[11px] font-extrabold rounded-lg ${log.action?.includes('삭제') ? 'bg-red-50 text-red-600' :
-                                                log.action?.includes('등록') ? 'bg-green-50 text-green-600' :
-                                                    log.action?.includes('수정') ? 'bg-blue-50 text-blue-600' :
-                                                        'bg-slate-100 text-slate-600'
-                                                }`}>
-                                                {log.action}
-                                            </span>
-                                        </td>
-                                        <td className="px-8 py-5 text-slate-500">{log.details}</td>
-                                    </tr>
-                                ))
-                            ) : (
-                                <tr>
-                                    <td colSpan={4} className="px-8 py-20 text-center text-slate-400 font-bold">활동 로그가 없습니다.</td>
-                                </tr>
-                            )}
-                        </tbody>
-                    </table>
-                </div>
+                <ActivityLogPanel users={users} userFilter={activityUser} onUserFilterChange={setActivityUser} />
             ) : activeTab === 'org' ? (
                 <OrgSettingsPanel showToast={showToast} />
             ) : (
