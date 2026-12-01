@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import { User, Referral, SuicideAttempterReferral, Log, Team, Page, Note, Attachment, AnyLog } from './types';
 import { initialReferrals, initialSuicideAttempterReferrals, PAGES_CONFIG, VOICE_CALLS_VISIBLE } from './constants';
 import { apiClient, registerSessionExpiredHandler, notifySessionExpired, resetSessionExpiredGuard } from './services/apiClient';
@@ -14,21 +14,23 @@ import ReferralDashboardV2 from './components/referrals/ReferralDashboardV2';
 // ...
 
 import SuicideAttemptersPage from './components/suicideAttempters/SuicideAttemptersPage';
-import CaseAnalysisSystem from './components/caseAnalysis/CaseAnalysisSystem';
-import DataManagementPage from './components/data/DataManagementPage';
-import ReportsPage from './components/reports/ReportsPage';
-import AccountsPage from './components/accounts/AccountsPage';
 
-import { BudgetPage } from './components/budget/BudgetPage';
 import { AgentChat } from './components/agent/AgentChat';
 import InactivityTimer from './components/auth/InactivityTimer';
 import Toast from './components/common/Toast';
-import AntiGravityDashboard from './components/antigravity/AntiGravityDashboard';
 import HomePage from './components/home/HomePage';
-import { CallAutomationPage } from './components/calls/CallAutomationPage';
-import { SurveyManagementPage } from './components/survey/SurveyManagementPage';
-import AssetListPage from './components/assets/AssetListPage';
 import { PASSWORD_RECOMMENDATION_TEXT } from './utils/passwordPolicy';
+import { lazyPage } from './utils/lazyPage';
+
+const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
+const DataManagementPage = lazyPage(() => import('./components/data/DataManagementPage'));
+const ReportsPage = lazyPage(() => import('./components/reports/ReportsPage'));
+const AccountsPage = lazyPage(() => import('./components/accounts/AccountsPage'));
+const BudgetPage = lazyPage(() => import('./components/budget/BudgetPage').then(m => ({ default: m.BudgetPage })));
+const AntiGravityDashboard = lazyPage(() => import('./components/antigravity/AntiGravityDashboard'));
+const CallAutomationPage = lazyPage(() => import('./components/calls/CallAutomationPage').then(m => ({ default: m.CallAutomationPage })));
+const SurveyManagementPage = lazyPage(() => import('./components/survey/SurveyManagementPage').then(m => ({ default: m.SurveyManagementPage })));
+const AssetListPage = lazyPage(() => import('./components/assets/AssetListPage'));
 
 const PW_RECOMMEND_KEY = 'pwChangeRecommended';
 // import OfficialDocumentPage from './components/officialDocuments/OfficialDocumentPage';
@@ -1178,7 +1180,9 @@ function App() {
                             </span>
                         </div>
                     )}
-                    {renderPage()}
+                    <Suspense fallback={<div className="p-10 text-sm font-bold text-slate-400">화면을 불러오는 중...</div>}>
+                        {renderPage()}
+                    </Suspense>
                 </main>
                 <AgentChat
                     isOpen={isAgentOpen}

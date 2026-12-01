@@ -26,24 +26,9 @@ export default defineConfig(({ mode }) => {
         },
         build: {
             outDir: 'dist-local',
-            minify: false,
             assetsDir: 'assets',
             emptyOutDir: true,
             chunkSizeWarningLimit: 1000,
-            rollupOptions: {
-                output: {
-                    manualChunks(id) {
-                        if (id.includes('node_modules')) {
-                            if (id.includes('lucide-react')) return 'vendor-icons';
-                            if (id.includes('recharts')) return 'vendor-charts';
-                            if (id.includes('xlsx')) return 'vendor-excel';
-                            if (id.includes('@fullcalendar')) return 'vendor-calendar';
-                            if (id.includes('@tiptap')) return 'vendor-editor';
-                            return 'vendor';
-                        }
-                    }
-                }
-            }
         },
         plugins: [
             react(),

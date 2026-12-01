@@ -30,20 +30,6 @@ export default defineConfig(({ mode }) => {
       outDir: 'dist',
       assetsDir: 'assets',
       emptyOutDir: true,
-      minify: false,
-      rollupOptions: {
-        input: 'index.html',
-        output: {
-          manualChunks(id) {
-            if (id.includes('node_modules')) {
-              if (id.includes('lucide-react')) return 'vendor-icons';
-              if (id.includes('recharts')) return 'vendor-charts';
-              if (id.includes('xlsx')) return 'vendor-excel';
-              return 'vendor';
-            }
-          }
-        },
-      },
     },
     plugins: [
       react(),
