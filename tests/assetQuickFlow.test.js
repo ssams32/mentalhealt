@@ -383,3 +383,36 @@ describe('importing the institution ledger', () => {
         assert.equal(api.tables.Asset_QrCodes.filter(q => q.status === 'ACTIVE').length, 0);
     }));
 });
+
+describe('changing and removing a category', () => {
+    it('renames a category for every asset that uses it', withApi(async (api) => {
+        const asset = await api.register({ name: '노트북', categoryId: 'cat-pc' });
+        const res = await api.call('admin', 'PATCH', '/categories/cat-pc', { name: '전산기기', code: 'IT' });
+        assert.equal(res.status, 200);
+        assert.deepEqual([res.json.data.name, res.json.data.code], ['전산기기', 'IT']);
+        assert.equal((await api.call('staff', 'GET', `/assets/${asset.id}`)).json.data.categoryName, '전산기기');
+        assert.equal((await api.register({ name: '모니터', categoryId: 'cat-pc', acquisitionDate: '2026-02-01' })).assetNumber, 'IT-2026-001');
+    }));
+
+    it('refuses an empty name, a code another category uses, and anyone but an admin', withApi(async (api) => {
+        await api.call('admin', 'POST', '/categories', { name: '가구', code: 'FN' });
+        assert.equal((await api.call('admin', 'PATCH', '/categories/cat-pc', { name: ' ' })).status, 400);
+        assert.equal((await api.call('admin', 'PATCH', '/categories/cat-pc', { code: 'fn' })).status, 409);
+        assert.equal((await api.call('admin', 'PATCH', '/categories/cat-pc', { code: 'pc', name: '컴퓨터류' })).status, 200);
+        assert.equal((await api.call('lead', 'PATCH', '/categories/cat-pc', { name: '전산' })).status, 403);
+        assert.equal((await api.call('admin', 'PATCH', '/categories/nope', { name: '전산' })).status, 404);
+    }));
+
+    it('removes a category and leaves its assets without one', withApi(async (api) => {
+        const asset = await api.register({ name: '노트북', categoryId: 'cat-pc' });
+        const other = await api.register({ name: '의자' });
+        const res = await api.call('admin', 'DELETE', '/categories/cat-pc');
+        assert.equal(res.status, 200);
+        assert.equal(res.json.clearedCount, 1);
+        assert.deepEqual((await api.call('staff', 'GET', '/categories')).json.data, []);
+        assert.equal((await api.call('staff', 'GET', `/assets/${asset.id}`)).json.data.categoryName, null);
+        assert.equal(api.tables.Asset_Assets.find(a => a.id === other.id).categoryId, null);
+        assert.equal((await api.call('lead', 'DELETE', '/categories/cat-pc')).status, 403);
+        assert.equal((await api.call('admin', 'DELETE', '/categories/cat-pc')).status, 404);
+    }));
+});

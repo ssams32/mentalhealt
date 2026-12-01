@@ -543,6 +543,48 @@ export function createAssetRouter(deps = {}) {
 
     // ================= 공간 (계층 통합 파일) =================
 
+    router.patch('/categories/:id', requireAdmin, async (req, res) => {
+        try {
+            const categories = load(CATEGORIES_FILE);
+            const category = categories.find((c) => c.id === req.params.id && c.isActive);
+            if (!category) return res.status(404).json({ success: false, error: '분류를 찾을 수 없습니다.' });
+            const body = req.body || {};
+            const name = body.name === undefined ? category.name : asString(body.name);
+            const code = body.code === undefined ? category.code : asString(body.code);
+            if (!name) return res.status(400).json({ success: false, error: '분류 이름을 입력해 주세요.' });
+            if (!code) return res.status(400).json({ success: false, error: '분류 기호를 입력해 주세요.' });
+            if (categories.some((c) => c.isActive && c.id !== category.id && asString(c.code).toLowerCase() === code.toLowerCase())) {
+                return res.status(409).json({ success: false, error: '다른 분류가 쓰고 있는 기호입니다.', code: 'CATEGORY_CODE_DUPLICATE' });
+            }
+            Object.assign(category, { name, code, updatedAt: nowIso() });
+            await persistData(CATEGORIES_FILE, categories);
+            await appendAudit({ action: 'ASSET_CATEGORY_UPDATED', entityType: 'AssetCategory', entityId: category.id, req, detail: { code } });
+            return res.json({ success: true, data: category });
+        } catch (err) {
+            console.error('[ASSET_CATEGORY_UPDATE_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '분류를 고치는 중 오류가 발생했습니다.' });
+        }
+    });
+
+    router.delete('/categories/:id', requireAdmin, async (req, res) => {
+        try {
+            const categories = load(CATEGORIES_FILE);
+            const category = categories.find((c) => c.id === req.params.id && c.isActive);
+            if (!category) return res.status(404).json({ success: false, error: '분류를 찾을 수 없습니다.' });
+            Object.assign(category, { isActive: false, updatedAt: nowIso() });
+            await persistData(CATEGORIES_FILE, categories);
+            const assets = load(ASSETS_FILE);
+            const using = assets.filter((a) => a.isActive && a.categoryId === category.id);
+            for (const asset of using) Object.assign(asset, { categoryId: null, updatedAt: nowIso() });
+            if (using.length) await persistData(ASSETS_FILE, assets);
+            await appendAudit({ action: 'ASSET_CATEGORY_DELETED', entityType: 'AssetCategory', entityId: category.id, req, detail: { code: category.code, clearedCount: using.length } });
+            return res.json({ success: true, clearedCount: using.length });
+        } catch (err) {
+            console.error('[ASSET_CATEGORY_DELETE_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '분류를 빼는 중 오류가 발생했습니다.' });
+        }
+    });
+
     router.get('/spaces', (req, res) => {
         const kind = asString(req.query.kind);
         const parentId = asString(req.query.parentId);

@@ -10,27 +10,7 @@ export const STATUS_LABEL: Record<string, string> = {
     UNVERIFIED: '미확인',
 };
 
-export const RESULT_LABEL: Record<string, string> = {
-    NORMAL: '정상',
-    LOCATION_MISMATCH: '다른 곳에 있음',
-    INFO_MISMATCH: '대장 내용과 다름',
-    REPAIR_NEEDED: '수리 필요',
-    DAMAGED: '고장·파손',
-    LOST_SUSPECTED: '못 찾음',
-    QR_DAMAGED: '라벨 손상',
-    QR_MISATTACHED: '라벨이 잘못 붙음',
-    DUPLICATE_SUSPECTED: '중복 등록 의심',
-    UNVERIFIABLE: '확인 불가',
-};
-
-export const FOLLOW_UP_LABEL: Record<string, string> = {
-    NONE: '기록만 남김',
-    UPDATE_OFFICIAL_LOCATION: '찾은 곳으로 등록 위치 변경',
-    RESTORE_ORIGINAL_LOCATION: '원래 자리로 돌려놓기',
-    REQUEST_REPAIR: '수리 맡기기',
-    MARK_LOST_SUSPECT: '분실 의심으로 관리',
-    REISSUE_QR: '라벨 다시 만들기',
-};
+export { FOLLOW_UP_LABEL, RESULT_LABEL } from '../../utils/inventoryReport';
 
 export const PLAN_STATUS_LABEL: Record<string, string> = {
     DRAFT: '준비 중',

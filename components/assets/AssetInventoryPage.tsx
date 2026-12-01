@@ -1,8 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, ClipboardCheck, RefreshCw } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { CheckCircle2, ClipboardCheck, Printer, RefreshCw } from 'lucide-react';
 import { User } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import { todayKST } from '../../utils/date';
+import { getOrgName } from '../../services/orgConfig';
+import { inventoryReportOf } from '../../utils/inventoryReport';
 import { assetApi } from './assetApi';
 import { CheckInput, FOLLOW_UP_LABEL, PLAN_STATUS_LABEL, RESULT_LABEL, RoomItem } from './assetText';
 import AssetProblemForm from './AssetProblemForm';
@@ -14,6 +17,7 @@ interface Check {
     actualRoomId?: string | null;
     memo?: string | null;
     isQrScanned?: boolean;
+    followUpAction?: string | null;
 }
 interface Target {
     id: string;
@@ -27,6 +31,8 @@ interface Plan {
     id: string;
     name: string;
     status: string;
+    startedAt?: string | null;
+    completedAt?: string | null;
     targetCount?: number;
     targets?: Target[];
 }
@@ -42,6 +48,9 @@ const DEFAULT_FOLLOW_UP: Record<string, string> = {
     LOST_SUSPECTED: 'MARK_LOST_SUSPECT',
     QR_DAMAGED: 'REISSUE_QR',
 };
+
+const REPORT_CELL: React.CSSProperties = { border: '1px solid #000', padding: '1.5mm 2mm', fontSize: '9.5pt' };
+const REPORT_COLUMN_WIDTHS = ['6%', '17%', '18%', '14%', '12%', '19%', '14%'];
 
 const hasAuditFlag = (user: User) => {
     const permissions = user.permissions as unknown;
@@ -134,6 +143,8 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
     });
 
     const targets = plan?.targets || [];
+    const report = useMemo(() => inventoryReportOf(targets, rooms), [targets, rooms]);
+    const dateOf = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString('ko-KR') : '');
     const count = (group: Filter) => targets.filter(t => groupOf(t) === group).length;
     const waitingCount = count('waiting');
 
@@ -214,6 +225,7 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
                         </div>
                         <div className="flex flex-wrap gap-2 pt-1">
                             <button onClick={() => run(async () => { await loadPlan(plan.id); return ''; })} className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 text-xs font-semibold flex items-center gap-1"><RefreshCw size={12} />새로 고침</button>
+                            <button onClick={() => window.print()} className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 text-xs font-semibold flex items-center gap-1"><Printer size={12} />결과표 인쇄</button>
                             {isAdmin && running && <button onClick={finish} className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold">조사 끝내기</button>}
                             {isAdmin && running && <button onClick={cancel} className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-500 text-xs font-semibold">조사 취소</button>}
                         </div>
@@ -287,6 +299,36 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
                         ))}
                     </div>
                 </details>
+            )}
+            {plan && createPortal(
+                <div className="print-only" style={{ fontFamily: "'맑은 고딕','Malgun Gothic',sans-serif", fontSize: '10pt', color: '#000' }}>
+                    <h1 style={{ textAlign: 'center', fontSize: '18pt', fontWeight: 700, margin: '0 0 4mm' }}>재물조사 결과표</h1>
+                    <p style={{ margin: '0 0 1mm' }}>{getOrgName()} · {plan.name}</p>
+                    <p style={{ margin: '0 0 4mm' }}>조사 기간: {dateOf(plan.startedAt)} ~ {dateOf(plan.completedAt) || '진행 중'}</p>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '5mm', textAlign: 'center' }}>
+                        <thead>
+                            <tr>{['전체', '정상 확인', '문제 있음', '못 찾음', '확인 안 함'].map(title => <th key={title} style={REPORT_CELL}>{title}</th>)}</tr>
+                        </thead>
+                        <tbody>
+                            <tr>{[report.summary.total, report.summary.normal, report.summary.problem, report.summary.notFound, report.summary.unchecked].map((value, index) => <td key={index} style={REPORT_CELL}>{value}</td>)}</tr>
+                        </tbody>
+                    </table>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
+                        <colgroup>{REPORT_COLUMN_WIDTHS.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>
+                        <thead>
+                            <tr>{['연번', '자산번호', '품명', '등록 위치', '결과', '내용', '조치'].map(title => <th key={title} style={REPORT_CELL}>{title}</th>)}</tr>
+                        </thead>
+                        <tbody>
+                            {report.rows.map((row, index) => (
+                                <tr key={index} style={{ breakInside: 'avoid' }}>
+                                    {[index + 1, row.assetNumber, row.name, row.room, row.result, row.note, row.action].map((value, cell) => <td key={cell} style={{ ...REPORT_CELL, textAlign: cell === 0 || cell === 4 ? 'center' : 'left' }}>{value}</td>)}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                    <p style={{ marginTop: '10mm', textAlign: 'right' }}>조사자: ________________ (서명) &nbsp;&nbsp; 확인자: ________________ (서명)</p>
+                </div>,
+                document.body,
             )}
         </div>
     );

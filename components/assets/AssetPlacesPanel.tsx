@@ -45,6 +45,17 @@ const AssetPlacesPanel: React.FC<{ currentUser: User; onChanged: () => void }> =
         if (!window.confirm(`"${room.name}" 사무실을 목록에서 뺄까요? 이 사무실에 있던 비품은 "있는 곳"이 비게 됩니다.`)) return;
         run(async () => { await assetApi(`/spaces/${room.id}`, 'DELETE'); return `"${room.name}" 사무실을 뺐습니다.`; });
     };
+    const editCategory = (category: CategoryItem) => {
+        const name = window.prompt('분류 이름', category.name);
+        if (!name || !name.trim()) return;
+        const code = window.prompt('분류 기호 (자동 자산번호의 앞머리)', category.code);
+        if (!code || !code.trim() || (name.trim() === category.name && code.trim() === category.code)) return;
+        run(async () => { await assetApi(`/categories/${category.id}`, 'PATCH', { name: name.trim(), code: code.trim() }); return '분류를 고쳤습니다. 이미 붙은 자산번호는 바뀌지 않습니다.'; });
+    };
+    const removeCategory = (category: CategoryItem) => {
+        if (!window.confirm(`"${category.name}" 분류를 뺄까요? 이 분류의 비품은 "분류 없음"이 됩니다.`)) return;
+        run(async () => `"${category.name}" 분류를 뺐습니다. 비품 ${(await assetApi(`/categories/${category.id}`, 'DELETE')).clearedCount}개가 "분류 없음"이 되었습니다.`);
+    };
     const addCategory = (e: React.FormEvent) => {
         e.preventDefault();
         run(async () => {
@@ -96,8 +107,10 @@ const AssetPlacesPanel: React.FC<{ currentUser: User; onChanged: () => void }> =
                 )}
                 <ul className="flex flex-wrap gap-2 mt-3">
                     {categories.map(category => (
-                        <li key={category.id} className="rounded-xl bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-800">
+                        <li key={category.id} className="flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-800">
                             {category.name} <span className="font-mono text-xs font-normal text-slate-500">{category.code}</span>
+                            {isAdmin && <button onClick={() => editCategory(category)} className="text-xs font-normal text-slate-500 hover:text-orange-600">고치기</button>}
+                            {isAdmin && <button onClick={() => removeCategory(category)} className="text-xs font-normal text-slate-500 hover:text-red-600">빼기</button>}
                         </li>
                     ))}
                     {categories.length === 0 && <li className="text-sm text-slate-400">아직 분류가 없습니다.</li>}

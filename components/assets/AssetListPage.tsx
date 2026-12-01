@@ -5,12 +5,21 @@ import AssetLabelsPage from './AssetLabelsPage';
 import AssetPlacesPanel from './AssetPlacesPanel';
 import { assetApi } from './assetApi';
 import { AssetItem, CategoryItem, RoomItem, STATUS_LABEL } from './assetText';
+import { canTransitionOperationalStatus } from '../../utils/assetStateMachines';
 import AssetInventoryPage from './AssetInventoryPage';
 import AssetDataPage from './AssetDataPage';
 import AssetDashboard from './AssetDashboard';
 import AssetAuditLogPage from './AssetAuditLogPage';
 
 const EMPTY_FORM = { name: '', categoryId: '', roomId: '', quantity: '1', assetNumber: '', manufacturer: '', modelName: '', acquisitionDate: '', notes: '' };
+
+type EditForm = { name: string; assetNumber: string; categoryId: string; roomId: string; operationalStatus: string; manufacturer: string; modelName: string; serialNumber: string; acquisitionDate: string; notes: string };
+
+const editFormOf = (asset: AssetItem): EditForm => ({
+    name: asset.name, assetNumber: asset.assetNumber, categoryId: asset.categoryId || '', roomId: asset.location?.roomId || '',
+    operationalStatus: asset.operationalStatus, manufacturer: asset.manufacturer || '', modelName: asset.modelName || '',
+    serialNumber: asset.serialNumber || '', acquisitionDate: asset.acquisitionDate || '', notes: asset.notes || '',
+});
 
 const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     const [assets, setAssets] = useState<AssetItem[]>([]);
@@ -25,6 +34,8 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     const [form, setForm] = useState(EMPTY_FORM);
     const [formError, setFormError] = useState('');
     const [formMessage, setFormMessage] = useState('');
+    const [edit, setEdit] = useState<EditForm | null>(null);
+    const [editError, setEditError] = useState('');
     const [tab, setTab] = useState<'list' | 'map' | 'qr' | 'inventory' | 'places' | 'data' | 'dashboard' | 'auditlog'>('list');
 
     const canWrite = currentUser.role === 'admin' || currentUser.role === 'manager';
@@ -79,6 +90,22 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
         }
     };
 
+    const select = (asset: AssetItem | null) => { setSelected(asset); setEdit(null); setEditError(''); };
+    const handleSaveEdit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!selected || !edit) return;
+        setEditError('');
+        try {
+            const { roomId, ...fields } = edit;
+            const roomChanged = roomId !== (selected.location?.roomId || '');
+            const saved: AssetItem = (await assetApi(`/assets/${selected.id}`, 'PATCH', { ...fields, ...(roomChanged ? { location: { roomId: roomId || undefined } } : {}) })).data;
+            select(saved);
+            loadList();
+        } catch (err: any) {
+            setEditError(err.message);
+        }
+    };
+
     const handleDelete = async (id: string) => {
         if (!window.confirm('이 비품을 목록에서 뺄까요? 기록은 지워지지 않고 보관됩니다.')) return;
         try {
@@ -90,7 +117,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
             });
             const json = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(json.error || '삭제에 실패했습니다.');
-            setSelected(null);
+            select(null);
             loadList();
         } catch (e: any) {
             setError(e.message || '삭제에 실패했습니다.');
@@ -212,7 +239,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                         </thead>
                         <tbody>
                             {assets.map((a) => (
-                                <tr key={a.id} onClick={() => setSelected(a)} className="border-t border-slate-100 hover:bg-orange-50 cursor-pointer">
+                                <tr key={a.id} onClick={() => select(a)} className="border-t border-slate-100 hover:bg-orange-50 cursor-pointer">
                                     <td className="px-4 py-3 font-mono text-xs">{a.assetNumber}</td>
                                     <td className="px-4 py-3 font-medium text-slate-900">{a.name}</td>
                                     <td className="px-4 py-3 text-slate-600">{a.categoryName || '-'}</td>
@@ -240,10 +267,61 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                             {selected.notes && <p className="text-sm text-slate-600 mt-1">비고: {selected.notes}</p>}
                         </div>
                         <div className="flex gap-2 shrink-0">
+                            {canWrite && !edit && <button onClick={() => setEdit(editFormOf(selected))} className="px-3 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold">고치기</button>}
                             {canDelete && <button onClick={() => handleDelete(selected.id)} className="px-3 py-2 rounded-xl bg-red-50 text-red-700 text-sm font-semibold">목록에서 빼기</button>}
-                            <button onClick={() => setSelected(null)} className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm">닫기</button>
+                            <button onClick={() => select(null)} className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm">닫기</button>
                         </div>
                     </div>
+                    {edit && (
+                        <form onSubmit={handleSaveEdit} className="mt-4 pt-4 border-t border-slate-100 space-y-3" aria-label="비품 고치기">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                <label className="text-sm text-slate-700 md:col-span-2">품명 *
+                                    <input required value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} className={fieldClass} />
+                                </label>
+                                <label className="text-sm text-slate-700">자산번호 *
+                                    <input required value={edit.assetNumber} onChange={(e) => setEdit({ ...edit, assetNumber: e.target.value })} className={`${fieldClass} font-mono`} />
+                                </label>
+                                <label className="text-sm text-slate-700">분류
+                                    <select value={edit.categoryId} onChange={(e) => setEdit({ ...edit, categoryId: e.target.value })} className={`${fieldClass} bg-white`}>
+                                        <option value="">분류 없음</option>
+                                        {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                    </select>
+                                </label>
+                                <label className="text-sm text-slate-700">있는 곳(사무실)
+                                    <select value={edit.roomId} onChange={(e) => setEdit({ ...edit, roomId: e.target.value })} className={`${fieldClass} bg-white`}>
+                                        <option value="">정하지 않음</option>
+                                        {rooms.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}
+                                    </select>
+                                </label>
+                                <label className="text-sm text-slate-700">상태
+                                    <select value={edit.operationalStatus} onChange={(e) => setEdit({ ...edit, operationalStatus: e.target.value })} className={`${fieldClass} bg-white`}>
+                                        {Object.keys(STATUS_LABEL).filter((status) => canTransitionOperationalStatus(selected.operationalStatus as any, status as any)).map((status) => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}
+                                    </select>
+                                </label>
+                                <label className="text-sm text-slate-700">제조사
+                                    <input value={edit.manufacturer} onChange={(e) => setEdit({ ...edit, manufacturer: e.target.value })} className={fieldClass} />
+                                </label>
+                                <label className="text-sm text-slate-700">모델·규격
+                                    <input value={edit.modelName} onChange={(e) => setEdit({ ...edit, modelName: e.target.value })} className={fieldClass} />
+                                </label>
+                                <label className="text-sm text-slate-700">시리얼번호
+                                    <input value={edit.serialNumber} onChange={(e) => setEdit({ ...edit, serialNumber: e.target.value })} className={fieldClass} />
+                                </label>
+                                <label className="text-sm text-slate-700">취득일
+                                    <input type="date" value={edit.acquisitionDate} onChange={(e) => setEdit({ ...edit, acquisitionDate: e.target.value })} className={fieldClass} />
+                                </label>
+                                <label className="text-sm text-slate-700 md:col-span-2">비고
+                                    <input value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} className={fieldClass} />
+                                </label>
+                            </div>
+                            {edit.roomId !== (selected.location?.roomId || '') && <p className="text-xs text-amber-700">사무실을 바꾸면 사무실 배치에서 정해 둔 자리(가구)는 풀립니다.</p>}
+                            {editError && <p className="text-sm text-red-600" role="alert">{editError}</p>}
+                            <div className="flex gap-2">
+                                <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold">저장</button>
+                                <button type="button" onClick={() => { setEdit(null); setEditError(''); }} className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm">취소</button>
+                            </div>
+                        </form>
+                    )}
                 </div>
             )}
         </div>
