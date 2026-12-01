@@ -1280,3 +1280,30 @@ export interface ExternalApiSyncJob {
     summary: any | null;
     error: string | null;
 }
+
+export type MailProviderId = 'gmail' | 'outlook';
+
+export interface MailProviderStatus {
+    id: MailProviderId;
+    label: string;
+    configured: boolean;
+    missing: string[];
+    account: string;
+    enabled: boolean;
+    folder: string;
+    lastError: string | null;
+}
+
+export interface MailIntakeStatus {
+    providers: MailProviderStatus[];
+    intervalMinutes: number;
+    running: boolean;
+    lastRun: null | {
+        startedAt: string;
+        finishedAt: string;
+        providers?: MailProviderId[];
+        summary?: { fetched: number; processed: number; skipped: number; failed: number; sourceErrors: Record<string, string> };
+        error?: string;
+    };
+    counts: Record<string, number>;
+}

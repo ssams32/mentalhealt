@@ -73,7 +73,7 @@
 
 | 번호 | 내용 | 상태 |
 |---|---|---|
-| 1 | **메일 계정: Gmail** (2026-12-01 jun 결정). 연결 방식은 IMAP + 앱 비밀번호(내 제안): 구글 클라우드 설정이 필요 없고 NAS에서 `imap.gmail.com:993`만 열리면 됨. 계정에 2단계 인증을 켜고 앱 비밀번호를 만들어 NAS 환경변수(`MAIL_IMAP_USER`, `MAIL_IMAP_PASSWORD`)로 넣음. Google Workspace 계정이면 관리자가 IMAP 허용 필요. 의뢰 메일만 고르기 위해 Gmail 라벨(예: `의뢰서`) 또는 받은편지함 전체 중 선택 — 기본값은 라벨 `의뢰서`가 붙은 메일만(내 제안, 엉뚱한 메일이 큐에 들어오지 않게) | 확정 |
+| 1 | **메일 계정: Gmail + Outlook(기관 Microsoft 365)** (2026-12-01 jun 결정). 관리자 페이지 "메일 연동" 탭에서 계정별 켜기/끄기·라벨(폴더) 이름·연결 시험·지금 확인. 비밀값은 NAS 환경변수만: Gmail은 IMAP + 앱 비밀번호(`GMAIL_IMAP_USER`, `GMAIL_APP_PASSWORD`), Outlook은 Microsoft가 기본 인증을 막아 앱 전용 OAuth(client credentials, `IMAP.AccessAsApp` + 관리자 동의 + Exchange 서비스 주체·메일함 권한)로 `OUTLOOK_TENANT_ID`, `OUTLOOK_CLIENT_ID`, `OUTLOOK_CLIENT_SECRET`, `OUTLOOK_MAILBOX`. 저장하는 토큰 없음. 기본값은 두 계정 모두 꺼짐, 라벨(폴더) `의뢰서` | 확정 |
 | 2 | OCRia-nano-1 라이선스 업무용 가능 여부 | **jun 판단: 사용 가능** (2026-12-01, "비영리 공공기관 업무, NAS 내부 실행"). 라이선스 원문은 작업 환경에서 열지 못해 미확인 — 아래 「라이선스 확인」 |
 | 3 | 주기 5분, 첨부 범위 PDF·HWP·HWPX·메일 본문 / 사진은 원본만 보관. 암호 PDF는 메일 제목·본문·파일명에서 찾은 후보로 열기(값은 저장·로그 안 함). 암호 HWP·배포용 HWP·암호 HWPX는 공개 규격에 해제 방법이 없어 "검토 필요" | 2026-12-01 jun 요청으로 HWP·암호 처리 추가 |
 | 4 | 같은 컨테이너에서 실행, OCR 엔진이 Alpine에서 안 돌면 OCR만 별도 컨테이너 | 내 제안 (NAS에서 확인) |

@@ -1,33 +1,33 @@
-const REQUIRED_SECRETS = ['MAIL_IMAP_USER', 'MAIL_IMAP_PASSWORD'];
-
-/**
- * Mail intake settings, read only from the environment (NAS docker-compose or Docker secrets).
- * The password never leaves this object except to the IMAP client; use publicView() for responses.
- */
-export function loadMailIntakeConfig(env = process.env) {
-    const requested = env.MAIL_INTAKE_ENABLED === 'true';
-    const missing = requested ? REQUIRED_SECRETS.filter(name => !env[name]?.trim()) : [];
-    const config = {
-        requested,
-        missing,
-        enabled: requested && missing.length === 0,
+export const PROVIDERS = {
+    gmail: {
+        label: 'Gmail',
         host: 'imap.gmail.com',
         port: 993,
-        user: env.MAIL_IMAP_USER?.trim() || '',
-        password: env.MAIL_IMAP_PASSWORD || '',
-        mailbox: env.MAIL_IMAP_MAILBOX?.trim() || '의뢰서',
-        intervalMs: 5 * 60 * 1000,
-    };
-    return {
-        ...config,
-        publicView: () => ({
-            requested: config.requested,
-            enabled: config.enabled,
-            missing: config.missing,
-            host: config.host,
-            mailbox: config.mailbox,
-            userConfigured: Boolean(config.user),
-            intervalMinutes: config.intervalMs / 60000,
-        }),
-    };
+        env: ['GMAIL_IMAP_USER', 'GMAIL_APP_PASSWORD'],
+        accountEnv: 'GMAIL_IMAP_USER',
+    },
+    outlook: {
+        label: 'Outlook (Microsoft 365)',
+        host: 'outlook.office365.com',
+        port: 993,
+        env: ['OUTLOOK_TENANT_ID', 'OUTLOOK_CLIENT_ID', 'OUTLOOK_CLIENT_SECRET', 'OUTLOOK_MAILBOX'],
+        accountEnv: 'OUTLOOK_MAILBOX',
+    },
+};
+
+export const PROVIDER_IDS = Object.keys(PROVIDERS);
+export const DEFAULT_FOLDER = '의뢰서';
+export const CYCLE_INTERVAL_MS = 5 * 60 * 1000;
+
+/**
+ * Mail account secrets, read only from the environment (NAS docker-compose or Docker secrets).
+ * `values` must only ever reach the IMAP client or the token request; never put it in a response.
+ */
+export function loadProviderCredentials(env = process.env) {
+    return Object.fromEntries(PROVIDER_IDS.map(id => {
+        const { env: names, accountEnv } = PROVIDERS[id];
+        const values = Object.fromEntries(names.map(name => [name, env[name]?.trim() || '']));
+        const missing = names.filter(name => !values[name]);
+        return [id, { configured: missing.length === 0, missing, account: values[accountEnv], values }];
+    }));
 }

@@ -7,6 +7,7 @@ import { getTeams, getTeamsConfig } from '../../services/orgConfig';
 import OrgSettingsPanel from '../setup/OrgSettingsPanel';
 import ExternalApiAdminPage from '../externalApi/ExternalApiAdminPage';
 import ActivityLogPanel from './ActivityLogPanel';
+import MailIntakePanel from './MailIntakePanel';
 import { VOICE_CALLS_VISIBLE } from '../../constants';
 import { apiClient } from '../../services/apiClient';
 import * as XLSX from 'xlsx';
@@ -42,7 +43,7 @@ const USER_EXCEL_HEADERS: Record<string, string> = {
 };
 
 const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUser, onForceLogout, showToast, autoOpenChangePassword, onAutoOpenChangePasswordHandled }) => {
-    const [activeTab, setActiveTab] = useState<'users' | 'activity' | 'org' | 'externalApi'>('users');
+    const [activeTab, setActiveTab] = useState<'users' | 'activity' | 'org' | 'externalApi' | 'mail'>('users');
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [editingUser, setEditingUser] = useState<User | null>(null);
@@ -566,6 +567,14 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
                 )}
                 {currentUser.role === 'admin' && (
                     <button
+                        onClick={() => setActiveTab('mail')}
+                        className={`px-[13px] py-[8px] rounded-xl text-sm font-bold transition-all ${activeTab === 'mail' ? 'bg-white text-indigo-600 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}`}
+                    >
+                        메일 연동
+                    </button>
+                )}
+                {currentUser.role === 'admin' && (
+                    <button
                         onClick={() => setActiveTab('org')}
                         className={`px-[13px] py-[8px] rounded-xl text-sm font-bold transition-all ${activeTab === 'org' ? 'bg-white text-indigo-600 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}`}
                     >
@@ -905,6 +914,8 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
                 <ActivityLogPanel users={users} userFilter={activityUser} onUserFilterChange={setActivityUser} />
             ) : activeTab === 'org' ? (
                 <OrgSettingsPanel showToast={showToast} />
+            ) : activeTab === 'mail' ? (
+                <MailIntakePanel showToast={showToast} />
             ) : (
                 <ExternalApiAdminPage currentUser={currentUser} showToast={showToast} />
             )}

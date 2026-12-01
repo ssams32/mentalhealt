@@ -4,6 +4,7 @@ import path from 'node:path';
 
 const RECORDS = 'MailIntake';
 const STATE = 'MailIntakeState';
+const SETTINGS = 'MailIntakeSettings';
 
 export function mailKeyFor(messageId) {
     return crypto.createHash('sha256').update(messageId).digest('hex').slice(0, 24);
@@ -25,9 +26,14 @@ export function createMailStore({ dir, getData, persistData }) {
             const exists = records.some(r => r.mailKey === record.mailKey);
             await persistData(RECORDS, exists ? records.map(r => (r.mailKey === record.mailKey ? record : r)) : [...records, record]);
         },
-        cursor: () => getData(STATE, {}).cursor ?? null,
-        async saveCursor(cursor) {
-            await persistData(STATE, { ...getData(STATE, {}), cursor });
+        cursor: (sourceId) => getData(STATE, {}).cursors?.[sourceId] ?? null,
+        async saveCursor(sourceId, cursor) {
+            const state = getData(STATE, {});
+            await persistData(STATE, { ...state, cursors: { ...state.cursors, [sourceId]: cursor } });
+        },
+        settings: () => getData(SETTINGS, {}),
+        async saveSettings(sourceId, settings) {
+            await persistData(SETTINGS, { ...getData(SETTINGS, {}), [sourceId]: settings });
         },
         filePath: (mailKey, name) => path.join(folder(mailKey), name),
         writeFile(mailKey, name, content) {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { simpleParser } from 'mailparser';
 import { mailKeyFor } from './mailStore.js';
 import { findPasswordCandidates } from './passwordCandidates.js';
+import { describeMailError } from './mailSource.js';
 
 export const MAX_ATTEMPTS = 3;
 const DEFAULT_PARSE_TIMEOUT_MS = 2 * 60 * 1000;
@@ -26,7 +27,7 @@ function withTimeout(promise, ms) {
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-async function saveNewMail(raw, store) {
+async function saveNewMail(raw, store, provider) {
     const mail = await simpleParser(raw);
     const messageId = mail.messageId?.replace(/^<|>$/g, '') || `sha256:${sha256(raw)}`;
     const mailKey = mailKeyFor(messageId);
@@ -35,6 +36,7 @@ async function saveNewMail(raw, store) {
     await store.upsert({
         mailKey,
         messageId,
+        provider,
         receivedAt: (mail.date ?? new Date()).toISOString(),
         from: mail.from?.text ?? '',
         subject: mail.subject ?? '',
@@ -89,12 +91,6 @@ async function analyse(record, { store, parse, parseTimeoutMs }) {
     return { attachments, bodyFile: 'body.txt', status: needsReview ? 'needs_review' : 'parsed' };
 }
 
-/**
- * One intake cycle: save mail the source has not given before, then analyse every mail that is new
- * or failed fewer than MAX_ATTEMPTS times and hand it to the review queue. Failed mail is retried
- * from the saved original, so the mailbox is never read twice for it; after the last attempt it is
- * queued anyway so staff see it. Logs carry only counts and hashed mail keys.
- */
 async function queueAfterLastFailure(record, { queue, store, logger }) {
     try {
         const { pendingId } = await queue.enqueue(record);
@@ -104,14 +100,28 @@ async function queueAfterLastFailure(record, { queue, store, logger }) {
     }
 }
 
-export async function runMailCycle({ source, store, parse, queue, logger = console, parseTimeoutMs = DEFAULT_PARSE_TIMEOUT_MS }) {
-    const summary = { fetched: 0, processed: 0, skipped: 0, failed: 0 };
-    const { messages, cursor } = await source.fetchNew(store.cursor());
-    summary.fetched = messages.length;
-    for (const { raw } of messages) {
-        if (!(await saveNewMail(raw, store))) summary.skipped += 1;
+/**
+ * One intake cycle: save mail each source (one per mail account) has not given before, then analyse every mail that is new
+ * or failed fewer than MAX_ATTEMPTS times and hand it to the review queue. Failed mail is retried
+ * from the saved original, so the mailbox is never read twice for it; after the last attempt it is
+ * queued anyway so staff see it. An account that cannot be read is reported in `sourceErrors`
+ * without stopping the others. Logs carry only counts, codes and hashed mail keys.
+ */
+export async function runMailCycle({ sources, store, parse, queue, logger = console, parseTimeoutMs = DEFAULT_PARSE_TIMEOUT_MS }) {
+    const summary = { fetched: 0, processed: 0, skipped: 0, failed: 0, sourceErrors: {} };
+    for (const source of sources) {
+        try {
+            const { messages, cursor } = await source.fetchNew(store.cursor(source.id));
+            summary.fetched += messages.length;
+            for (const { raw } of messages) {
+                if (!(await saveNewMail(raw, store, source.id))) summary.skipped += 1;
+            }
+            await store.saveCursor(source.id, cursor);
+        } catch (err) {
+            summary.sourceErrors[source.id] = describeMailError(err);
+            logger.warn(`[mail-intake] ${source.id} could not be read: ${summary.sourceErrors[source.id]}`);
+        }
     }
-    await store.saveCursor(cursor);
 
     const due = store.list().filter(r => r.status === 'new' || (r.status === 'failed' && r.attempts < MAX_ATTEMPTS));
     for (const record of due) {

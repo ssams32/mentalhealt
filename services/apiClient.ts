@@ -1,5 +1,5 @@
 import { User, Log, Referral, SuicideAttempterReferral, ToDo, CalendarEvent, Note, ActivityLog, ActivityEntry, ActivityFilters, WebsiteReferralSummary,
-    ExternalApiConfig, ExternalApiStatus, ExternalApiHistoryItem, ExternalApiTestResult, ExternalApiSyncJob
+    ExternalApiConfig, ExternalApiStatus, ExternalApiHistoryItem, ExternalApiTestResult, ExternalApiSyncJob, MailIntakeStatus, MailProviderId, MailProviderStatus
 } from '../types';
 import { classifyIncomingReferral, ReferralMatchKind } from '../utils/clientIdentity';
 
@@ -974,6 +974,23 @@ class ApiClient {
 
     // 호환성 유지용 빈 함수
     isAvailable(): boolean { return true; }
+
+    // Mail Intake Admin
+    async getMailIntakeStatus(): Promise<MailIntakeStatus> {
+        return this.request<MailIntakeStatus>('/mail-intake/status');
+    }
+
+    async saveMailProvider(id: MailProviderId, settings: { enabled: boolean; folder: string }): Promise<MailProviderStatus> {
+        return this.request<MailProviderStatus>(`/mail-intake/providers/${id}`, { method: 'PUT', body: JSON.stringify(settings) });
+    }
+
+    async testMailProvider(id: MailProviderId): Promise<{ ok: boolean; messages?: number; error?: string }> {
+        return this.request(`/mail-intake/providers/${id}/test`, { method: 'POST' }, 0, 60000);
+    }
+
+    async runMailIntake(): Promise<MailIntakeStatus['lastRun']> {
+        return this.request(`/mail-intake/run`, { method: 'POST' }, 0, 300000);
+    }
 
     // External API Admin
     async getExternalApiConfig(): Promise<ExternalApiConfig> {
