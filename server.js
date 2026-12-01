@@ -15,6 +15,7 @@ import { SessionRepository } from './server/auth/sessionRepository.js';
 import { AuthService } from './server/auth/authService.js';
 import { createAuthMiddleware } from './server/auth/authMiddleware.js';
 import { createAuthRouter } from './server/auth/authRouter.js';
+import { hashPassword, verifyPassword, withHashedPassword } from './server/auth/passwordHash.js';
 import { createCorsOptions } from './server/config/corsPolicy.js';
 import { getEffectiveVoiceCapabilities, hasOnlineSurveyAccess } from './server/permissions/voiceCapabilities.js';
 import { createReferralMutationEngine, restoreCacheInPlace } from './server/referralMutationEngine.js';
@@ -541,7 +542,13 @@ app.use('/api', activityLog.routeRecorder);
 // 🔐 TRACK A1/A2: AUTHENTICATION & SESSIONS
 // ==========================================
 const sessionRepository = new SessionRepository(getData, persistData);
-const authService = new AuthService(sessionRepository, () => getData('Users', []));
+const authService = new AuthService(sessionRepository, () => getData('Users', []), async (userId, passwordHash) => {
+    const users = getData('Users', []);
+    const user = users.find(u => u && u.id === userId);
+    if (!user) return;
+    user.password = passwordHash;
+    await persistData('Users', users);
+});
 const { requireAuth, optionalAuth, requireAdmin } = createAuthMiddleware(authService);
 const authRouter = createAuthRouter(authService, requireAuth, {
     recordAccess: (userId, action, details) => activityLog.record(userId, [{ kind: 'access', action, details }]),
@@ -560,7 +567,7 @@ const authRouter = createAuthRouter(authService, requireAuth, {
             id: "admin",
             username: "admin",
             name: "시스템관리자",
-            password: initPassword,
+            password: hashPassword(initPassword),
             role: "admin",
             status: "active",
             team: "증진팀",
@@ -1267,7 +1274,7 @@ app.post('/api/setup', optionalAuth, (req, res) => {
             users.push({
                 id: admin.username,
                 username: admin.username,
-                password: String(admin.password),
+                password: hashPassword(String(admin.password)),
                 name: String(admin.name || '시스템관리자'),
                 role: 'admin',
                 team: settings.teams[0].name,
@@ -1307,12 +1314,12 @@ app.post('/api/users', requireAdmin, async (req, res) => {
     if (users.find(u => u.id === newUser.id)) {
         return res.status(400).json({ success: false, error: "Duplicate ID" });
     }
-    users.push({
+    users.push(withHashedPassword({
         ...newUser,
         role: newUser.role || 'user',
         status: newUser.status || 'active',
         createdDate: newUser.createdDate || new Date().toISOString().split('T')[0]
-    });
+    }));
     await persistData('Users', users);
     res.json({ success: true });
 });
@@ -3364,16 +3371,16 @@ app.post('/api/users/import', requireAdmin, async (req, res) => {
             if (role && !ALLOWED_USER_ROLES.includes(role)) return; // 유효하지 않은 role은 해당 레코드 skip
             const index = users.findIndex(u => u.id === newUser.id);
             if (index !== -1) {
-                users[index] = { ...users[index], ...newUser, ...(role ? { role } : {}) };
+                users[index] = withHashedPassword({ ...users[index], ...newUser, ...(role ? { role } : {}) });
                 updatedCount++;
             } else {
-                users.push({
+                users.push(withHashedPassword({
                     ...newUser,
                     createdDate: newUser.createdDate || new Date().toISOString().split('T')[0],
                     status: newUser.status || 'active',
                     role: role || 'user',
                     team: newUser.team || '증진팀'
-                });
+                }));
                 createdCount++;
             }
         });
@@ -3404,7 +3411,7 @@ app.post('/api/users/reset-password', requireAdmin, async (req, res) => {
         return res.status(404).json({ success: false, error: "Target user not found" });
     }
 
-    users[userIndex].password = newPassword;
+    users[userIndex].password = hashPassword(newPassword);
     await persistData('Users', users);
     res.json({ success: true, message: "Password reset successful" });
 });
@@ -3433,11 +3440,11 @@ app.post('/api/users/change-password', requireAuth, async (req, res) => {
 
     const currentUser = users[userIndex];
 
-    if (String(currentUser.password) !== String(oldPassword)) {
+    if (!verifyPassword(currentUser.password, oldPassword)) {
         return res.status(400).json({ success: false, error: "Current password does not match" });
     }
 
-    users[userIndex].password = newPassword;
+    users[userIndex].password = hashPassword(newPassword);
     const saveSuccess = await persistData('Users', users);
 
     if (saveSuccess) {
