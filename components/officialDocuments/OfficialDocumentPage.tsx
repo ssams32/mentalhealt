@@ -1,4 +1,5 @@
 
+import * as XLSX from 'xlsx';
 import React, { useState, useEffect } from 'react';
 import { apiClient } from '../../services/apiClient';
 import { RefreshCw, CheckCircle, FileText, Search, Download, Mail } from 'lucide-react';
@@ -75,12 +76,6 @@ const OfficialDocumentPage: React.FC = () => {
         }
 
         try {
-            // @ts-ignore
-            const XLSX = window.XLSX;
-            if (!XLSX) {
-                alert('엑셀 라이브러리를 불러오지 못했습니다.');
-                return;
-            }
 
             // 1. Prepare Data rows
             const excelData = filteredDocs.map((doc, index) => {
@@ -100,7 +95,7 @@ const OfficialDocumentPage: React.FC = () => {
             });
 
             // 2. Create Sheet
-            const worksheet = XLSX.utils.json_to_sheet(excelData, { origin: 'A3' });
+            const worksheet = XLSX.utils.json_to_sheet(excelData, { origin: 'A3' } as XLSX.JSON2SheetOpts);
 
             // 3. Add Title Row (색인목록)
             XLSX.utils.sheet_add_aoa(worksheet, [['색인목록']], { origin: 'A1' });

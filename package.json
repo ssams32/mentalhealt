@@ -41,6 +41,8 @@
     "@types/lodash": "^4.17.21",
     "@types/uuid": "^10.0.0",
     "antd": "^6.3.5",
+    "chart.js": "^4.6.2",
+    "chartjs-plugin-datalabels": "^2.2.0",
     "clsx": "^2.1.1",
     "compression": "^1.8.1",
     "cors": "^2.8.5",

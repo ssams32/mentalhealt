@@ -6,7 +6,7 @@ import { REFERRAL_EXCEL_HEADERS, SA_EXCEL_HEADERS } from "../../constants";
 import { sanitizeExcelRows, latestNoteContent } from "../../utils/excelSanitize";
 import { toKSTDateString } from "../../utils/date";
 
-declare var XLSX: any;
+import * as XLSX from 'xlsx';
 
 interface DataManagementPageProps {
   referrals: Referral[];

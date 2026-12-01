@@ -11,7 +11,7 @@ import { Plus, Search, Filter, Trash2, FileText, Paperclip, Calendar, UserCheck,
 import { INFO_TARGET_OPTIONS, PROCESSING_STATUS_OPTIONS } from '../../constants';
 import { getRegions } from '../../services/orgConfig';
 
-declare var _: any;
+import _ from 'lodash';
 declare const google: any;
 
 interface SuicideAttemptersPageProps {

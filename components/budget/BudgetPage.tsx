@@ -45,7 +45,7 @@ import {
     LEGACY_PLAN_YEAR
 } from './budgetYear';
 
-declare var XLSX: any;
+import * as XLSX from 'xlsx';
 
 interface BudgetPageProps {
     currentUser: User;

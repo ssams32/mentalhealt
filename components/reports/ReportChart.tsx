@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useMemo } from 'react';
 import { Download, ChevronRight } from 'lucide-react';
 
 // Chart.js is loaded via CDN in index.html
-declare const Chart: any;
-declare const ChartDataLabels: any;
+import Chart from 'chart.js/auto';
+import ChartDataLabels from 'chartjs-plugin-datalabels';
 
 interface ChartComponentProps {
     title: string;
@@ -170,7 +170,7 @@ const ReportChart: React.FC<ChartComponentProps> = ({ title, data, dataKey, type
                         align: 'end',
                         offset: 4,
                         color: '#475569',
-                        font: { size: 11, weight: '900', family: 'Pretendard' },
+                        font: { size: 11, weight: 900, family: 'Pretendard' },
                         formatter: (value: any, context: any) => {
                             if (type !== 'pie') return `${value}건`;
                             const label = context.chart.data.labels[context.dataIndex] || '미입력';
@@ -193,7 +193,7 @@ const ReportChart: React.FC<ChartComponentProps> = ({ title, data, dataKey, type
                         beginAtZero: true
                     }
                 },
-                cutout: type === 'pie' ? '70%' : 0
+                ...(type === 'pie' ? { cutout: '70%' } : {})
             },
             plugins: [ChartDataLabels]
         });

@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { CounselorPerformance } from '../../../types';
 import AnalysisChart from '../AnalysisChart';
-declare var _: any;
+import _ from 'lodash';
 
 interface CounselorPerformanceTabProps {
     data: CounselorPerformance[];

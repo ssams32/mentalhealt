@@ -10,7 +10,7 @@ import {
 } from '../types';
 import { ISP_NEED_LABELS, normalizePersonName } from '../utils/briefingUtils';
 
-declare var XLSX: any;
+import * as XLSX from 'xlsx';
 declare var _: any;
 
 const readExcelFile = (file: File, options = {}, preferSheetIncludes?: string | string[]): Promise<any[]> => {

@@ -2,13 +2,10 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import './index.css';
+import Chart from 'chart.js/auto';
+import ChartDataLabels from 'chartjs-plugin-datalabels';
 
-declare var Chart: any;
-declare var ChartDataLabels: any;
-
-if (typeof Chart !== 'undefined' && typeof ChartDataLabels !== 'undefined') {
-  Chart.register(ChartDataLabels);
-}
+Chart.register(ChartDataLabels);
 
 function showDevErrorBanner(msg: string) {
   const div = document.createElement('div');
