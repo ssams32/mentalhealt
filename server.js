@@ -1236,7 +1236,7 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
 });
 
 // 초기 설정 마법사 완료: 인증 불필요, setupCompleted=false일 때만 1회 실행 가능
-app.post('/api/setup', optionalAuth, (req, res) => {
+app.post('/api/setup', optionalAuth, async (req, res) => {
     try {
         const current = getOrgSettings();
         if (current.setupCompleted) {
@@ -1267,7 +1267,7 @@ app.post('/api/setup', optionalAuth, (req, res) => {
             regions: Array.isArray(regions) ? regions.map(String) : [],
             referralPaths: Array.isArray(referralPaths) ? referralPaths.map(String) : [],
         };
-        saveData('Settings', settings);
+        await persistData('Settings', settings);
         // 관리자 계정 생성 (멱등: 동일 ID가 있으면 생성 스킵)
         const users = getData('Users', []);
         if (!users.find(u => u.id === admin.username || u.username === admin.username)) {
@@ -1281,7 +1281,7 @@ app.post('/api/setup', optionalAuth, (req, res) => {
                 status: 'active',
                 createdDate: new Date().toISOString().split('T')[0],
             });
-            saveData('Users', users);
+            await persistData('Users', users);
         }
         console.log(`🏢 [SETUP] 초기 설정 완료: ${settings.orgName}`);
         res.json({ success: true });
@@ -3116,8 +3116,8 @@ app.get('/api/analysis/current', requireAuth, (req, res) => {
     }
 });
 
-app.post('/api/analysis/current', requireAuth, (req, res) => {
-    saveData('GlobalCaseAnalysis', req.body.data);
+app.post('/api/analysis/current', requireAuth, async (req, res) => {
+    await persistData('GlobalCaseAnalysis', req.body.data);
     clearIspAchievementCache();
     res.json({ success: true });
 });
