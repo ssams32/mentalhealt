@@ -31,6 +31,14 @@ interface HomePageProps {
     showToast?: (msg: string) => void;
 }
 
+const STAT_CARD_TONES = {
+    blue: { ring: 'hover:ring-blue-500/20', soft: 'bg-blue-50', icon: 'text-blue-600' },
+    indigo: { ring: 'hover:ring-indigo-500/20', soft: 'bg-indigo-50', icon: 'text-indigo-600' },
+    rose: { ring: 'hover:ring-rose-500/20', soft: 'bg-rose-50', icon: 'text-rose-600' },
+    emerald: { ring: 'hover:ring-emerald-500/20', soft: 'bg-emerald-50', icon: 'text-emerald-600' },
+} as const;
+type StatCardColor = keyof typeof STAT_CARD_TONES;
+
 const HomePage: React.FC<HomePageProps> = ({
     referrals,
     suicideAttempters,
@@ -134,23 +142,23 @@ const HomePage: React.FC<HomePageProps> = ({
     const StatCard = ({
         title, value, subValue, icon: Icon, color, onClick
     }: {
-        title: string; value: number; subValue?: string; icon: any; color: string; onClick: () => void
+        title: string; value: number; subValue?: string; icon: any; color: StatCardColor; onClick: () => void
     }) => (
         <button
             onClick={onClick}
-            className={`bento-card group relative p-[var(--card-padding-md)] rounded-[var(--card-radius-lg)] text-left w-full overflow-hidden hover:ring-2 hover:ring-${color}-500/20`}
+            className={`bento-card group relative p-[var(--card-padding-md)] rounded-[var(--card-radius-lg)] text-left w-full overflow-hidden hover:ring-2 ${STAT_CARD_TONES[color].ring}`}
         >
-            <div className={`absolute -right-4 -top-4 w-32 h-32 bg-${color}-50 rounded-full opacity-0 group-hover:opacity-100 transition-all duration-500 blur-2xl`} />
+            <div className={`absolute -right-4 -top-4 w-32 h-32 ${STAT_CARD_TONES[color].soft} rounded-full opacity-0 group-hover:opacity-100 transition-all duration-500 blur-2xl`} />
             <div className="relative z-10">
-                <div className={`w-[44px] h-[44px] rounded-xl bg-${color}-50 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform duration-300`}>
-                    <Icon className={`text-${color}-600`} size={24} />
+                <div className={`w-[44px] h-[44px] rounded-xl ${STAT_CARD_TONES[color].soft} flex items-center justify-center mb-4 group-hover:scale-110 transition-transform duration-300`}>
+                    <Icon className={STAT_CARD_TONES[color].icon} size={24} />
                 </div>
                 <div className="text-[length:var(--font-3xl)] font-black text-slate-800 mb-1 tracking-tight">{value.toLocaleString()}</div>
                 <div className="text-[length:var(--font-base)] font-bold text-slate-500">{title}</div>
                 {subValue && <div className="text-[length:var(--font-base)] text-slate-400 mt-1 font-medium">{subValue}</div>}
             </div>
-            <div className={`absolute bottom-4 right-4 w-8 h-8 rounded-full bg-${color}-50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-300 translate-y-2 group-hover:translate-y-0`}>
-                <ArrowRight className={`text-${color}-600`} size={14} />
+            <div className={`absolute bottom-4 right-4 w-8 h-8 rounded-full ${STAT_CARD_TONES[color].soft} flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-300 translate-y-2 group-hover:translate-y-0`}>
+                <ArrowRight className={STAT_CARD_TONES[color].icon} size={14} />
             </div>
         </button>
     );

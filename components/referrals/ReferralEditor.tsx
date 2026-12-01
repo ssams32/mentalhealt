@@ -840,12 +840,12 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
     const getHeaderTheme = (level?: string) => {
         const lv = (level || 'c').toLowerCase();
         switch (lv) {
-            case 'a': return { bg: 'bg-red-50', border: 'border-red-200', text: 'text-red-900', accent: 'bg-red-500', badge: 'bg-red-100 text-red-600' };
-            case 'b': return { bg: 'bg-orange-50', border: 'border-orange-200', text: 'text-orange-900', accent: 'bg-orange-500', badge: 'bg-orange-100 text-orange-600' };
-            case 'c': return { bg: 'bg-amber-50', border: 'border-amber-200', text: 'text-amber-900', accent: 'bg-amber-500', badge: 'bg-amber-100 text-amber-600' };
+            case 'a': return { bg: 'bg-red-50', border: 'border-red-200', divider: 'border-red-200/60', badgeBorder: 'border-red-200/50', text: 'text-red-900', accent: 'bg-red-500', badge: 'bg-red-100 text-red-600' };
+            case 'b': return { bg: 'bg-orange-50', border: 'border-orange-200', divider: 'border-orange-200/60', badgeBorder: 'border-orange-200/50', text: 'text-orange-900', accent: 'bg-orange-500', badge: 'bg-orange-100 text-orange-600' };
+            case 'c': return { bg: 'bg-amber-50', border: 'border-amber-200', divider: 'border-amber-200/60', badgeBorder: 'border-amber-200/50', text: 'text-amber-900', accent: 'bg-amber-500', badge: 'bg-amber-100 text-amber-600' };
             case 'd':
-            case 'e': return { bg: 'bg-emerald-50', border: 'border-emerald-200', text: 'text-emerald-900', accent: 'bg-emerald-500', badge: 'bg-emerald-100 text-emerald-600' };
-            default: return { bg: 'bg-slate-50', border: 'border-slate-200', text: 'text-slate-900', accent: 'bg-slate-500', badge: 'bg-slate-100 text-slate-600' };
+            case 'e': return { bg: 'bg-emerald-50', border: 'border-emerald-200', divider: 'border-emerald-200/60', badgeBorder: 'border-emerald-200/50', text: 'text-emerald-900', accent: 'bg-emerald-500', badge: 'bg-emerald-100 text-emerald-600' };
+            default: return { bg: 'bg-slate-50', border: 'border-slate-200', divider: 'border-slate-200/60', badgeBorder: 'border-slate-200/50', text: 'text-slate-900', accent: 'bg-slate-500', badge: 'bg-slate-100 text-slate-600' };
         }
     };
 
@@ -855,14 +855,14 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         <form onSubmit={handleSubmit} className={`relative flex flex-col flex-1 h-full bg-white ${mode === 'workspace' ? '' : 'rounded-[2.5rem] overflow-hidden'}`}>
             {/* Header / Command Bar - Unified for Workspace or Modal */}
             <div className={`relative z-30 ${theme.bg} border-b ${theme.border} shadow-sm flex flex-col px-6 py-4 shrink-0 transition-all duration-500`}>
-                <div className={`flex items-center justify-between mb-3 border-b ${theme.border}/60 pb-3`}>
+                <div className={`flex items-center justify-between mb-3 border-b ${theme.divider} pb-3`}>
                     <div className="flex items-center gap-3">
                         <div className={`w-1.5 h-5 ${theme.accent} rounded-full shadow-sm`}></div>
                         <h2 className="text-xl font-black text-slate-800 leading-none">
                             {isEditing ? (formData.name || '대상자 정보') : '신규 의뢰 등록'}
                             {isEditing && (
                                 <div className="inline-flex items-center gap-1.5 ml-3 align-middle">
-                                    <span className={`px-2 py-0.5 ${theme.badge} text-[10px] font-bold rounded-md shadow-sm border ${theme.border}/50`}>
+                                    <span className={`px-2 py-0.5 ${theme.badge} text-[10px] font-bold rounded-md shadow-sm border ${theme.badgeBorder}`}>
                                         의뢰번호: {formData.refNo || 'NO ID'}
                                     </span>
                                     {formData.externalIdx && (
