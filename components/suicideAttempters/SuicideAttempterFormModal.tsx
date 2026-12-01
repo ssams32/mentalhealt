@@ -453,6 +453,11 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                             </div>
 
                             <div className="col-span-12 md:col-span-4">
+                                <label className={labelClass}>다음 연락일</label>
+                                <input type="date" name="nextContactDate" value={formData.nextContactDate || ''} onChange={handleInputChange} className={inputClass} />
+                            </div>
+
+                            <div className="col-span-12 md:col-span-4">
                                 <label className={labelClass}>서비스 동의여부 (처리구분)</label>
                                 <select name="processingStatus" value={formData.processingStatus || '처리중'} onChange={handleInputChange} className={`${inputClass} !bg-violet-50 !border-violet-200 !text-violet-900 !ring-violet-500/10`}>
                                     {PROCESSING_STATUS_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}

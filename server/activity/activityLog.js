@@ -18,7 +18,7 @@ const REFERRAL_FIELD_LABELS = {
     guardianPresence: '보호자 유무', guardianName: '보호자 이름', guardianRelation: '보호자 관계',
     guardianPhone: '보호자 연락처', guardianNotes: '보호자 메모', consentToReferral: '의뢰 동의',
     consentNotes: '동의 메모', problem: '주호소', reason: '의뢰사유',
-    attachments: '첨부파일', officialDoc: '공문', notes: '상담기록',
+    attachments: '첨부파일', officialDoc: '공문', notes: '상담기록', nextContactDate: '다음 연락일',
 };
 
 const UNTRACKED_REFERRAL_FIELDS = new Set([

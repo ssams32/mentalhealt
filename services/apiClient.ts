@@ -947,7 +947,8 @@ class ApiClient {
         if (params.limit) query.append('limit', String(params.limit));
         if (params.includeRead !== undefined) query.append('includeRead', String(params.includeRead));
         const qs = query.toString();
-        return this.request(`/notifications${qs ? `?${qs}` : ''}`);
+        const res = await this.request<{ notifications: any[] }>(`/notifications${qs ? `?${qs}` : ''}`);
+        return { notifications: (res.notifications || []).map(n => ({ ...n, id: n.notificationId, isRead: Boolean(n.readAt) })) };
     }
 
     async getUnreadNotificationCount(): Promise<{ unreadCount: number }> {

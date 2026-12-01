@@ -59,6 +59,7 @@ import {
 // --- Track C: External Homepage API Engine ---
 import { createExternalApiEngine, startExternalApiEngine } from './server/external-api/index.js';
 import { createMailIntake } from './server/mail-intake/index.js';
+import { notifyCriEscalations } from './server/referrals/criEscalation.js';
 
 // --- In-App Internal Notifications ---
 import {
@@ -521,7 +522,7 @@ const REFERRAL_ALLOWLIST = new Set([
     'diagnosisProtectionRequest', 'writtenRequest', 'phoneRequest', 'diagnosisName',
     'interventionContent', 'actionResult', 'closureStatus', 'registrationStatus',
     'policeIntervention', 'criLevel', 'region', 'reply', 'replyStatus',
-    'isUnregistered', 'isWebsiteReferral', 'referralStatus',
+    'isUnregistered', 'isWebsiteReferral', 'referralStatus', 'nextContactDate',
     // Guardian & Consent
     'medicalInsurance', 'disabilityStatus', 'guardianPresence', 'guardianName',
     'guardianRelation', 'guardianPhone', 'guardianNotes', 'consentToReferral',
@@ -565,7 +566,10 @@ const { mutateReferrals } = createReferralMutationEngine({
     getData,
     persistData,
     referralAuditLogger,
-    onCommitted: ({ actorUserId, before, after }) => activityLog.record(actorUserId, referralChangeEntries(before, after)),
+    onCommitted: async ({ actorUserId, before, after }) => {
+        await activityLog.record(actorUserId, referralChangeEntries(before, after));
+        await notifyCriEscalations({ before, after, actorUserId, users: getData('Users', []), notificationRepository: internalNotificationRepository });
+    },
 });
 app.use('/api', activityLog.routeRecorder);
 

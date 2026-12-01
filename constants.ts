@@ -154,5 +154,5 @@ export const SA_EXCEL_HEADERS: Record<keyof Omit<SuicideAttempterReferral, 'deta
     processingStatus: '처리구분', disposalReason: '미동의/미연계 사유',
     interventionStatus: '개입현황', registrationStatus: '등록여부',
     assignee: '담당자', notes: '최근 노트', attachments: '첨부파일 수',
-    phoneNumber: '전화번호', address: '주소', privacyAcquisitionDate: '개인정보동의일'
+    phoneNumber: '전화번호', address: '주소', privacyAcquisitionDate: '개인정보동의일', nextContactDate: '다음 연락일'
 };

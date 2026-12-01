@@ -15,7 +15,8 @@ import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { Printer, FileDown, LayoutDashboard, Calendar, Users, TrendingUp } from 'lucide-react';
 import { sanitizeExcelRows, sanitizeWorksheetStrings } from '../../utils/excelSanitize';
-import { AlertCircle, CheckCircle2, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, XCircle, ClipboardList } from 'lucide-react';
+import PerformanceReportView from './PerformanceReportView';
 
 // --- Constants ---
 const POLICE_REGEX = /경찰|지구대|파출소|112|117|치안|순찰|수사|형사|공무원|순경|경장|경사|경위|경감|경정|김태헌/;
@@ -735,6 +736,7 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         saveAs(new Blob([wbout], { type: 'application/octet-stream' }), `${fileName}.xlsx`);
     };
     const [activeTab, setActiveTab] = useState<TabType>('all');
+    const [showPerformanceReport, setShowPerformanceReport] = useState(false);
     const [selectedTeam, setSelectedTeam] = useState<string>('전체');
 
     // 기간 필터 상태 (대시보드와 정합성을 위해 기본값은 빈 값 = 전체 기간)
@@ -1352,6 +1354,13 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
 
                     <div className="flex items-center gap-2">
                         <button
+                            onClick={() => setShowPerformanceReport(true)}
+                            className="flex items-center gap-3 px-6 py-4 bg-emerald-600 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-emerald-100 hover:bg-emerald-700 transition-all hover:-translate-y-1 active:scale-95"
+                        >
+                            <ClipboardList size={20} />
+                            <span>실적 보고서</span>
+                        </button>
+                        <button
                             onClick={() => window.print()}
                             className="flex items-center gap-3 px-6 py-4 bg-white text-slate-600 rounded-[1.5rem] font-black text-sm border-2 border-slate-50 shadow-lg shadow-slate-100 hover:bg-slate-50 transition-all hover:-translate-y-1 active:scale-95"
                         >
@@ -1368,6 +1377,10 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                     </div>
                 </div>
             </div>
+
+            {showPerformanceReport && (
+                <PerformanceReportView referrals={referrals} suicideAttempters={suicideAttempterReferrals} onClose={() => setShowPerformanceReport(false)} />
+            )}
 
             {/* Quick Stats Grid */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-[13px] mb-[34px] animate-load no-print" style={{ animationDelay: '0.2s' }}>

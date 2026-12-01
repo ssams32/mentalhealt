@@ -1103,6 +1103,10 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                     {ACTION_RESULT_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
                                 </select>
                             </div>
+                            <div>
+                                <label className={labelClass}>다음 연락일</label>
+                                <input type="date" name="nextContactDate" value={formData.nextContactDate || ''} onChange={handleInputChange} className={inputClass} />
+                            </div>
                         </div>
 
                         <div className="grid grid-cols-2 gap-x-6 gap-y-2 bg-emerald-50/30 p-3 rounded-2xl border border-emerald-100">

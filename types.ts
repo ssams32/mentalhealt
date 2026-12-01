@@ -158,6 +158,7 @@ export interface Referral {
     notes: ReferralNote[];
     latestNote?: string;
     latestNoteDate?: string;
+    nextContactDate?: string;
     isUnregistered?: boolean; // 미등록 대상자 여부 (모니터링 관리용)
     isWebsiteReferral?: boolean; // 홈페이지 의뢰 여부
     externalIdx?: string; // [NEW] ID for external referrals for deletion tracking
@@ -284,6 +285,7 @@ export interface SuicideAttempterReferral {
     phoneNumber?: string;
     address?: string;
     privacyAcquisitionDate?: string;
+    nextContactDate?: string;
 }
 
 export interface ToDo {

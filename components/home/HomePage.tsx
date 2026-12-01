@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { ChevronDown } from 'lucide-react';
 import ReferralInbox from './ReferralInbox';
+import WorkQueuePanel from './WorkQueuePanel';
 import SeptemberWebsiteReferralBanner from './SeptemberWebsiteReferralBanner';
 
 interface HomePageProps {
@@ -217,6 +218,14 @@ const HomePage: React.FC<HomePageProps> = ({
                     />
                 )}
             </div>
+
+            <WorkQueuePanel
+                referrals={referrals}
+                suicideAttempters={suicideAttempters}
+                currentUser={currentUser}
+                onOpenReferral={(refNo) => onImportReferral({ targetReferralId: refNo, source: 'registered' })}
+                onOpenSuicideAttempters={() => onNavigate('suicideAttempters')}
+            />
 
             {/* 📊 통계 섹션 (단 1회 렌더링, 중복 수치 카드 제거) */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-[var(--space-5)] mb-[var(--space-7)]">
