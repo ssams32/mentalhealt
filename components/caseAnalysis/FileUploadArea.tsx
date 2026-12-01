@@ -66,7 +66,7 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({ onFilesUpload, isLoadin
                         </h2>
                         <p className="text-slate-500 font-medium text-[13px] leading-relaxed max-w-lg">
                             분석할 엑셀 파일들을 이곳에 드래그하거나 선택해주세요.<br />
-                            <span className="text-slate-400 text-xs">개별상담내역, 자원조정내역, 일반상담(접수상담대장), ISP수립정보 + 등퇴록대장(선택 — 풀브리핑 퇴록자 제외용. MHIS에서 성인+아동청소년+기타를 모두 조회해 하나의 엑셀 파일로 합쳐서 첨부) (지원: .xlsx, .xls)<br />팀구별 파일은 더 이상 필요 없습니다. 팀 구분은 아래 직원 설정(시스템 직원 명단 + 추가 직원) 기준입니다.</span>
+                            <span className="text-slate-400 text-xs">개별상담내역, 자원조정내역, 일반상담(접수상담대장), ISP수립정보 + 등퇴록대장(선택 — 풀브리핑 퇴록자 제외용. MHIS에서 성인+아동청소년+기타를 모두 조회해 하나의 엑셀 파일로 합쳐서 첨부) (지원: .xlsx, .xls)<br />개별상담내역·자원조정내역은 양식이 바뀌기 전 파일과 바뀐 뒤 파일을 함께 올릴 수 있습니다. 기간이 겹쳐 두 파일에 똑같이 들어 있는 상담은 한 번만 셉니다.<br />팀구별 파일은 더 이상 필요 없습니다. 팀 구분은 아래 직원 설정(시스템 직원 명단 + 추가 직원) 기준입니다.</span>
                         </p>
                     </div>
 

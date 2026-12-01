@@ -1,7 +1,8 @@
 import React, { useState, useMemo } from 'react';
-import { User as UserType } from '../../types';
+import { IntakeAssignmentInfo, User as UserType } from '../../types';
 import { AlertTriangle, Bell, User, Phone, Building2, ChevronRight, FileInput, Trash2, X } from 'lucide-react';
 import MailReferralDetails from './MailReferralDetails';
+import { AssignmentChip, AssignmentControls } from './PendingAssignment';
 
 interface PendingReferral {
     id: string;
@@ -23,11 +24,24 @@ interface ReferralInboxProps {
     pendingReferrals: PendingReferral[];
     onDismiss: (id: string) => void;
     onImport: (referral: PendingReferral | { targetReferralId: string; source: 'registered'; refNo?: string; referralId?: string }) => void;
+    currentUser: UserType;
+    users: UserType[];
+    assignment: IntakeAssignmentInfo | null;
+    onItemUpdated: (item: PendingReferral) => void;
+    showToast?: (message: string) => void;
 }
 
+type InboxScope = 'all' | 'team' | 'mine';
+const SCOPES: { id: InboxScope; label: string }[] = [
+    { id: 'all', label: '전체' },
+    { id: 'team', label: '우리 팀' },
+    { id: 'mine', label: '내 담당' },
+];
 
-const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onDismiss, onImport }) => {
+
+const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onDismiss, onImport, currentUser, users, assignment, onItemUpdated, showToast }) => {
     const [expandedId, setExpandedId] = useState<string | null>(null);
+    const [scope, setScope] = useState<InboxScope>('all');
 
     // [Security & Channel Isolation Filter] Ensure only website referrals are shown, strictly exclude surveys/voice/spam
     const cleanReferrals = useMemo(() => {
@@ -54,6 +68,10 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onDismi
         return [webCount > 0 ? `홈페이지 ${webCount}건` : '', mailCount > 0 ? `메일 ${mailCount}건` : ''].filter(Boolean).join(', ');
     }, [cleanReferrals]);
 
+    const shownReferrals = useMemo(() => cleanReferrals.filter(p => (
+        scope === 'all' || (scope === 'team' ? p.assignedTeam === currentUser.team : p.assignedStaffId === currentUser.id)
+    )), [cleanReferrals, scope, currentUser.team, currentUser.id]);
+
     return (
         <div className={`rounded-3xl border-2 p-6 mb-6 shadow-lg ${cleanReferrals.length > 0
             ? 'bg-gradient-to-br from-amber-50 to-orange-50 border-amber-200'
@@ -77,10 +95,25 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onDismi
                         }
                     </p>
                 </div>
+                <div className="ml-auto flex gap-1 bg-white p-1 rounded-xl border border-amber-100" role="group" aria-label="신규 의뢰 보기 범위">
+                    {SCOPES.map(option => (
+                        <button
+                            key={option.id}
+                            onClick={() => setScope(option.id)}
+                            aria-pressed={scope === option.id}
+                            className={`px-3 py-1 rounded-lg text-xs font-black ${scope === option.id ? 'bg-amber-500 text-white' : 'text-slate-400 hover:text-slate-600'}`}
+                        >
+                            {option.label}
+                        </button>
+                    ))}
+                </div>
             </div>
 
             <div className="space-y-3">
-                {cleanReferrals.map((referral, index) => {
+                {cleanReferrals.length > 0 && shownReferrals.length === 0 && (
+                    <p className="text-xs font-bold text-slate-400 bg-white rounded-2xl p-4 text-center">이 범위에 배정된 신규 의뢰가 없습니다.</p>
+                )}
+                {shownReferrals.map((referral, index) => {
                     const itemKey = referral.id || referral.externalIdx || `pending_ref_${index}`;
                     return (
                         <div
@@ -105,6 +138,7 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onDismi
                                         {referral.source === 'mail' && (
                                             <span className="text-[10px] font-black text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded-full">메일</span>
                                         )}
+                                        <AssignmentChip item={referral} />
                                         <span className="text-xs font-bold text-slate-400">
                                             ({referral.gender || '성별미상'}{referral.age ? `, ${String(referral.age).replace('세', '')}세` : ''})
                                         </span>
@@ -126,6 +160,7 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onDismi
                         {/* Expanded Content */}
                         {expandedId === referral.id && (
                             <div className="px-4 pb-4 border-t border-slate-100 animate-in slide-in-from-top-2 duration-200">
+                                {assignment && <AssignmentControls item={referral} info={assignment} users={users} onUpdated={onItemUpdated as any} showToast={showToast} />}
                                 {referral.source === 'mail' && referral.mail && <MailReferralDetails item={referral as any} />}
                                 {referral.source !== 'mail' && referral.problem && (
                                     <div className="mt-3 p-3 bg-slate-50 rounded-xl">

@@ -542,6 +542,7 @@ export interface FileCountDiagnostics {
     dropCounselorNotInTeam: number; // 상담자가 팀구별 파일에 없음
     dropBadDate: number; // 날짜 파싱 실패
     dropTypeUnknown: number; // 상담형태 매칭 실패 (날짜는 유효)
+    dropDuplicate?: number; // 같은 종류의 다른 파일과 겹쳐 한 번만 센 행수
 }
 export interface CountDiagnostics {
     files: FileCountDiagnostics[];
@@ -555,6 +556,8 @@ export interface AnalysisResult {
     ispAchievement?: any[]; // Defined as any[] for legacy support, use specialized types for new features
     briefingMembers?: BriefingMember[];
     deregisteredRegNos?: string[]; // 등퇴록대장 퇴록_리스트의 회원등록번호(정규화) — 풀브리핑 제외용
+    registrations?: RegistrationEntry[];
+    caseMeeting?: CaseMeetingSource;
     briefingComments?: Record<string, BriefingComment[]>;
     diagnostics?: CountDiagnostics; // 건수 진단 (파싱 시점 집계, 기간 필터 미적용)
 }
@@ -1308,4 +1311,87 @@ export interface MailIntakeStatus {
         error?: string;
     };
     counts: Record<string, number>;
+}
+
+export interface IntakeAssignmentSettings {
+    managersCanAssignTeam: boolean;
+    teamAssignerIds: string[];
+}
+
+export interface IntakeAssignmentInfo {
+    settings: IntakeAssignmentSettings;
+    teams: string[];
+    me: { canAssignTeam: boolean; staffAssignTeams: string[] };
+}
+
+export interface CaseMeetingOverview {
+    regularMeetings: string;
+    advisoryMeetings: string;
+    place: string;
+    attendees: string;
+    method: string;
+}
+
+export interface CaseManagementNumbers {
+    ages: (number | null)[];
+    registered: number | null;
+    discharged: number | null;
+    male: number | null;
+    female: number | null;
+    phone: number | null;
+    online: number | null;
+    visit: number | null;
+    walkIn: number | null;
+    treatmentSupport: number | null;
+}
+
+export interface CaseMeetingReportInput {
+    overview: CaseMeetingOverview;
+    caseManagement: Record<'adult' | 'youth' | 'suicide', CaseManagementNumbers>;
+    emergencyRefNos: string[];
+    emergencyExcluded: string[];
+    emergencyNotes: Record<string, { intervention: string; action: string; remark: string; police?: boolean }>;
+    updatedAt?: string;
+    updatedBy?: string;
+}
+
+export type CaseGroup = 'adult' | 'youth' | 'suicide';
+export type ContactMethod = 'phone' | 'online' | 'visit' | 'walkIn';
+
+export interface MemberSheetEntry {
+    assignee: string;
+    name: string;
+    gender: string;
+    program: string;
+    birthDate: string;
+    date: string;
+    diagnosis: string;
+}
+
+export interface ExcelEmergency {
+    source: string;
+    date: string;
+    name: string;
+    agency: string;
+    intervention: string;
+    action: string;
+    assignee: string;
+}
+
+/** Figures kept from the analysed Excel files for the case-meeting report; names are masked. */
+export interface CaseMeetingSource {
+    contacts: Record<string, Partial<Record<CaseGroup, Partial<Record<ContactMethod, number>>>>>;
+    roster: Pick<MemberSheetEntry, 'program' | 'birthDate' | 'gender'>[];
+    discharges: Pick<MemberSheetEntry, 'program' | 'date'>[];
+    emergencies: ExcelEmergency[];
+}
+
+export interface RegistrationEntry {
+    assignee: string;
+    name: string;
+    gender: string;
+    program: string;
+    birthDate: string;
+    registeredDate: string;
+    diagnosis: string;
 }

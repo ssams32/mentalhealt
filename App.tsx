@@ -746,7 +746,9 @@ function App() {
             referralPath: cleanStr(item.referralPath) || (isMail ? '' : '홈페이지'),
             isWebsiteReferral: !isMail,
             source: isMail ? 'mail' : 'website',
-            ...(isMail && Array.isArray(item.attachments) ? { attachments: item.attachments } : {})
+            ...(isMail && Array.isArray(item.attachments) ? { attachments: item.attachments } : {}),
+            ...(item.assignedTeam ? { team: item.assignedTeam } : {}),
+            ...(item.assignedStaffName ? { assignee: item.assignedStaffName } : {})
         };
     }, []);
 

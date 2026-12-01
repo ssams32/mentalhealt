@@ -170,6 +170,10 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
                 if (onNavigate) {
                     onNavigate('surveyManagement');
                 }
+            } else if (item.relatedEntityType === 'pendingReferral') {
+                if (onNavigate) {
+                    onNavigate('home');
+                }
             } else if (item.relatedEntityType === 'referral' && item.relatedEntityId) {
                 if (onNavigateToReferral) {
                     onNavigateToReferral(item.relatedEntityId);

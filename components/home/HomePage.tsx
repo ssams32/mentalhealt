@@ -1,6 +1,6 @@
 
 import React, { useMemo, useState, useEffect } from 'react';
-import { Referral, SuicideAttempterReferral, User, Team } from '../../types';
+import { IntakeAssignmentInfo, Referral, SuicideAttempterReferral, User, Team } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import DismissedWebsiteReferrals from './DismissedWebsiteReferrals';
 import { getOrgShortName } from '../../services/orgConfig';
@@ -59,6 +59,11 @@ const HomePage: React.FC<HomePageProps> = ({
 }) => {
     const activeWebsiteItems = websiteReferralItems || pendingReferrals || [];
     const updateWebsiteItems = setWebsiteReferralItems || setPendingReferrals || (() => {});
+
+    const [assignment, setAssignment] = useState<IntakeAssignmentInfo | null>(null);
+    useEffect(() => {
+        apiClient.getIntakeAssignment().then(setAssignment).catch(() => setAssignment(null));
+    }, []);
 
     const handleDismissReferral = async (id: string) => {
         if (!window.confirm('이 신규 의뢰를 목록에서 제외하시겠습니까?\n(홈 화면 아래 "제외한 신규 의뢰"에서 다시 되살릴 수 있습니다.)')) return;
@@ -215,6 +220,11 @@ const HomePage: React.FC<HomePageProps> = ({
                         pendingReferrals={activeWebsiteItems}
                         onDismiss={handleDismissReferral}
                         onImport={handleImportReferral}
+                        currentUser={currentUser}
+                        users={users}
+                        assignment={assignment}
+                        onItemUpdated={(item) => updateWebsiteItems(prev => prev.map(p => (p.id === item.id ? { ...p, ...item, assignedTeam: item.assignedTeam, assignedStaffId: item.assignedStaffId, assignedStaffName: item.assignedStaffName } : p)))}
+                        showToast={showToast}
                     />
                 )}
             </div>

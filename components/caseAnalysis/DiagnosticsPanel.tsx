@@ -47,6 +47,7 @@ const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ analysisResult, dat
                             <th className="px-3 py-2 text-right font-black text-slate-400">제외: 팀구별 없음</th>
                             <th className="px-3 py-2 text-right font-black text-slate-400">제외: 날짜 오류</th>
                             <th className="px-3 py-2 text-right font-black text-slate-400">제외: 유형 미매칭</th>
+                            <th className="px-3 py-2 text-right font-black text-slate-400">제외: 파일 간 중복</th>
                             <th className="px-3 py-2 text-right font-black text-slate-400">그중 부재 포함</th>
                         </tr>
                     </thead>
@@ -61,6 +62,7 @@ const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ analysisResult, dat
                                 <td className="px-3 py-2 text-right text-slate-500">{f.dropCounselorNotInTeam.toLocaleString()}</td>
                                 <td className="px-3 py-2 text-right text-slate-500">{f.dropBadDate.toLocaleString()}</td>
                                 <td className="px-3 py-2 text-right text-slate-500">{f.dropTypeUnknown.toLocaleString()}</td>
+                                <td className="px-3 py-2 text-right text-slate-500">{(f.dropDuplicate ?? 0).toLocaleString()}</td>
                                 <td className="px-3 py-2 text-right text-slate-500">{f.absentCounted.toLocaleString()}</td>
                             </tr>
                         ))}
@@ -68,7 +70,7 @@ const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ analysisResult, dat
                 </table>
             </div>
             <p className="text-[11px] text-slate-400 font-medium mt-3">
-                엑셀 행수 = 파싱 집계 + 제외 4종 합계입니다. 파싱 집계와 화면 표시의 차이 = 상단 분석 기간 필터 효과입니다.
+                엑셀 행수 = 파싱 집계 + 제외 5종 합계입니다. 개별상담·자원조정을 파일 2개로 올렸을 때 두 파일에 똑같이 들어 있는 상담은 한 번만 셉니다(파일 간 중복). 파싱 집계와 화면 표시의 차이 = 상단 분석 기간 필터 효과입니다.
             </p>
         </div>
     );

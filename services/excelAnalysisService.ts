@@ -9,9 +9,24 @@ import {
     FileCountDiagnostics
 } from '../types';
 import { ISP_NEED_LABELS, normalizePersonName } from '../utils/briefingUtils';
+import { addContact, caseGroupOf, maskName, parseMemberSheet, parseRegistrationSheet } from '../utils/caseMeetingReport';
+import type { CaseMeetingSource, ContactMethod } from '../types';
+import { resolveSessionColumns, SessionField } from '../utils/sessionColumns';
+import { createCrossFileDuplicateCheck } from '../utils/crossFileDuplicates';
 
 import * as XLSX from 'xlsx';
 declare var _: any;
+
+const localDateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+const isYes = (value: unknown) => /^(y|yes|o|예|유|출동)/i.test(String(value ?? '').trim());
+
+/** Rows (as arrays) of the sheet whose name contains `sheetName`; empty when the workbook has no such sheet. */
+const readSheetRows = async (file: File, sheetName: string): Promise<unknown[][]> => {
+    const workbook = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', cellDates: true });
+    const found = workbook.SheetNames.find((name: string) => name.includes(sheetName));
+    return found ? XLSX.utils.sheet_to_json(workbook.Sheets[found], { header: 1, defval: '' }) as unknown[][] : [];
+};
 
 const readExcelFile = (file: File, options = {}, preferSheetIncludes?: string | string[]): Promise<any[]> => {
     return new Promise((resolve, reject) => {
@@ -151,10 +166,16 @@ export const analyzeAllFiles = async (
     };
 
     const fileMap: { [key: string]: File } = {};
+    const sessionFiles: { [key: string]: File[] } = { '1.개별상담': [], '2.자원조정': [] };
     let availableFiles = files.filter(f => !f.name.startsWith('~$'));
 
     // 1차: 파일명 정규식으로 매핑
     for (const [key, regex] of Object.entries(requiredFileRegex)) {
+        if (sessionFiles[key]) {
+            sessionFiles[key] = availableFiles.filter(file => regex.test(file.name));
+            availableFiles = availableFiles.filter(file => !sessionFiles[key].includes(file));
+            continue;
+        }
         const foundIndex = availableFiles.findIndex(file => regex.test(file.name));
         if (foundIndex !== -1) {
             fileMap[key] = availableFiles[foundIndex];
@@ -172,7 +193,7 @@ export const analyzeAllFiles = async (
     }
 
     // 2차: 미매칭 슬롯에 대해 시트명 기반 판별 (설계서 §2 확정 사실 반영)
-    if (Object.keys(fileMap).length < 5 && availableFiles.length > 0) {
+    if (availableFiles.length > 0) {
         const sheetMapList = await Promise.all(
             availableFiles.map(async file => ({
                 file,
@@ -189,19 +210,17 @@ export const analyzeAllFiles = async (
         ];
 
         for (const matcher of slotSheetMatchers) {
-            if (!fileMap[matcher.key]) {
-                const foundItem = sheetMapList.find(item => availableFiles.includes(item.file) && matcher.test(item.sheets));
-                if (foundItem) {
-                    fileMap[matcher.key] = foundItem.file;
-                    availableFiles = availableFiles.filter(f => f !== foundItem.file);
-                }
-            }
+            const matching = sheetMapList.filter(item => availableFiles.includes(item.file) && matcher.test(item.sheets)).map(item => item.file);
+            const taken = sessionFiles[matcher.key] ? matching : fileMap[matcher.key] ? [] : matching.slice(0, 1);
+            if (sessionFiles[matcher.key]) sessionFiles[matcher.key].push(...taken);
+            else if (taken.length > 0) fileMap[matcher.key] = taken[0];
+            availableFiles = availableFiles.filter(f => !taken.includes(f));
         }
     }
 
     const missingFiles: string[] = [];
     ['1.개별상담', '2.자원조정', '3.일반상담', '5.ISP수립'].forEach(k => {
-        if (!fileMap[k]) missingFiles.push(k);
+        if (!fileMap[k] && !sessionFiles[k]?.length) missingFiles.push(k);
     });
     // [2026-10-27 jun 지시] 6.팀구별 파일은 선택사항 — 없어도 분석이 진행된다.
 
@@ -264,26 +283,23 @@ export const analyzeAllFiles = async (
     });
 
     // 파일 1, 2, 3 읽기
-    const individualData = await readExcelFile(
-        fileMap['1.개별상담'],
-        { header: 'A', defval: '' },
-        ['개별상담내역', '개별상담', '리스트']
-    );
-    const resourceData = await readExcelFile(
-        fileMap['2.자원조정'],
-        { header: 'A', defval: '' },
-        ['자원조정내역', '자원조정', '리스트']
-    );
+    const readSessionFiles = async (key: string, category: 'individual' | 'resource', sheetNames: string[]) => {
+        const sheets = await Promise.all(sessionFiles[key].map(file => readExcelFile(file, { header: 'A', defval: '' }, sheetNames)));
+        return sheets.flatMap((rows, fileIndex) => {
+            const columns = resolveSessionColumns(rows);
+            return rows.map((r: any) => ({ ...r, _category: category, _columns: columns, _fileIndex: fileIndex }));
+        });
+    };
+    const individualData = await readSessionFiles('1.개별상담', 'individual', ['개별상담내역', '개별상담', '리스트']);
+    const resourceData = await readSessionFiles('2.자원조정', 'resource', ['자원조정내역', '자원조정', '리스트']);
     const generalData = await readExcelFile(
         fileMap['3.일반상담'],
         { header: 'A', defval: '' },
         ['접수상담대장', '일반상담']
     );
 
-    const allSessionsData = [
-        ...individualData.map((r: any) => ({ ...r, _category: 'individual' })),
-        ...resourceData.map((r: any) => ({ ...r, _category: 'resource' }))
-    ];
+    const allSessionsData = [...individualData, ...resourceData];
+    const isCrossFileDuplicate = createCrossFileDuplicateCheck();
 
     // [2026-10-27 jun 지시] 상담사 구분은 데이터 파일의 상담자 이름 기준 (개별/자원 X열, 일반 N열).
     // 팀구별 파일은 부서명 매핑용으로만 사용하고, 팀구별에 없는 상담사라도 행을 제외하지 않는다.
@@ -334,8 +350,10 @@ export const analyzeAllFiles = async (
     // 건수 진단 (개인정보 없이 사유별 건수만 집계)
     const newDiag = (fileLabel: string): FileCountDiagnostics => ({
         fileLabel, totalRows: 0, counted: 0, absentCounted: 0,
-        dropNoCounselor: 0, dropCounselorNotInTeam: 0, dropBadDate: 0, dropTypeUnknown: 0
+        dropNoCounselor: 0, dropCounselorNotInTeam: 0, dropBadDate: 0, dropTypeUnknown: 0, dropDuplicate: 0
     });
+    const caseMeeting: CaseMeetingSource = { contacts: {}, roster: [], discharges: [], emergencies: [] };
+
     const diagIndividual = newDiag('1.개별상담');
     const diagResource = newDiag('2.자원조정');
     const diagGeneral = newDiag('3.일반상담');
@@ -360,7 +378,23 @@ export const analyzeAllFiles = async (
         let diagnosisCodeRaw: any;
         let regNoRaw: any;
 
-        if (isNewFormat) {
+        const titled = (field: SessionField) => (row._columns?.[field] ? row[row._columns[field]] : undefined);
+        if (row._columns) {
+            counselorRaw = titled('counselor');
+            memberNameRaw = titled('memberName');
+            genderRaw = titled('gender');
+            ageRaw = titled('age');
+            diagnosisRaw = titled('diagnosis');
+            diagnosisCodeRaw = titled('diagnosisCode');
+            dateRaw = titled('date');
+            typeRaw = titled('type');
+            absentRaw = titled('absent');
+            emergencyRaw = titled('emergency');
+            problemAreaRaw = titled('problemArea');
+            needItemRaw = titled('needItem');
+            topicRaw = titled('topic');
+            contentRaw = titled('content');
+        } else if (isNewFormat) {
             // 신규 24열 양식 매핑 (설계서 §2 표 기준)
             counselorRaw = row['X'];
             memberNameRaw = row['D'];
@@ -434,6 +468,31 @@ export const analyzeAllFiles = async (
         else if (isPhone) sessionType = 'phone';
         else if (isMessage) sessionType = 'message';
         else if (isOther) sessionType = 'other';
+
+        if (date) {
+            const sessionKey = [row._category, counselor, memberNameStr, localDateKey(date), typeStr.replace(/\s/g, '')].join('|');
+            if (isCrossFileDuplicate(row._fileIndex, sessionKey)) { diag.dropDuplicate++; return; }
+        }
+
+        if (date) {
+            const method: ContactMethod | null = isInOffice ? 'walkIn' : isVisit ? 'visit' : isOnline ? 'online' : isPhone ? 'phone' : null;
+            const sourceLabel = row._category === 'individual' ? '개별상담' : '자원조정';
+            if (method) {
+                const group = caseGroupOf({ department: counselorMap[counselor], division: String(titled('division') ?? (isNewFormat ? row['C'] : '') ?? '') });
+                addContact(caseMeeting.contacts, { date: localDateKey(date), group, method });
+            }
+            if (isEmergency) {
+                caseMeeting.emergencies.push({
+                    source: sourceLabel,
+                    date: localDateKey(date),
+                    name: maskName(memberNameStr),
+                    agency: String(titled('agency') ?? (isNewFormat && row._category === 'individual' ? row['L'] : '') ?? '').trim(),
+                    intervention: String(topicRaw ?? '').trim().slice(0, 100),
+                    action: '',
+                    assignee: counselor,
+                });
+            }
+        }
 
         // 4. [2026-10-26 jun 결정 변경] 부재(노쇼) 건도 건수에 포함한다.
         //    단, faceToFaceSessions(연도 자동감지용)는 실제 진행 건만 유지한다.
@@ -614,6 +673,20 @@ export const analyzeAllFiles = async (
             return null;
         };
         const sessionType = resolveGeneralType(String(row['AH'] || '')) ?? resolveGeneralType(String(row['AI'] || ''));
+
+        const urgency = String(row['G'] ?? '');
+        const dispatched = isYes(row['H']);
+        if (sessionType === 'emergency' || dispatched || (urgency.includes('응급') && !urgency.includes('비응급'))) {
+            caseMeeting.emergencies.push({
+                source: '접수상담',
+                date: localDateKey(date as Date),
+                name: maskName(String(row['S'] ?? '').trim()),
+                agency: [row['AO'], row['AP']].map(value => String(value ?? '').trim()).filter(Boolean).join(' '),
+                intervention: dispatched ? '응급출동' : '응급개입',
+                action: [row['BB'], row['BC']].map(value => String(value ?? '').trim()).filter(Boolean).join(' ').slice(0, 100),
+                assignee: counselor,
+            });
+        }
 
         if (sessionType) {
             const perf = getOrCreatePerf(counselor);
@@ -856,6 +929,15 @@ export const analyzeAllFiles = async (
         });
     }
 
+    const ledger = fileMap['4.등퇴록대장'];
+    const registrations = ledger ? parseRegistrationSheet(await readSheetRows(ledger, '등록_리스트')) : [];
+    if (ledger) {
+        caseMeeting.roster = parseMemberSheet(await readSheetRows(ledger, '기준일 회원수_리스트'), null)
+            .map(({ program, birthDate, gender }) => ({ program, birthDate, gender }));
+        caseMeeting.discharges = parseMemberSheet(await readSheetRows(ledger, '퇴록_리스트'), '퇴록일')
+            .map(({ program, date }) => ({ program, date }));
+    }
+
     return {
         counselorPerformance: Object.values(counselorPerformance),
         memberPerformance: Object.values(memberPerformanceMap),
@@ -863,6 +945,8 @@ export const analyzeAllFiles = async (
         ispPlans: ispPlans,
         briefingMembers: briefingMembers,
         deregisteredRegNos: deregisteredRegNos,
+        registrations,
+        caseMeeting,
         diagnostics: { files: [diagIndividual, diagResource, diagGeneral] }
     };
 };

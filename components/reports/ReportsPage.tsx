@@ -17,6 +17,7 @@ import { Printer, FileDown, LayoutDashboard, Calendar, Users, TrendingUp } from 
 import { sanitizeExcelRows, sanitizeWorksheetStrings } from '../../utils/excelSanitize';
 import { AlertCircle, CheckCircle2, XCircle, ClipboardList } from 'lucide-react';
 import PerformanceReportView from './PerformanceReportView';
+import CaseMeetingReportView from './CaseMeetingReportView';
 
 // --- Constants ---
 const POLICE_REGEX = /경찰|지구대|파출소|112|117|치안|순찰|수사|형사|공무원|순경|경장|경사|경위|경감|경정|김태헌/;
@@ -737,6 +738,7 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
     };
     const [activeTab, setActiveTab] = useState<TabType>('all');
     const [showPerformanceReport, setShowPerformanceReport] = useState(false);
+    const [showCaseMeetingReport, setShowCaseMeetingReport] = useState(false);
     const [selectedTeam, setSelectedTeam] = useState<string>('전체');
 
     // 기간 필터 상태 (대시보드와 정합성을 위해 기본값은 빈 값 = 전체 기간)
@@ -1354,6 +1356,13 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
 
                     <div className="flex items-center gap-2">
                         <button
+                            onClick={() => setShowCaseMeetingReport(true)}
+                            className="flex items-center gap-3 px-6 py-4 bg-blue-900 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-blue-100 hover:bg-blue-800 transition-all hover:-translate-y-1 active:scale-95"
+                        >
+                            <ClipboardList size={20} />
+                            <span>사례회의 결과보고</span>
+                        </button>
+                        <button
                             onClick={() => setShowPerformanceReport(true)}
                             className="flex items-center gap-3 px-6 py-4 bg-emerald-600 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-emerald-100 hover:bg-emerald-700 transition-all hover:-translate-y-1 active:scale-95"
                         >
@@ -1378,6 +1387,9 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                 </div>
             </div>
 
+            {showCaseMeetingReport && (
+                <CaseMeetingReportView referrals={referrals} suicideAttempters={suicideAttempterReferrals} onClose={() => setShowCaseMeetingReport(false)} />
+            )}
             {showPerformanceReport && (
                 <PerformanceReportView referrals={referrals} suicideAttempters={suicideAttempterReferrals} onClose={() => setShowPerformanceReport(false)} />
             )}

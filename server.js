@@ -60,6 +60,8 @@ import {
 import { createExternalApiEngine, startExternalApiEngine } from './server/external-api/index.js';
 import { createMailIntake } from './server/mail-intake/index.js';
 import { notifyCriEscalations } from './server/referrals/criEscalation.js';
+import { createIntakeAssignment } from './server/intake-assignment/index.js';
+import { createCaseMeetingReports } from './server/reports/caseMeetingReports.js';
 
 // --- In-App Internal Notifications ---
 import {
@@ -998,7 +1000,16 @@ app.use('/api/surveys', surveyImportRouter);
 app.use('/api/external-api', externalApiEngine.engineRouter);
 const mailIntake = createMailIntake({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, getData, persistData, requireAdmin });
 app.use('/api/mail-intake', mailIntake.router);
+app.use('/api/intake-assignment', createIntakeAssignment({
+    getData,
+    persistData,
+    requireAuth,
+    requireAdmin,
+    getTeams: () => (getOrgSettings().teams || []).map(team => team.name),
+    notificationRepository: internalNotificationRepository,
+}).router);
 app.use('/api/notifications', notificationRouter);
+app.use('/api/case-meeting-reports', createCaseMeetingReports({ getData, persistData, requireAuth }).router);
 
 // 백업 대상 지정/실행 (대상은 BACKUP_TARGET_N_* 환경변수로만 등록됨)
 const backupService = createBackupService({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR });

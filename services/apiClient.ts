@@ -1,5 +1,6 @@
 import { User, Log, Referral, SuicideAttempterReferral, ToDo, CalendarEvent, Note, ActivityLog, ActivityEntry, ActivityFilters, WebsiteReferralSummary,
-    ExternalApiConfig, ExternalApiStatus, ExternalApiHistoryItem, ExternalApiTestResult, ExternalApiSyncJob, MailIntakeStatus, MailProviderId, MailProviderStatus
+    ExternalApiConfig, ExternalApiStatus, ExternalApiHistoryItem, ExternalApiTestResult, ExternalApiSyncJob, MailIntakeStatus, MailProviderId, MailProviderStatus,
+    IntakeAssignmentInfo, IntakeAssignmentSettings, CaseMeetingOverview, CaseMeetingReportInput
 } from '../types';
 import { classifyIncomingReferral, ReferralMatchKind } from '../utils/clientIdentity';
 
@@ -975,6 +976,32 @@ class ApiClient {
 
     // 호환성 유지용 빈 함수
     isAvailable(): boolean { return true; }
+
+    // New referral assignment (team, then staff)
+    async getIntakeAssignment(): Promise<IntakeAssignmentInfo> {
+        return this.request<IntakeAssignmentInfo>('/intake-assignment/settings');
+    }
+
+    async saveIntakeAssignmentSettings(settings: IntakeAssignmentSettings): Promise<{ settings: IntakeAssignmentSettings }> {
+        return this.request('/intake-assignment/settings', { method: 'PUT', body: JSON.stringify(settings) });
+    }
+
+    async assignPendingTeam(id: string, team: string | null): Promise<{ item: any }> {
+        return this.request(`/intake-assignment/pending/${encodeURIComponent(id)}/team`, { method: 'PUT', body: JSON.stringify({ team }) });
+    }
+
+    async assignPendingStaff(id: string, userId: string | null): Promise<{ item: any }> {
+        return this.request(`/intake-assignment/pending/${encodeURIComponent(id)}/staff`, { method: 'PUT', body: JSON.stringify({ userId }) });
+    }
+
+    // Case-meeting report (hand-entered parts, per month)
+    async getCaseMeetingReport(month: string): Promise<{ report: CaseMeetingReportInput | null; carryOver: CaseMeetingOverview | null }> {
+        return this.request(`/case-meeting-reports/${month}`);
+    }
+
+    async saveCaseMeetingReport(month: string, input: CaseMeetingReportInput): Promise<{ report: CaseMeetingReportInput }> {
+        return this.request(`/case-meeting-reports/${month}`, { method: 'PUT', body: JSON.stringify(input) });
+    }
 
     // Mail Intake Admin
     async getMailIntakeStatus(): Promise<MailIntakeStatus> {
