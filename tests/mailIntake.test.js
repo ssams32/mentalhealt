@@ -79,7 +79,7 @@ describe('runMailCycle', () => {
         logs = [];
     });
 
-    const parse = (filePath) => parseDocument(filePath, { ocrSetting: false });
+    const parse = (filePath, options) => parseDocument(filePath, { ...options, ocrSetting: false });
 
     it('saves the original mail, the attachment and its markdown, and records the result', async () => {
         const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'a1@test', attachments: [{ fileName: '의뢰서.pdf', content: formPdf }] }) }]);
@@ -137,14 +137,53 @@ describe('runMailCycle', () => {
         assert.equal(fs.existsSync(path.join(dir, '..', 'escape.pdf')), false);
     });
 
-    it('keeps non-PDF attachments as originals without analysing them', async () => {
-        const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'hwp@test', attachments: [{ fileName: '의뢰서.hwp', contentType: 'application/x-hwp', content: Buffer.from('HWP') }] }) }]);
+    it('keeps attachments it cannot read as originals without analysing them', async () => {
+        const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'jpg@test', attachments: [{ fileName: '사진.jpg', contentType: 'image/jpeg', content: Buffer.from('JPEG') }] }) }]);
         await runMailCycle({ source, store, parse, logger });
 
         const [record] = store.list();
         assert.equal(record.attachments[0].analysed, false);
         assert.equal(record.status, 'needs_review');
         assert.ok(fs.existsSync(store.filePath(record.mailKey, record.attachments[0].storedName)));
+    });
+
+    it('reads HWP and HWPX attachments', async () => {
+        const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'hangul@test', attachments: [
+            { fileName: '의뢰서.hwp', contentType: 'application/x-hwp', content: fs.readFileSync(path.join(fixtures, 'referral-form.hwp')) },
+            { fileName: '의뢰서.hwpx', contentType: 'application/octet-stream', content: fs.readFileSync(path.join(fixtures, 'referral-form.hwpx')) },
+        ] }) }]);
+        await runMailCycle({ source, store, parse, logger });
+
+        const [record] = store.list();
+        assert.deepEqual(record.attachments.map(a => a.format), ['hwp', 'hwpx']);
+        for (const att of record.attachments) {
+            assert.equal(att.analysed, true);
+            assert.match(fs.readFileSync(store.filePath(record.mailKey, att.markdownFile), 'utf8'), /홍길동/);
+        }
+    });
+
+    it('opens an encrypted PDF with the password written in the mail, without storing or logging it', async () => {
+        const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'locked@test', body: '의뢰서 보냅니다.\n비밀번호 : 900101', attachments: [{ fileName: '의뢰서.pdf', content: fs.readFileSync(path.join(fixtures, 'form-table-locked.pdf')) }] }) }]);
+        await runMailCycle({ source, store, parse, logger });
+
+        const [record] = store.list();
+        const att = record.attachments[0];
+        assert.equal(record.status, 'parsed');
+        assert.equal(att.locked, false);
+        assert.equal(att.passwordSource, 'body');
+        assert.match(fs.readFileSync(store.filePath(record.mailKey, att.markdownFile), 'utf8'), /홍길동/);
+        assert.equal(JSON.stringify(record).includes('900101'), false);
+        assert.equal(logs.join('\n').includes('900101'), false);
+    });
+
+    it('sends an encrypted PDF it cannot open to review', async () => {
+        const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'nopw@test', body: '암호는 대상자 생년월일입니다.', attachments: [{ fileName: '의뢰서.pdf', content: fs.readFileSync(path.join(fixtures, 'form-table-locked.pdf')) }] }) }]);
+        await runMailCycle({ source, store, parse, logger });
+
+        const [record] = store.list();
+        assert.equal(record.status, 'needs_review');
+        assert.equal(record.attachments[0].locked, true);
+        assert.equal(record.attachments[0].error, 'PDF_PASSWORD_NOT_FOUND');
     });
 
     it('retries a failed mail from the saved original and stops after the limit', async () => {

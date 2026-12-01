@@ -72,6 +72,7 @@ Icon
 # Temporary E2E test dirs & attachments & generated PDFs
 .test_mock_e2e_tmp_*
 *.pdf
+!tests/fixtures/mail-intake/*.pdf
 app/data/mock/
 app/data/staging/
 app/data/attachments/

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { simpleParser } from 'mailparser';
 import { mailKeyFor } from './mailStore.js';
+import { findPasswordCandidates } from './passwordCandidates.js';
 
 export const MAX_ATTEMPTS = 3;
 const DEFAULT_PARSE_TIMEOUT_MS = 2 * 60 * 1000;
@@ -15,7 +16,7 @@ function storedNameFor(index, fileName) {
     return `attachment-${index + 1}${/^\.[a-z0-9]{1,8}$/.test(ext) ? ext : ''}`;
 }
 
-const isPdf = (attachment) => attachment.contentType === 'application/pdf' || /\.pdf$/i.test(attachment.filename || '');
+const isReadable = (attachment) => attachment.contentType === 'application/pdf' || /\.(pdf|hwp|hwpx)$/i.test(attachment.filename || '');
 
 function withTimeout(promise, ms) {
     let timer;
@@ -48,6 +49,11 @@ async function saveNewMail(raw, store) {
 async function analyse(record, { store, parse, parseTimeoutMs }) {
     const mail = await simpleParser(store.readFile(record.mailKey, ORIGINAL));
     store.writeFile(record.mailKey, 'body.txt', mail.text ?? '');
+    const passwords = findPasswordCandidates({
+        subject: mail.subject ?? '',
+        body: mail.text ?? '',
+        fileNames: mail.attachments.map(a => a.filename || ''),
+    });
     const attachments = [];
     for (const [index, attachment] of mail.attachments.entries()) {
         const storedName = storedNameFor(index, attachment.filename);
@@ -60,17 +66,20 @@ async function analyse(record, { store, parse, parseTimeoutMs }) {
             sha256: sha256(attachment.content),
             analysed: false,
         };
-        if (isPdf(attachment) && attachment.size <= MAX_ANALYSED_BYTES) {
-            const doc = await withTimeout(parse(store.filePath(record.mailKey, storedName)), parseTimeoutMs);
+        if (isReadable(attachment) && attachment.size <= MAX_ANALYSED_BYTES) {
+            const doc = await withTimeout(parse(store.filePath(record.mailKey, storedName), { passwords }), parseTimeoutMs);
             const markdownFile = `${storedName}.md`;
             store.writeFile(record.mailKey, markdownFile, doc.markdown);
             Object.assign(entry, {
                 analysed: true,
+                format: doc.format,
                 markdownFile,
                 pages: doc.pageCount,
                 parseMs: doc.elapsedMs,
                 usedOcr: doc.usedOcr,
                 needsManualReview: doc.needsManualReview,
+                locked: doc.locked,
+                passwordSource: doc.passwordSource,
                 ...(doc.error ? { error: doc.error } : {}),
             });
         }

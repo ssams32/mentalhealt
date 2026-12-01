@@ -114,6 +114,54 @@ describe('parseDocument: no pages returned', () => {
     });
 });
 
+describe('parseDocument: Hangul documents', () => {
+    it('reads an HWP file, judging the format from its content rather than its name', async () => {
+        const renamed = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mail-parse-')), 'looks-like.pdf');
+        fs.copyFileSync(fixture('referral-form.hwp'), renamed);
+        const doc = await parseDocument(renamed);
+        assert.equal(doc.format, 'hwp');
+        assert.match(doc.markdown, /홍길동/);
+        assert.equal(doc.locked, false);
+        assert.equal(doc.usedOcr, false);
+        assert.equal(doc.needsManualReview, false);
+    });
+
+    it('reads every HWPX section as a page and stops at maxPages', async () => {
+        const doc = await parseDocument(fixture('referral-form.hwpx'), { maxPages: 2 });
+        assert.equal(doc.format, 'hwpx');
+        assert.equal(doc.pageCount, 11);
+        assert.equal(doc.pages.length, 2);
+        assert.match(doc.markdown, /010-1234-5678/);
+    });
+
+    it('flags a password-protected HWP as locked for review', async () => {
+        const doc = await parseDocument(fixture('locked.hwp'), { passwords: [{ value: '1234', source: 'body' }] });
+        assert.equal(doc.locked, true);
+        assert.equal(doc.needsManualReview, true);
+        assert.equal(doc.error, 'HWP_PASSWORD_PROTECTED');
+    });
+});
+
+describe('parseDocument: encrypted PDF', () => {
+    it('reports a locked PDF when no candidate opens it', async () => {
+        const doc = await parseDocument(fixture('form-table-locked.pdf'), { passwords: [{ value: '0000', source: 'body' }] });
+        assert.equal(doc.locked, true);
+        assert.equal(doc.needsManualReview, true);
+        assert.equal(doc.error, 'PDF_PASSWORD_NOT_FOUND');
+        assert.equal(doc.markdown, '');
+    });
+
+    it('opens it with the first candidate that works and says only where it came from', async () => {
+        const doc = await parseDocument(fixture('form-table-locked.pdf'), {
+            passwords: [{ value: '1111', source: 'body' }, { value: '900101', source: 'filename' }],
+        });
+        assert.equal(doc.locked, false);
+        assert.equal(doc.passwordSource, 'filename');
+        assert.match(doc.markdown, /홍길동/);
+        assert.equal(JSON.stringify(doc).includes('900101'), false);
+    });
+});
+
 describe('documentParser source', () => {
     it('does not use network modules', () => {
         const source = fs.readFileSync(new URL('../server/mail-intake/documentParser.js', import.meta.url), 'utf8');
