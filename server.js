@@ -1873,14 +1873,11 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
         const isAdmin = userRole === 'admin';
 
         const referrals = getData('Referrals', []);
+        const exactFileUrl = `/attachments/${safeFolder}/${encodeURIComponent(safeFile)}`;
         const connectedReferral = referrals.find(r =>
-            r && (
-                r.referralId === safeFolder ||
-                r.refNo === safeFolder ||
-                r.sourceSubmissionId === safeFolder ||
-                r.sourceSurveyId === safeFolder ||
-                (r.attachments && r.attachments.some(a => a && (a.id === safeFile || a.url?.includes(encodeURIComponent(safeFile)) || a.url?.includes(encodeURIComponent(safeFolder)))))
-            )
+            r && (r.referralId === safeFolder || r.refNo === safeFolder || r.sourceSubmissionId === safeFolder || r.sourceSurveyId === safeFolder)
+        ) || referrals.find(r =>
+            r && Array.isArray(r.attachments) && r.attachments.some(a => a && (a.url === exactFileUrl || a.url === `/attachments/${safeFolder}/${safeFile}`))
         );
 
         const submissions = surveyRepository.getSurveySubmissions();
@@ -2512,6 +2509,23 @@ const handleReferralUpdate = async (req, res) => {
 app.put('/api/referrals', requireAuth, handleReferralUpdate);
 app.put('/api/referrals/:id', requireAuth, handleReferralUpdate);
 
+let trashQueue = Promise.resolve();
+
+/**
+ * Runs requests that move records into or out of the Trash one at a time, so a failed request rolling
+ * the Trash back cannot erase an item another request added in the meantime.
+ */
+const trashLock = (req, res, next) => {
+    const previous = trashQueue;
+    let release;
+    trashQueue = new Promise(resolve => { release = resolve; });
+    previous.then(() => {
+        res.once('finish', release);
+        res.once('close', release);
+        next();
+    });
+};
+
 const handleReferralDelete = async (req, res) => {
     try {
         const targetId = req.params.id || req.params.refNo || req.body?.referralId || req.body?.refNo;
@@ -2609,8 +2623,8 @@ const handleReferralDelete = async (req, res) => {
     }
 };
 
-app.delete('/api/referrals/:refNo', requireAuth, requireAdmin, handleReferralDelete);
-app.delete('/api/referrals', requireAuth, requireAdmin, handleReferralDelete);
+app.delete('/api/referrals/:refNo', requireAuth, requireAdmin, trashLock, handleReferralDelete);
+app.delete('/api/referrals', requireAuth, requireAdmin, trashLock, handleReferralDelete);
 
 // SUICIDE ATTEMPTERS
 app.get('/api/suicideattempters', requireAuth, (req, res) => {
@@ -3326,8 +3340,12 @@ app.get('/api/pending-referrals/status', requireAuth, (req, res) => {
 });
 
 app.post('/api/pending-referrals', requireAuth, async (req, res) => {
+    const item = req.body;
+    if (!item || typeof item !== 'object' || Array.isArray(item) || !String(item.name || '').trim()) {
+        return res.status(400).json({ success: false, error: '이름이 있는 의뢰 한 건(객체)이 필요합니다.' });
+    }
     const list = getData('PendingReferrals', []);
-    list.push(req.body);
+    list.push(item);
     await persistData('PendingReferrals', list);
     res.json({ success: true });
 });
@@ -3475,7 +3493,7 @@ app.post('/api/users/change-password', requireAuth, async (req, res) => {
     }
 });
 
-app.post('/api/referrals/bulk-delete', requireAuth, requireAdmin, async (req, res) => {
+app.post('/api/referrals/bulk-delete', requireAuth, requireAdmin, trashLock, async (req, res) => {
     try {
         const userRole = (req.auth?.role || req.auth?.userRole || 'user').toLowerCase();
         if (userRole !== 'admin') {
@@ -3573,17 +3591,20 @@ app.post('/api/referrals/bulk-delete', requireAuth, requireAdmin, async (req, re
 
 app.put('/api/suicideattempters', requireAuth, async (req, res) => {
     const updatedSA = req.body;
+    if (!updatedSA || typeof updatedSA !== 'object' || Array.isArray(updatedSA) || !updatedSA.uid) {
+        return res.status(400).json({ success: false, error: "uid가 있는 자살시도자 기록이 필요합니다." });
+    }
     const records = getData('SuicideAttempters', []);
     const index = records.findIndex(r => r.uid === updatedSA.uid);
     if (index !== -1) {
-        records[index] = updatedSA;
+        records[index] = { ...records[index], ...updatedSA };
         await persistData('SuicideAttempters', records);
         return res.json({ success: true });
     }
     res.status(404).json({ success: false, error: "Record not found" });
 });
 
-app.delete('/api/suicideattempters/:uid', requireAdmin, async (req, res) => {
+app.delete('/api/suicideattempters/:uid', requireAdmin, trashLock, async (req, res) => {
     const { uid } = req.params;
     console.log(`[DELETE] Request for SuicideAttempter: ${uid}`);
 
@@ -3599,9 +3620,9 @@ app.delete('/api/suicideattempters/:uid', requireAdmin, async (req, res) => {
             _trashSource: 'SuicideAttempters',
             deletedAt: new Date().toISOString()
         });
+        await persistData('Trash', trash);
         records.splice(index, 1);
         await persistData('SuicideAttempters', records);
-        await persistData('Trash', trash);
 
         console.log(`[DELETE] Successfully removed: ${uid}`);
         res.json({ success: true, movedToTrash: true });
@@ -3612,7 +3633,7 @@ app.delete('/api/suicideattempters/:uid', requireAdmin, async (req, res) => {
     }
 });
 
-app.post('/api/suicideattempters/bulk-delete', requireAdmin, async (req, res) => {
+app.post('/api/suicideattempters/bulk-delete', requireAdmin, trashLock, async (req, res) => {
     const { uids } = req.body;
     console.log(`[BULK-DELETE] Request for UIDs: ${JSON.stringify(uids)}`);
 
@@ -3637,11 +3658,10 @@ app.post('/api/suicideattempters/bulk-delete', requireAdmin, async (req, res) =>
             });
         });
 
-        // Remove from main list
-        records = records.filter(r => !uids.includes(r.uid));
-
-        await persistData('SuicideAttempters', records);
         await persistData('Trash', trash);
+
+        records = records.filter(r => !uids.includes(r.uid));
+        await persistData('SuicideAttempters', records);
         console.log(`[BULK-DELETE] Removed ${itemsToDelete.length} items.`);
     } else {
         console.warn(`[BULK-DELETE] None of the requested items found. Returning success.`);
@@ -3704,7 +3724,7 @@ app.get('/api/trash', requireAuth, requireAdmin, (req, res) => {
     res.json(getData('Trash', []));
 });
 
-app.post('/api/trash/restore', requireAuth, requireAdmin, async (req, res) => {
+app.post('/api/trash/restore', requireAuth, requireAdmin, trashLock, async (req, res) => {
     try {
         const { id } = req.body;
         if (!id) {
@@ -3816,7 +3836,7 @@ app.post('/api/trash/restore', requireAuth, requireAdmin, async (req, res) => {
     }
 });
 
-app.delete('/api/trash/:id', requireAuth, requireAdmin, async (req, res) => {
+app.delete('/api/trash/:id', requireAuth, requireAdmin, trashLock, async (req, res) => {
     try {
         const { id } = req.params;
         let trash = getData('Trash', []);
