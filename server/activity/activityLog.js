@@ -50,7 +50,49 @@ const ROUTE_ACTIONS = [
     ['POST', /^\/api\/budget\/metadata$/, '예산', '예산 설정 저장'],
     ['POST', /^\/api\/budget\/hierarchy$/, '예산', '예산 항목 구조 저장', req => req.query?.year],
     ['POST', /^\/api\/pcassets$/, '자산', '자산 저장'],
+    ['POST', /^\/api\/upload$/, '첨부파일', '업로드', req => req.body?.fileName || req.body?.name],
+    ['DELETE', /^\/api\/deleteFile\/([^/]+)\/([^/]+)$/, '첨부파일', '삭제', (req, m) => decodeURIComponent(m[2])],
+    ['POST', /^\/api\/analysis-results$/, '사례분석', '분석 결과 저장', req => req.body?.name],
+    ['DELETE', /^\/api\/analysis-results\/([^/]+)$/, '사례분석', '분석 결과 삭제', (req, m) => decodeURIComponent(m[1])],
+    ['POST', /^\/api\/analysis\/current$/, '사례분석', '현재 분석 저장'],
+    ['POST', /^\/api\/analysis\/briefing-comments$/, '사례분석', '브리핑 코멘트 등록'],
+    ['PUT', /^\/api\/analysis\/briefing-comments$/, '사례분석', '브리핑 코멘트 수정'],
+    ['DELETE', /^\/api\/analysis\/briefing-comments$/, '사례분석', '브리핑 코멘트 삭제'],
+    ['DELETE', /^\/api\/pending-referrals\/([^/]+)$/, '홈페이지 의뢰', '의뢰 제외', (req, m) => decodeURIComponent(m[1])],
+    ['POST', /^\/api\/website-referrals\/sync$/, '홈페이지 의뢰', '새로고침(동기화)'],
+    ['POST', /^\/api\/surveys\/import$/, '온라인 설문', '수동 가져오기'],
+    ['POST', /^\/api\/surveys\/campaigns$/, '온라인 설문', '캠페인 생성', req => req.body?.code],
+    ['PATCH', /^\/api\/surveys\/campaigns\/([^/]+)$/, '온라인 설문', '캠페인 수정', (req, m) => decodeURIComponent(m[1])],
+    ['POST', /^\/api\/surveys\/bulk-campaign$/, '온라인 설문', '캠페인 일괄 지정', req => `${(req.body?.submissionIds || []).length}건 → ${req.body?.campaignCode || ''}`],
+    ['POST', /^\/api\/surveys\/bulk-delete$/, '온라인 설문', '일괄 삭제', req => `${(req.body?.submissionIds || []).length}건`],
+    ['POST', /^\/api\/surveys\/bulk-assign$/, '온라인 설문', '담당자 일괄 배정', req => `${(req.body?.submissionIds || []).length}건 → ${req.body?.targetUserId || ''}`],
+    ['POST', /^\/api\/surveys\/([^/]+)\/assign$/, '온라인 설문', '담당자 배정', (req, m) => `${m[1]} → ${req.body?.assignedUserId || ''}`],
+    ['POST', /^\/api\/surveys\/([^/]+)\/reassign$/, '온라인 설문', '담당자 변경', (req, m) => `${m[1]} → ${req.body?.assignedUserId || ''}`],
+    ['POST', /^\/api\/surveys\/([^/]+)\/unassign$/, '온라인 설문', '담당자 배정 해제', (req, m) => m[1]],
+    ['POST', /^\/api\/surveys\/([^/]+)\/consultation-status$/, '온라인 설문', '상담 상태 변경', (req, m) => `${m[1]} → ${req.body?.consultationStatus || ''}`],
+    ['POST', /^\/api\/surveys\/submissions\/([^/]+)\/soft-delete$/, '온라인 설문', '응답 삭제', (req, m) => m[1]],
+    ['POST', /^\/api\/surveys\/admin\/submissions\/([^/]+)\/restore$/, '온라인 설문', '응답 복원', (req, m) => m[1]],
+    ['DELETE', /^\/api\/surveys\/admin\/submissions\/([^/]+)$/, '온라인 설문', '응답 영구 삭제', (req, m) => m[1]],
+    ['POST', /^\/api\/assets-v2\/assets$/, '자산관리', '자산 등록', req => req.body?.name],
+    ['PATCH', /^\/api\/assets-v2\/assets\/([^/]+)$/, '자산관리', '자산 수정', (req, m) => decodeURIComponent(m[1])],
+    ['DELETE', /^\/api\/assets-v2\/assets\/([^/]+)$/, '자산관리', '자산 삭제', (req, m) => decodeURIComponent(m[1])],
+    ['POST', /^\/api\/assets-v2\/inventory-checks$/, '자산관리', '재물조사 제출'],
+    ['POST', /^\/api\/assets-v2\/imports(\/xlsx)?$/, '자산관리', '자산 가져오기'],
 ];
+
+const UNRECORDED_ROUTES = [
+    /^\/api\/auth\//,
+    /^\/api\/activity$/,
+    /^\/api\/referrals/,
+    /^\/api\/saveNotes$/,
+    /^\/api\/setup$/,
+    /^\/api\/website-referrals\/mark-seen$/,
+    /^\/api\/officialdocs\/sync$/,
+    /^\/api\/surveys\/admin\/purge-demo\/dry-run$/,
+];
+
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const MERGE_WINDOW_MS = 10 * 60 * 1000;
 
 const KO_DATE = /(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.?\s*(오전|오후)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?/;
 
@@ -110,31 +152,38 @@ export function createActivityLog({ getData, persistData }) {
         if (!entries.length) return;
         const at = new Date().toISOString();
         const logs = getData(ACTIVITY_FILE, []);
-        entries.forEach((entry, i) => logs.push({
-            id: `act_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`,
-            at,
-            kind: entry.kind || 'work',
-            userId: actorId || '',
-            user: userNameOf(actorId) || actorId || 'system',
-            menu: entry.menu || '',
-            action: entry.action,
-            target: entry.target ? String(entry.target) : '',
-            details: entry.details || '',
-        }));
+        entries.forEach((entry, i) => {
+            const next = {
+                id: `act_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`,
+                at,
+                kind: entry.kind || 'work',
+                userId: actorId || '',
+                user: userNameOf(actorId) || actorId || 'system',
+                menu: entry.menu || '',
+                action: entry.action,
+                target: entry.target ? String(entry.target) : '',
+                details: entry.details || '',
+            };
+            const previous = logs.findLast(l => l && l.userId === next.userId && l.kind === next.kind && l.menu === next.menu && l.action === next.action && l.target === next.target);
+            const isRepeat = previous && previous.details === next.details && Date.parse(at) - Date.parse(previous.at) < MERGE_WINDOW_MS;
+            if (isRepeat) previous.at = at;
+            else logs.push(next);
+        });
         if (logs.length > MAX_ENTRIES) logs.splice(0, logs.length - MAX_ENTRIES);
         await persistData(ACTIVITY_FILE, logs);
     };
 
     const routeRecorder = (req, res, next) => {
-        if (req.method === 'GET') return next();
+        if (!MUTATING_METHODS.has(req.method)) return next();
         const path = req.originalUrl.split('?')[0];
+        if (UNRECORDED_ROUTES.some(pattern => pattern.test(path))) return next();
         const rule = ROUTE_ACTIONS.find(([method, pattern]) => method === req.method && pattern.test(path));
-        if (!rule) return next();
-        const [, pattern, menu, action, targetOf] = rule;
         res.on('finish', () => {
             if (res.statusCode >= 400 || !req.auth) return;
-            const target = targetOf ? targetOf(req, path.match(pattern)) : '';
-            record(req.auth.id, [{ menu, action, target }]).catch(err => console.error('❌ activity log write failed:', err.message));
+            const entry = rule
+                ? { menu: rule[2], action: rule[3], target: rule[4] ? rule[4](req, path.match(rule[1])) : '' }
+                : { menu: '기타', action: `${req.method} 요청`, details: path };
+            record(req.auth.id, [entry]).catch(err => console.error('❌ activity log write failed:', err.message));
         });
         next();
     };
