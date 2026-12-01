@@ -57,8 +57,6 @@ export default defineConfig(({ mode }) => {
     optimizeDeps: {
       exclude: [
         'tesseract.js',
-        'y-webrtc',
-        'yjs',
       ],
       include: [
         'react',
@@ -66,7 +64,6 @@ export default defineConfig(({ mode }) => {
         'react-dom/client',
         'lucide-react',
         'recharts',
-        'framer-motion',
         'lodash',
         'uuid',
       ],
