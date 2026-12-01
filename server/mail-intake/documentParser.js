@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { LiteParse, models } from '@llamaindex/liteparse';
 import { readHwp, readHwpx } from './hwpReader.js';
 
 const DEFAULT_MAX_PAGES = 30;
@@ -9,6 +8,9 @@ const MIN_TEXT_CHARS_PER_PAGE = 20;
 const CFB_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 const PDF_PASSWORD_ERROR = /password/i;
+
+let liteParse;
+const loadLiteParse = () => (liteParse ??= import('@llamaindex/liteparse'));
 
 /**
  * LiteParse settings for this deployment. OCR runs only through the locally installed, fully
@@ -38,7 +40,7 @@ function detectFormat(filePath) {
     return 'pdf';
 }
 
-async function openPdf(filePath, config, passwords) {
+async function openPdf(LiteParse, filePath, config, passwords) {
     for (const candidate of [null, ...passwords]) {
         try {
             const result = await new LiteParse(candidate ? { ...config, password: candidate.value } : config).parse(filePath);
@@ -51,8 +53,14 @@ async function openPdf(filePath, config, passwords) {
 }
 
 async function parsePdf(filePath, { maxPages, ocrSetting, passwords }) {
-    const config = buildParserConfig({ ocrSetting, installedModels: models.list(), maxPages });
-    const opened = await openPdf(filePath, config, passwords);
+    let lib;
+    try {
+        lib = await loadLiteParse();
+    } catch {
+        return { error: 'PDF_PARSER_UNAVAILABLE' };
+    }
+    const config = buildParserConfig({ ocrSetting, installedModels: lib.models.list(), maxPages });
+    const opened = await openPdf(lib.LiteParse, filePath, config, passwords);
     if (!opened) return { locked: true, error: 'PDF_PASSWORD_NOT_FOUND' };
     const pages = opened.result.pages.map(page => ({ pageNum: page.pageNum, markdown: page.markdown || '' }));
     return { pages, pageCount: opened.result.totalPages, usedOcr: config.ocrEnabled, passwordSource: opened.passwordSource };
