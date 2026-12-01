@@ -1,0 +1,385 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import { createAssetRouter } from '../server/assets/index.js';
+import { nextAssetNumbers } from '../server/assets/assetStateMachine.js';
+
+const USERS = {
+    admin: { id: 'admin', name: '관리자', role: 'admin', team: '증진팀' },
+    lead: { id: 'lead', name: '증진팀장', role: 'manager', team: '증진팀' },
+    staff: { id: 'staff', name: '김직원', role: 'user', team: '증진팀' },
+    auditor: { id: 'auditor', name: '조사담당', role: 'user', team: '증진팀', permissions: ['ASSET_AUDIT_ACCESS'] },
+};
+
+const ROOM_A = { id: 'room-a', kind: 'room', name: '1층 사무실', code: 'R1', parentId: 'floor-1', isActive: true };
+const ROOM_B = { id: 'room-b', kind: 'room', name: '상담실', code: 'R2', parentId: 'floor-1', isActive: true };
+const CATEGORY_PC = { id: 'cat-pc', code: 'PC', name: '컴퓨터', isActive: true };
+
+async function serve() {
+    const tables = {
+        Asset_Spaces: [{ id: 'floor-1', kind: 'floor', name: '1층', code: 'F1', parentId: 'building-1', floorNumber: 1, isActive: true }, ROOM_A, ROOM_B],
+        Asset_Categories: [CATEGORY_PC],
+    };
+    let actor = 'admin';
+    const requireAuth = (req, res, next) => { req.auth = USERS[actor]; next(); };
+    const requireAdmin = (req, res, next) => (USERS[actor].role === 'admin' ? requireAuth(req, res, next) : res.status(403).json({ error: 'forbidden' }));
+    const app = express();
+    app.use(express.json());
+    app.use('/api/assets-v2', createAssetRouter({
+        requireAuth,
+        requireAdmin,
+        getData: (name, fallback = []) => tables[name] ?? fallback,
+        persistData: async (name, value) => { tables[name] = value; },
+    }));
+    const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    const base = `http://127.0.0.1:${server.address().port}/api/assets-v2`;
+    const call = async (as, method, route, body) => {
+        actor = as;
+        const res = await fetch(base + route, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+        return { status: res.status, json: await res.json() };
+    };
+    const register = async (input) => (await call('admin', 'POST', '/assets', input)).json.data;
+    const startPlan = async (input = {}) => {
+        const plan = (await call('admin', 'POST', '/inventory-plans', { name: '12월 재물조사', ...input })).json.data;
+        return (await call('admin', 'POST', `/inventory-plans/${plan.id}/start`, {})).json.data;
+    };
+    return { call, tables, register, startPlan, close: () => server.close() };
+}
+
+const withApi = (run) => async () => {
+    const api = await serve();
+    try { await run(api); } finally { api.close(); }
+};
+
+describe('nextAssetNumbers', () => {
+    it('continues after the highest number with the same prefix and year', () => {
+        const existing = ['PC-2026-001', 'pc-2026-007', 'PC-2025-040', '비품-2026-003', 'PC-2026-메모'];
+        assert.deepEqual(nextAssetNumbers({ existingNumbers: existing, prefix: 'PC', year: 2026, count: 2 }), ['PC-2026-008', 'PC-2026-009']);
+        assert.deepEqual(nextAssetNumbers({ existingNumbers: existing, prefix: 'PC', year: 2027, count: 1 }), ['PC-2027-001']);
+    });
+
+    it('keeps counting past 999', () => {
+        assert.deepEqual(nextAssetNumbers({ existingNumbers: ['비품-2026-999'], prefix: '비품', year: 2026, count: 1 }), ['비품-2026-1000']);
+    });
+});
+
+describe('registering an asset', () => {
+    it('numbers the asset from its category and acquisition year when no number is given', withApi(async (api) => {
+        const first = await api.call('lead', 'POST', '/assets', { name: '노트북', categoryId: 'cat-pc', acquisitionDate: '2026-03-02' });
+        assert.equal(first.status, 201);
+        assert.equal(first.json.data.assetNumber, 'PC-2026-001');
+        assert.equal((await api.register({ name: '노트북', categoryId: 'cat-pc', acquisitionDate: '2026-05-01' })).assetNumber, 'PC-2026-002');
+        assert.match((await api.register({ name: '의자' })).assetNumber, /^비품-\d{4}-001$/);
+    }));
+
+    it('keeps a number the institution already uses', withApi(async (api) => {
+        assert.equal((await api.register({ name: '프린터', assetNumber: '이천-0042' })).assetNumber, '이천-0042');
+    }));
+
+    it('registers several identical items at once, each with its own number and the same room', withApi(async (api) => {
+        const res = await api.call('admin', 'POST', '/assets', { name: '접이식 의자', quantity: 3, acquisitionDate: '2026-01-10', location: { roomId: 'room-b' } });
+        assert.equal(res.status, 201);
+        assert.deepEqual(res.json.created.map(a => a.assetNumber), ['비품-2026-001', '비품-2026-002', '비품-2026-003']);
+        assert.deepEqual(res.json.created.map(a => a.roomName), ['상담실', '상담실', '상담실']);
+        assert.equal(api.tables.Asset_Assets.length, 3);
+    }));
+
+    it('refuses a quantity together with a typed number, and a quantity out of range', withApi(async (api) => {
+        assert.equal((await api.call('admin', 'POST', '/assets', { name: '의자', assetNumber: 'X-1', quantity: 2 })).status, 400);
+        assert.equal((await api.call('admin', 'POST', '/assets', { name: '의자', quantity: 0 })).status, 400);
+        assert.equal((await api.call('admin', 'POST', '/assets', { name: '의자', quantity: 51 })).status, 400);
+        assert.equal(api.tables.Asset_Assets, undefined);
+    }));
+});
+
+describe('issuing QR codes for every asset that has none', () => {
+    it('gives each such asset one code and leaves existing codes alone', withApi(async (api) => {
+        const a = await api.register({ name: '노트북' });
+        const b = await api.register({ name: '의자' });
+        const own = (await api.call('admin', 'POST', `/assets/${a.id}/qr-codes`, {})).json.data;
+        const res = await api.call('admin', 'POST', '/qr-codes/issue-missing', {});
+        assert.equal(res.status, 200);
+        assert.equal(res.json.issuedCount, 1);
+        const active = api.tables.Asset_QrCodes.filter(q => q.status === 'ACTIVE');
+        assert.deepEqual(active.map(q => q.assetId).sort(), [a.id, b.id].sort());
+        assert.equal(active.find(q => q.assetId === a.id).publicToken, own.publicToken);
+        assert.equal((await api.call('admin', 'POST', '/qr-codes/issue-missing', {})).json.issuedCount, 0);
+    }));
+
+    it('lists the active code of each asset for label printing', withApi(async (api) => {
+        const a = await api.register({ name: '노트북' });
+        await api.register({ name: '의자' });
+        await api.call('admin', 'POST', `/assets/${a.id}/qr-codes`, {});
+        await api.call('admin', 'POST', `/assets/${a.id}/qr-codes/reissue`, {});
+        const listed = (await api.call('lead', 'GET', '/qr-codes/active')).json.data;
+        assert.equal(listed.length, 1);
+        assert.equal(listed[0].assetId, a.id);
+        assert.equal(listed[0].tokenVersion, 2);
+    }));
+
+    it('is for admins only', withApi(async (api) => {
+        await api.register({ name: '노트북' });
+        assert.equal((await api.call('lead', 'POST', '/qr-codes/issue-missing', {})).status, 403);
+    }));
+});
+
+describe('scanning a QR code', () => {
+    const issue = async (api, asset) => (await api.call('admin', 'POST', `/assets/${asset.id}/qr-codes`, {})).json.data.publicToken;
+
+    it('shows the asset and the survey in progress that is waiting for it', withApi(async (api) => {
+        const asset = await api.register({ name: '노트북', location: { roomId: 'room-a' } });
+        const token = await issue(api, asset);
+        const before = await api.call('auditor', 'GET', `/qr/${token}`);
+        assert.equal(before.status, 200);
+        assert.equal(before.json.data.asset.name, '노트북');
+        assert.equal(before.json.data.asset.roomName, '1층 사무실');
+        assert.deepEqual(before.json.data.surveys, []);
+        assert.equal(before.json.data.canSubmit, true);
+
+        const plan = await api.startPlan();
+        const during = (await api.call('auditor', 'GET', `/qr/${token}`)).json.data;
+        assert.deepEqual(during.surveys.map(s => [s.planId, s.planName, s.status]), [[plan.id, '12월 재물조사', 'UNCHECKED']]);
+        assert.deepEqual(during.surveys[0].remaining, { unchecked: 1, total: 1 });
+    }));
+
+    it('tells staff without survey permission that they cannot confirm', withApi(async (api) => {
+        const token = await issue(api, await api.register({ name: '노트북' }));
+        assert.equal((await api.call('staff', 'GET', `/qr/${token}`)).json.data.canSubmit, false);
+    }));
+
+    it('rejects an unknown code and a replaced one', withApi(async (api) => {
+        const asset = await api.register({ name: '노트북' });
+        const old = await issue(api, asset);
+        await api.call('admin', 'POST', `/assets/${asset.id}/qr-codes/reissue`, {});
+        assert.equal((await api.call('auditor', 'GET', `/qr/${old}`)).status, 410);
+        assert.equal((await api.call('auditor', 'GET', '/qr/AAAAAAAAAAAAAAAAAAAAAAAA')).status, 404);
+    }));
+});
+
+describe('confirming assets in a survey', () => {
+    it('settles a normal confirmation at once, without an admin review, and stamps the location as verified', withApi(async (api) => {
+        const asset = await api.register({ name: '노트북', location: { roomId: 'room-a' } });
+        const plan = await api.startPlan();
+        const res = await api.call('auditor', 'POST', '/inventory-checks', { planId: plan.id, assetId: asset.id, isQrScanned: true });
+        assert.equal(res.status, 201);
+        assert.equal(res.json.data.approvalStatus, 'APPROVED');
+        assert.equal(res.json.data.autoApproved, true);
+        assert.equal(api.tables.Asset_InventoryTargets[0].status, 'APPROVED');
+        assert.ok(api.tables.Asset_Locations[0].lastVerifiedAt);
+        assert.equal(api.tables.Asset_Locations[0].roomId, 'room-a');
+    }));
+
+    it('still sends a problem to the admin and never moves the official location by itself', withApi(async (api) => {
+        const asset = await api.register({ name: '노트북', location: { roomId: 'room-a' } });
+        const plan = await api.startPlan();
+        const res = await api.call('auditor', 'POST', '/inventory-checks', {
+            planId: plan.id, assetId: asset.id, isLocationMatched: false, resultStatus: 'LOCATION_MISMATCH', actualRoomId: 'room-b',
+        });
+        assert.equal(res.json.data.approvalStatus, 'PENDING');
+        assert.equal(api.tables.Asset_InventoryTargets[0].status, 'SUBMITTED');
+        assert.equal(api.tables.Asset_Locations[0].roomId, 'room-a');
+        assert.equal(api.tables.Asset_Locations[0].lastVerifiedAt, null);
+    }));
+});
+
+describe('closing a survey with assets nobody found', () => {
+    it('records every unchecked asset as not found for the admin to review, so the survey can be completed', withApi(async (api) => {
+        const found = await api.register({ name: '노트북' });
+        await api.register({ name: '의자' });
+        await api.register({ name: '빔프로젝터' });
+        const plan = await api.startPlan();
+        await api.call('auditor', 'POST', '/inventory-checks', { planId: plan.id, assetId: found.id });
+        assert.equal((await api.call('admin', 'POST', `/inventory-plans/${plan.id}/complete`, {})).status, 409);
+
+        const marked = await api.call('admin', 'POST', `/inventory-plans/${plan.id}/mark-unfound`, {});
+        assert.equal(marked.status, 200);
+        assert.equal(marked.json.markedCount, 2);
+        const unfound = api.tables.Asset_InventoryChecks.filter(c => c.resultStatus === 'LOST_SUSPECTED');
+        assert.equal(unfound.length, 2);
+        assert.ok(unfound.every(c => c.approvalStatus === 'PENDING' && c.isQrScanned === false));
+        assert.ok(api.tables.Asset_InventoryTargets.every(t => t.status !== 'UNCHECKED'));
+        assert.equal((await api.call('admin', 'POST', `/inventory-plans/${plan.id}/complete`, {})).status, 200);
+    }));
+
+    it('is for admins only and only while the survey is in progress', withApi(async (api) => {
+        await api.register({ name: '노트북' });
+        const plan = await api.startPlan();
+        assert.equal((await api.call('lead', 'POST', `/inventory-plans/${plan.id}/mark-unfound`, {})).status, 403);
+        await api.call('admin', 'POST', `/inventory-plans/${plan.id}/cancel`, {});
+        assert.equal((await api.call('admin', 'POST', `/inventory-plans/${plan.id}/mark-unfound`, {})).status, 409);
+    }));
+});
+
+describe('adding a room by name', () => {
+    it('builds the site, building and floor it needs the first time, then reuses them', withApi(async (api) => {
+        api.tables.Asset_Spaces = [];
+        const first = await api.call('admin', 'POST', '/rooms', { name: '2층 프로그램실' });
+        assert.equal(first.status, 201);
+        assert.equal(first.json.data.kind, 'room');
+        const second = (await api.call('admin', 'POST', '/rooms', { name: '상담실 1' })).json.data;
+        assert.equal(second.parentId, first.json.data.parentId);
+        assert.notEqual(second.code, first.json.data.code);
+        assert.deepEqual(api.tables.Asset_Spaces.map(s => s.kind).sort(), ['building', 'floor', 'room', 'room', 'site']);
+        const listed = (await api.call('staff', 'GET', '/spaces?kind=room')).json.data;
+        assert.deepEqual(listed.map(r => r.name).sort(), ['2층 프로그램실', '상담실 1']);
+    }));
+
+    it('puts the room on the floor that already exists', withApi(async (api) => {
+        const room = (await api.call('admin', 'POST', '/rooms', { name: '창고' })).json.data;
+        assert.equal(room.parentId, 'floor-1');
+        assert.equal(api.tables.Asset_Spaces.filter(s => s.kind === 'site').length, 0);
+    }));
+
+    it('refuses an empty or repeated name, and anyone but an admin', withApi(async (api) => {
+        assert.equal((await api.call('admin', 'POST', '/rooms', { name: ' ' })).status, 400);
+        assert.equal((await api.call('admin', 'POST', '/rooms', { name: '상담실' })).status, 409);
+        assert.equal((await api.call('lead', 'POST', '/rooms', { name: '창고' })).status, 403);
+    }));
+});
+
+describe('room layout', () => {
+    const desk = { id: 'o-desk', kind: 'desk', label: '김직원 책상', x: 1, y: 1, width: 2, depth: 1, rotation: 0 };
+    const cabinet = { id: 'o-cab', kind: 'cabinet', label: '서류 캐비닛', x: 5, y: 0, width: 1, depth: 2, rotation: 0 };
+    const save = (api, objects, grid = { gridWidth: 10, gridDepth: 8 }) => api.call('admin', 'PUT', '/rooms/room-a/layout', { ...grid, objects });
+    const layout = async (api, as = 'staff') => (await api.call(as, 'GET', '/rooms/room-a/layout')).json.data;
+
+    it('starts as an empty room of the default size', withApi(async (api) => {
+        const data = await layout(api);
+        assert.equal(data.room.name, '1층 사무실');
+        assert.deepEqual([data.gridWidth, data.gridDepth, data.objects.length], [12, 10, 0]);
+    }));
+
+    it('saves furniture in one step and gives each piece a place assets can be put in', withApi(async (api) => {
+        const saved = await save(api, [desk, cabinet]);
+        assert.equal(saved.status, 200);
+        const data = await layout(api);
+        assert.deepEqual([data.gridWidth, data.gridDepth], [10, 8]);
+        assert.deepEqual(data.objects.map(o => [o.id, o.kind, o.label, o.x, o.y, o.width, o.depth, o.rotation]), [
+            ['o-desk', 'desk', '김직원 책상', 1, 1, 2, 1, 0],
+            ['o-cab', 'cabinet', '서류 캐비닛', 5, 0, 1, 2, 0],
+        ]);
+        const furniture = api.tables.Asset_Spaces.filter(s => s.kind === 'furniture' && s.isActive);
+        assert.deepEqual(furniture.map(f => [f.name, f.furnitureType, f.parentId]), [['김직원 책상', 'desk', 'room-a'], ['서류 캐비닛', 'cabinet', 'room-a']]);
+        assert.deepEqual(data.objects.map(o => o.furnitureId), furniture.map(f => f.id));
+
+        const asset = await api.register({ name: '노트북', location: { roomId: 'room-a', furnitureId: furniture[0].id } });
+        assert.deepEqual((await layout(api)).assets.map(a => [a.id, a.furnitureId]), [[asset.id, furniture[0].id]]);
+    }));
+
+    it('keeps a piece and what is on it when the piece is moved or renamed', withApi(async (api) => {
+        await save(api, [desk]);
+        const before = (await layout(api)).objects[0];
+        await api.register({ name: '노트북', location: { roomId: 'room-a', furnitureId: before.furnitureId } });
+        await save(api, [{ ...before, x: 4, y: 3, rotation: 90, label: '박직원 책상' }]);
+        const after = await layout(api);
+        assert.deepEqual([after.objects[0].furnitureId, after.objects[0].x, after.objects[0].rotation, after.objects[0].label], [before.furnitureId, 4, 90, '박직원 책상']);
+        assert.equal(after.assets[0].furnitureId, before.furnitureId);
+        assert.equal(api.tables.Asset_Spaces.filter(s => s.kind === 'furniture' && s.isActive).length, 1);
+    }));
+
+    it('leaves the assets in the room when their furniture is removed', withApi(async (api) => {
+        await save(api, [desk, cabinet]);
+        const [first] = (await layout(api)).objects;
+        await api.register({ name: '노트북', location: { roomId: 'room-a', furnitureId: first.furnitureId } });
+        await save(api, (await layout(api)).objects.slice(1));
+        const after = await layout(api);
+        assert.deepEqual(after.objects.map(o => o.label), ['서류 캐비닛']);
+        assert.deepEqual(after.assets.map(a => a.furnitureId), [null]);
+        assert.equal(api.tables.Asset_Locations[0].roomId, 'room-a');
+    }));
+
+    it('refuses overlapping or out-of-room furniture and keeps the last saved layout', withApi(async (api) => {
+        await save(api, [desk]);
+        const overlapping = await save(api, [desk, { ...cabinet, x: 2, y: 1 }]);
+        assert.equal(overlapping.status, 400);
+        assert.equal(overlapping.json.code, 'LAYOUT_INVALID');
+        assert.equal((await save(api, [{ ...desk, x: 9 }])).status, 400);
+        assert.equal((await save(api, [desk], { gridWidth: 2, gridDepth: 2 })).status, 400);
+        const data = await layout(api);
+        assert.deepEqual(data.objects.map(o => o.label), ['김직원 책상']);
+        assert.equal(api.tables.Asset_Spaces.filter(s => s.kind === 'furniture').length, 1);
+    }));
+
+    it('is saved by admins only', withApi(async (api) => {
+        assert.equal((await api.call('lead', 'PUT', '/rooms/room-a/layout', { gridWidth: 10, gridDepth: 8, objects: [desk] })).status, 403);
+        assert.equal((await api.call('admin', 'PUT', '/rooms/nope/layout', { gridWidth: 10, gridDepth: 8, objects: [] })).status, 404);
+    }));
+});
+
+describe('importing the institution ledger', () => {
+    const upload = async (api, rows, importMode = 'INSERT_ONLY') => (await api.call('admin', 'POST', '/imports', { rows, importMode, filename: '비품대장.xlsx' })).json.data;
+    const preview = async (api, job) => (await api.call('admin', 'GET', `/imports/${job.id}`)).json.data.rows;
+    const commit = (api, job) => api.call('admin', 'POST', `/imports/${job.id}/commit`, {});
+    const byName = (api, name) => api.tables.Asset_Assets.filter(a => a.name === name && a.isActive);
+
+    it('accepts rows that only have a name, and numbers them when they are registered', withApi(async (api) => {
+        const job = await upload(api, [{ name: '회의용 의자' }, { name: '회의용 의자' }]);
+        assert.deepEqual([job.totalRows, job.validRows, job.errorRows], [2, 2, 0]);
+        const done = await commit(api, job);
+        assert.equal(done.status, 200);
+        assert.equal(done.json.data.insertedCount, 2);
+        const numbers = byName(api, '회의용 의자').map(a => a.assetNumber);
+        assert.match(numbers[0], /^비품-\d{4}-001$/);
+        assert.match(numbers[1], /^비품-\d{4}-002$/);
+        assert.equal(api.tables.Asset_QrCodes.filter(q => q.status === 'ACTIVE').length, 2);
+    }));
+
+    it('finds the category and the room by the names written in the file', withApi(async (api) => {
+        const job = await upload(api, [{ name: '노트북', categoryName: '컴퓨터', roomName: '상담실', acquisitionDate: '2025.03.02', acquisitionCost: '1,250,000원', notes: '교육용' }]);
+        await commit(api, job);
+        const [asset] = byName(api, '노트북');
+        assert.equal(asset.assetNumber, 'PC-2025-001');
+        assert.equal(asset.categoryId, 'cat-pc');
+        assert.deepEqual([asset.acquisitionDate, asset.acquisitionCost, asset.notes], ['2025-03-02', 1250000, '교육용']);
+        assert.equal(api.tables.Asset_Locations.find(l => l.assetId === asset.id).roomId, 'room-b');
+    }));
+
+    it('adds a category or a room the system does not have yet', withApi(async (api) => {
+        const job = await upload(api, [
+            { name: '빔프로젝터', categoryName: '영상기기', roomName: '2층 프로그램실' },
+            { name: '스크린', categoryName: '영상기기', roomName: '2층 프로그램실' },
+        ]);
+        await commit(api, job);
+        const categories = api.tables.Asset_Categories.filter(c => c.name === '영상기기');
+        const rooms = api.tables.Asset_Spaces.filter(s => s.kind === 'room' && s.name === '2층 프로그램실');
+        assert.deepEqual([categories.length, rooms.length], [1, 1]);
+        const [projector, screen] = [byName(api, '빔프로젝터')[0], byName(api, '스크린')[0]];
+        assert.deepEqual([projector.categoryId, screen.categoryId], [categories[0].id, categories[0].id]);
+        assert.match(projector.assetNumber, /^영상기기-\d{4}-001$/);
+        assert.deepEqual(api.tables.Asset_Locations.map(l => l.roomId), [rooms[0].id, rooms[0].id]);
+    }));
+
+    it('keeps the numbers the institution already uses and reads the state in Korean', withApi(async (api) => {
+        const job = await upload(api, [{ assetNumber: '이천-0042', name: '프린터', operationalStatus: '보관중' }]);
+        await commit(api, job);
+        const [asset] = byName(api, '프린터');
+        assert.deepEqual([asset.assetNumber, asset.operationalStatus], ['이천-0042', 'IN_STORAGE']);
+    }));
+
+    it('skips rows it cannot register and says why', withApi(async (api) => {
+        await api.register({ name: '기존 프린터', assetNumber: '이천-0042' });
+        const job = await upload(api, [
+            { assetNumber: '이천-0042', name: '프린터' },
+            { name: '' , roomName: '상담실' },
+            { name: '냉장고', operationalStatus: '모름' },
+            { name: '전자레인지', acquisitionDate: '작년 봄', acquisitionCost: '무상' },
+        ]);
+        assert.deepEqual([job.validRows, job.errorRows], [1, 3]);
+        const rows = await preview(api, job);
+        assert.deepEqual(rows.map(r => r.validationStatus), ['ERROR', 'ERROR', 'ERROR', 'WARNING']);
+        assert.match(rows[3].errorMessages.join(' '), /취득일/);
+        assert.match(rows[3].errorMessages.join(' '), /취득가/);
+        await commit(api, job);
+        const [oven] = byName(api, '전자레인지');
+        assert.deepEqual([oven.acquisitionDate, oven.acquisitionCost], [null, null]);
+        assert.equal(byName(api, '냉장고').length, 0);
+    }));
+
+    it('takes everything back when the upload is undone', withApi(async (api) => {
+        const job = await upload(api, [{ name: '노트북', roomName: '상담실' }]);
+        await commit(api, job);
+        assert.equal((await api.call('admin', 'POST', `/imports/${job.id}/rollback`, {})).status, 200);
+        assert.equal(byName(api, '노트북').length, 0);
+        assert.equal(api.tables.Asset_QrCodes.filter(q => q.status === 'ACTIVE').length, 0);
+    }));
+});

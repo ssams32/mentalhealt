@@ -140,3 +140,17 @@ export function computeInventoryProgress(targets) {
     const processed = targets.filter((t) => t.status !== 'UNCHECKED' && t.status !== 'DRAFT').length;
     return Math.round((processed / targets.length) * 1000) / 10;
 }
+
+/**
+ * Asset numbers for `count` new assets: `{prefix}-{year}-{sequence}`, continuing after the highest
+ * sequence already used with the same prefix and year (compared case-insensitively).
+ */
+export function nextAssetNumbers({ existingNumbers, prefix, year, count }) {
+    const head = `${prefix}-${year}-`.toLowerCase();
+    const used = existingNumbers
+        .map((number) => String(number).toLowerCase())
+        .filter((number) => number.startsWith(head) && /^\d+$/.test(number.slice(head.length)))
+        .map((number) => Number(number.slice(head.length)));
+    const start = Math.max(0, ...used) + 1;
+    return Array.from({ length: count }, (_, i) => `${prefix}-${year}-${String(start + i).padStart(3, '0')}`);
+}

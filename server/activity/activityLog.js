@@ -82,6 +82,10 @@ const ROUTE_ACTIONS = [
     ['PATCH', /^\/api\/assets-v2\/assets\/([^/]+)$/, '자산관리', '자산 수정', (req, m) => decodeURIComponent(m[1])],
     ['DELETE', /^\/api\/assets-v2\/assets\/([^/]+)$/, '자산관리', '자산 삭제', (req, m) => decodeURIComponent(m[1])],
     ['POST', /^\/api\/assets-v2\/inventory-checks$/, '자산관리', '재물조사 제출'],
+    ['POST', /^\/api\/assets-v2\/inventory-plans\/[^/]+\/mark-unfound$/, '자산관리', '재물조사 못 찾은 비품 기록'],
+    ['POST', /^\/api\/assets-v2\/qr-codes\/issue-missing$/, '자산관리', 'QR 일괄 발급'],
+    ['PUT', /^\/api\/assets-v2\/rooms\/[^/]+\/layout$/, '자산관리', '사무실 배치 저장'],
+    ['POST', /^\/api\/assets-v2\/rooms$/, '자산관리', '사무실 추가', req => req.body?.name],
     ['POST', /^\/api\/assets-v2\/imports(\/xlsx)?$/, '자산관리', '자산 가져오기'],
 ];
 

@@ -51,6 +51,7 @@ import {
     normalizeReviewDecision,
     canApplyOfficialLocationUpdate,
     computeInventoryProgress,
+    nextAssetNumbers,
 } from './assetStateMachine.js';
 
 const ASSETS_FILE = 'Asset_Assets';
@@ -68,6 +69,14 @@ const INVENTORY_TARGETS_FILE = 'Asset_InventoryTargets';
 const INVENTORY_CHECKS_FILE = 'Asset_InventoryChecks';
 const IMPORTS_FILE = 'Asset_Imports';
 const IMPORT_ROWS_FILE = 'Asset_ImportRows';
+
+const MAX_REGISTER_QUANTITY = 50;
+const UNCATEGORIZED_NUMBER_PREFIX = '비품';
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+const DEFAULT_ROOM_GRID = { width: 12, depth: 10 };
+const ROOM_GRID_LIMIT = { min: 4, max: 30 };
+const MAX_LAYOUT_OBJECTS = 200;
+const UNKNOWN_FURNITURE_KIND = 'box';
 
 /** 검색 정규화: NFKC + 소문자 + 공백·하이픈·언더스코어 제거 (부분일치용). */
 export function normalizeSearchText(value) {
@@ -327,29 +336,46 @@ export function createAssetRouter(deps = {}) {
     router.post('/assets', requireAssetWrite, async (req, res) => {
         try {
             const body = req.body || {};
-            const assetNumber = asString(body.assetNumber);
+            const typedNumber = asString(body.assetNumber);
             const name = asString(body.name);
-            if (!assetNumber) return res.status(400).json({ success: false, error: '자산번호(assetNumber)는 필수입니다.' });
             if (!name) return res.status(400).json({ success: false, error: '품명(name)은 필수입니다.' });
+            const quantity = body.quantity === undefined ? 1 : Number(body.quantity);
+            if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_REGISTER_QUANTITY) {
+                return res.status(400).json({ success: false, error: `수량은 1~${MAX_REGISTER_QUANTITY} 사이의 정수여야 합니다.` });
+            }
+            if (typedNumber && quantity > 1) {
+                return res.status(400).json({ success: false, error: '여러 개를 한 번에 등록할 때는 자산번호를 비워 두세요. 번호가 자동으로 붙습니다.' });
+            }
             const operationalStatus = asString(body.operationalStatus) || 'IN_USE';
             if (!OPERATIONAL_STATUSES.includes(operationalStatus)) {
                 return res.status(400).json({ success: false, error: '유효하지 않은 운영 상태입니다.' });
             }
             // 저장 전 코드 검사: 활성 자산번호 중복 (부분 고유 인덱스 대체).
-            if (findActiveAsset(assetNumber, null)) {
+            if (typedNumber && findActiveAsset(typedNumber, null)) {
                 return res.status(409).json({ success: false, error: '이미 등록된 자산번호입니다.', code: 'ASSET_NUMBER_DUPLICATE' });
             }
             const spaces = load(SPACES_FILE);
             const locationCheck = validateLocationInput(body.location, spaces);
             if (!locationCheck.ok) return res.status(400).json({ success: false, error: locationCheck.error });
-            let categoryId = asString(body.categoryId) || null;
-            if (categoryId) {
-                const category = load(CATEGORIES_FILE).find((c) => c.id === categoryId && c.isActive);
-                if (!category) return res.status(400).json({ success: false, error: '존재하지 않는 분류(categoryId)입니다.' });
-            }
+            const categoryId = asString(body.categoryId) || null;
+            const category = categoryId ? load(CATEGORIES_FILE).find((c) => c.id === categoryId && c.isActive) : null;
+            if (categoryId && !category) return res.status(400).json({ success: false, error: '존재하지 않는 분류(categoryId)입니다.' });
+            const acquisitionDate = asString(body.acquisitionDate) || null;
+            const assets = load(ASSETS_FILE);
+            const assetNumbers = typedNumber ? [typedNumber] : nextAssetNumbers({
+                existingNumbers: assets.map((a) => a.assetNumber),
+                prefix: category ? category.code : UNCATEGORIZED_NUMBER_PREFIX,
+                year: /^\d{4}/.test(acquisitionDate || '') ? Number(acquisitionDate.slice(0, 4)) : new Date(Date.now() + KST_OFFSET_MS).getUTCFullYear(),
+                count: quantity,
+            });
             // manager는 본인 팀으로 강제, admin은 body.team 허용.
             const team = isAdmin(req) ? (asString(body.team) || null) : (req.auth.team || null);
-            const asset = {
+            const acquisitionCost = body.acquisitionCost === undefined || body.acquisitionCost === null || body.acquisitionCost === ''
+                ? null : Number(body.acquisitionCost);
+            if (acquisitionCost !== null && Number.isNaN(acquisitionCost)) {
+                return res.status(400).json({ success: false, error: '취득가(acquisitionCost)는 숫자여야 합니다.' });
+            }
+            const created = assetNumbers.map((assetNumber) => ({
                 id: crypto.randomUUID(),
                 assetNumber,
                 name,
@@ -357,9 +383,8 @@ export function createAssetRouter(deps = {}) {
                 manufacturer: asString(body.manufacturer) || null,
                 modelName: asString(body.modelName) || null,
                 serialNumber: asString(body.serialNumber) || null,
-                acquisitionDate: asString(body.acquisitionDate) || null,
-                acquisitionCost: body.acquisitionCost === undefined || body.acquisitionCost === null || body.acquisitionCost === ''
-                    ? null : Number(body.acquisitionCost),
+                acquisitionDate,
+                acquisitionCost,
                 acquisitionMethod: asString(body.acquisitionMethod) || null,
                 usefulLifeYears: body.usefulLifeYears === undefined || body.usefulLifeYears === null || body.usefulLifeYears === ''
                     ? null : Number(body.usefulLifeYears),
@@ -374,18 +399,14 @@ export function createAssetRouter(deps = {}) {
                 createdBy: req.auth ? req.auth.id : null,
                 createdAt: nowIso(),
                 updatedAt: nowIso(),
-            };
-            if (asset.acquisitionCost !== null && Number.isNaN(asset.acquisitionCost)) {
-                return res.status(400).json({ success: false, error: '취득가(acquisitionCost)는 숫자여야 합니다.' });
+            }));
+            await persistData(ASSETS_FILE, [...assets, ...created]);
+            for (const asset of created) {
+                if (locationCheck.value) await applyLocation(asset.id, locationCheck.value, req, 'ASSET_CREATED');
+                await appendAudit({ action: 'ASSET_CREATED', entityType: 'Asset', entityId: asset.id, req, detail: { assetNumber: asset.assetNumber } });
             }
-            const assets = load(ASSETS_FILE);
-            assets.push(asset);
-            await persistData(ASSETS_FILE, assets);
-            if (locationCheck.value) {
-                await applyLocation(asset.id, locationCheck.value, req, 'ASSET_CREATED');
-            }
-            await appendAudit({ action: 'ASSET_CREATED', entityType: 'Asset', entityId: asset.id, req, detail: { assetNumber } });
-            return res.status(201).json({ success: true, data: serializeAsset(asset, req) });
+            const serialized = created.map((asset) => serializeAsset(asset, req));
+            return res.status(201).json({ success: true, data: serialized[0], created: serialized });
         } catch (err) {
             console.error('[ASSET_CREATE_ERROR]:', err.message);
             return res.status(500).json({ success: false, error: '자산 생성 중 오류가 발생했습니다.' });
@@ -606,6 +627,49 @@ export function createAssetRouter(deps = {}) {
         }
     });
 
+    const newSpace = (kind, parentId, code, name, extra = {}) => ({
+        id: crypto.randomUUID(), kind, parentId, code, name,
+        address: null, floorNumber: null, roomNumber: null, gridWidth: null, gridDepth: null,
+        colorHex: null, furnitureType: null, zoneId: null, sortOrder: 0, isActive: true,
+        createdAt: nowIso(), updatedAt: nowIso(), ...extra,
+    });
+
+    /** 사무실을 이름만으로 추가한다. 층이 하나도 없으면 사업장·건물·1층을 기본값으로 함께 만든다. */
+    function appendRoom(spaces, name) {
+        let floor = spaces.find((s) => s.isActive && s.kind === 'floor');
+        if (!floor) {
+            const site = newSpace('site', null, 'SITE-1', '기관');
+            const building = newSpace('building', site.id, 'BLDG-1', '본관');
+            floor = newSpace('floor', building.id, 'F1', '1층', { floorNumber: 1 });
+            spaces.push(site, building, floor);
+        }
+        const codes = new Set(spaces.filter((s) => s.kind === 'room').map((s) => asString(s.code).toLowerCase()));
+        let sequence = codes.size + 1;
+        while (codes.has(`r${sequence}`)) sequence++;
+        const code = `R${sequence}`;
+        const room = newSpace('room', floor.id, code, name, { roomNumber: code, gridWidth: DEFAULT_ROOM_GRID.width, gridDepth: DEFAULT_ROOM_GRID.depth });
+        spaces.push(room);
+        return room;
+    }
+
+    router.post('/rooms', requireAdmin, async (req, res) => {
+        try {
+            const name = asString((req.body || {}).name);
+            if (!name) return res.status(400).json({ success: false, error: '사무실 이름을 입력해 주세요.' });
+            const spaces = load(SPACES_FILE);
+            if (spaces.some((s) => s.isActive && s.kind === 'room' && asString(s.name).toLowerCase() === name.toLowerCase())) {
+                return res.status(409).json({ success: false, error: '같은 이름의 사무실이 이미 있습니다.', code: 'ROOM_NAME_DUPLICATE' });
+            }
+            const room = appendRoom(spaces, name);
+            await persistData(SPACES_FILE, spaces);
+            await appendAudit({ action: 'ASSET_SPACE_CREATED', entityType: 'AssetSpace', entityId: room.id, req, detail: { kind: 'room', code: room.code } });
+            return res.status(201).json({ success: true, data: room });
+        } catch (err) {
+            console.error('[ASSET_ROOM_CREATE_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '사무실 추가 중 오류가 발생했습니다.' });
+        }
+    });
+
     router.patch('/spaces/:id', requireAdmin, async (req, res) => {
         try {
             const spaces = load(SPACES_FILE);
@@ -801,6 +865,145 @@ export function createAssetRouter(deps = {}) {
         await appendAudit({ action: 'FLOOR_PLAN_PUBLISHED', entityType: 'FloorPlan', entityId: plan.id, req, detail: { versionId: version.id, versionNumber: version.versionNumber, previousArchivedId: previous ? previous.id : null, objectCount: objects.length } });
         return { published: { ...version, status: 'PUBLISHED' }, previousArchivedId: previous ? previous.id : null };
     }
+
+    // 사무실 배치(가구 놓기) — 화면에서는 "저장" 한 번이고, 내부에서는 새 배치도 버전을 만들어 바로 게시한다.
+    // 가구마다 가구 공간(Asset_Spaces kind=furniture)을 하나씩 두어 비품의 위치(furnitureId)로 쓴다.
+    function roomLayoutOf(room, req) {
+        const plan = load(FLOOR_PLANS_FILE).find((p) => p.isActive && p.roomId === room.id) || null;
+        const version = plan && plan.publishedVersionId
+            ? load(FLOOR_PLAN_VERSIONS_FILE).find((v) => v.id === plan.publishedVersionId) || null
+            : null;
+        const furnitureById = new Map(load(SPACES_FILE).filter((s) => s.kind === 'furniture').map((s) => [s.id, s]));
+        const objects = version
+            ? load(FLOOR_PLAN_OBJECTS_FILE).filter((o) => o.versionId === version.id && o.objectType === 'FURNITURE')
+            : [];
+        const locations = load(LOCATIONS_FILE).filter((l) => l.roomId === room.id);
+        const assetById = new Map(load(ASSETS_FILE).filter((a) => a.isActive && inTeamScope(req, a)).map((a) => [a.id, a]));
+        return {
+            room: { id: room.id, name: room.name },
+            gridWidth: version ? version.gridWidth : (room.gridWidth || DEFAULT_ROOM_GRID.width),
+            gridDepth: version ? version.gridDepth : (room.gridDepth || DEFAULT_ROOM_GRID.depth),
+            objects: objects.map((o) => ({
+                id: o.id,
+                furnitureId: o.furnitureId,
+                kind: (furnitureById.get(o.furnitureId) || {}).furnitureType || UNKNOWN_FURNITURE_KIND,
+                label: o.label || '',
+                x: o.coordX, y: o.coordY, width: o.widthCells, depth: o.depthCells, rotation: o.rotationDeg,
+            })),
+            assets: locations.filter((l) => assetById.has(l.assetId)).map((l) => {
+                const asset = assetById.get(l.assetId);
+                return { id: asset.id, name: asset.name, assetNumber: asset.assetNumber, furnitureId: l.furnitureId || null };
+            }),
+        };
+    }
+
+    router.get('/rooms/:id/layout', (req, res) => {
+        const room = load(SPACES_FILE).find((s) => s.id === req.params.id && s.kind === 'room' && s.isActive);
+        if (!room) return res.status(404).json({ success: false, error: '사무실을 찾을 수 없습니다.' });
+        return res.json({ success: true, data: roomLayoutOf(room, req) });
+    });
+
+    router.put('/rooms/:id/layout', requireAdmin, async (req, res) => {
+        try {
+            const spaces = load(SPACES_FILE);
+            const room = spaces.find((s) => s.id === req.params.id && s.kind === 'room' && s.isActive);
+            if (!room) return res.status(404).json({ success: false, error: '사무실을 찾을 수 없습니다.' });
+            const body = req.body || {};
+            const gridWidth = Number(body.gridWidth);
+            const gridDepth = Number(body.gridDepth);
+            const inLimit = (n) => Number.isInteger(n) && n >= ROOM_GRID_LIMIT.min && n <= ROOM_GRID_LIMIT.max;
+            if (!inLimit(gridWidth) || !inLimit(gridDepth)) {
+                return res.status(400).json({ success: false, error: `방 크기는 가로·세로 ${ROOM_GRID_LIMIT.min}~${ROOM_GRID_LIMIT.max}칸이어야 합니다.` });
+            }
+            if (!Array.isArray(body.objects) || body.objects.length > MAX_LAYOUT_OBJECTS) {
+                return res.status(400).json({ success: false, error: `가구는 한 사무실에 ${MAX_LAYOUT_OBJECTS}개까지 놓을 수 있습니다.` });
+            }
+            const objects = [];
+            for (const raw of body.objects) {
+                const object = {
+                    id: asString(raw && raw.id) || crypto.randomUUID(),
+                    furnitureId: asString(raw && raw.furnitureId) || null,
+                    kind: asString(raw && raw.kind) || UNKNOWN_FURNITURE_KIND,
+                    label: asString(raw && raw.label),
+                    x: Number(raw && raw.x), y: Number(raw && raw.y),
+                    width: Number(raw && raw.width), depth: Number(raw && raw.depth),
+                    rotation: Number(raw && raw.rotation) || 0,
+                };
+                if (!object.label) return res.status(400).json({ success: false, error: '이름이 없는 가구가 있습니다. 가구 이름을 입력해 주세요.' });
+                const wholeNumbers = [object.x, object.y, object.width, object.depth].every(Number.isInteger);
+                if (!wholeNumbers || object.width < 1 || object.depth < 1 || !FLOOR_PLAN_ROTATIONS.includes(object.rotation) || objects.some((o) => o.id === object.id)) {
+                    return res.status(400).json({ success: false, error: '가구 위치 정보가 올바르지 않습니다.' });
+                }
+                objects.push(object);
+            }
+            const layoutCheck = validateFloorPlanLayout(gridWidth, gridDepth, objects.map((o) => ({
+                id: o.id, coordX: o.x, coordY: o.y, widthCells: o.width, depthCells: o.depth, zLayer: 0, rotationDeg: o.rotation,
+            })));
+            if (!layoutCheck.valid) {
+                return res.status(400).json({
+                    success: false, error: '가구가 서로 겹치거나 방 밖으로 나가 있어 저장하지 않았습니다.', code: 'LAYOUT_INVALID',
+                    detail: { outOfBoundsIds: layoutCheck.outOfBoundsIds, collisionPairs: layoutCheck.collisionPairs },
+                });
+            }
+
+            const roomFurniture = spaces.filter((s) => s.kind === 'furniture' && s.parentId === room.id);
+            const activeFurniture = new Map(roomFurniture.filter((s) => s.isActive).map((s) => [s.id, s]));
+            const usedCodes = new Set(roomFurniture.map((s) => asString(s.code).toLowerCase()));
+            const keptIds = new Set();
+            let sequence = usedCodes.size;
+            for (const object of objects) {
+                let furniture = keptIds.has(object.furnitureId) ? null : activeFurniture.get(object.furnitureId);
+                if (furniture) {
+                    Object.assign(furniture, { name: object.label, furnitureType: object.kind, updatedAt: nowIso() });
+                } else {
+                    do { sequence++; } while (usedCodes.has(`fn${sequence}`));
+                    furniture = newSpace('furniture', room.id, `FN${sequence}`, object.label, { furnitureType: object.kind });
+                    usedCodes.add(furniture.code.toLowerCase());
+                    spaces.push(furniture);
+                    object.furnitureId = furniture.id;
+                }
+                keptIds.add(furniture.id);
+            }
+            const removedIds = new Set([...activeFurniture.keys()].filter((id) => !keptIds.has(id)));
+            for (const space of spaces) {
+                if (removedIds.has(space.id)) Object.assign(space, { isActive: false, updatedAt: nowIso() });
+            }
+            Object.assign(room, { gridWidth, gridDepth, updatedAt: nowIso() });
+            await persistData(SPACES_FILE, spaces);
+            if (removedIds.size) {
+                await persistData(LOCATIONS_FILE, load(LOCATIONS_FILE).map((l) => (removedIds.has(l.furnitureId) ? { ...l, furnitureId: null, updatedAt: nowIso() } : l)));
+            }
+
+            const plans = load(FLOOR_PLANS_FILE);
+            let plan = plans.find((p) => p.isActive && p.roomId === room.id);
+            if (!plan) {
+                plan = {
+                    id: crypto.randomUUID(), roomId: room.id, name: `${room.name} 배치도`,
+                    publishedVersionId: null, latestDraftVersionId: null, isActive: true,
+                    createdBy: req.auth ? req.auth.id : null, createdAt: nowIso(), updatedAt: nowIso(),
+                };
+                await persistData(FLOOR_PLANS_FILE, [...plans, plan]);
+            }
+            const versions = load(FLOOR_PLAN_VERSIONS_FILE);
+            const version = {
+                id: crypto.randomUUID(), floorPlanId: plan.id,
+                versionNumber: versions.filter((v) => v.floorPlanId === plan.id).reduce((m, v) => Math.max(m, v.versionNumber || 0), 0) + 1,
+                status: 'DRAFT', gridWidth, gridDepth, changeSummary: null,
+                createdBy: req.auth ? req.auth.id : null, publishedBy: null, publishedAt: null, createdAt: nowIso(),
+            };
+            await persistData(FLOOR_PLAN_VERSIONS_FILE, [...versions, version]);
+            await replaceVersionObjects(version.id, objects.map((o) => ({
+                id: o.id, objectType: 'FURNITURE', furnitureId: o.furnitureId, assetId: null, zoneId: null, label: o.label,
+                coordX: o.x, coordY: o.y, widthCells: o.width, depthCells: o.depth, zLayer: 0, rotationDeg: o.rotation, colorHex: null,
+            })));
+            const published = await publishVersion(plan, version, req);
+            if (published.error) return res.status(published.error.status).json(published.error.body);
+            return res.json({ success: true, data: roomLayoutOf(room, req) });
+        } catch (err) {
+            console.error('[ROOM_LAYOUT_SAVE_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '사무실 배치를 저장하는 중 오류가 발생했습니다.' });
+        }
+    });
 
     router.get('/floor-plans', (req, res) => {
         const roomId = asString(req.query.roomId);
@@ -1094,6 +1297,73 @@ export function createAssetRouter(deps = {}) {
         }
     }
 
+    const isValidQr = (q) => q.status === 'ACTIVE' || q.status === 'DAMAGED_REPORTED';
+
+    router.get('/qr-codes/active', (req, res) => {
+        const visibleAssetIds = new Set(load(ASSETS_FILE).filter((a) => a.isActive && inTeamScope(req, a)).map((a) => a.id));
+        const qrs = load(QR_CODES_FILE).filter((q) => isValidQr(q) && visibleAssetIds.has(q.assetId));
+        return res.json({ success: true, data: qrs.map(serializeQr), total: qrs.length });
+    });
+
+    router.post('/qr-codes/issue-missing', requireAdmin, async (req, res) => {
+        try {
+            const qrs = load(QR_CODES_FILE);
+            const covered = new Set(qrs.filter(isValidQr).map((q) => q.assetId));
+            const tokens = new Set(qrs.map((q) => q.publicToken));
+            const now = nowIso();
+            const issued = load(ASSETS_FILE).filter((a) => a.isActive && !covered.has(a.id)).map((asset) => {
+                let token = generateQrToken();
+                while (tokens.has(token)) token = generateQrToken();
+                tokens.add(token);
+                return {
+                    id: crypto.randomUUID(), assetId: asset.id, publicToken: token,
+                    tokenVersion: qrs.filter((q) => q.assetId === asset.id).reduce((m, q) => Math.max(m, q.tokenVersion || 0), 0) + 1,
+                    status: 'ACTIVE', issuedBy: req.auth ? req.auth.id : null, issuedAt: now,
+                    revokedBy: null, revokedAt: null, revokeReason: null, replacedByQrId: null,
+                };
+            });
+            if (issued.length) {
+                await persistData(QR_CODES_FILE, [...qrs, ...issued]);
+                await appendAudit({ action: 'QR_BULK_ISSUED', entityType: 'QrCode', entityId: null, req, detail: { issuedCount: issued.length } });
+            }
+            return res.json({ success: true, issuedCount: issued.length });
+        } catch (err) {
+            console.error('[QR_BULK_ISSUE_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: 'QR 발급 중 오류가 발생했습니다.' });
+        }
+    });
+
+    router.get('/qr/:token', (req, res) => {
+        const qr = load(QR_CODES_FILE).find((q) => q.publicToken === req.params.token);
+        if (!qr) return res.status(404).json({ success: false, error: '등록되지 않은 QR입니다.' });
+        if (!isValidQr(qr)) {
+            return res.status(410).json({ success: false, error: '새 라벨로 바뀐 예전 QR입니다. 새 라벨로 다시 붙여 주세요.', code: 'QR_REVOKED' });
+        }
+        const asset = load(ASSETS_FILE).find((a) => a.id === qr.assetId && a.isActive);
+        if (!asset) return res.status(404).json({ success: false, error: '삭제된 비품의 QR입니다.' });
+        if (!inTeamScope(req, asset)) return res.status(403).json({ success: false, error: '다른 팀 비품입니다.' });
+        const targets = load(INVENTORY_TARGETS_FILE);
+        const checks = load(INVENTORY_CHECKS_FILE);
+        const surveys = load(INVENTORY_PLANS_FILE)
+            .filter((plan) => plan.isActive && plan.status === 'IN_PROGRESS')
+            .flatMap((plan) => {
+                const planTargets = targets.filter((t) => t.planId === plan.id);
+                const target = planTargets.find((t) => t.assetId === asset.id);
+                if (!target) return [];
+                return [{
+                    planId: plan.id,
+                    planName: plan.name,
+                    status: target.status,
+                    check: checks.find((c) => c.targetId === target.id) || null,
+                    remaining: { unchecked: planTargets.filter((t) => t.status === 'UNCHECKED').length, total: planTargets.length },
+                }];
+            });
+        return res.json({
+            success: true,
+            data: { asset: serializeAsset(asset, req), surveys, canSubmit: isAdmin(req) || isManager(req) || hasAuditFlag(req) },
+        });
+    });
+
     router.post('/assets/:id/qr-codes', requireAdmin, (req, res) => handleIssueQr(req, res, 'ISSUE'));
     router.post('/assets/:id/qr-codes/reissue', requireAdmin, (req, res) => handleIssueQr(req, res, 'REISSUE'));
 
@@ -1119,6 +1389,14 @@ export function createAssetRouter(deps = {}) {
         if (isAdmin(req) || isManager(req) || hasAuditFlag(req)) return next();
         return res.status(403).json({ success: false, error: '재물조사 제출 권한이 없습니다.' });
     };
+
+    async function stampLocationVerified(assetId) {
+        const locations = load(LOCATIONS_FILE);
+        const location = locations.find((l) => l.assetId === assetId);
+        if (!location) return;
+        location.lastVerifiedAt = nowIso();
+        await persistData(LOCATIONS_FILE, locations);
+    }
 
     function serializeInventoryPlan(plan) {
         const targets = load(INVENTORY_TARGETS_FILE).filter((t) => t.planId === plan.id);
@@ -1305,6 +1583,35 @@ export function createAssetRouter(deps = {}) {
         }
     });
 
+    router.post('/inventory-plans/:id/mark-unfound', requireAdmin, async (req, res) => {
+        try {
+            const plan = load(INVENTORY_PLANS_FILE).find((p) => p.id === req.params.id && p.isActive);
+            if (!plan) return res.status(404).json({ success: false, error: '조사 계획을 찾을 수 없습니다.' });
+            if (plan.status !== 'IN_PROGRESS') {
+                return res.status(409).json({ success: false, error: '진행 중인 조사에서만 할 수 있습니다.', code: 'PLAN_NOT_IN_PROGRESS' });
+            }
+            const targets = load(INVENTORY_TARGETS_FILE);
+            const unfound = targets.filter((t) => t.planId === plan.id && t.status === 'UNCHECKED');
+            const now = nowIso();
+            const checks = load(INVENTORY_CHECKS_FILE).concat(unfound.map((target) => ({
+                id: crypto.randomUUID(), planId: plan.id, targetId: target.id, assetId: target.assetId,
+                isLocationMatched: true, resultStatus: 'LOST_SUSPECTED', isQrScanned: false,
+                actualRoomId: null, actualZoneId: null, actualFurnitureId: null, memo: '조사를 마칠 때까지 찾지 못함',
+                approvalStatus: 'PENDING', autoApproved: false, followUpAction: null, processStatus: 'SUBMITTED',
+                submittedBy: req.auth ? req.auth.id : null, submittedAt: now,
+                reviewedBy: null, reviewedAt: null, reviewMemo: null,
+            })));
+            await persistData(INVENTORY_CHECKS_FILE, checks);
+            const unfoundIds = new Set(unfound.map((t) => t.id));
+            await persistData(INVENTORY_TARGETS_FILE, targets.map((t) => (unfoundIds.has(t.id) ? { ...t, status: 'SUBMITTED' } : t)));
+            await appendAudit({ action: 'INVENTORY_UNFOUND_MARKED', entityType: 'InventoryPlan', entityId: plan.id, req, detail: { markedCount: unfound.length } });
+            return res.json({ success: true, markedCount: unfound.length, data: serializeInventoryPlan(plan) });
+        } catch (err) {
+            console.error('[INVENTORY_MARK_UNFOUND_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '못 찾은 비품을 기록하는 중 오류가 발생했습니다.' });
+        }
+    });
+
     // 위치불일치 목록: 등록 위치와 다르게 보고된 체크만 모은다.
     router.get('/inventory/discrepancies', (req, res) => {
         const planId = asString(req.query.planId);
@@ -1330,8 +1637,8 @@ export function createAssetRouter(deps = {}) {
         return res.json({ success: true, data: check });
     });
 
-    // 조사 제출 — 공식 위치를 바꾸지 않는다. 이 라우트에서는 Asset_Locations를
-    // 읽지도 쓰지도 않으며, 실제 위치는 체크 행의 actual* 필드에만 저장한다.
+    // 조사 제출 — 공식 위치(사무실·구역·가구)를 바꾸지 않는다. 실제 위치는 체크 행의 actual* 필드에만 저장한다.
+    // 위치가 맞고 결과가 정상인 제출은 검토할 내용이 없으므로 바로 승인 처리하고 위치 확인 시각만 찍는다.
     router.post('/inventory-checks', requireInventorySubmit, async (req, res) => {
         try {
             const body = req.body || {};
@@ -1386,47 +1693,24 @@ export function createAssetRouter(deps = {}) {
             if (existing && existing.processStatus !== 'RECHECK_REQUESTED') {
                 return res.status(409).json({ success: false, error: '이미 제출된 조사 기록입니다. 재조사 요청(RECHECK_REQUESTED) 상태일 때만 다시 제출할 수 있습니다.', code: 'CHECK_ALREADY_SUBMITTED' });
             }
-            const now = nowIso();
-            if (existing) {
-                Object.assign(existing, {
-                    isLocationMatched, resultStatus, isQrScanned, actualRoomId, actualZoneId, actualFurnitureId, memo,
-                    approvalStatus: 'PENDING', followUpAction: null, processStatus: 'SUBMITTED',
-                    submittedBy: req.auth ? req.auth.id : null, submittedAt: now,
-                    reviewedBy: null, reviewedAt: null, reviewMemo: null,
-                });
-                await persistData(INVENTORY_CHECKS_FILE, checks);
-                const targets = load(INVENTORY_TARGETS_FILE).map((t) => (t.id === target.id ? { ...t, status: 'SUBMITTED' } : t));
-                await persistData(INVENTORY_TARGETS_FILE, targets);
-                await appendAudit({ action: 'INVENTORY_CHECK_RESUBMITTED', entityType: 'InventoryCheck', entityId: existing.id, req, detail: { planId, assetId, resultStatus } });
-                return res.json({ success: true, data: existing });
-            }
-            const check = {
-                id: crypto.randomUUID(),
-                planId,
-                targetId: target.id,
-                assetId,
-                isLocationMatched,
-                resultStatus,
-                isQrScanned,
-                actualRoomId,
-                actualZoneId,
-                actualFurnitureId,
-                memo,
-                approvalStatus: 'PENDING',
-                followUpAction: null,
-                processStatus: 'SUBMITTED',
-                submittedBy: req.auth ? req.auth.id : null,
-                submittedAt: now,
-                reviewedBy: null,
-                reviewedAt: null,
-                reviewMemo: null,
+            const autoApproved = isLocationMatched && resultStatus === 'NORMAL';
+            const settledStatus = autoApproved ? 'APPROVED' : 'SUBMITTED';
+            const submission = {
+                isLocationMatched, resultStatus, isQrScanned, actualRoomId, actualZoneId, actualFurnitureId, memo,
+                approvalStatus: autoApproved ? 'APPROVED' : 'PENDING', autoApproved, followUpAction: null, processStatus: settledStatus,
+                submittedBy: req.auth ? req.auth.id : null, submittedAt: nowIso(),
+                reviewedBy: null, reviewedAt: null, reviewMemo: null,
             };
-            checks.push(check);
+            const check = existing
+                ? Object.assign(existing, submission)
+                : { id: crypto.randomUUID(), planId, targetId: target.id, assetId, ...submission };
+            if (!existing) checks.push(check);
             await persistData(INVENTORY_CHECKS_FILE, checks);
-            const targets = load(INVENTORY_TARGETS_FILE).map((t) => (t.id === target.id ? { ...t, status: 'SUBMITTED' } : t));
+            const targets = load(INVENTORY_TARGETS_FILE).map((t) => (t.id === target.id ? { ...t, status: settledStatus } : t));
             await persistData(INVENTORY_TARGETS_FILE, targets);
-            await appendAudit({ action: 'INVENTORY_CHECK_SUBMITTED', entityType: 'InventoryCheck', entityId: check.id, req, detail: { planId, assetId, resultStatus, isLocationMatched } });
-            return res.status(201).json({ success: true, data: check });
+            if (autoApproved) await stampLocationVerified(assetId);
+            await appendAudit({ action: existing ? 'INVENTORY_CHECK_RESUBMITTED' : 'INVENTORY_CHECK_SUBMITTED', entityType: 'InventoryCheck', entityId: check.id, req, detail: { planId, assetId, resultStatus, isLocationMatched, autoApproved } });
+            return res.status(existing ? 200 : 201).json({ success: true, data: check });
         } catch (err) {
             console.error('[INVENTORY_CHECK_SUBMIT_ERROR]:', err.message);
             return res.status(500).json({ success: false, error: '조사 제출 중 오류가 발생했습니다.' });
@@ -1499,14 +1783,7 @@ export function createAssetRouter(deps = {}) {
             // Stage 3: 승인(APPROVE)은 위치 확인 시각을 갱신한다. 대시보드 365일 미확인
             // 지표의 기준이 되며, 원본 lastVerifiedAt 규칙의 JSON 대응이다.
             // 위치 행이 없을 때(위치 미지정 자산)는 행을 새로 만들지 않고 미확인으로 둔다.
-            if (decision === 'APPROVE') {
-                const locations = load(LOCATIONS_FILE);
-                const loc = locations.find((l) => l.assetId === check.assetId);
-                if (loc) {
-                    loc.lastVerifiedAt = nowIso();
-                    await persistData(LOCATIONS_FILE, locations);
-                }
-            }
+            if (decision === 'APPROVE') await stampLocationVerified(check.assetId);
             await appendAudit({ action: 'INVENTORY_CHECK_REVIEWED', entityType: 'InventoryCheck', entityId: check.id, req, detail: { planId: check.planId, assetId: check.assetId, decision, followUpAction, locationUpdated: applyLocationUpdate } });
             if (applyLocationUpdate) {
                 await appendAudit({ action: 'INVENTORY_LOCATION_UPDATED', entityType: 'AssetLocation', entityId: check.assetId, req, detail: { planId: check.planId, roomId: locationValue.roomId } });
@@ -1530,7 +1807,6 @@ export function createAssetRouter(deps = {}) {
     // - 감사로그에 대한 쓰기·수정·삭제 API는 만들지 않는다. 아래는 조회·필터 확장(기존 라우트)과
     //   IMPORT_*/DATA_EXPORTED 감사 기록뿐이다.
     const MAX_IMPORT_ROWS = 1000;
-    const MAX_XLSX_BYTES = 10 * 1024 * 1024;
     const STALE_DAYS = 365;
     const DISCREPANCY_RESULT_STATUSES = ['INFO_MISMATCH', 'DAMAGED', 'LOST_SUSPECTED', 'QR_DAMAGED', 'QR_MISATTACHED', 'DUPLICATE_SUSPECTED'];
 
@@ -1540,82 +1816,89 @@ export function createAssetRouter(deps = {}) {
         return text.replace(/[\s-]+/g, '').toUpperCase();
     }
 
-    /** 원본 import-validate.ts의 JSON 미러. 부서 코드 검증은 제외한다: JSON 이식에는
-     *  부서 마스터가 없고 departmentCode를 팀 문자열 그대로 저장하기 때문이다 (Stage 1 팀 문자열 결정). */
+    const STATUS_BY_KOREAN_LABEL = {
+        사용중: 'IN_USE', 보관중: 'IN_STORAGE', 대여중: 'RENTED', 수리중: 'REPAIRING', 외부반출: 'EXTERNAL_OUT',
+        폐기예정: 'DISPOSAL_PLANNED', 폐기완료: 'DISPOSED', 분실: 'LOST', 미확인: 'UNVERIFIED',
+    };
+
+    function parseImportDate(text) {
+        const match = text.match(/^(\d{4})\D{0,2}(\d{1,2})\D{0,2}(\d{1,2})\D*$/);
+        if (!match) return null;
+        const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+        const date = new Date(Date.UTC(year, month - 1, day));
+        if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+        return `${match[1]}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+
+    function parseImportCost(text) {
+        const digits = text.replace(/[\s,원₩]/g, '');
+        return /^\d+(\.\d+)?$/.test(digits) ? Number(digits) : null;
+    }
+
+    /** 가져오기 행 검증. 품명만 필수다. 자산번호가 비면 등록할 때 자동으로 붙이고,
+     *  분류·사무실은 파일에 적힌 이름으로 찾되 없으면 등록할 때 새로 만든다. */
     function validateImportRows(rawRows, opts) {
-        // 원본 import-validate.ts의 asText와 동일: 숫자를 포함한 모든 값을 문자열로 받는다.
-        // (라우터 공용 asString은 문자열 외 값을 빈 값으로 버리므로 가져오기 검증에는 쓰지 않는다.)
         const importText = (v) => (v === null || v === undefined ? '' : String(v).trim());
         const seenNumbers = new Map();
         const seenSerials = new Map();
         return rawRows.map((row, idx) => {
             const rowNumber = idx + 1;
-            const codes = [];
-            const messages = [];
-            const err = (code, msg) => { codes.push(code); messages.push(msg); };
+            const errors = [];
+            const warnings = [];
             const assetNumber = importText(row.assetNumber);
             const name = importText(row.name);
-            const categoryCode = importText(row.categoryCode);
+            const category = importText(row.categoryName) || importText(row.categoryCode) || null;
+            const roomName = importText(row.roomName) || null;
             const manufacturer = importText(row.manufacturer) || null;
             const modelName = importText(row.modelName) || null;
-            const serialNumber = (() => { const t = importText(row.serialNumber); return t ? t.replace(/[\s-]+/g, '').toUpperCase() : null; })();
+            const serialNumber = normalizeSerial(importText(row.serialNumber));
             const departmentCode = importText(row.departmentCode) || null;
-            const operationalStatus = importText(row.operationalStatus) || 'IN_USE';
-            if (!assetNumber) err('MISSING_ASSET_NUMBER', '자산번호가 비어 있습니다.');
-            if (!name) err('MISSING_NAME', '품명이 비어 있습니다.');
-            if (!categoryCode) err('MISSING_CATEGORY_CODE', '분류코드가 비어 있습니다.');
-            else if (!opts.categoryByCode.has(categoryCode)) err('UNKNOWN_CATEGORY', `존재하지 않는 분류코드입니다: ${categoryCode}`);
-            if (!OPERATIONAL_STATUSES.includes(operationalStatus)) err('INVALID_OPERATIONAL_STATUS', `잘못된 운영 상태입니다: ${operationalStatus}`);
+            const notes = importText(row.notes) || null;
+            const statusText = importText(row.operationalStatus);
+            const operationalStatus = STATUS_BY_KOREAN_LABEL[statusText.replace(/\s/g, '')] || statusText || 'IN_USE';
+            const dateText = importText(row.acquisitionDate);
+            const acquisitionDate = dateText ? parseImportDate(dateText) : null;
+            const costText = importText(row.acquisitionCost);
+            const acquisitionCost = costText ? parseImportCost(costText) : null;
+            if (!name) errors.push(['MISSING_NAME', '품명이 비어 있습니다.']);
+            if (!OPERATIONAL_STATUSES.includes(operationalStatus)) errors.push(['INVALID_OPERATIONAL_STATUS', `알 수 없는 상태입니다: ${statusText}`]);
+            if (dateText && !acquisitionDate) warnings.push(['DATE_IGNORED', `취득일을 날짜로 읽지 못해 비워 둡니다: ${dateText}`]);
+            if (costText && acquisitionCost === null) warnings.push(['COST_IGNORED', `취득가를 숫자로 읽지 못해 비워 둡니다: ${costText}`]);
             if (assetNumber) {
                 const prev = seenNumbers.get(assetNumber);
-                if (prev !== undefined) err('DUPLICATE_IN_FILE', `파일 내 ${prev}행과 자산번호가 중복됩니다.`);
+                if (prev !== undefined) errors.push(['DUPLICATE_IN_FILE', `파일 안의 ${prev}번째 줄과 자산번호가 같습니다.`]);
                 else seenNumbers.set(assetNumber, rowNumber);
-                const dbAsset = opts.dbAssetNumbers.get(assetNumber);
-                if (dbAsset && opts.mode === 'INSERT_ONLY') err('DUPLICATE_IN_DB', '이미 등록된 자산번호입니다 (INSERT_ONLY 모드).');
+                if (opts.dbAssetNumbers.get(assetNumber) && opts.mode === 'INSERT_ONLY') errors.push(['DUPLICATE_IN_DB', '이미 등록된 자산번호입니다.']);
             }
             if (serialNumber) {
                 const prev = seenSerials.get(serialNumber);
-                if (prev !== undefined) err('DUPLICATE_SERIAL_IN_FILE', `파일 내 ${prev}행과 시리얼(정규화 후)이 중복됩니다.`);
+                if (prev !== undefined) errors.push(['DUPLICATE_SERIAL_IN_FILE', `파일 안의 ${prev}번째 줄과 시리얼번호가 같습니다.`]);
                 else seenSerials.set(serialNumber, rowNumber);
                 const dbOwnerId = opts.dbSerials.get(serialNumber);
                 const sameAsset = dbOwnerId && assetNumber && opts.dbAssetNumbers.get(assetNumber) && opts.dbAssetNumbers.get(assetNumber).id === dbOwnerId;
-                if (dbOwnerId && !sameAsset) err('DUPLICATE_SERIAL_IN_DB', '이미 다른 자산에 등록된 시리얼입니다 (정규화 후 비교).');
+                if (dbOwnerId && !sameAsset) errors.push(['DUPLICATE_SERIAL_IN_DB', '이미 다른 비품에 등록된 시리얼번호입니다.']);
             }
-            let warned = false;
-            for (const v of [row.assetNumber, row.name, row.categoryCode, row.manufacturer, row.modelName, row.serialNumber, row.departmentCode]) {
-                if (containsFormulaInjectionRisk(v)) { warned = true; break; }
+            if (Object.values(row || {}).some(containsFormulaInjectionRisk)) {
+                warnings.push(['FORMULA_CELL_DETECTED', '수식으로 실행될 수 있는 칸이 있어 글자로 바꿔 저장합니다.']);
             }
-            if (warned) {
-                codes.push('FORMULA_CELL_DETECTED');
-                messages.push('수식 주입 위험 셀을 감지해 중화 처리했습니다 (앞에 작은따옴표 추가).');
-            }
-            const hasError = codes.some((c) => c !== 'FORMULA_CELL_DETECTED');
-            const validationStatus = hasError ? 'ERROR' : (warned ? 'WARNING' : 'VALID');
-            const normalized = hasError ? null : {
-                assetNumber: sanitizeExcelCell(assetNumber),
-                name: sanitizeExcelCell(name),
-                categoryCode: sanitizeExcelCell(categoryCode),
-                manufacturer: manufacturer === null ? null : sanitizeExcelCell(manufacturer),
-                modelName: modelName === null ? null : sanitizeExcelCell(modelName),
-                serialNumber,
-                departmentCode: departmentCode === null ? null : sanitizeExcelCell(departmentCode),
-                operationalStatus,
-            };
+            const clean = (value) => (value === null ? null : sanitizeExcelCell(value));
             return {
                 rowNumber,
                 raw: (row && typeof row === 'object' && !Array.isArray(row)) ? row : {},
-                normalized,
-                validationStatus,
-                errorCodes: codes,
-                errorMessages: messages,
+                normalized: errors.length ? null : {
+                    assetNumber: clean(assetNumber), name: clean(name), category: clean(category), roomName: clean(roomName),
+                    manufacturer: clean(manufacturer), modelName: clean(modelName), serialNumber,
+                    departmentCode: clean(departmentCode), operationalStatus, acquisitionDate, acquisitionCost, notes: clean(notes),
+                },
+                validationStatus: errors.length ? 'ERROR' : (warnings.length ? 'WARNING' : 'VALID'),
+                errorCodes: [...errors, ...warnings].map(([code]) => code),
+                errorMessages: [...errors, ...warnings].map(([, message]) => message),
                 isUpdate: Boolean(assetNumber && opts.dbAssetNumbers.get(assetNumber) && opts.mode === 'UPSERT'),
             };
         });
     }
 
     function buildValidatedRows(rawRows, mode) {
-        const categories = load(CATEGORIES_FILE).filter((c) => c.isActive);
-        const categoryByCode = new Map(categories.map((c) => [c.code, c]));
         const assets = load(ASSETS_FILE).filter((a) => a.isActive);
         const dbAssetNumbers = new Map(assets.map((a) => [a.assetNumber, a]));
         const dbSerials = new Map();
@@ -1623,7 +1906,7 @@ export function createAssetRouter(deps = {}) {
             const s = normalizeSerial(a.serialNumber);
             if (s && !dbSerials.has(s)) dbSerials.set(s, a.id);
         }
-        return { validated: validateImportRows(rawRows, { mode, categoryByCode, dbAssetNumbers, dbSerials }), categoryByCode };
+        return { validated: validateImportRows(rawRows, { mode, dbAssetNumbers, dbSerials }) };
     }
 
     async function createImportJob(req, { filename, fileSha256, importMode, autoIssueQr, rawRows, validated }) {
@@ -1701,97 +1984,6 @@ export function createAssetRouter(deps = {}) {
         }
     });
 
-    // XLSX 가져오기 검증 (관리자 전용). multipart 대신 JSON 본문의 base64를 받는다.
-    // 첫 워크시트만 읽고, 영문·한글 헤더를 매핑한다. 수식 셀은 계산 결과값만 쓰고
-    // FORMULA_CELL_DETECTED 경고를 남긴다.
-    router.post('/imports/xlsx', requireAdmin, async (req, res) => {
-        try {
-            const body = req.body || {};
-            const fileBase64 = asString(body.fileBase64);
-            if (!fileBase64) return res.status(400).json({ success: false, error: 'fileBase64(XLSX 파일의 base64)가 필요합니다.' });
-            const buffer = Buffer.from(fileBase64, 'base64');
-            if (buffer.length === 0) return res.status(400).json({ success: false, error: '빈 파일입니다.' });
-            if (buffer.length > MAX_XLSX_BYTES) {
-                return res.status(400).json({ success: false, error: 'XLSX 파일은 최대 10MB까지 가능합니다.', code: 'XLSX_TOO_LARGE' });
-            }
-            const importMode = asString(body.importMode) || 'INSERT_ONLY';
-            if (importMode !== 'INSERT_ONLY' && importMode !== 'UPSERT') {
-                return res.status(400).json({ success: false, error: 'importMode는 INSERT_ONLY 또는 UPSERT여야 합니다.' });
-            }
-            const autoIssueQr = body.autoIssueQr === undefined ? true : Boolean(body.autoIssueQr);
-            let workbook;
-            try {
-                workbook = XLSX.read(buffer, { type: 'buffer' });
-            } catch (e) {
-                return res.status(400).json({ success: false, error: 'XLSX 파일을 읽을 수 없습니다.' });
-            }
-            const sheetName = workbook.SheetNames && workbook.SheetNames[0];
-            if (!sheetName) return res.status(400).json({ success: false, error: '워크시트가 없습니다.' });
-            const ws = workbook.Sheets[sheetName];
-            const grid = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
-            if (!grid.length) return res.status(400).json({ success: false, error: '빈 워크시트입니다.' });
-            const HEADER_MAP = {
-                assetNumber: 'assetNumber', '자산번호': 'assetNumber',
-                name: 'name', '품명': 'name',
-                categoryCode: 'categoryCode', '분류코드': 'categoryCode',
-                manufacturer: 'manufacturer', '제조사': 'manufacturer',
-                modelName: 'modelName', '모델명': 'modelName',
-                serialNumber: 'serialNumber', '시리얼': 'serialNumber', '시리얼번호': 'serialNumber',
-                departmentCode: 'departmentCode', '부서코드': 'departmentCode', '팀': 'departmentCode',
-                operationalStatus: 'operationalStatus', '운영상태': 'operationalStatus',
-            };
-            const headers = grid[0].map((h) => HEADER_MAP[String(h).trim()] || null);
-            // 수식 셀(.f)이 있는 시트 행 번호(1-based)를 수집한다.
-            const formulaRows = new Set();
-            for (const ref of Object.keys(ws)) {
-                if (ref.startsWith('!')) continue;
-                const cell = ws[ref];
-                if (cell && cell.f) {
-                    try { formulaRows.add(XLSX.utils.decode_cell(ref).r + 1); } catch (ignore) {}
-                }
-            }
-            const rawRows = [];
-            const rawRowNumbers = [];
-            for (let i = 1; i < grid.length; i++) {
-                const values = grid[i];
-                if (values.every((v) => v === '' || v === null || v === undefined)) continue;
-                const row = {};
-                headers.forEach((key, col) => {
-                    if (key) {
-                        const v = values[col];
-                        // 셀 값이 숫자(수식 계산 결과 등)여도 문자열로 받아 검증한다.
-                        row[key] = (v === '' || v === null || v === undefined) ? '' : String(v);
-                    }
-                });
-                rawRows.push(row);
-                rawRowNumbers.push(i + 1);
-            }
-            if (!rawRows.length) return res.status(400).json({ success: false, error: '가져올 데이터 행이 없습니다.' });
-            if (rawRows.length > MAX_IMPORT_ROWS) {
-                return res.status(400).json({ success: false, error: `가져오기는 최대 ${MAX_IMPORT_ROWS}행까지 가능합니다.`, code: 'IMPORT_TOO_MANY_ROWS' });
-            }
-            const { validated } = buildValidatedRows(rawRows, importMode);
-            validated.forEach((r, idx) => {
-                if (formulaRows.has(rawRowNumbers[idx])) {
-                    if (!r.errorCodes.includes('FORMULA_CELL_DETECTED')) {
-                        r.errorCodes.push('FORMULA_CELL_DETECTED');
-                        r.errorMessages.push('수식 셀을 감지했습니다. 계산 결과값을 사용했습니다.');
-                    }
-                    if (r.validationStatus === 'VALID') r.validationStatus = 'WARNING';
-                }
-            });
-            const fileSha256 = crypto.createHash('sha256').update(buffer).digest('hex');
-            const { job } = await createImportJob(req, {
-                filename: asString(body.filename) || 'import.xlsx',
-                fileSha256, importMode, autoIssueQr, rawRows, validated,
-            });
-            await appendAudit({ action: 'IMPORT_UPLOADED', entityType: 'DataImport', entityId: job.id, req, detail: { filename: job.filename, importMode, sheetName, totalRows: job.totalRows, validRows: job.validRows, errorRows: job.errorRows } });
-            return res.status(201).json({ success: true, data: serializeImportJob(job) });
-        } catch (err) {
-            console.error('[ASSET_IMPORT_XLSX_ERROR]:', err.message);
-            return res.status(500).json({ success: false, error: 'XLSX 가져오기 검증 중 오류가 발생했습니다.' });
-        }
-    });
 
     router.get('/imports', requireAdmin, (req, res) => {
         const jobs = load(IMPORTS_FILE);
@@ -1834,14 +2026,11 @@ export function createAssetRouter(deps = {}) {
                 const s = normalizeSerial(a.serialNumber);
                 if (s && !currentSerials.has(s)) currentSerials.set(s, a.id);
             }
-            const categories = load(CATEGORIES_FILE).filter((c) => c.isActive);
-            const categoryByCode = new Map(categories.map((c) => [c.code, c]));
             const conflicts = [];
             for (const row of committable) {
                 const n = row.normalizedDataJson;
                 if (!n) { conflicts.push({ rowNumber: row.rowNumber, codes: ['MISSING_NORMALIZED'] }); continue; }
-                if (!categoryByCode.has(n.categoryCode)) conflicts.push({ rowNumber: row.rowNumber, codes: ['UNKNOWN_CATEGORY'] });
-                const existing = currentByNumber.get(n.assetNumber);
+                const existing = n.assetNumber ? currentByNumber.get(n.assetNumber) : null;
                 if (job.importMode === 'INSERT_ONLY' && existing) conflicts.push({ rowNumber: row.rowNumber, codes: ['DUPLICATE_IN_DB'] });
                 if (n.serialNumber) {
                     const ownerId = currentSerials.get(n.serialNumber);
@@ -1855,15 +2044,48 @@ export function createAssetRouter(deps = {}) {
             if (conflicts.length) {
                 return res.status(409).json({ success: false, error: '커밋 직전 재검사에서 충돌이 발견되어 커밋하지 않았습니다. 다시 업로드해 주세요.', code: 'IMPORT_COMMIT_CONFLICT', conflicts });
             }
+            const sameText = (a, b) => asString(a).toLowerCase() === asString(b).toLowerCase();
+            const categories = load(CATEGORIES_FILE);
+            const createdCategories = [];
+            const categoryOf = (text) => {
+                if (!text) return null;
+                const active = categories.filter((c) => c.isActive);
+                let category = active.find((c) => sameText(c.code, text)) || active.find((c) => sameText(c.name, text));
+                if (!category) {
+                    category = {
+                        id: crypto.randomUUID(), parentId: null, code: text, name: text, managementType: 'CAPITAL_ASSET',
+                        defaultUsefulLifeYears: null, isActive: true, createdAt: nowIso(), updatedAt: nowIso(),
+                    };
+                    categories.push(category);
+                    createdCategories.push(category);
+                }
+                return category;
+            };
+            const spaces = load(SPACES_FILE);
+            const createdRooms = [];
+            const roomOf = (name) => {
+                if (!name) return null;
+                let room = spaces.find((s) => s.isActive && s.kind === 'room' && sameText(s.name, name));
+                if (!room) {
+                    room = appendRoom(spaces, name);
+                    createdRooms.push(room);
+                }
+                return room;
+            };
             const assets = load(ASSETS_FILE);
             const locations = load(LOCATIONS_FILE);
+            const takenNumbers = assets.map((a) => a.assetNumber);
+            const thisYear = new Date(Date.now() + KST_OFFSET_MS).getUTCFullYear();
             let insertedCount = 0;
             let updatedCount = 0;
             let qrIssuedCount = 0;
             const insertedAssets = [];
+            const roomIdByAssetId = new Map();
             for (const row of committable) {
                 const n = row.normalizedDataJson;
-                const existing = assets.find((a) => a.isActive && a.assetNumber === n.assetNumber);
+                const category = categoryOf(n.category ?? n.categoryCode ?? null);
+                const room = roomOf(n.roomName);
+                const existing = n.assetNumber ? assets.find((a) => a.isActive && a.assetNumber === n.assetNumber) : null;
                 if (job.importMode === 'UPSERT' && existing) {
                     const loc = locations.find((l) => l.assetId === existing.id) || null;
                     row.beforeAssetSnapshot = {
@@ -1871,11 +2093,16 @@ export function createAssetRouter(deps = {}) {
                             name: existing.name, categoryId: existing.categoryId, manufacturer: existing.manufacturer,
                             modelName: existing.modelName, serialNumber: existing.serialNumber, team: existing.team,
                             operationalStatus: existing.operationalStatus,
+                            acquisitionDate: existing.acquisitionDate, acquisitionCost: existing.acquisitionCost, notes: existing.notes,
                         },
                         location: loc ? { ...loc } : null,
                     };
                     existing.name = n.name;
-                    existing.categoryId = categoryByCode.get(n.categoryCode).id;
+                    existing.categoryId = category ? category.id : null;
+                    if (n.acquisitionDate) existing.acquisitionDate = n.acquisitionDate;
+                    if (n.acquisitionCost !== null && n.acquisitionCost !== undefined) existing.acquisitionCost = n.acquisitionCost;
+                    if (n.notes) existing.notes = n.notes;
+                    if (room) roomIdByAssetId.set(existing.id, room.id);
                     existing.manufacturer = n.manufacturer;
                     existing.modelName = n.modelName;
                     existing.serialNumber = n.serialNumber;
@@ -1886,23 +2113,30 @@ export function createAssetRouter(deps = {}) {
                     row.targetAssetId = existing.id;
                     updatedCount++;
                 } else {
+                    const [assetNumber] = n.assetNumber ? [n.assetNumber] : nextAssetNumbers({
+                        existingNumbers: takenNumbers,
+                        prefix: category ? category.code : UNCATEGORIZED_NUMBER_PREFIX,
+                        year: n.acquisitionDate ? Number(n.acquisitionDate.slice(0, 4)) : thisYear,
+                        count: 1,
+                    });
+                    takenNumbers.push(assetNumber);
                     const asset = {
                         id: crypto.randomUUID(),
-                        assetNumber: n.assetNumber,
+                        assetNumber,
                         name: n.name,
-                        categoryId: categoryByCode.get(n.categoryCode).id,
+                        categoryId: category ? category.id : null,
                         manufacturer: n.manufacturer,
                         modelName: n.modelName,
                         serialNumber: n.serialNumber,
-                        acquisitionDate: null,
-                        acquisitionCost: null,
+                        acquisitionDate: n.acquisitionDate ?? null,
+                        acquisitionCost: n.acquisitionCost ?? null,
                         acquisitionMethod: null,
                         usefulLifeYears: null,
                         team: n.departmentCode,
                         custodianUserId: null,
                         operationalStatus: n.operationalStatus,
                         usageType: 'DEDICATED',
-                        notes: null,
+                        notes: n.notes ?? null,
                         isActive: true,
                         deactivatedAt: null,
                         deactivationReason: null,
@@ -1912,6 +2146,7 @@ export function createAssetRouter(deps = {}) {
                     };
                     assets.push(asset);
                     insertedAssets.push(asset);
+                    roomIdByAssetId.set(asset.id, room ? room.id : null);
                     row.actionTaken = 'INSERTED';
                     row.targetAssetId = asset.id;
                     insertedCount++;
@@ -1920,9 +2155,13 @@ export function createAssetRouter(deps = {}) {
             for (const row of rows) {
                 if (row.validationStatus === 'ERROR') row.actionTaken = 'SKIPPED';
             }
+            if (createdCategories.length) await persistData(CATEGORIES_FILE, categories);
+            if (createdRooms.length) await persistData(SPACES_FILE, spaces);
             await persistData(ASSETS_FILE, assets);
+            for (const [assetId, roomId] of roomIdByAssetId) {
+                await applyLocation(assetId, { roomId, zoneId: null, furnitureId: null, shelfSlot: null, note: null }, req, 'IMPORT_PLACEMENT');
+            }
             for (const asset of insertedAssets) {
-                await applyLocation(asset.id, { roomId: null, zoneId: null, furnitureId: null, shelfSlot: null, note: null }, req, 'INITIAL_PLACEMENT');
                 if (job.autoIssueQr) {
                     await issueQrForAsset(asset, req, 'IMPORT');
                     qrIssuedCount++;
@@ -1988,6 +2227,7 @@ export function createAssetRouter(deps = {}) {
                             name: snap.asset.name, categoryId: snap.asset.categoryId, manufacturer: snap.asset.manufacturer,
                             modelName: snap.asset.modelName, serialNumber: snap.asset.serialNumber, team: snap.asset.team,
                             operationalStatus: snap.asset.operationalStatus, updatedAt: nowIso(),
+                            ...('notes' in snap.asset ? { acquisitionDate: snap.asset.acquisitionDate, acquisitionCost: snap.asset.acquisitionCost, notes: snap.asset.notes } : {}),
                         });
                         updatedRestored++;
                     }

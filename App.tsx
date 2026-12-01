@@ -23,6 +23,7 @@ import { PASSWORD_RECOMMENDATION_TEXT } from './utils/passwordPolicy';
 import { confirmLeaveWithUnsavedChanges } from './utils/unsavedChanges';
 import { mergeReferralEdits } from './utils/referralMerge';
 import { lazyPage } from './utils/lazyPage';
+import { qrTokenFromSearch } from './utils/assetLabels';
 
 const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
 const DataManagementPage = lazyPage(() => import('./components/data/DataManagementPage'));
@@ -33,6 +34,7 @@ const AntiGravityDashboard = lazyPage(() => import('./components/antigravity/Ant
 const CallAutomationPage = lazyPage(() => import('./components/calls/CallAutomationPage').then(m => ({ default: m.CallAutomationPage })));
 const SurveyManagementPage = lazyPage(() => import('./components/survey/SurveyManagementPage').then(m => ({ default: m.SurveyManagementPage })));
 const AssetListPage = lazyPage(() => import('./components/assets/AssetListPage'));
+const AssetScanPage = lazyPage(() => import('./components/assets/AssetScanPage'));
 
 const PW_RECOMMEND_KEY = 'pwChangeRecommended';
 
@@ -112,6 +114,7 @@ function App() {
     const [isReferralsLoading, setIsReferralsLoading] = useState(true);
 
     const [activePage, setActivePage] = useState<Page>('home');
+    const [scannedQrToken, setScannedQrToken] = useState(() => qrTokenFromSearch(window.location.search));
     const [selectedTeam, setSelectedTeam] = useState<Team | 'all'>('all');
 
     // 토스트 메시지 상태와 핸들러 추가
@@ -869,6 +872,19 @@ function App() {
 
     if (!currentUser) {
         return <LoginScreen onLogin={handleLogin} users={users} />;
+    }
+
+    if (scannedQrToken) {
+        const closeScan = () => {
+            window.history.replaceState(null, '', window.location.pathname);
+            setScannedQrToken(null);
+            setActivePage('assets');
+        };
+        return (
+            <Suspense fallback={<div className="p-10 text-sm font-bold text-slate-400">화면을 불러오는 중...</div>}>
+                <AssetScanPage token={scannedQrToken} onClose={closeScan} />
+            </Suspense>
+        );
     }
 
     const renderPage = () => {

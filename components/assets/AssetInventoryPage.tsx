@@ -1,194 +1,292 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, ClipboardCheck, RefreshCw } from 'lucide-react';
 import { User } from '../../types';
+import { apiClient } from '../../services/apiClient';
+import { todayKST } from '../../utils/date';
+import { assetApi } from './assetApi';
+import { CheckInput, FOLLOW_UP_LABEL, PLAN_STATUS_LABEL, RESULT_LABEL, RoomItem } from './assetText';
+import AssetProblemForm from './AssetProblemForm';
 
-/**
- * AssetInventoryPage — Stage 2: 재물조사 (계획·모바일 조사 제출·검토·승인·불일치).
- * 핵심 불변: 조사 제출은 공식 위치(Asset_Locations)를 바꾸지 않는다.
- * 관리자 승인 + 후속 조치 UPDATE_OFFICIAL_LOCATION일 때만 공식 위치가 갱신된다.
- * 조사 제출은 admin·manager 또는 ASSET_AUDIT_ACCESS 플래그 보유자만 가능하며,
- * 플래그 보유자는 이 화면의 제출 외 다른 쓰기에서 서버 403을 받는다.
- */
+interface Check {
+    id: string;
+    resultStatus: string;
+    approvalStatus: string;
+    actualRoomId?: string | null;
+    memo?: string | null;
+    isQrScanned?: boolean;
+}
+interface Target {
+    id: string;
+    assetId: string;
+    status: string;
+    registeredLocation?: { roomId?: string | null } | null;
+    asset?: { name: string; assetNumber: string } | null;
+    check?: Check | null;
+}
+interface Plan {
+    id: string;
+    name: string;
+    status: string;
+    targetCount?: number;
+    targets?: Target[];
+}
 
-const RESULT_OPTIONS = ['NORMAL', 'LOCATION_MISMATCH', 'INFO_MISMATCH', 'REPAIR_NEEDED', 'DAMAGED', 'LOST_SUSPECTED', 'QR_DAMAGED', 'QR_MISATTACHED', 'DUPLICATE_SUSPECTED', 'UNVERIFIABLE'];
+type Filter = 'waiting' | 'review' | 'done' | 'all';
+
+const REFRESH_MS = 15000;
+const AUDIT_FLAG = 'ASSET_AUDIT_ACCESS';
+const DEFAULT_FOLLOW_UP: Record<string, string> = {
+    LOCATION_MISMATCH: 'UPDATE_OFFICIAL_LOCATION',
+    REPAIR_NEEDED: 'REQUEST_REPAIR',
+    DAMAGED: 'REQUEST_REPAIR',
+    LOST_SUSPECTED: 'MARK_LOST_SUSPECT',
+    QR_DAMAGED: 'REISSUE_QR',
+};
+
+const hasAuditFlag = (user: User) => {
+    const permissions = user.permissions as unknown;
+    if (Array.isArray(permissions)) return permissions.includes(AUDIT_FLAG);
+    return Boolean(permissions && (permissions as Record<string, unknown>)[AUDIT_FLAG]);
+};
+const isWaiting = (target: Target) => target.status === 'UNCHECKED' || target.status === 'RECHECK_REQUESTED';
+const needsReview = (target: Target) => target.check?.approvalStatus === 'PENDING';
+const groupOf = (target: Target): Filter => (isWaiting(target) ? 'waiting' : needsReview(target) ? 'review' : 'done');
 
 const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
-    const [plans, setPlans] = useState<any[]>([]);
-    const [selectedPlan, setSelectedPlan] = useState<any>(null);
-    const [rooms, setRooms] = useState<any[]>([]);
-    const [planName, setPlanName] = useState('');
-    const [planRoomId, setPlanRoomId] = useState('');
-    const [submitForm, setSubmitForm] = useState<Record<string, any>>({});
-    const [reviewAction, setReviewAction] = useState<Record<string, string>>({});
+    const [plans, setPlans] = useState<Plan[]>([]);
+    const [plan, setPlan] = useState<Plan | null>(null);
+    const [rooms, setRooms] = useState<RoomItem[]>([]);
+    const [staff, setStaff] = useState<User[]>([]);
+    const [name, setName] = useState(() => { const [year, month] = todayKST().split('-'); return `${year}년 ${Number(month)}월 재물조사`; });
+    const [roomId, setRoomId] = useState('');
+    const [filter, setFilter] = useState<Filter>('waiting');
+    const [query, setQuery] = useState('');
+    const [problemFor, setProblemFor] = useState<string | null>(null);
+    const [followUp, setFollowUp] = useState<Record<string, string>>({});
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
 
     const isAdmin = currentUser.role === 'admin';
+    const canSubmit = isAdmin || currentUser.role === 'manager' || hasAuditFlag(currentUser);
 
+    const loadPlan = useCallback(async (id: string) => setPlan((await assetApi(`/inventory-plans/${id}`)).data), []);
     const loadPlans = useCallback(async () => {
-        const res = await fetch('/api/assets-v2/inventory-plans', { credentials: 'include' });
-        const json = await res.json().catch(() => ({}));
-        setPlans(json.data || []);
+        const list: Plan[] = (await assetApi('/inventory-plans')).data || [];
+        setPlans(list);
+        return list;
     }, []);
 
-    const loadRooms = useCallback(async () => {
-        const res = await fetch('/api/assets-v2/spaces?kind=room', { credentials: 'include' });
-        const json = await res.json().catch(() => ({}));
-        setRooms(json.data || []);
-    }, []);
+    useEffect(() => {
+        (async () => {
+            const [list, roomList] = await Promise.all([loadPlans(), assetApi('/spaces?kind=room')]);
+            setRooms(roomList.data || []);
+            const running = list.find(p => p.status === 'IN_PROGRESS');
+            if (running) await loadPlan(running.id);
+            if (isAdmin) setStaff((await apiClient.getUsers()).filter(u => u.status === 'active' && u.role === 'user'));
+        })().catch((e: Error) => setError(e.message));
+    }, [loadPlans, loadPlan, isAdmin]);
 
-    useEffect(() => { loadPlans(); loadRooms(); }, [loadPlans, loadRooms]);
+    const planId = plan?.id;
+    const running = plan?.status === 'IN_PROGRESS';
+    useEffect(() => {
+        if (!planId || !running) return undefined;
+        const timer = window.setInterval(() => { loadPlan(planId).catch(() => undefined); }, REFRESH_MS);
+        return () => window.clearInterval(timer);
+    }, [planId, running, loadPlan]);
 
-    async function callApi(url: string, method: string, body?: any) {
+    const run = async (action: () => Promise<string>) => {
         setError(''); setMessage('');
-        const res = await fetch(url, {
-            method, credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: body ? JSON.stringify(body) : undefined,
+        try {
+            setMessage(await action());
+            await loadPlans();
+        } catch (e: any) {
+            setError(e.message);
+        }
+    };
+
+    const start = () => run(async () => {
+        const created: Plan = (await assetApi('/inventory-plans', 'POST', { name: name.trim(), roomId: roomId || undefined })).data;
+        try {
+            setPlan((await assetApi(`/inventory-plans/${created.id}/start`, 'POST', {})).data);
+        } catch (e) {
+            await assetApi(`/inventory-plans/${created.id}/cancel`, 'POST', {});
+            throw e;
+        }
+        setFilter('waiting');
+        return '재물조사를 시작했습니다. 비품의 QR을 휴대폰 카메라로 찍어 확인하세요.';
+    });
+
+    const submit = (target: Target, input: CheckInput) => run(async () => {
+        await assetApi('/inventory-checks', 'POST', { planId, assetId: target.assetId, isQrScanned: false, ...input });
+        setProblemFor(null);
+        await loadPlan(planId as string);
+        return input.resultStatus === 'NORMAL' ? `"${target.asset?.name}" 확인했습니다.` : `"${target.asset?.name}" 문제를 관리자에게 알렸습니다.`;
+    });
+
+    const review = (target: Target, decision: 'APPROVE' | 'RECHECK_REQUESTED') => run(async () => {
+        const check = target.check as Check;
+        await assetApi(`/inventory-checks/${check.id}/review`, 'POST', {
+            decision,
+            followUpAction: decision === 'APPROVE' ? (followUp[check.id] || DEFAULT_FOLLOW_UP[check.resultStatus] || 'NONE') : 'NONE',
         });
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(json.error || `요청 실패 (${res.status})`);
-        return json;
-    }
+        await loadPlan(planId as string);
+        return decision === 'APPROVE' ? '처리했습니다.' : '다시 조사하도록 돌려보냈습니다.';
+    });
 
-    const refreshPlan = async (id: string) => {
-        const json = await callApi(`/api/assets-v2/inventory-plans/${id}`, 'GET');
-        setSelectedPlan(json.data);
-        loadPlans();
+    const targets = plan?.targets || [];
+    const count = (group: Filter) => targets.filter(t => groupOf(t) === group).length;
+    const waitingCount = count('waiting');
+
+    const finish = () => {
+        if (waitingCount > 0 && !window.confirm(`아직 찾지 못한 비품 ${waitingCount}개를 "못 찾음"으로 기록하고 조사를 끝냅니다. 계속할까요?`)) return;
+        run(async () => {
+            if (waitingCount > 0) await assetApi(`/inventory-plans/${planId}/mark-unfound`, 'POST', {});
+            await assetApi(`/inventory-plans/${planId}/complete`, 'POST', {});
+            await loadPlan(planId as string);
+            setFilter('review');
+            return '재물조사를 끝냈습니다.';
+        });
     };
 
-    const handleCreatePlan = async () => {
-        try {
-            const json = await callApi('/api/assets-v2/inventory-plans', 'POST', { name: planName, roomId: planRoomId || undefined });
-            setMessage('조사 계획 초안이 생성되었습니다. 시작하면 대상 스냅샷이 고정됩니다.');
-            setPlanName(''); setPlanRoomId('');
-            loadPlans();
-            setSelectedPlan(json.data);
-        } catch (e: any) { setError(e.message); }
+    const cancel = () => {
+        if (!window.confirm('이 재물조사를 취소할까요? 지금까지 확인한 기록은 남지만 조사는 더 진행할 수 없습니다.')) return;
+        run(async () => { await assetApi(`/inventory-plans/${planId}/cancel`, 'POST', {}); await loadPlan(planId as string); return '재물조사를 취소했습니다.'; });
     };
 
-    const handleSubmit = async (target: any) => {
-        const f = submitForm[target.assetId] || {};
-        try {
-            await callApi('/api/assets-v2/inventory-checks', 'POST', {
-                planId: selectedPlan.id,
-                assetId: target.assetId,
-                isLocationMatched: f.isLocationMatched !== false,
-                resultStatus: f.resultStatus || 'NORMAL',
-                actualRoomId: f.actualRoomId || undefined,
-                memo: f.memo || undefined,
-                isQrScanned: Boolean(f.isQrScanned),
-            });
-            setMessage('조사 제출 완료. 공식 위치는 바뀌지 않았습니다 (승인 시에만 갱신).');
-            refreshPlan(selectedPlan.id);
-        } catch (e: any) { setError(e.message); }
-    };
+    const toggleStaff = (user: User) => run(async () => {
+        const granted = !hasAuditFlag(user);
+        const updated: User = (await assetApi(`/admin/asset-audit-access/${user.id}`, 'POST', { granted })).user;
+        setStaff(staff.map(u => (u.id === user.id ? { ...u, permissions: updated.permissions } : u)));
+        return granted ? `${user.name} 님이 재물조사에 참여할 수 있습니다. 다시 로그인하면 적용됩니다.` : `${user.name} 님을 참여 대상에서 뺐습니다.`;
+    });
 
-    const handleReview = async (check: any, decision: string) => {
-        try {
-            await callApi(`/api/assets-v2/inventory-checks/${check.id}/review`, 'POST', {
-                decision,
-                followUpAction: reviewAction[check.id] || 'NONE',
-            });
-            setMessage(`검토 완료 (${decision}).`);
-            refreshPlan(selectedPlan.id);
-        } catch (e: any) { setError(e.message); }
-    };
+    const roomName = (id?: string | null) => rooms.find(r => r.id === id)?.name || '위치 미정';
+    const needle = query.trim().toLowerCase();
+    const shown = targets.filter(t => (filter === 'all' || groupOf(t) === filter)
+        && (!needle || `${t.asset?.name} ${t.asset?.assetNumber}`.toLowerCase().includes(needle)));
+    const donePercent = targets.length ? Math.round(((targets.length - waitingCount) / targets.length) * 100) : 0;
+    const field = 'px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white';
+    const FILTERS: Array<[Filter, string]> = [['waiting', '아직 못 찾음'], ['review', '관리자 확인 필요'], ['done', '확인 끝'], ['all', '전체']];
 
     return (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
-            <div>
-                <h2 className="font-bold text-slate-900">재물조사</h2>
-                <p className="text-sm text-slate-500 mt-1">계획 생성 → 시작(대상 스냅샷 고정) → 조사 제출(공식 위치 불변) → 검토·승인(승인+위치갱신 시에만 공식 위치 변경) 순서입니다.</p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                    <h2 className="font-bold text-slate-900">재물조사</h2>
+                    <p className="text-sm text-slate-500 mt-1">비품에 붙은 QR을 휴대폰 카메라로 찍으면 바로 확인됩니다. 라벨이 없는 비품은 아래 목록에서 "확인"을 누르세요.</p>
+                </div>
+                {plans.length > 0 && (
+                    <select aria-label="재물조사 선택" value={plan?.id || ''} onChange={(e) => (e.target.value ? loadPlan(e.target.value) : setPlan(null))} className={field}>
+                        <option value="">새 재물조사</option>
+                        {plans.filter(p => p.status !== 'DRAFT').map(p => <option key={p.id} value={p.id}>{p.name} ({PLAN_STATUS_LABEL[p.status] || p.status})</option>)}
+                    </select>
+                )}
             </div>
-            {error && <p className="text-sm text-red-600">{error}</p>}
-            {message && <p className="text-sm text-green-700">{message}</p>}
-            {isAdmin && (
-                <div className="flex flex-wrap gap-2 items-end">
-                    <label className="text-sm text-slate-700">계획명
-                        <input value={planName} onChange={(e) => setPlanName(e.target.value)} placeholder="예: TEST 재물조사" className="mt-1 block px-3 py-2 border border-slate-300 rounded-xl text-sm" />
+            {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
+            {message && <p className="text-sm text-green-700" role="status">{message}</p>}
+
+            {!plan && (isAdmin ? (
+                <div className="rounded-xl bg-slate-50 p-4 flex flex-wrap items-end gap-3">
+                    <label className="text-sm text-slate-700">조사 이름
+                        <input value={name} onChange={(e) => setName(e.target.value)} className={`${field} mt-1 block w-64`} />
                     </label>
-                    <label className="text-sm text-slate-700">대상 사무실 (비우면 전체)
-                        <select value={planRoomId} onChange={(e) => setPlanRoomId(e.target.value)} className="mt-1 block px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white">
-                            <option value="">전체</option>
-                            {rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                    <label className="text-sm text-slate-700">조사할 곳
+                        <select value={roomId} onChange={(e) => setRoomId(e.target.value)} className={`${field} mt-1 block`}>
+                            <option value="">전체 비품</option>
+                            {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
                         </select>
                     </label>
-                    <button onClick={handleCreatePlan} disabled={!planName.trim()} className="px-4 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold disabled:opacity-50">계획 생성</button>
+                    <button onClick={start} disabled={!name.trim()} className="px-5 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold flex items-center gap-1 disabled:opacity-50">
+                        <ClipboardCheck size={16} />재물조사 시작
+                    </button>
                 </div>
-            )}
-            <label className="text-sm text-slate-700">계획 선택
-                <select value={selectedPlan?.id || ''} onChange={(e) => refreshPlan(e.target.value)} className="mt-1 w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white">
-                    <option value="">선택</option>
-                    {plans.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.status}, {p.targetCount ?? 0}건, {p.progress ?? 0}%)</option>)}
-                </select>
-            </label>
-            {selectedPlan && (
-                <div className="space-y-3">
-                    <div className="flex flex-wrap gap-2">
-                        {isAdmin && selectedPlan.status === 'DRAFT' && (
-                            <button onClick={async () => { try { await callApi(`/api/assets-v2/inventory-plans/${selectedPlan.id}/start`, 'POST', {}); setMessage('조사 시작: 대상 스냅샷이 고정되었습니다.'); refreshPlan(selectedPlan.id); } catch (e: any) { setError(e.message); } }} className="px-3 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold">조사 시작 (스냅샷 고정)</button>
-                        )}
-                        {isAdmin && selectedPlan.status === 'IN_PROGRESS' && (
-                            <button onClick={async () => { try { await callApi(`/api/assets-v2/inventory-plans/${selectedPlan.id}/complete`, 'POST', {}); setMessage('조사 계획 완료.'); refreshPlan(selectedPlan.id); } catch (e: any) { setError(e.message); } }} className="px-3 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold">계획 완료</button>
-                        )}
-                        <span className="text-sm text-slate-600 self-center">진행률 {selectedPlan.progress ?? 0}% · 대상 {(selectedPlan.targets || []).length}건</span>
+            ) : <p className="text-sm text-slate-500">진행 중인 재물조사가 없습니다. 재물조사는 관리자가 시작합니다.</p>)}
+
+            {plan && (
+                <>
+                    <div className="rounded-xl bg-slate-50 p-4 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900">{plan.name} <span className="ml-1 text-xs font-semibold text-slate-500">{PLAN_STATUS_LABEL[plan.status] || plan.status}</span></span>
+                            <span className="text-sm font-bold text-slate-700">확인 {targets.length - waitingCount} / 전체 {targets.length} ({donePercent}%)</span>
+                        </div>
+                        <div className="h-3 rounded-full bg-slate-200 overflow-hidden" role="progressbar" aria-valuenow={donePercent} aria-valuemin={0} aria-valuemax={100}>
+                            <div className="h-full bg-emerald-500" style={{ width: `${donePercent}%` }} />
+                        </div>
+                        <div className="flex flex-wrap gap-2 pt-1">
+                            <button onClick={() => run(async () => { await loadPlan(plan.id); return ''; })} className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 text-xs font-semibold flex items-center gap-1"><RefreshCw size={12} />새로 고침</button>
+                            {isAdmin && running && <button onClick={finish} className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold">조사 끝내기</button>}
+                            {isAdmin && running && <button onClick={cancel} className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-500 text-xs font-semibold">조사 취소</button>}
+                        </div>
                     </div>
-                    {(selectedPlan.targets || []).length === 0
-                        ? <p className="text-sm text-slate-500">조사 대상이 없습니다. 계획을 시작한 뒤 대상이 표시됩니다.</p>
-                        : (selectedPlan.targets || []).map((t: any) => {
-                            const f = submitForm[t.assetId] || {};
-                            const setF = (patch: any) => setSubmitForm({ ...submitForm, [t.assetId]: { ...f, ...patch } });
-                            return (
-                                <div key={t.id} className="border border-slate-200 rounded-xl p-3 space-y-2">
-                                    <div className="text-sm font-semibold text-slate-900">
-                                        {t.asset?.name || t.assetId} <span className="font-mono text-xs text-slate-500 ml-1">{t.asset?.assetNumber || ''}</span>
-                                        <span className="ml-2 text-xs font-normal text-slate-500">대상 상태: {t.status} · 등록 위치 사무실: {t.registeredLocation?.roomId ? (rooms.find((r) => r.id === t.registeredLocation.roomId)?.name || t.registeredLocation.roomId) : '-'}</span>
-                                    </div>
-                                    {t.check && (
-                                        <div className="text-sm text-slate-600">
-                                            제출: 위치일치 {t.check.isLocationMatched ? '예' : '아니오'} · 결과 {t.check.resultStatus} · 승인 {t.check.approvalStatus} · 처리 {t.check.processStatus}
-                                            {t.check.actualRoomId && <span> · 실제 사무실: {rooms.find((r) => r.id === t.check.actualRoomId)?.name || t.check.actualRoomId}</span>}
-                                            {isAdmin && t.check.approvalStatus === 'PENDING' && (
-                                                <span className="ml-2 inline-flex gap-1 items-center">
-                                                    <select value={reviewAction[t.check.id] || 'NONE'} onChange={(e) => setReviewAction({ ...reviewAction, [t.check.id]: e.target.value })} className="px-2 py-1 border border-slate-300 rounded-lg text-xs bg-white">
-                                                        {['NONE', 'UPDATE_OFFICIAL_LOCATION', 'RESTORE_ORIGINAL_LOCATION', 'REQUEST_REPAIR', 'MARK_LOST_SUSPECT', 'REISSUE_QR'].map((a) => <option key={a} value={a}>{a}</option>)}
-                                                    </select>
-                                                    <button onClick={() => handleReview(t.check, 'APPROVE')} className="px-2 py-1 rounded-lg bg-green-600 text-white text-xs font-semibold">승인</button>
-                                                    <button onClick={() => handleReview(t.check, 'REJECT')} className="px-2 py-1 rounded-lg bg-red-600 text-white text-xs font-semibold">반려</button>
-                                                    <button onClick={() => handleReview(t.check, 'RECHECK_REQUESTED')} className="px-2 py-1 rounded-lg bg-slate-200 text-slate-700 text-xs font-semibold">재조사 요청</button>
-                                                </span>
-                                            )}
-                                        </div>
-                                    )}
-                                    {selectedPlan.status === 'IN_PROGRESS' && (!t.check || t.check.processStatus === 'RECHECK_REQUESTED') && (
-                                        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
-                                            <label>위치 일치
-                                                <select value={f.isLocationMatched === false ? 'false' : 'true'} onChange={(e) => setF({ isLocationMatched: e.target.value === 'true' })} className="mt-1 w-full px-2 py-1 border border-slate-300 rounded-lg bg-white">
-                                                    <option value="true">일치</option><option value="false">불일치</option>
-                                                </select>
-                                            </label>
-                                            <label>조사 결과
-                                                <select value={f.resultStatus || 'NORMAL'} onChange={(e) => setF({ resultStatus: e.target.value })} className="mt-1 w-full px-2 py-1 border border-slate-300 rounded-lg bg-white">
-                                                    {RESULT_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
-                                                </select>
-                                            </label>
-                                            <label>실제 사무실
-                                                <select value={f.actualRoomId || ''} onChange={(e) => setF({ actualRoomId: e.target.value })} className="mt-1 w-full px-2 py-1 border border-slate-300 rounded-lg bg-white">
-                                                    <option value="">선택 안 함</option>
-                                                    {rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                                                </select>
-                                            </label>
-                                            <label>메모
-                                                <input value={f.memo || ''} onChange={(e) => setF({ memo: e.target.value })} placeholder="불일치·오부착 시 2자 이상" className="mt-1 w-full px-2 py-1 border border-slate-300 rounded-lg" />
-                                            </label>
-                                            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(f.isQrScanned)} onChange={(e) => setF({ isQrScanned: e.target.checked })} /> QR 스캔함</label>
-                                            <button onClick={() => handleSubmit(t)} className="px-3 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold">조사 제출</button>
-                                        </div>
-                                    )}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                        {FILTERS.map(([key, label]) => (
+                            <button key={key} onClick={() => setFilter(key)} aria-pressed={filter === key}
+                                className={`px-3 py-1.5 rounded-xl text-sm font-semibold ${filter === key ? 'bg-orange-600 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                {label} {key === 'all' ? targets.length : count(key)}
+                            </button>
+                        ))}
+                        <input aria-label="비품 검색" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="품명·자산번호 검색" className={`${field} flex-1 min-w-[10rem]`} />
+                    </div>
+
+                    <ul className="max-h-[32rem] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl" aria-label="조사 대상">
+                        {shown.map(target => (
+                            <li key={target.id} className="p-3 space-y-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-semibold text-slate-900">{target.asset?.name || '삭제된 비품'}</span>
+                                    <span className="font-mono text-xs text-slate-400">{target.asset?.assetNumber}</span>
+                                    <span className="text-xs text-slate-500">· {roomName(target.registeredLocation?.roomId)}</span>
+                                    <span className="ml-auto flex items-center gap-2">
+                                        {groupOf(target) === 'done' && (
+                                            <span className="text-xs font-bold text-emerald-700 flex items-center gap-1"><CheckCircle2 size={14} />{RESULT_LABEL[target.check?.resultStatus || 'NORMAL']}{target.check?.isQrScanned ? ' · QR' : ''}</span>
+                                        )}
+                                        {isWaiting(target) && running && canSubmit && problemFor !== target.id && (
+                                            <>
+                                                <button onClick={() => submit(target, { isLocationMatched: true, resultStatus: 'NORMAL' })} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">확인</button>
+                                                <button onClick={() => setProblemFor(target.id)} className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">문제</button>
+                                            </>
+                                        )}
+                                    </span>
                                 </div>
-                            );
-                        })}
-                </div>
+                                {problemFor === target.id && (
+                                    <AssetProblemForm rooms={rooms} registeredRoomId={target.registeredLocation?.roomId} onCancel={() => setProblemFor(null)} onSubmit={(input) => submit(target, input)} />
+                                )}
+                                {needsReview(target) && target.check && (
+                                    <div className="rounded-xl bg-amber-50 p-2 flex flex-wrap items-center gap-2 text-xs">
+                                        <span className="font-black text-amber-800">{RESULT_LABEL[target.check.resultStatus] || target.check.resultStatus}</span>
+                                        {target.check.actualRoomId && <span className="text-amber-800">지금 있는 곳: {roomName(target.check.actualRoomId)}</span>}
+                                        {target.check.memo && <span className="text-amber-700">"{target.check.memo}"</span>}
+                                        {isAdmin && (
+                                            <span className="ml-auto flex flex-wrap items-center gap-1">
+                                                <select aria-label="조치" value={followUp[target.check.id] || DEFAULT_FOLLOW_UP[target.check.resultStatus] || 'NONE'}
+                                                    onChange={(e) => setFollowUp({ ...followUp, [(target.check as Check).id]: e.target.value })} className="px-2 py-1 border border-slate-300 rounded-lg bg-white">
+                                                    {Object.keys(FOLLOW_UP_LABEL).filter(key => key !== 'UPDATE_OFFICIAL_LOCATION' || target.check?.actualRoomId).map(key => <option key={key} value={key}>{FOLLOW_UP_LABEL[key]}</option>)}
+                                                </select>
+                                                <button onClick={() => review(target, 'APPROVE')} className="px-2 py-1 rounded-lg bg-emerald-600 text-white font-bold">처리</button>
+                                                {running && <button onClick={() => review(target, 'RECHECK_REQUESTED')} className="px-2 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 font-bold">다시 조사</button>}
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
+                            </li>
+                        ))}
+                        {shown.length === 0 && <li className="p-6 text-center text-sm text-slate-400">해당하는 비품이 없습니다.</li>}
+                    </ul>
+                </>
+            )}
+
+            {isAdmin && staff.length > 0 && (
+                <details className="rounded-xl border border-slate-200 p-3">
+                    <summary className="text-sm font-semibold text-slate-700 cursor-pointer">재물조사에 참여할 직원 지정</summary>
+                    <p className="text-xs text-slate-500 mt-2">관리자와 팀장은 항상 참여할 수 있습니다. 새로 지정한 직원은 다시 로그인해야 적용됩니다.</p>
+                    <div className="flex flex-wrap gap-3 mt-2">
+                        {staff.map(user => (
+                            <label key={user.id} className="text-sm text-slate-700 flex items-center gap-1.5">
+                                <input type="checkbox" checked={hasAuditFlag(user)} onChange={() => toggleStaff(user)} />{user.name} <span className="text-xs text-slate-400">{user.team}</span>
+                            </label>
+                        ))}
+                    </div>
+                </details>
             )}
         </div>
     );
