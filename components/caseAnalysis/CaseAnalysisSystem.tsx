@@ -248,7 +248,7 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
 
                 return {
                     ...c,
-                    types: newTypes,
+                    types: { ...newTypes, message: 0, other: 0 },
                     totalSessions: total,
                     totalEmergency: newTypes.emergency,
                     // 서비스 초기 집계와 동일: 개별+자원조정의 유형 판정 세션 수(응급 포함)

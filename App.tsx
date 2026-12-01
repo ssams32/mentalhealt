@@ -772,10 +772,7 @@ function App() {
             }
         }
 
-        const stableId = cleanStr(item.id || item.externalIdx);
-
         return {
-            id: stableId,
             externalIdx: cleanStr(item.externalIdx || item.id),
             externalReferralId: cleanStr(item.externalReferralId || (item.externalIdx ? item.externalIdx.replace(/^ext_/, '') : (item.id ? String(item.id).replace(/^ext_/, '') : ''))),
             name: cleanStr(item.name),

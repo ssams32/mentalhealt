@@ -12,7 +12,8 @@
     "build:local": "vite build --config vite.config.local.ts",
     "package": "powershell -ExecutionPolicy Bypass -File scripts/package-nas.ps1",
     "preview": "vite preview",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@fullcalendar/daygrid": "^6.1.19",

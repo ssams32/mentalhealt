@@ -313,7 +313,7 @@ export const analyzeAllFiles = async (
         date: string;
         rawDate: any;
         category: 'individual' | 'resource';
-        type: 'inOffice' | 'visit' | 'online' | 'phone' | 'message' | 'other';
+        type: 'inOffice' | 'visit' | 'online' | 'emergency' | 'phone' | 'message' | 'other';
         rawType: string;
         emergency: boolean;
         absent: boolean;

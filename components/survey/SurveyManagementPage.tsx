@@ -1309,7 +1309,8 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
             purpose: '',
             startsAt: '',
             endsAt: '',
-            isActive: true
+            isActive: true,
+            selectedAssessments: []
         });
         setCampaignFormError('');
     };
@@ -1322,7 +1323,8 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
             purpose: camp.purpose || '',
             startsAt: camp.startsAt ? camp.startsAt.slice(0, 10) : '',
             endsAt: camp.endsAt ? camp.endsAt.slice(0, 10) : '',
-            isActive: camp.isActive
+            isActive: camp.isActive,
+            selectedAssessments: camp.selectedAssessments || []
         });
         setCampaignFormError('');
     };
@@ -2188,7 +2190,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                             <span className={`w-2 h-2 rounded-full ${autoSyncStatus.autoSyncEnabled ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
                             <span>자동 동기화: <strong>{autoSyncStatus.autoSyncEnabled ? `활성 (${autoSyncStatus.intervalMinutes}분 주기)` : '비활성'}</strong></span>
                             {autoSyncStatus.lastSyncAt && (
-                                <span className="text-slate-400">• 최근: {formatKstDateTime(autoSyncStatus.lastSyncAt, 'short')}</span>
+                                <span className="text-slate-400">• 최근: {formatKstDateTime(autoSyncStatus.lastSyncAt, 'list')}</span>
                             )}
                         </div>
                     )}

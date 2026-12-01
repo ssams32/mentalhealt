@@ -23,7 +23,7 @@ interface ReferralInboxProps {
     pendingReferrals: PendingReferral[];
     onAccept: (referral: PendingReferral, team: string, assignee: string) => Promise<void>;
     onDismiss: (id: string) => void;
-    onImport: (referral: PendingReferral) => void;
+    onImport: (referral: PendingReferral | { targetReferralId: string; source: 'registered'; refNo?: string; referralId?: string }) => void;
     users: { name: string; team: any }[];
 }
 

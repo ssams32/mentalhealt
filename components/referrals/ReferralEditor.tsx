@@ -274,7 +274,6 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             setFormData({
                 requestDate: todayKST(),
                 team: (currentUser?.team || getTeams()[0]) as Team,
-                gender: '',
                 region: getRegions()[0],
                 closureStatus: '미종결',
                 diagnosisProtectionRequest: false,

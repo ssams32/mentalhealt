@@ -161,6 +161,7 @@ export interface Referral {
     isWebsiteReferral?: boolean; // 홈페이지 의뢰 여부
     externalIdx?: string; // [NEW] ID for external referrals for deletion tracking
     address?: string; // 주소 필드 추가
+    birthDate?: string;
 
     // Online Survey Referral Integration Fields
     source?: string;
@@ -496,7 +497,7 @@ export interface IspPlan {
 export interface BriefingSession {
     date: string;
     category: 'individual' | 'resource';
-    type: 'inOffice' | 'visit' | 'online' | 'phone' | 'message' | 'other';
+    type: 'inOffice' | 'visit' | 'online' | 'emergency' | 'phone' | 'message' | 'other';
     rawType?: string;
     counselor: string;
     emergency: boolean;
