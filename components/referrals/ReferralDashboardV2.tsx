@@ -8,7 +8,6 @@ import * as XLSX from 'xlsx-js-style';
 import { Phone, MapPin, Building2, Calendar, Search, Star, MessageSquare, Clock, Paperclip, CheckCircle2, AlertCircle, PhoneCall, ChevronDown, Filter, LayoutGrid, List, User as UserIcon, Plus, FileUp, Save, FileText, Pencil, MoreHorizontal, X, Sparkles, Eye, Download, Trash2, ArrowRightCircle, RotateCcw, Monitor, UserCheck, Check, ChevronLeft, Printer } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
 import ReferralFormModal from './ReferralFormModal';
-import DocumentAttachmentModal from '../common/document-modal/DocumentAttachmentModal';
 import FilePreviewModal from '../common/FilePreviewModal';
 import ReferralEditor from './ReferralEditor';
 import { compareReferralsByRequestDate } from './referralSort';
@@ -121,7 +120,6 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [isAttachmentModalOpen, setIsAttachmentModalOpen] = useState(false);
-    const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
     const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
     const [includeCounselingRecords, setIncludeCounselingRecords] = useState(false);
     // Pre-filled data for transfer from SA page
@@ -616,41 +614,6 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
         }
     };
 
-    const handleApplyTemplate = (templateContent: string) => {
-        if (!activeReferral) return;
-        const currentContent = activeReferral.interventionContent || '';
-        const newContent = currentContent
-            ? `${currentContent}\n\n---\n${templateContent}`
-            : templateContent;
-        handleFieldChange(activeReferral.refNo, 'interventionContent', newContent);
-        setIsTemplateModalOpen(false);
-    };
-
-    const handleFileDrop = async (e: React.DragEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-
-        if (!activeReferral) return;
-
-        const files = Array.from(e.dataTransfer.files) as File[];
-        if (files.length === 0) return;
-
-        const newAttachments: Attachment[] = files.map(file => ({
-            id: `att_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-            name: file.name,
-            url: URL.createObjectURL(file),
-            type: file.type.startsWith('image/') ? 'image' : file.type === 'application/pdf' ? 'pdf' : 'document',
-            size: file.size,
-            uploadedAt: new Date().toISOString()
-        }));
-
-        const updatedAttachments = [...(activeReferral.attachments || []), ...newAttachments];
-        handleFieldChange(activeReferral.refNo, 'attachments', updatedAttachments);
-        if (newAttachments.length > 0) {
-            setPreviewFile(newAttachments[0]); // 신규 드롭 시에만 팝업 노출
-        }
-    };
-
     // --- Components ---
 
     // 1. Sidebar / List View
@@ -1062,65 +1025,6 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
             )}
 
 
-            {/* Template Modal */}
-            {isTemplateModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-[var(--modal-padding)] animate-in fade-in duration-200">
-                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[var(--modal-w-lg)] overflow-hidden flex flex-col max-h-[var(--modal-max-h)]">
-                        <div className="p-[var(--modal-padding)] border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
-                            <h3 className="font-black text-slate-800 flex items-center gap-2 text-lg">
-                                <FileText size={20} className="text-indigo-600" />
-                                상담 양식 템플릿
-                            </h3>
-                            <button onClick={() => setIsTemplateModalOpen(false)} className="text-slate-400 hover:text-slate-600">
-                                <X size={20} />
-                            </button>
-                        </div>
-                        <div className="p-[var(--modal-padding)] space-y-3 overflow-y-auto bg-slate-50/30">
-                            <button
-                                onClick={() => handleApplyTemplate(`[초기 면접]
-1. 자살시도력:
-   - 1차: 
-   - 2차: 
-2. 정신과 치료:
-   - 병원: 
-   - 약물: 
-3. 현상황:
-   - 주호소: 
-   - 경제/사회적 상황: 
-4. 보호요인/지지체계: `)}
-                                className="w-full text-left p-4 rounded-xl border border-slate-200 bg-white hover:border-indigo-500 hover:shadow-md transition-all group"
-                            >
-                                <div className="font-bold text-slate-800 mb-1 group-hover:text-indigo-600">초기 면접지 (요약)</div>
-                                <div className="text-xs text-slate-500 line-clamp-2">자살시도력, 정신과 치료 이력, 현상황 등 기초 정보를 기록하는 표준 양식입니다.</div>
-                            </button>
-
-                            <button
-                                onClick={() => handleApplyTemplate(`[위기 개입 보고]
-- 발생 일시: 
-- 위기 상황:
-- 개입 내용 (응급조치):
-- 결과 및 향후 계획: `)}
-                                className="w-full text-left p-4 rounded-xl border border-slate-200 bg-white hover:border-indigo-500 hover:shadow-md transition-all group"
-                            >
-                                <div className="font-bold text-slate-800 mb-1 group-hover:text-indigo-600">위기 개입 보고서</div>
-                                <div className="text-xs text-slate-500">응급 상황 발생 시 조치 내역과 결과를 기록합니다.</div>
-                            </button>
-
-                            <button
-                                onClick={() => handleApplyTemplate(`[상담 일지]
-- 상담 목표:
-- 주요 내용:
-- 대상자 반응:
-- 다음 계획:`)}
-                                className="w-full text-left p-4 rounded-xl border border-slate-200 bg-white hover:border-indigo-500 hover:shadow-md transition-all group"
-                            >
-                                <div className="font-bold text-slate-800 mb-1 group-hover:text-indigo-600">정기 상담 일지</div>
-                                <div className="text-xs text-slate-500">정기적인 사례 관리 및 상담 내용을 기록합니다.</div>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
 
             {/* Print Options Modal */}
             {isPrintModalOpen && (

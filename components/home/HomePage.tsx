@@ -20,7 +20,6 @@ interface HomePageProps {
     currentUser: User;
     users: User[];
     onNavigate: (page: string) => void;
-    onAddReferral: (referral: Referral) => void;
     onImportReferral: (pendingData: any) => void;
     websiteReferralItems?: any[];
     setWebsiteReferralItems?: React.Dispatch<React.SetStateAction<any[]>>;
@@ -48,7 +47,6 @@ const HomePage: React.FC<HomePageProps> = ({
     currentUser,
     users,
     onNavigate,
-    onAddReferral,
     onImportReferral,
     websiteReferralItems,
     setWebsiteReferralItems,
@@ -60,23 +58,6 @@ const HomePage: React.FC<HomePageProps> = ({
 }) => {
     const activeWebsiteItems = websiteReferralItems || pendingReferrals || [];
     const updateWebsiteItems = setWebsiteReferralItems || setPendingReferrals || (() => {});
-
-    const handleAcceptReferral = async (pending: any, team: string, assignee: string) => {
-        const newReferral: Referral = {
-            ...pending,
-            team: team as any,
-            assignee,
-            refNo: pending.refNo || `REF-${Date.now()}`,
-            clientId: pending.clientId || `CL-${Date.now()}`
-        };
-        onAddReferral(newReferral);
-        try {
-            await apiClient.deletePendingReferral(pending.id, 'registered');
-            updateWebsiteItems(prev => prev.filter(p => p.id !== pending.id));
-        } catch (err: any) {
-            showToast?.(`의뢰는 등록됐지만 홈페이지 대기 목록에서 지우지 못했습니다: ${err?.message || '네트워크 오류'}`);
-        }
-    };
 
     const handleDismissReferral = async (id: string) => {
         if (!window.confirm('이 홈페이지 의뢰를 목록에서 제외하시겠습니까?\n(홈 화면 아래 "제외한 홈페이지 의뢰"에서 다시 되살릴 수 있습니다.)')) return;
@@ -231,10 +212,8 @@ const HomePage: React.FC<HomePageProps> = ({
                 {activeWebsiteItems.length > 0 && (
                     <ReferralInbox
                         pendingReferrals={activeWebsiteItems}
-                        onAccept={handleAcceptReferral}
                         onDismiss={handleDismissReferral}
                         onImport={handleImportReferral}
-                        users={users.map(u => ({ name: u.name, team: u.team }))}
                     />
                 )}
             </div>

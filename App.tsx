@@ -35,7 +35,6 @@ const SurveyManagementPage = lazyPage(() => import('./components/survey/SurveyMa
 const AssetListPage = lazyPage(() => import('./components/assets/AssetListPage'));
 
 const PW_RECOMMEND_KEY = 'pwChangeRecommended';
-// import OfficialDocumentPage from './components/officialDocuments/OfficialDocumentPage';
 
 declare var _: any;
 
@@ -600,43 +599,29 @@ function App() {
         }
 
         try {
-            if (originalRefNo && originalRefNo !== updatedReferral.refNo) {
-                // ID Change Logic
-                const createRes = await apiClient.createReferral(updatedReferral);
-                const saved = createRes.data || updatedReferral;
-                await apiClient.deleteReferral(originalRefNo);
-                showToast('의뢰번호가 성공적으로 변경되었습니다.');
+            const updateRes = await apiClient.updateReferral(updatedReferral).catch(async (error: any) => {
+                if (error?.code !== 'VERSION_CONFLICT') throw error;
+                const id = updatedReferral.referralId || updatedReferral.refNo;
+                const base = referralsRef.current.find(r => (r.referralId && r.referralId === updatedReferral.referralId) || r.refNo === updatedReferral.refNo);
+                const latest = await apiClient.getReferral(id);
+                const { merged, conflicts } = base ? mergeReferralEdits(base, updatedReferral, latest) : { merged: undefined, conflicts: ['전체'] };
+                if (!merged) {
+                    setReferrals(prev => prev.map(r => (r.referralId && r.referralId === latest.referralId) || r.refNo === latest.refNo ? latest : r));
+                    const conflictError: any = new Error(`다른 직원이 같은 항목(${conflicts.join(', ')})을 먼저 수정했습니다. 최신 내용으로 불러왔으니 확인 후 다시 입력해 주세요.`);
+                    conflictError.code = 'VERSION_CONFLICT_UNRESOLVED';
+                    throw conflictError;
+                }
+                return apiClient.updateReferral(merged);
+            });
+            const saved = updateRes.data || updatedReferral;
+            if (!options?.silent) showToast('의뢰가 수정되었습니다.');
 
-                setReferrals(prev => {
-                    const others = prev.filter(r => r.refNo !== originalRefNo && (!r.referralId || r.referralId !== updatedReferral.referralId));
-                    return [saved, ...others];
-                });
-                return saved;
-            } else {
-                const updateRes = await apiClient.updateReferral(updatedReferral).catch(async (error: any) => {
-                    if (error?.code !== 'VERSION_CONFLICT') throw error;
-                    const id = updatedReferral.referralId || updatedReferral.refNo;
-                    const base = referralsRef.current.find(r => (r.referralId && r.referralId === updatedReferral.referralId) || r.refNo === updatedReferral.refNo);
-                    const latest = await apiClient.getReferral(id);
-                    const { merged, conflicts } = base ? mergeReferralEdits(base, updatedReferral, latest) : { merged: undefined, conflicts: ['전체'] };
-                    if (!merged) {
-                        setReferrals(prev => prev.map(r => (r.referralId && r.referralId === latest.referralId) || r.refNo === latest.refNo ? latest : r));
-                        const conflictError: any = new Error(`다른 직원이 같은 항목(${conflicts.join(', ')})을 먼저 수정했습니다. 최신 내용으로 불러왔으니 확인 후 다시 입력해 주세요.`);
-                        conflictError.code = 'VERSION_CONFLICT_UNRESOLVED';
-                        throw conflictError;
-                    }
-                    return apiClient.updateReferral(merged);
-                });
-                const saved = updateRes.data || updatedReferral;
-                if (!options?.silent) showToast('의뢰가 수정되었습니다.');
-
-                setReferrals(prev => prev.map(r => {
-                    const matchById = saved.referralId && r.referralId && r.referralId === saved.referralId;
-                    const matchByRefNo = r.refNo === saved.refNo;
-                    return (matchById || matchByRefNo) ? saved : r;
-                }));
-                return saved;
-            }
+            setReferrals(prev => prev.map(r => {
+                const matchById = saved.referralId && r.referralId && r.referralId === saved.referralId;
+                const matchByRefNo = r.refNo === saved.refNo;
+                return (matchById || matchByRefNo) ? saved : r;
+            }));
+            return saved;
         } catch (error: any) {
             console.error('Update error:', error);
             const errMsg = error?.code === 'VERSION_CONFLICT'
@@ -644,24 +629,6 @@ function App() {
                 : (error?.message || '수정에 실패했습니다.');
             showToast(errMsg);
             throw error;
-        }
-    }, [isOfflineFallback, showToast]);
-
-    const handleDeleteReferral = useCallback(async (refNoOrId: string) => {
-        if (isOfflineFallback) {
-            showToast('현재 서버에 연결되지 않아 삭제가 제한됩니다.');
-            return;
-        }
-
-        if (window.confirm('정말로 이 의뢰를 삭제하시겠습니까?')) {
-            try {
-                await apiClient.deleteReferral(refNoOrId);
-                setReferrals(prev => prev.filter(r => r.referralId !== refNoOrId && r.refNo !== refNoOrId && r.clientId !== refNoOrId));
-                showToast('의뢰가 삭제되었습니다.');
-            } catch (error: any) {
-                console.error('Delete error:', error);
-                showToast(`삭제 실패: ${error?.message || error}`);
-            }
         }
     }, [isOfflineFallback, showToast]);
 
@@ -908,7 +875,6 @@ function App() {
                     currentUser={currentUser}
                     users={users}
                     onNavigate={(page) => setActivePage(page as Page)}
-                    onAddReferral={handleAddNewReferral as any}
                     onImportReferral={(pendingData) => {
                         const prefill = mapWebsiteReferralToInitialForm(pendingData);
                         setPendingTransfer(prefill);
@@ -1075,8 +1041,6 @@ function App() {
                         sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
                     />
                 );
-            // case 'officialDocuments':
-            //     return <OfficialDocumentPage />;
             default:
                 return <HomePage
                     referrals={referrals}
@@ -1086,7 +1050,6 @@ function App() {
                     currentUser={currentUser}
                     users={users}
                     onNavigate={(page) => setActivePage(page as Page)}
-                    onAddReferral={handleAddNewReferral as any}
                     onImportReferral={(pendingData) => {
                         const prefill = mapWebsiteReferralToInitialForm(pendingData);
                         setPendingTransfer(prefill);

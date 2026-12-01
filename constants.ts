@@ -111,16 +111,6 @@ export const PAGES_CONFIG: Record<string, PageConfig> = {
         activeBg: 'bg-teal-100',
         activeText: 'text-teal-700'
     }
-    /*
-        officialDocuments: {
-            title: '공문수발',
-            icon: 'fa-solid fa-file-invoice',
-            color: 'text-indigo-600',
-            bg: 'bg-indigo-50',
-            activeBg: 'bg-indigo-100',
-            activeText: 'text-indigo-700'
-        }
-    */
 };
 
 export const TEAMS_CONFIG: Record<Team, { title: string, icon: string }> = {

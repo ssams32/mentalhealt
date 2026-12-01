@@ -3919,14 +3919,6 @@ app.post('/api/pcassets', requireAuth, async (req, res) => {
     res.json({ success: true });
 });
 
-app.get('/api/officialdocs', requireAuth, (req, res) => {
-    res.json(getData('Documents', []));
-});
-
-app.post('/api/officialdocs/sync', (req, res) => {
-    res.json({ success: false, error: "Gmail Sync not available on NAS server without OAuth2 setup." });
-});
-
 app.get('/api/budget/plans', requireAuth, (req, res) => {
     res.json(getData('BudgetPlans', {}));
 });
@@ -4046,7 +4038,6 @@ app.delete('/api/pending-referrals/:id', requireAuth, async (req, res) => {
     if (item) {
         item.dismissedAt = new Date().toISOString();
         item.dismissedBy = req.auth?.id || null;
-        item.dismissReason = req.query.reason === 'registered' ? 'registered' : 'excluded';
         await persistData('PendingReferrals', list);
     }
 
@@ -4061,7 +4052,7 @@ app.delete('/api/pending-referrals/:id', requireAuth, async (req, res) => {
 
 app.get('/api/pending-referrals/dismissed', requireAuth, (req, res) => {
     const list = getData('PendingReferrals', [])
-        .filter(p => p && p.dismissedAt && p.dismissReason !== 'registered' && isWebsiteReferralItem(p))
+        .filter(p => p && p.dismissedAt && isWebsiteReferralItem(p))
         .sort((a, b) => String(b.dismissedAt).localeCompare(String(a.dismissedAt)));
     res.json(list);
 });
@@ -4072,7 +4063,6 @@ app.post('/api/pending-referrals/:id/restore', requireAuth, async (req, res) => 
     if (!item) return res.status(404).json({ success: false, error: '제외 목록에서 찾을 수 없습니다.' });
     delete item.dismissedAt;
     delete item.dismissedBy;
-    delete item.dismissReason;
     await persistData('PendingReferrals', list);
     res.json({ success: true, item });
 });

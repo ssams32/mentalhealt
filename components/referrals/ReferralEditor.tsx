@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
 import ToggleSwitch from '../common/ToggleSwitch';
-import DocumentAttachmentModal from '../common/document-modal/DocumentAttachmentModal';
 import FilePreviewModal from '../common/FilePreviewModal';
 import { apiClient } from '../../services/apiClient';
 import { todayKST } from '../../utils/date';
@@ -68,7 +67,6 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
     useEffect(() => setDiagnosisTypedByHand(false), [diagnosisRecordKey]);
     const isCustomDiagnosis = diagnosisTypedByHand || (!!formData.diagnosisName && !DIAGNOSIS_OPTIONS.includes(formData.diagnosisName));
     // 첨부파일 모달의 표시 여부를 관리하는 상태
-    const [isAttachmentModalOpen, setIsAttachmentModalOpen] = useState(false);
     const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null); // [NEW] Canvas Ref for PDF
     // 폼 유효성 검사 오류 메시지를 관리하는 상태
@@ -1401,19 +1399,6 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 )}
                 </div>
 
-            {/* 첨부파일 모달 렌더링 */}
-            {isAttachmentModalOpen && (
-                <DocumentAttachmentModal
-                    isOpen={isAttachmentModalOpen}
-                    onClose={() => setIsAttachmentModalOpen(false)}
-                    referralId={formData.refNo || 'new-referral'}
-                    currentUser={currentUser}
-                    onUpdateAttachments={handleUpdateAttachments}
-                    initialAttachments={formData.attachments || []}
-                    folderType="referral"
-                    referralName={formData.name}
-                />
-            )}
 
             {/* FilePreviewModal is now only for modal mode if needed, but we keep it here as a safety fallback or remove if we prefer purely inline.
                 Let's keep it but only trigger if NOT in workspace mode?

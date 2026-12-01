@@ -88,7 +88,6 @@ const UNRECORDED_ROUTES = [
     /^\/api\/saveNotes$/,
     /^\/api\/setup$/,
     /^\/api\/website-referrals\/mark-seen$/,
-    /^\/api\/officialdocs\/sync$/,
     /^\/api\/surveys\/admin\/purge-demo\/dry-run$/,
 ];
 

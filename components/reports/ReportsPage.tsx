@@ -14,7 +14,6 @@ import html2canvas from 'html2canvas';
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { Printer, FileDown, LayoutDashboard, Calendar, Users, TrendingUp } from 'lucide-react';
-import ReportChart from './ReportChart';
 import { sanitizeExcelRows, sanitizeWorksheetStrings } from '../../utils/excelSanitize';
 import { AlertCircle, CheckCircle2, XCircle } from 'lucide-react';
 

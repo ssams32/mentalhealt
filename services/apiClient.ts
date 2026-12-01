@@ -230,8 +230,8 @@ class ApiClient {
         });
     }
 
-    async deletePendingReferral(id: string, reason?: 'registered'): Promise<any> {
-        return this.request(`/pending-referrals/${encodeURIComponent(id)}${reason ? `?reason=${reason}` : ''}`, { method: 'DELETE' });
+    async deletePendingReferral(id: string): Promise<any> {
+        return this.request(`/pending-referrals/${encodeURIComponent(id)}`, { method: 'DELETE' });
     }
 
     async getDismissedPendingReferrals(): Promise<any[]> {
@@ -402,23 +402,6 @@ class ApiClient {
     async uploadFile(data: any): Promise<any> { return this.request('/upload', { method: 'POST', body: JSON.stringify(data) }); }
     async deleteFile(folder: string, fileId: string): Promise<any> {
         return this.request(`/deleteFile/${encodeURIComponent(folder)}/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
-    }
-
-    // Official Documents
-    async getOfficialDocuments(): Promise<any[]> { return this.request<any[]>('/official-documents'); }
-    async syncOfficialDocumentEmails(start: string, end: string): Promise<string> {
-        const result = await this.request<{ message: string }>('/official-documents/sync', {
-            method: 'POST',
-            body: JSON.stringify({ start, end })
-        });
-        return result.message;
-    }
-    async updateOfficialDocumentStatus(mailId: string, status: string): Promise<boolean> {
-        const result = await this.request<{ success: boolean }>('/official-documents/status', {
-            method: 'POST',
-            body: JSON.stringify({ mailId, status })
-        });
-        return result.success;
     }
 
     // AI

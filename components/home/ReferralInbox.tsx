@@ -1,6 +1,5 @@
 import React, { useState, useMemo } from 'react';
 import { User as UserType } from '../../types';
-import { getTeams } from '../../services/orgConfig';
 import { AlertTriangle, Bell, User, Phone, Building2, ChevronRight, FileInput, Trash2, X } from 'lucide-react';
 
 interface PendingReferral {
@@ -21,18 +20,13 @@ interface PendingReferral {
 
 interface ReferralInboxProps {
     pendingReferrals: PendingReferral[];
-    onAccept: (referral: PendingReferral, team: string, assignee: string) => Promise<void>;
     onDismiss: (id: string) => void;
     onImport: (referral: PendingReferral | { targetReferralId: string; source: 'registered'; refNo?: string; referralId?: string }) => void;
-    users: { name: string; team: any }[];
 }
 
 
-const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onAccept, onDismiss, onImport, users }) => {
+const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onDismiss, onImport }) => {
     const [expandedId, setExpandedId] = useState<string | null>(null);
-    const [selectedTeam, setSelectedTeam] = useState<string>(() => getTeams()[0] || '');
-    const [selectedAssignee, setSelectedAssignee] = useState('');
-    const [isProcessing, setIsProcessing] = useState(false);
 
     // [Security & Channel Isolation Filter] Ensure only website referrals are shown, strictly exclude surveys/voice/spam
     const cleanReferrals = useMemo(() => {
@@ -52,22 +46,6 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onAccep
             return isExplicitWeb;
         });
     }, [pendingReferrals]);
-
-    const handleAccept = async (referral: PendingReferral) => {
-        if (!selectedAssignee) {
-            alert('담당자를 선택해주세요.');
-            return;
-        }
-        setIsProcessing(true);
-        try {
-            await onAccept(referral, selectedTeam, selectedAssignee);
-            setExpandedId(null);
-        } finally {
-            setIsProcessing(false);
-        }
-    };
-
-    const teamUsers = users.filter(u => u.team === selectedTeam);
 
     return (
         <div className={`rounded-3xl border-2 p-6 mb-6 shadow-lg ${cleanReferrals.length > 0

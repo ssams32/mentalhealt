@@ -68,7 +68,6 @@ const PAGE_ICONS: Record<Page, React.ElementType> = {
     surveyManagement: ClipboardList,
     genogram: GitBranch,
     mseAssistant: PenLine,
-    //  officialDocuments: FileText,
 };
 
 const AdminIcon = PAGE_ICONS.accounts;
