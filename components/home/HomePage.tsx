@@ -2,6 +2,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { Referral, SuicideAttempterReferral, User, Team } from '../../types';
 import { apiClient } from '../../services/apiClient';
+import DismissedWebsiteReferrals from './DismissedWebsiteReferrals';
 import { getOrgShortName } from '../../services/orgConfig';
 import {
     FileText, Users, AlertTriangle, Trash2, Monitor, Bell,
@@ -70,7 +71,7 @@ const HomePage: React.FC<HomePageProps> = ({
         };
         onAddReferral(newReferral);
         try {
-            await apiClient.deletePendingReferral(pending.id);
+            await apiClient.deletePendingReferral(pending.id, 'registered');
             updateWebsiteItems(prev => prev.filter(p => p.id !== pending.id));
         } catch (err: any) {
             showToast?.(`의뢰는 등록됐지만 홈페이지 대기 목록에서 지우지 못했습니다: ${err?.message || '네트워크 오류'}`);
@@ -78,12 +79,12 @@ const HomePage: React.FC<HomePageProps> = ({
     };
 
     const handleDismissReferral = async (id: string) => {
-        if (!window.confirm('이 홈페이지 의뢰를 정말 삭제하시겠습니까? (삭제하면 의뢰대장에 추가할 수 없게 됩니다.)')) return;
+        if (!window.confirm('이 홈페이지 의뢰를 목록에서 제외하시겠습니까?\n(홈 화면 아래 "제외한 홈페이지 의뢰"에서 다시 되살릴 수 있습니다.)')) return;
         try {
             await apiClient.deletePendingReferral(id);
             updateWebsiteItems(prev => prev.filter(p => p.id !== id));
         } catch (err: any) {
-            showToast?.(`홈페이지 의뢰를 삭제하지 못했습니다: ${err?.message || '네트워크 오류'}`);
+            showToast?.(`홈페이지 의뢰를 제외하지 못했습니다: ${err?.message || '네트워크 오류'}`);
         }
     };
 
@@ -223,6 +224,8 @@ const HomePage: React.FC<HomePageProps> = ({
                     }}
                     showToast={showToast}
                 />
+
+                <DismissedWebsiteReferrals onRestored={(item) => updateWebsiteItems(prev => [item, ...prev.filter(p => p.id !== item.id)])} showToast={showToast} />
 
                 {/* 2. 신규/대기 홈페이지 의뢰 상세 목록 (의뢰 있을 때만 1회 표시, 중복 빈 카드 방지) */}
                 {activeWebsiteItems.length > 0 && (

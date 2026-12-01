@@ -3344,8 +3344,8 @@ app.get('/api/pending-referrals', requireAuth, (req, res) => {
     const referrals = getData('Referrals', []);
     let allPending = getData('PendingReferrals', []);
 
-    // Filter out scanner probes / spam
-    allPending = allPending.filter(p => !/sparrow|dast|<script|alert\(/i.test(`${p.name} ${p.phone} ${p.problem} ${p.reason}`));
+    // Filter out scanner probes / spam and items staff excluded
+    allPending = allPending.filter(p => !p.dismissedAt && !/sparrow|dast|<script|alert\(/i.test(`${p.name} ${p.phone} ${p.problem} ${p.reason}`));
 
     const beforeCount = allPending.length;
     allPending = allPending.filter(p => {
@@ -4041,9 +4041,14 @@ app.post('/api/budget/hierarchy', requireAuth, requireBudgetEditor, async (req, 
 
 app.delete('/api/pending-referrals/:id', requireAuth, async (req, res) => {
     const { id } = req.params;
-    let list = getData('PendingReferrals', []);
-    list = list.filter(item => item.id !== id);
-    await persistData('PendingReferrals', list);
+    const list = getData('PendingReferrals', []);
+    const item = list.find(p => p && p.id === id);
+    if (item) {
+        item.dismissedAt = new Date().toISOString();
+        item.dismissedBy = req.auth?.id || null;
+        item.dismissReason = req.query.reason === 'registered' ? 'registered' : 'excluded';
+        await persistData('PendingReferrals', list);
+    }
 
     // Explicitly add to ScrapedExternalIds to prevent re-scraping
     const scrapedIdsArray = getData('ScrapedExternalIds', []);
@@ -4052,6 +4057,24 @@ app.delete('/api/pending-referrals/:id', requireAuth, async (req, res) => {
     await persistData('ScrapedExternalIds', Array.from(scrapedIds));
 
     res.json({ success: true });
+});
+
+app.get('/api/pending-referrals/dismissed', requireAuth, (req, res) => {
+    const list = getData('PendingReferrals', [])
+        .filter(p => p && p.dismissedAt && p.dismissReason !== 'registered' && isWebsiteReferralItem(p))
+        .sort((a, b) => String(b.dismissedAt).localeCompare(String(a.dismissedAt)));
+    res.json(list);
+});
+
+app.post('/api/pending-referrals/:id/restore', requireAuth, async (req, res) => {
+    const list = getData('PendingReferrals', []);
+    const item = list.find(p => p && p.id === req.params.id);
+    if (!item) return res.status(404).json({ success: false, error: '제외 목록에서 찾을 수 없습니다.' });
+    delete item.dismissedAt;
+    delete item.dismissedBy;
+    delete item.dismissReason;
+    await persistData('PendingReferrals', list);
+    res.json({ success: true, item });
 });
 
 app.get('/api/logs', requireAdmin, (req, res) => {
@@ -5181,7 +5204,7 @@ function getWebsiteReferralsSummary() {
 
     // 1. Pending referrals
     pendingReferrals.forEach(p => {
-        if (!isWebsiteReferralItem(p)) return;
+        if (!isWebsiteReferralItem(p) || p.dismissedAt) return;
         const extId = p.externalIdx || (p.id && String(p.id).startsWith('ext_') ? p.id : null);
         if (!extId && !p.isWebsiteReferral) return;
 

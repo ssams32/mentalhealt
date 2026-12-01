@@ -176,15 +176,15 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
     [allReferrals]);
 
     const uniqueUnregistered = useMemo(() => {
-        const seen = new Set();
-        return unregisteredCandidates.filter(r => {
-            const key = r.clientId || `${r.refNo}_${r.name}_${r.requestDate}`;
-            if (!key || key.startsWith('NO ID')) return true;
-            if (seen.has(key)) return false;
-            seen.add(key);
-            return true;
-        }).map(copy => findOriginalReferral(copy) || copy);
-    }, [unregisteredCandidates, findOriginalReferral]);
+        const fromOldCopies = unregisteredCandidates.map(copy => findOriginalReferral(copy) || copy);
+        const flagged = allReferrals.filter(r => r.isUnregistered);
+        const seen = new Set<Referral>();
+        return [...flagged, ...fromOldCopies].filter(r => {
+            if (seen.has(r)) return false;
+            seen.add(r);
+            return r.isUnregistered !== false;
+        });
+    }, [unregisteredCandidates, allReferrals, findOriginalReferral]);
 
     const getReferralKey = useCallback((r: Referral) => {
         return r.clientId || `${r.refNo || 'NOID'}_${r.name || 'NONAME'}_${r.requestDate || ''}_${r.requestAgency || ''}`;
@@ -304,7 +304,7 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
         const target = activeDataset.find(r => r.refNo === refNo);
         if (target) {
             const updated = { ...target, [field]: value };
-            if (viewMode === 'standard') {
+            if (viewMode === 'standard' || findOriginalReferral(target)) {
                 try {
                     await onUpdateReferral(updated);
                 } catch (e) {
@@ -320,11 +320,11 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                 }
             }
         }
-    }, [activeDataset, viewMode, onUpdateReferral, setUnregisteredCandidates]);
+    }, [activeDataset, viewMode, onUpdateReferral, setUnregisteredCandidates, findOriginalReferral]);
 
     const handleMoveToUnregistered = async (referral: Referral) => {
         if (isProcessing) return;
-        if (!window.confirm(`'${referral.name}'을(를) 미등록 대장(모니터링)으로 이동하시겠습니까?\n(이동 시 '대장' 탭에서 사라지고 '미등록' 탭에서 관리하게 됩니다.)`)) return;
+        if (!window.confirm(`'${referral.name}'을(를) 미등록 대장(모니터링)으로 표시하시겠습니까?\n('미등록' 탭에서 모아 보게 되며, 의뢰 기록은 그대로 유지됩니다.)`)) return;
 
         setIsProcessing(true);
         try {
@@ -355,8 +355,6 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                 isUnregistered: true
             };
 
-            await apiClient.createUnregistered(updatedReferral);
-
             if (isIdGenerated) {
                 await apiClient.createReferral(updatedReferral);
             } else {
@@ -365,12 +363,6 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
 
             setAllReferrals(prev => {
                 return prev.map(r => r.clientId === referral.clientId ? updatedReferral : r);
-            });
-
-            setUnregisteredCandidates(prev => {
-                const updatedKey = getReferralKey(updatedReferral);
-                const exists = prev.some(c => getReferralKey(c) === updatedKey);
-                return exists ? prev.map(c => getReferralKey(c) === updatedKey ? updatedReferral : c) : [updatedReferral, ...prev];
             });
 
             alert(`'${referral.name}'님이 미등록 대장(모니터링)으로 이동되었습니다.${isIdGenerated ? `\n(ID가 없어 ${finalRefNo} 번호를 자동 발급했습니다.)` : ''}`);

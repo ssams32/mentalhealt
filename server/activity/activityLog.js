@@ -60,6 +60,7 @@ const ROUTE_ACTIONS = [
     ['DELETE', /^\/api\/analysis\/briefing-comments$/, '사례분석', '브리핑 코멘트 삭제'],
     ['DELETE', /^\/api\/pending-referrals\/([^/]+)$/, '홈페이지 의뢰', '의뢰 제외', (req, m) => decodeURIComponent(m[1])],
     ['POST', /^\/api\/website-referrals\/sync$/, '홈페이지 의뢰', '새로고침(동기화)'],
+    ['POST', /^\/api\/pending-referrals\/([^/]+)\/restore$/, '홈페이지 의뢰', '제외 취소', (req, m) => decodeURIComponent(m[1])],
     ['POST', /^\/api\/surveys\/import$/, '온라인 설문', '수동 가져오기'],
     ['POST', /^\/api\/surveys\/campaigns$/, '온라인 설문', '캠페인 생성', req => req.body?.code],
     ['PATCH', /^\/api\/surveys\/campaigns\/([^/]+)$/, '온라인 설문', '캠페인 수정', (req, m) => decodeURIComponent(m[1])],

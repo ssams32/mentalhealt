@@ -230,8 +230,16 @@ class ApiClient {
         });
     }
 
-    async deletePendingReferral(id: string): Promise<any> {
-        return this.request(`/pending-referrals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    async deletePendingReferral(id: string, reason?: 'registered'): Promise<any> {
+        return this.request(`/pending-referrals/${encodeURIComponent(id)}${reason ? `?reason=${reason}` : ''}`, { method: 'DELETE' });
+    }
+
+    async getDismissedPendingReferrals(): Promise<any[]> {
+        return this.request<any[]>('/pending-referrals/dismissed');
+    }
+
+    async restorePendingReferral(id: string): Promise<{ success: boolean; item: any }> {
+        return this.request(`/pending-referrals/${encodeURIComponent(id)}/restore`, { method: 'POST' });
     }
 
     async getReferral(id: string): Promise<Referral> {

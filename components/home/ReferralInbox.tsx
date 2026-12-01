@@ -167,7 +167,7 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onAccep
                                         className="px-4 py-3 bg-rose-50 text-rose-500 rounded-xl font-black text-sm hover:bg-rose-100 transition-all flex items-center justify-center gap-2"
                                     >
                                         <Trash2 size={16} />
-                                        삭제
+                                        제외
                                     </button>
                                     {Boolean(referral.source === 'registered' || referral.refNo || referral.referralId) ? (
                                         <button
