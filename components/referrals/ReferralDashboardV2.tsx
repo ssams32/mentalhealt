@@ -838,6 +838,9 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                                         {referral.name}
                                     </h3>
                                     <div className="flex items-center gap-1.5 shrink-0">
+                                        {(referral.sourceSubmissionId || String(referral.source || '').toLowerCase() === 'online_survey') && (
+                                            <span className="text-[10px] font-black text-teal-700 bg-teal-50 border border-teal-200/60 px-2 py-0.5 rounded-full">온라인설문</span>
+                                        )}
                                         {referral.actionResult?.includes('등록관리') && (
                                             <span className="text-[10px] font-black text-emerald-600 bg-emerald-50 border border-emerald-200/50 px-2 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
                                                 <Check size={10} strokeWidth={3} /> 등록관리

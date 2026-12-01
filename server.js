@@ -1309,6 +1309,10 @@ app.get('/api/users', requireAuth, (req, res) => {
 
 const ALLOWED_USER_ROLES = ['admin', 'staff', 'user', 'manager'];
 
+const isLastActiveAdmin = (users, user) =>
+    user?.role === 'admin' && (user.status || 'active') === 'active'
+    && users.filter(u => u && u.role === 'admin' && (u.status || 'active') === 'active').length === 1;
+
 app.post('/api/users', requireAdmin, async (req, res) => {
     const newUser = req.body || {};
     const users = getData('Users', []);
@@ -1338,7 +1342,13 @@ app.put('/api/users', requireAdmin, async (req, res) => {
         const index = users.findIndex(u => u.id === updatedUser.id);
         if (index !== -1) {
             const { password: _ignoredPassword, ...changes } = updatedUser;
+            if (changes.role !== undefined && !ALLOWED_USER_ROLES.includes(changes.role)) {
+                return res.status(400).json({ success: false, error: "역할은 직원·매니저·관리자 중 하나여야 합니다." });
+            }
             const merged = { ...users[index], ...changes, id: users[index].id };
+            if (isLastActiveAdmin(users, users[index]) && (merged.role !== 'admin' || (merged.status && merged.status !== 'active'))) {
+                return res.status(409).json({ success: false, error: "마지막 관리자 계정은 역할을 바꾸거나 비활성화할 수 없습니다." });
+            }
             users[index] = merged;
             await persistData('Users', users);
             const { password: _omit, ...safeUser } = merged;
@@ -1606,6 +1616,10 @@ app.delete('/api/users/:id', requireAuth, async (req, res) => {
     if (userId === 'admin') {
         return res.status(403).json({ success: false, error: "Cannot delete the default admin account." });
     }
+    const target = users.find(u => u.id === userId);
+    if (target && isLastActiveAdmin(users, target)) {
+        return res.status(409).json({ success: false, error: "마지막 관리자 계정은 삭제할 수 없습니다." });
+    }
     const filteredUsers = users.filter(u => u.id !== userId);
     await persistData('Users', filteredUsers);
     res.json({ success: true });
@@ -1625,11 +1639,16 @@ app.get('/api/referrals', requireAuth, (req, res) => {
             return src === 'ONLINE_SURVEY' || Boolean(r.sourceSubmissionId) || Boolean(r.sourceSurveyId);
         };
 
+        // Survey records that staff registered into the ledger belong in the list; only the automatic drafts
+        // created by the 2026-09 import pipeline (never registered by staff) stay on the survey screen.
+        const isUnregisteredSurveyDraft = (r) => isOnlineSurveyRecord(r)
+            && !r.linkedSurveyId && r.referralStatus !== 'REGISTERED' && r.registrationStatus !== '등록';
+
         const requestedSource = String(source || '').toUpperCase();
         if (requestedSource === 'ONLINE_SURVEY') {
             referrals = referrals.filter(isOnlineSurveyRecord);
         } else if (includeOnlineSurveys !== 'true') {
-            referrals = referrals.filter(r => !isOnlineSurveyRecord(r));
+            referrals = referrals.filter(r => !isUnregisteredSurveyDraft(r));
         }
 
         const users = getData('Users', []);
@@ -1897,14 +1916,9 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
         if (isAdmin) {
             isAuthorized = true;
         } else {
-            // Check connected referral authorization first
+            // 의뢰 첨부는 의뢰 내용과 같이 재직 중인 전 직원이 열람한다. 열람할 때마다 활동 로그에 남는다.
             if (connectedReferral) {
-                const refCheck = canAccessReferralAttachment({ authUser: req.auth, referral: connectedReferral });
-                if (refCheck.allowed) {
-                    isAuthorized = true;
-                } else {
-                    denialReason = refCheck.reasonCode;
-                }
+                isAuthorized = true;
             }
 
             // If not authorized by referral, check connected survey authorization
@@ -1953,6 +1967,13 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
                 result: 'SUCCESS'
             });
         }
+
+        activityLog.record(currentUserId, [{
+            menu: '첨부파일',
+            action: isDownload ? '다운로드' : '열람',
+            target: connectedReferral ? [connectedReferral.refNo, connectedReferral.name].filter(Boolean).join(' ') : (connectedSurvey?.submissionId || safeFolder),
+            details: safeFile.replace(/^\d+_/, '')
+        }]).catch(err => console.error('❌ attachment view log failed:', err.message));
 
         const ext = path.extname(safeFile).toLowerCase();
         const mimeType = ext === '.pdf' ? 'application/pdf'

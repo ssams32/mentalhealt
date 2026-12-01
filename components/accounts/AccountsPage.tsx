@@ -223,17 +223,6 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
 
     const handleOpenEditModal = (user: User) => {
         const userToEdit = { ...user };
-        if (!userToEdit.permissions) {
-            userToEdit.permissions = {
-                referrals: { read: user.role !== 'user', write: user.role !== 'user', delete: user.role === 'admin' },
-                suicideAttempters: { read: true, write: true, delete: user.role === 'admin' },
-                caseAnalysis: { read: true, write: true, delete: false },
-                data: { read: true, write: true, delete: false },
-                reports: { read: true, write: false, delete: false },
-                budget: { read: true, write: false, delete: false },
-                accounts: { read: false, write: false, delete: false },
-            } as Permission;
-        }
 
         setEditingUser(userToEdit);
         setIsEditModalOpen(true);
@@ -924,58 +913,23 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
 
             {isEditModalOpen && editingUser && <div className="fixed inset-0 bg-black/30 backdrop-blur-sm flex items-center justify-center z-50 p-[21px]"><div className="bg-white rounded-[24px] shadow-2xl p-[21px] space-y-6 w-full max-w-[448px] max-h-[calc(100vh-89px)] overflow-y-auto animate-scale-in"><h2 className="text-2xl font-extrabold text-slate-900">계정 수정</h2><form onSubmit={handleUpdateUser} className="space-y-4"><div><label className="block text-xs font-bold text-slate-400 mb-1 ml-1">이름</label><input type="text" value={editingUser.name || ''} onChange={(e) => setEditingUser({ ...editingUser, name: e.target.value })} className="w-full px-[13px] py-[8px] bg-slate-50 rounded-xl font-bold text-slate-800 outline-none" required /></div>                            <div><label className="block text-xs font-bold text-slate-400 mb-1 ml-1">소속팀</label><select value={editingUser.team || getTeams()[0]} onChange={(e) => setEditingUser({ ...editingUser, team: e.target.value as any })} className="w-full px-[13px] py-[8px] bg-slate-50 rounded-xl font-bold text-slate-800 outline-none">{getTeams().map(team => <option key={team} value={team}>{getTeamsConfig()[team]?.title || team}</option>)}</select></div>
 
-                {/* Permission Editor - Improved Compact Grid UI */}
-                <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100">
-                    <h4 className="text-sm font-extrabold text-slate-700 mb-4 flex items-center gap-2">
-                        <ShieldIcon className="inline-block w-[1em] h-[1em] text-blue-500" /> 접근 권한 설정
-                    </h4>
-                    <div className="grid grid-cols-2 gap-3 max-h-64 overflow-y-auto pr-1 custom-scrollbar">
-                        {(['referrals', 'suicideAttempters', 'caseAnalysis', 'data', 'reports', 'budget', 'accounts'] as (keyof Permission)[]).map(menu => (
-                            <div key={menu} className="flex flex-col p-3 bg-white rounded-xl shadow-[0_2px_8px_rgba(0,0,0,0.04)] border border-slate-100/50">
-                                <div className="flex items-center gap-2 mb-2">
-                                    <span className="w-6 h-6 flex items-center justify-center bg-slate-100 rounded-full text-xs text-slate-500">
-                                        {menu === 'referrals' ? <FileHeartIcon className="inline-block w-[1em] h-[1em]" /> :
-                                            menu === 'suicideAttempters' ? <HeartPulseIcon className="inline-block w-[1em] h-[1em]" /> :
-                                                menu === 'caseAnalysis' ? <UserCogIcon className="inline-block w-[1em] h-[1em]" /> :
-                                                    menu === 'data' ? <DatabaseIcon className="inline-block w-[1em] h-[1em]" /> :
-                                                        menu === 'reports' ? <PieChartIcon className="inline-block w-[1em] h-[1em]" /> :
-                                                            menu === 'budget' ? <BanknoteIcon className="inline-block w-[1em] h-[1em]" /> :
-                                                                <ShieldCheckIcon className="inline-block w-[1em] h-[1em]" />}
-                                    </span>
-                                    <span className="text-xs font-bold text-slate-700">
-                                        {menu === 'referrals' ? '의뢰관리' :
-                                            menu === 'suicideAttempters' ? '자살시도자' :
-                                                menu === 'caseAnalysis' ? '사례분석' :
-                                                    menu === 'data' ? '데이터' :
-                                                        menu === 'reports' ? '통계' :
-                                                            menu === 'budget' ? '예산' : '계정'}
-                                    </span>
-                                </div>
-                                <div className="flex justify-between bg-slate-50 rounded-lg p-1.5">
-                                    {(['read', 'write', 'delete'] as const).map(action => (
-                                        <label key={action} className="flex items-center gap-1.5 cursor-pointer hover:bg-white rounded px-1.5 py-0.5 transition-colors">
-                                            <input
-                                                type="checkbox"
-                                                checked={editingUser.permissions?.[menu]?.[action] ?? false}
-                                                onChange={(e) => {
-                                                    const newPerms = { ...editingUser.permissions } as Permission;
-                                                    if (!newPerms[menu]) newPerms[menu] = { read: false, write: false, delete: false };
-                                                    newPerms[menu][action] = e.target.checked;
-                                                    setEditingUser({ ...editingUser, permissions: newPerms });
-                                                }}
-                                                className="w-3.5 h-3.5 rounded text-blue-600 focus:ring-0 border-slate-300"
-                                            />
-                                            <span className={`text-[10px] font-bold ${action === 'read' ? 'text-blue-600' :
-                                                action === 'write' ? 'text-emerald-600' : 'text-red-500'
-                                                }`}>
-                                                {action === 'read' ? '읽기' : action === 'write' ? '쓰기' : '삭제'}
-                                            </span>
-                                        </label>
-                                    ))}
-                                </div>
-                            </div>
-                        ))}
-                    </div>
+                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 space-y-2">
+                    <label className="block text-xs font-bold text-slate-400 ml-1" htmlFor="edit-user-role">역할</label>
+                    <select
+                        id="edit-user-role"
+                        value={editingUser.role || 'user'}
+                        onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value as any })}
+                        className="w-full px-[13px] py-[8px] bg-white rounded-xl font-bold text-slate-800 outline-none border border-slate-200"
+                    >
+                        <option value="user">직원</option>
+                        <option value="manager">매니저</option>
+                        <option value="admin">관리자</option>
+                    </select>
+                    <ul className="text-[11px] text-slate-500 leading-relaxed list-disc ml-4">
+                        <li><b>직원</b>: 의뢰·자살시도자·통계 등 업무 화면 조회와 입력·수정. 삭제는 할 수 없습니다.</li>
+                        <li><b>매니저</b>: 직원 권한에 더해 예산 수정.</li>
+                        <li><b>관리자</b>: 모든 기능. 계정·기관 설정·삭제·휴지통은 관리자만 할 수 있습니다.</li>
+                    </ul>
                 </div>
 
                 {/* SURVEY_ASSIGNMENT_ACCESS Toggle */}
