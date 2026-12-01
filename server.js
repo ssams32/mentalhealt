@@ -459,6 +459,13 @@ const validateNotes = (notes) => {
     return { valid: true };
 };
 
+const isStoredOnDisk = (attachment) =>
+    typeof attachment?.url === 'string' && attachment.url.startsWith('/attachments/');
+
+const withoutStoredFileContent = (attachments) => Array.isArray(attachments)
+    ? attachments.map(a => (a && a.content && isStoredOnDisk(a) ? (({ content, ...rest }) => rest)(a) : a))
+    : attachments;
+
 const referralAuditLogger = async (entry = {}) => {
     try {
         const auditEntry = {
@@ -2199,7 +2206,7 @@ app.post('/api/referrals', requireAuth, async (req, res) => {
                     registrationStatus: req.body.registrationStatus || (req.body.isUnregistered ? '미등록' : '확인중'),
                     createdAt: linkedSubmission ? isoNow : (req.body.createdAt || isoNow),
                     updatedAt: isoNow,
-                    attachments: referralAttachments,
+                    attachments: withoutStoredFileContent(referralAttachments),
                     assignedStaffId: req.body.assignedStaffId || (linkedSubmission ? String(linkedSubmission.assignedUserId) : (req.body.assignedUserId || req.body.assigneeId || null)),
                     linkedSurveyId: linkedSubmission ? (linkedSubmission.internalSurveyId || linkedSubmission.submissionId) : req.body.linkedSurveyId,
                     sourceSubmissionId: linkedSubmission ? linkedSubmission.submissionId : req.body.sourceSubmissionId
@@ -2463,6 +2470,7 @@ const handleReferralUpdate = async (req, res) => {
         updatedReferral.version = nextVersion;
         updatedReferral.updatedAt = new Date().toISOString();
         updatedReferral.lastModifiedBy = req.auth?.id || req.auth?.userId || currentRecord.lastModifiedBy;
+        updatedReferral.attachments = withoutStoredFileContent(updatedReferral.attachments);
 
         await mutateReferrals({
             opType: 'UPDATE',
@@ -3244,10 +3252,35 @@ function isWebsiteReferralItem(item) {
 }
 
 // PENDING REFERRALS (Scraper Sync - Website Referrals Only)
+const toDateKey = (value) => {
+    const m = String(value ?? '').trim().match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+    return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
+};
+
+/**
+ * A website referral counts as already handled when a ledger record was created from it, or when the
+ * same person (name plus phone or birth date) already has a ledger record with the same referral date.
+ * The same person referred again on a different date is a re-referral and must stay visible.
+ */
+const isWebsiteReferralRegistered = (referrals, pending, pendingDate) => {
+    const pendingIds = [pending.externalIdx, pending.id].filter(Boolean).map(String);
+    const pendingName = String(pending.name || '').trim();
+    const pendingPhone = String(pending.phone || '').replace(/[^0-9]/g, '');
+    const dateKey = toDateKey(pendingDate);
+    return referrals.some(r => {
+        if (!r) return false;
+        if (r.externalIdx && pendingIds.includes(String(r.externalIdx))) return true;
+        if (!pendingName || String(r.name || '').trim() !== pendingName) return false;
+        const rPhone = String(r.phone || '').replace(/[^0-9]/g, '');
+        const samePerson = (rPhone && pendingPhone && rPhone === pendingPhone)
+            || (r.birthDate && pending.birthDate && String(r.birthDate).trim() === String(pending.birthDate).trim());
+        return Boolean(samePerson && dateKey && toDateKey(r.requestDate) === dateKey);
+    });
+};
+
 app.get('/api/pending-referrals', requireAuth, (req, res) => {
     const referrals = getData('Referrals', []);
     let allPending = getData('PendingReferrals', []);
-    const normalizePhone = (num) => num ? String(num).replace(/[^0-9]/g, '') : '';
 
     // Filter out scanner probes / spam
     allPending = allPending.filter(p => !/sparrow|dast|<script|alert\(/i.test(`${p.name} ${p.phone} ${p.problem} ${p.reason}`));
@@ -3257,19 +3290,7 @@ app.get('/api/pending-referrals', requireAuth, (req, res) => {
         // Only prune registered website referrals from PendingReferrals; preserve non-website items (e.g. survey/voice) untouched
         if (!isWebsiteReferralItem(p)) return true;
 
-        const isRegistered = referrals.some(r => {
-            const nameMatch = r.name && p.name && r.name.trim() === p.name.trim();
-            if (!nameMatch) return false;
-
-            const rPhone = normalizePhone(r.phone);
-            const pPhone = normalizePhone(p.phone);
-            if (rPhone && pPhone && rPhone === pPhone) return true;
-
-            if (r.birthDate && p.birthDate && r.birthDate.trim() === p.birthDate.trim()) return true;
-
-            return false;
-        });
-        return !isRegistered;
+        return !isWebsiteReferralRegistered(referrals, p, p.externalReceivedAt || p.registrationDate || p.createdAt || p.requestDate);
     });
 
     if (allPending.length !== beforeCount) {
@@ -4777,7 +4798,6 @@ async function fetchExternalReferralsInner(options = {}) {
         // Auto-cleanup:
         // 1. Keep 2026-09 and later; remove older months (June/July/August test data)
         // 2. Remove already registered clients from existingPending
-        const normalizePhone = (num) => num ? String(num).replace(/[^0-9]/g, '') : '';
         const beforeCleanupCount = existingPending.length;
         existingPending = existingPending.filter(p => {
             const extId = p.externalIdx || (p.id && String(p.id).startsWith('ext_') ? p.id : null);
@@ -4793,20 +4813,7 @@ async function fetchExternalReferralsInner(options = {}) {
                 return false;
             }
 
-            const isRegistered = referrals.some(r => {
-                const nameMatch = r.name && p.name && r.name.trim() === p.name.trim();
-                if (!nameMatch) return false;
-
-                const rPhone = normalizePhone(r.phone);
-                const pPhone = normalizePhone(p.phone);
-                if (rPhone && pPhone && rPhone === pPhone) return true;
-
-                if (r.birthDate && p.birthDate && r.birthDate.trim() === p.birthDate.trim()) return true;
-
-                return false;
-            });
-
-            if (isRegistered) {
+            if (isWebsiteReferralRegistered(referrals, p, receivedAt)) {
                 console.log(`🧹 [Scraper Cleanup] Removing pending referral for already-registered person: ${p.name}`);
                 if (p.externalIdx) scrapedIds.add(p.externalIdx);
                 if (p.id) scrapedIds.add(p.id);
@@ -4978,18 +4985,7 @@ async function fetchExternalReferralsInner(options = {}) {
                 }
 
                 if (item.name) {
-                    const isAlreadyRegistered = referrals.some(r => {
-                        const nameMatch = r.name && r.name.trim() === item.name.trim();
-                        if (!nameMatch) return false;
-
-                        const rPhone = normalizePhone(r.phone);
-                        const itemPhone = normalizePhone(item.phone);
-                        if (rPhone && itemPhone && rPhone === itemPhone) return true;
-
-                        if (r.birthDate && item.birthDate && r.birthDate.trim() === item.birthDate.trim()) return true;
-
-                        return false;
-                    });
+                    const isAlreadyRegistered = isWebsiteReferralRegistered(referrals, { ...item, externalIdx: currentExtId }, regDate);
 
                     if (isAlreadyRegistered) {
                         console.log(`ℹ️ [Scraper] Skipping ${item.name} because they are already registered in the system.`);
@@ -5198,8 +5194,15 @@ app.get('/api/website-referrals/summary', requireAuth, (req, res) => {
 
 app.post('/api/website-referrals/sync', requireAuth, async (req, res) => {
     try {
-        await fetchExternalReferrals({ force: true });
-        res.json(getWebsiteReferralsSummary());
+        const result = await fetchExternalReferrals({ force: true });
+        if (result && result.success === false && !result.disabled) {
+            return res.status(502).json({
+                success: false,
+                error: result.inProgress ? '다른 동기화가 진행 중입니다. 잠시 후 다시 시도해 주세요.' : '홈페이지에서 의뢰를 가져오지 못했습니다.',
+                summary: getWebsiteReferralsSummary()
+            });
+        }
+        res.json({ ...getWebsiteReferralsSummary(), scraperDisabled: Boolean(result && result.disabled) });
     } catch (err) {
         console.error('Error during website-referrals/sync:', err);
         res.status(500).json({

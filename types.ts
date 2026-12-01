@@ -228,6 +228,7 @@ export interface WebsiteReferralSummary {
     success: boolean;
     periodStart: string;
     total: number;
+    scraperDisabled?: boolean;
     unseen: number;
     pending: number;
     processing: number;

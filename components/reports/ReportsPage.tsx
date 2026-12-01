@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Referral, SuicideAttempterReferral, Team, User } from '../../types';
 import { DIAGNOSIS_OPTIONS } from '../../constants';
 import { getSubTeamParent } from '../../services/orgConfig';
+import { normalizeAge } from '../../utils/clientIdentity';
 import {
     PieChart, Pie, Cell, Tooltip, Legend,
     BarChart, Bar, XAxis, YAxis, CartesianGrid,
@@ -44,8 +45,7 @@ function normalizeReportText(value: unknown): string {
 }
 
 function getNumericAge(record: any): number | null {
-  const age = Number(record?.age ?? record?.나이);
-  return Number.isFinite(age) ? age : null;
+  return normalizeAge(record?.age ?? record?.나이);
 }
 
 function isYouthAge(age: number | null): boolean {
@@ -776,6 +776,9 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                 (r.team === getSubTeamParent() && r.subTeam === selectedTeam)
             );
         }
+        if (activeTab === 'nambu') {
+            data = data.filter(r => r.team === getSubTeamParent());
+        }
 
         return data;
     }, [referrals, activeTab, selectedTeam, startDate, endDate]);
@@ -896,6 +899,15 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         return Object.keys(counts).map(team => ({ name: team, value: counts[team] }));
     }, [filteredReferrals]);
 
+    const subTeamData = useMemo(() => {
+        const counts: Record<string, number> = {};
+        filteredReferrals.forEach(r => {
+            const name = r.subTeam || '세부팀 미지정';
+            counts[name] = (counts[name] || 0) + 1;
+        });
+        return Object.keys(counts).map(name => ({ name, value: counts[name] }));
+    }, [filteredReferrals]);
+
     // 2. 월별 의뢰 추이
     const monthlyData = useMemo(() => {
         const counts: Record<string, number> = {};
@@ -937,21 +949,8 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         AGE_BINS.forEach(bin => { counts[bin] = 0; });
 
         filteredReferrals.forEach(r => {
-            const raw = r.age;
-            let label = '미상';
-            if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
-                const s = String(raw).trim();
-                if (s.includes('대')) {
-                    label = s;
-                } else {
-                    const n = Number(s.replace(/[^0-9.-]/g, ''));
-                    if (!isNaN(n)) {
-                        if (n < 10) label = '10대 미만';
-                        else if (n >= 65) label = '65세 이상';
-                        else label = `${Math.floor(n / 10) * 10}대`;
-                    }
-                }
-            }
+            const n = normalizeAge(r.age);
+            const label = n === null ? '미상' : n < 10 ? '10대 미만' : n >= 65 ? '65세 이상' : `${Math.floor(n / 10) * 10}대`;
             counts[label] = (counts[label] || 0) + 1;
         });
 
@@ -1277,11 +1276,8 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             const region = r.region || '미상';
             if (!counts[region]) return;
 
-            let ageGroup = '미상';
-            if (!r.age) ageGroup = '미상';
-            else if (r.age < 10) ageGroup = '아동';
-            else if (r.age >= 65) ageGroup = '65세 이상';
-            else ageGroup = Math.floor(r.age / 10) * 10 + '대';
+            const age = normalizeAge(r.age);
+            const ageGroup = age === null ? '미상' : age < 10 ? '아동' : age >= 65 ? '65세 이상' : Math.floor(age / 10) * 10 + '대';
 
             if (counts[region][ageGroup] !== undefined) {
                 counts[region][ageGroup]++;
@@ -1479,7 +1475,7 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                         {/* Interactive Chart Grid */}
                         <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-[13px]">
                             {activeTab === 'nambu' && (
-                                <ReportPieChart title={`${getSubTeamParent()} 세부 분류 현황`} data={filteredReferrals} dataKey="subTeam" type="pie" downloadImage={downloadImage} downloadExcel={downloadExcel} />
+                                <ReportPieChart title={`${getSubTeamParent()} 세부 분류 현황`} data={subTeamData} downloadImage={downloadImage} downloadExcel={downloadExcel} />
                             )}
                             <ReportPieChart title="의뢰 사유/경로 분석" data={pathData} colorIndexOffset={0} downloadImage={downloadImage} downloadExcel={downloadExcel} />
                             <ReportPieChart title="진단명 분포 (전문가용)" data={diagnosisData} downloadImage={downloadImage} downloadExcel={downloadExcel} />

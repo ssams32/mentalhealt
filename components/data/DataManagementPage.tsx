@@ -309,11 +309,15 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
               : 0;
           }
         } else {
+          const rRow = row as Referral;
           if (key === "attachments") {
-            const rRow = row as Referral;
             value = Array.isArray(rRow.attachments)
               ? rRow.attachments.length
               : 0;
+          } else if (key === "notes") {
+            value = latestNoteContent(rRow.notes || []);
+          } else if (key === "officialDoc") {
+            value = rRow.officialDoc?.name || "";
           }
         }
 

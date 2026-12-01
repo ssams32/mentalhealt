@@ -62,8 +62,8 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     }, [data]);
 
     // Debounced Note Save Logic — 마지막 노트를 업데이트(덮어쓰기), 새 노트는 작성자가 다르거나 처음일 때만 추가
-    const debouncedSave = useCallback(
-        _.debounce(async (item: SuicideAttempterReferral, content: string) => {
+    const saveNote = useCallback(
+        async (item: SuicideAttempterReferral, content: string) => {
             if (!content.trim()) return;
 
             setIsSavingNote(prev => ({ ...prev, [item.uid]: true }));
@@ -99,9 +99,24 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
             setTimeout(() => {
                 setIsSavingNote(prev => ({ ...prev, [item.uid]: false }));
             }, 1000);
-        }, 800),
+        },
         [onUpdateField, currentUser]
     );
+    const saveNoteRef = useRef(saveNote);
+    saveNoteRef.current = saveNote;
+    const noteSaversRef = useRef(new Map<string, ReturnType<typeof _.debounce>>());
+    const debouncedSave = useCallback((item: SuicideAttempterReferral, content: string) => {
+        let saver = noteSaversRef.current.get(item.uid);
+        if (!saver) {
+            saver = _.debounce((target: SuicideAttempterReferral, text: string) => saveNoteRef.current(target, text), 800);
+            noteSaversRef.current.set(item.uid, saver);
+        }
+        saver(item, content);
+    }, []);
+    useEffect(() => {
+        const savers = noteSaversRef.current;
+        return () => savers.forEach(saver => saver.flush());
+    }, []);
 
     const duplicateData = useMemo(() => {
         const groups = new Map<string, SuicideAttempterReferral[]>();

@@ -1,5 +1,5 @@
 
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { SuicideAttempterReferral, User, ReferralNote, Attachment } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import PageContainer from '../layout/PageContainer';
@@ -112,10 +112,18 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
         });
     }, []);
 
+    useEffect(() => {
+        const visible = new Set(filteredReferrals.map(r => r.uid));
+        setSelectedIds(prev => {
+            const kept = new Set([...prev].filter(id => visible.has(id)));
+            return kept.size === prev.size ? prev : kept;
+        });
+    }, [filteredReferrals]);
+
     const handleToggleSelectAll = useCallback(() => {
         setSelectedIds(prev => {
-            if (prev.size === filteredReferrals.length) return new Set();
-            return new Set(filteredReferrals.map(r => r.uid));
+            const allVisibleSelected = filteredReferrals.length > 0 && filteredReferrals.every(r => prev.has(r.uid));
+            return allVisibleSelected ? new Set() : new Set(filteredReferrals.map(r => r.uid));
         });
     }, [filteredReferrals]);
 

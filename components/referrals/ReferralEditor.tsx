@@ -255,8 +255,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 gender: validGender as any,
                 age: validAge as any,
                 notes: (referralData.notes && referralData.notes.length > 0) ? referralData.notes : initialNotes,
-                interventionContent: '',
-                requestAgency: referralData.agency || referralData.requestAgency || '',
+                requestAgency: referralData.requestAgency || referralData.agency || '',
                 requesterName: referralData.requesterName || (referralData as any).requestorName || '',
                 requestorName: referralData.requesterName || (referralData as any).requestorName || '',
                 region: detectedRegion || referralData.region || getRegions()[0]
@@ -540,28 +539,6 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         }
     };
 
-    // Helper for GAS calls
-    const runGAS = (funcName: string, ...args: any[]) => {
-        return new Promise<any>((resolve, reject) => {
-            if (!(window as any).google || !(window as any).google.script) {
-                console.warn('GAS environment not detected. Mocking response.');
-                setTimeout(() => resolve({ status: 'success' }), 500);
-                return;
-            }
-
-            try {
-                const runner = ((window as any).google.script.run as any);
-                if (!runner || typeof runner.withSuccessHandler !== 'function') {
-                    reject(new Error('GAS runner invalid in ReferralEditor'));
-                    return;
-                }
-                runner.withSuccessHandler(resolve).withFailureHandler(reject)[funcName](...args);
-            } catch (e) {
-                console.error('GAS Call Error in ReferralEditor:', e);
-                reject(e);
-            }
-        });
-    };
 
     // 입력 필드(input, select, textarea) 값 변경 핸들러
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
@@ -687,15 +664,6 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             setSaveStatus('saved');
             setTimeout(() => setSaveStatus('idle'), 2500);
 
-            if (!isEditing) {
-                // PDF background generation if needed
-                runGAS('saveReferralPdf', formData)
-                    .then(res => {
-                        if (res.status === 'success') {
-                            showToast('PDF가 드라이브에 생성되었습니다.');
-                        }
-                    }).catch(() => {});
-            }
         } catch (err: any) {
             console.error('Submit error in editor:', err);
             setSaveStatus('error');
@@ -741,10 +709,11 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 await apiClient.deleteFile(folder, fileId);
             }
 
-            setFormData(prev => ({
-                ...prev,
-                attachments: prev.attachments?.filter(att => att.id !== file.id)
-            }));
+            setFormData(prev => {
+                const updated = { ...prev, attachments: prev.attachments?.filter(att => att.id !== file.id) };
+                if (isEditing) triggerAutoSave(updated, true);
+                return updated;
+            });
 
             if (previewFile?.id === file.id) {
                 setPreviewFile(null);
@@ -1308,7 +1277,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                         base64: base64Data,
                                         filename: file.name,
                                         mimeType: file.type,
-                                        referralId: formData.refNo || referralData?.refNo || 'temp',
+                                        referralId: formData.refNo || referralData?.refNo || `C-${Date.now()}`,
                                         referralName: formData.name || 'unknown'
                                     });
                                     if (response && response.success) {
@@ -1317,7 +1286,6 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                             name: file.name,
                                             type: file.type,
                                             size: file.size,
-                                            content: base64Content,
                                             url: response.fileUrl,
                                             uploadedAt: new Date().toISOString()
                                         };
@@ -1326,13 +1294,13 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                             if (isEditing) triggerAutoSave(updated);
                                             return updated;
                                         });
-                                        setPreviewFile(newAttachment);
+                                        setPreviewFile({ ...newAttachment, content: base64Content });
                                         showToast('파일이 업로드되었습니다.');
                                     } else {
                                         alert('파일 업로드 실패: ' + (response?.error || 'Unknown error'));
                                     }
-                                } catch (error) {
-                                    alert('파일 업로드 중 오류가 발생했습니다.');
+                                } catch (error: any) {
+                                    alert(`파일 업로드 중 오류가 발생했습니다: ${error?.message || '네트워크 오류'}`);
                                 }
                             };
                             reader.readAsDataURL(file);

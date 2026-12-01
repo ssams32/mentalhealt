@@ -91,7 +91,9 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
             setSummary(res);
             if (onSyncComplete) onSyncComplete();
             if (showToast) {
-                showToast(`🌐 홈페이지 동기화 완료: 의뢰 ${res.total}건 (미확인 ${res.unseen}건)`);
+                showToast(res.scraperDisabled
+                    ? `🌐 홈페이지 의뢰 목록을 새로 불러왔습니다: ${res.total}건 (미확인 ${res.unseen}건)`
+                    : `🌐 홈페이지 동기화 완료: 의뢰 ${res.total}건 (미확인 ${res.unseen}건)`);
             }
         } catch (err: any) {
             console.error('[SeptemberWebsiteReferralBanner] Sync error:', err);
