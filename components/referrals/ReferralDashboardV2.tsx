@@ -1,3 +1,4 @@
+import { findSuspectedDuplicates } from '../../utils/clientIdentity';
 import { confirmLeaveWithUnsavedChanges } from '../../utils/unsavedChanges';
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { Referral, User, Team, Attachment } from '../../types';
@@ -195,6 +196,9 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
         return uniqueAllReferrals;
     }, [viewMode, uniqueAllReferrals, uniqueUnregistered, trashItems]);
 
+    const suspectedDuplicates = useMemo(() => findSuspectedDuplicates(uniqueAllReferrals), [uniqueAllReferrals]);
+    const [showDuplicatesOnly, setShowDuplicatesOnly] = useState(false);
+
     const filteredReferrals = useMemo(() => {
         return activeDataset
             .filter(r => {
@@ -232,10 +236,12 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                 const dateMatch = (!startDate || r.requestDate >= startDate) && (!endDate || r.requestDate <= endDate);
                 const pathMatch = referralPathFilter === 'all' || (r.referralPath && r.referralPath === referralPathFilter);
 
-                return teamMatch && searchMatch && assigneeMatch && criMatch && statusMatch && dateMatch && pathMatch;
+                const duplicateMatch = !showDuplicatesOnly || suspectedDuplicates.has(r);
+
+                return teamMatch && searchMatch && assigneeMatch && criMatch && statusMatch && dateMatch && pathMatch && duplicateMatch;
             })
             .sort(compareReferralsByRequestDate);
-    }, [activeDataset, selectedTeam, searchTerm, assigneeSearch, criFilter, statusFilter, startDate, endDate, referralPathFilter, showNambu]);
+    }, [activeDataset, selectedTeam, searchTerm, assigneeSearch, criFilter, statusFilter, startDate, endDate, referralPathFilter, showNambu, showDuplicatesOnly, suspectedDuplicates]);
 
     const activeReferral = useMemo(() => {
         if (!selectedReferralKey) return null;
@@ -750,6 +756,16 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                         </span>
                     </button>
 
+                    {suspectedDuplicates.size > 0 && viewMode !== 'trash' && (
+                        <button
+                            type="button"
+                            onClick={() => setShowDuplicatesOnly(v => !v)}
+                            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[length:var(--font-base)] font-bold whitespace-nowrap transition-all ${showDuplicatesOnly ? 'bg-amber-500 border-amber-500 text-white' : 'bg-amber-50 border-amber-200 text-amber-800'}`}
+                            title="이름·연령·연락처·의뢰날짜가 같은 기록입니다. 확인 후 한 건만 남겨 주세요."
+                        >
+                            중복 의심 {suspectedDuplicates.size}
+                        </button>
+                    )}
                 </div>
                 {statusFilter === 'ongoing' && (
                     <p className="px-1 text-[11px] font-bold text-emerald-600">개입중 {filteredReferrals.length}명만 보는 중</p>
@@ -838,6 +854,9 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                                         {referral.name}
                                     </h3>
                                     <div className="flex items-center gap-1.5 shrink-0">
+                                        {suspectedDuplicates.has(referral) && (
+                                            <span className="text-[10px] font-black text-amber-800 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full" title="이름·연령·연락처·의뢰날짜가 같은 기록이 또 있습니다">중복 의심</span>
+                                        )}
                                         {(referral.sourceSubmissionId || String(referral.source || '').toLowerCase() === 'online_survey') && (
                                             <span className="text-[10px] font-black text-teal-700 bg-teal-50 border border-teal-200/60 px-2 py-0.5 rounded-full">온라인설문</span>
                                         )}

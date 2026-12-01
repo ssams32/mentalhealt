@@ -24,7 +24,8 @@ export class AuthService {
             role: safeUser.role || 'user',
             team: safeUser.team,
             status: safeUser.status || 'active',
-            permissions: safeUser.permissions || null
+            permissions: safeUser.permissions || null,
+            budgetEditor: Boolean(safeUser.budgetEditor)
         };
     }
 

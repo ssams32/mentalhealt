@@ -58,3 +58,19 @@ export function classifyIncomingReferral<T extends ClientLike>(
 
     return { kind: 're-referral', match: sameClient[0] };
 }
+
+/**
+ * Records that look like the same referral entered twice: same client (name, age, phone) and same
+ * referral date. Records without a complete client key are never flagged.
+ */
+export function findSuspectedDuplicates<T extends ClientLike>(records: T[]): Set<T> {
+    const groups = new Map<string, T[]>();
+    records.forEach(record => {
+        const clientKey = getClientCompositeKey(record);
+        const date = normalizeDate(record.requestDate || record.registrationDate);
+        if (!clientKey || !date) return;
+        const key = `${clientKey}|${date}`;
+        groups.set(key, [...(groups.get(key) || []), record]);
+    });
+    return new Set([...groups.values()].filter(group => group.length > 1).flat());
+}

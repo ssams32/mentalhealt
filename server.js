@@ -153,6 +153,29 @@ app.use(compression({
 app.use(cors(createCorsOptions()));
 // [개선] bodyParser deprecated -> express 내장 미들웨어 사용
 app.use(express.json({ limit: '50mb' }));
+
+const SERVER_ERROR_MESSAGE = '서버에서 처리하지 못했습니다. 잠시 후 다시 시도하고, 계속되면 관리자에게 알려 주세요.';
+
+// 500 responses keep their error code for the screen but never expose internal error text (paths, stack hints);
+// the original message goes to the server log instead.
+app.use((req, res, next) => {
+    const sendJson = res.json.bind(res);
+    res.json = (body) => {
+        if (res.statusCode === 500 && body && typeof body === 'object') {
+            const original = body.error?.message || body.error || body.message;
+            console.error(`[500] ${req.method} ${req.originalUrl}:`, original);
+            const sanitized = { ...body };
+            if (typeof sanitized.error === 'string') sanitized.error = SERVER_ERROR_MESSAGE;
+            if (sanitized.error && typeof sanitized.error === 'object') sanitized.error = { ...sanitized.error, message: SERVER_ERROR_MESSAGE };
+            if (typeof sanitized.message === 'string') sanitized.message = SERVER_ERROR_MESSAGE;
+            delete sanitized.details;
+            delete sanitized.stack;
+            return sendJson(sanitized);
+        }
+        return sendJson(body);
+    };
+    next();
+});
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 // Serve built frontend (Priority: root dist > upload/imhc/dist)
@@ -3908,8 +3931,39 @@ app.get('/api/budget/plans', requireAuth, (req, res) => {
     res.json(getData('BudgetPlans', {}));
 });
 
+const BUDGET_EDIT_DENIED = '예산 금액·항목·품의 업로드는 예산 담당자(관리자·매니저·예산 담당)만 수정할 수 있습니다. 수기 내역은 누구나 입력할 수 있습니다.';
+
+const BUDGET_MANUAL_ONLY = '수기 내역 외의 예산 내용이 바뀐 상태로 저장하려고 해서 저장하지 않았습니다. 다른 사람이 예산을 수정했을 수 있으니 화면을 새로고침한 뒤 다시 입력해 주세요. (예산 금액·항목은 예산 담당자만 수정할 수 있습니다)';
+
+const canEditBudget = (auth) => {
+    if (!auth) return false;
+    if (auth.role === 'admin' || auth.role === 'manager') return true;
+    const user = getData('Users', []).find(u => u && u.id === auth.id);
+    return Boolean(user?.budgetEditor);
+};
+
+const requireBudgetEditor = (req, res, next) => (canEditBudget(req.auth)
+    ? next()
+    : res.status(403).json({ success: false, error: BUDGET_EDIT_DENIED }));
+
+const withoutManualEntries = ({ manualEntries, year, ...rest }) => rest;
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** True when `incoming` differs from `current` only in the 수기(manual) entries of budget lines. */
+const onlyManualPlanChanges = (current, incoming) =>
+    Object.keys(current).every(key => key in incoming)
+    && Object.keys(incoming).every(key => current[key]
+        ? sameJson(withoutManualEntries(current[key]), withoutManualEntries(incoming[key]))
+        : Array.isArray(incoming[key]?.manualEntries) && incoming[key].manualEntries.length > 0);
+
+const isManualTransaction = (t) => t && t.type === '수기입력';
+const nonManualTransactions = (list) => list.filter(t => !isManualTransaction(t)).map(t => JSON.stringify(t)).sort();
+
 app.post('/api/budget/plans', requireAuth, async (req, res) => {
     if (rejectUnexpectedShape(res, req.body, 'object')) return;
+    if (!canEditBudget(req.auth) && !onlyManualPlanChanges(getData('BudgetPlans', {}), req.body)) {
+        return res.status(403).json({ success: false, error: BUDGET_MANUAL_ONLY });
+    }
     await persistData('BudgetPlans', req.body);
     res.json({ success: true });
 });
@@ -3920,6 +3974,9 @@ app.get('/api/budget/transactions', requireAuth, (req, res) => {
 
 app.post('/api/budget/transactions', requireAuth, async (req, res) => {
     if (rejectUnexpectedShape(res, req.body, 'array')) return;
+    if (!canEditBudget(req.auth) && !sameJson(nonManualTransactions(getData('BudgetTransactions', [])), nonManualTransactions(req.body))) {
+        return res.status(403).json({ success: false, error: BUDGET_MANUAL_ONLY });
+    }
     await persistData('BudgetTransactions', req.body);
     res.json({ success: true });
 });
@@ -3928,7 +3985,7 @@ app.get('/api/budget/metadata', requireAuth, (req, res) => {
     res.json(getData('BudgetMetadata', {}));
 });
 
-app.post('/api/budget/metadata', requireAuth, async (req, res) => {
+app.post('/api/budget/metadata', requireAuth, requireBudgetEditor, async (req, res) => {
     if (rejectUnexpectedShape(res, req.body, 'object')) return;
     await persistData('BudgetMetadata', req.body);
     res.json({ success: true });
@@ -3962,7 +4019,7 @@ app.get('/api/budget/hierarchy', requireAuth, (req, res) => {
     borrowed(LEGACY_BUDGET_HIERARCHY_YEAR, getData('BudgetHierarchy', []));
 });
 
-app.post('/api/budget/hierarchy', requireAuth, async (req, res) => {
+app.post('/api/budget/hierarchy', requireAuth, requireBudgetEditor, async (req, res) => {
     try {
         console.log('📥 [POST] /api/budget/hierarchy - Request body type:', typeof req.body);
         if (!req.body) {

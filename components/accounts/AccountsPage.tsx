@@ -925,6 +925,17 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
                         <option value="manager">매니저</option>
                         <option value="admin">관리자</option>
                     </select>
+                    {(editingUser.role || 'user') === 'user' && (
+                        <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={Boolean(editingUser.budgetEditor)}
+                                onChange={(e) => setEditingUser({ ...editingUser, budgetEditor: e.target.checked })}
+                                className="w-4 h-4 rounded text-blue-600 border-slate-300"
+                            />
+                            예산 담당 (예산 금액·항목 수정과 품의 업로드 가능)
+                        </label>
+                    )}
                     <ul className="text-[11px] text-slate-500 leading-relaxed list-disc ml-4">
                         <li><b>직원</b>: 의뢰·자살시도자·통계 등 업무 화면 조회와 입력·수정. 삭제는 할 수 없습니다.</li>
                         <li><b>매니저</b>: 직원 권한에 더해 예산 수정.</li>

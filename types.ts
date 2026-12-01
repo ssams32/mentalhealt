@@ -24,6 +24,7 @@ export interface User {
     status: UserStatus;
     team: Team;
     permissions?: Permission; // Optional for backward compatibility, defaults to role-based
+    budgetEditor?: boolean;
 }
 
 // 담당자 목록을 위한 타입 정의

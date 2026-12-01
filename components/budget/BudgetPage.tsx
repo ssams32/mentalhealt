@@ -868,6 +868,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const [hierarchyData, setHierarchyData] = useState<BudgetItem[]>([]);
     const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
     const [isHierarchyEditMode, setIsHierarchyEditMode] = useState(false);
+    const canEditBudget = currentUser.role === 'admin' || currentUser.role === 'manager' || Boolean(currentUser.budgetEditor);
     const [undoStack, setUndoStack] = useState<{ action: string; data: BudgetItem[]; timestamp: number }[]>([]);
     const [redoStack, setRedoStack] = useState<{ action: string; data: BudgetItem[]; timestamp: number }[]>([]);
 
@@ -1269,6 +1270,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     };
 
     const handleEmojiClick = (e: React.MouseEvent, item: string) => {
+        if (!canEditBudget) return;
         e.stopPropagation();
         const current = getBudgetItemEmoji(item, customEmojis);
         setEmojiModal({ isOpen: true, item, currentEmoji: current });
@@ -2441,7 +2443,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             )}
                         </div>
 
-                        {transactions.length > 0 && (
+                        {canEditBudget && transactions.length > 0 && (
                             <button
                                 onClick={async () => {
                                     if (confirm('모든 예산 내역을 초기화하시겠습니까?\n이 작업은 되돌릴 수 없습니다.')) {
@@ -2461,7 +2463,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             </button>
                         )}
 
-                        <label className="group relative overflow-hidden rounded-lg bg-black px-4 py-2 md:px-6 md:py-3 text-white font-bold text-xs md:text-sm transition-all hover:bg-gray-800 hover:shadow-lg cursor-pointer flex items-center gap-2">
+                        {canEditBudget && <label className="group relative overflow-hidden rounded-lg bg-black px-4 py-2 md:px-6 md:py-3 text-white font-bold text-xs md:text-sm transition-all hover:bg-gray-800 hover:shadow-lg cursor-pointer flex items-center gap-2">
                             <Upload size={16} className="md:w-[18px] md:h-[18px]" />
                             <span>UPLOAD</span>
                             <div className="absolute inset-0 bg-white/10 translate-y-full group-hover:translate-y-0 transition-transform duration-300" />
@@ -2472,7 +2474,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 className="hidden"
                                 disabled={isLoading || isLoadingData}
                             />
-                        </label>
+                        </label>}
                     </div>
                 </div>
 
@@ -2589,7 +2591,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             {/* Hierarchy Control Bar */}
                             <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 flex items-center justify-between z-20">
                                 <div className="flex items-center gap-3">
-                                    <div className="flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200">
+                                    {!canEditBudget && (
+                                        <span className="text-xs font-bold text-gray-500">예산 금액·항목 수정은 예산 담당자만 할 수 있습니다. 수기 내역은 입력할 수 있습니다.</span>
+                                    )}
+                                    <div className={`${canEditBudget ? 'flex' : 'hidden'} items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200`}>
                                         <div className={`w-2 h-2 rounded-full ${isHierarchyEditMode ? 'bg-green-500 animate-pulse' : 'bg-gray-300'}`} />
                                         <span className="text-xs font-bold text-gray-600">계층 편집 모드</span>
                                         <button
@@ -2662,7 +2667,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                             ? `${copySourceYear}년 과목 구조를 복사해서 ${selectedYear}년을 시작할 수 있습니다. 금액은 0원부터 시작합니다.`
                                             : '품의 내역이 올라오면 해당 연도에 표시됩니다.'}
                                     </p>
-                                    {copySourceYear != null && (
+                                    {copySourceYear != null && canEditBudget && (
                                         <button
                                             onClick={handleCopyPlansToYear}
                                             className="mt-2 px-6 py-2.5 bg-black text-white text-sm font-bold rounded-xl hover:bg-gray-800 transition-all shadow-lg active:scale-95"
