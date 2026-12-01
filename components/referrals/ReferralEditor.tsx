@@ -1,3 +1,4 @@
+import { setUnsavedChanges } from '../../utils/unsavedChanges';
 import { AlertCircleIcon } from 'lucide-react';
 import React, { useState, useEffect, useRef } from 'react';
 import { Referral, User, Attachment, Note, ReferralNote, Team } from '../../types';
@@ -161,6 +162,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
 
     // Ref to track the last referralData we initialized from (prevents re-init on every render)
     const lastInitializedRef = useRef<string | null>(null);
+    const keepDraftOnReloadRef = useRef(false);
+    const [reloadToken, setReloadToken] = useState(0);
 
     // [NEW] Ref to track latest formData for cleanup save
     const latestFormDataRef = useRef<Partial<Referral>>({});
@@ -194,7 +197,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         lastInitializedRef.current = initId;
 
         setError('');
-        setCurrentNote('');
+        if (keepDraftOnReloadRef.current) keepDraftOnReloadRef.current = false;
+        else setCurrentNote('');
 
         if (referralData) {
             // Auto-detect region from address
@@ -285,7 +289,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 notes: []
             });
         }
-    }, [isEditing, referralData, currentUser]);
+    }, [isEditing, referralData, currentUser, reloadToken]);
 
     // [NEW] Effect to capture the hidden summary div and convert to PNG
     useEffect(() => {
@@ -381,9 +385,15 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             setSaveStatus('saved');
             setTimeout(() => setSaveStatus('idle'), 2500);
             return saved;
-        } catch (err) {
+        } catch (err: any) {
             console.error("Auto-save failed", err);
             setSaveStatus('error');
+            if (err?.code === 'VERSION_CONFLICT_UNRESOLVED') {
+                lastInitializedRef.current = null;
+                keepDraftOnReloadRef.current = true;
+                setReloadToken(t => t + 1);
+                setSaveStatus('idle');
+            }
         } finally {
             isSavingRef.current = false;
         }
@@ -773,7 +783,16 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         });
     };
 
-    const handleAddNewNote = () => {
+    useEffect(() => {
+        const reason = currentNote.trim()
+            ? '작성 중인 상담 기록이 아직 추가되지 않았습니다.'
+            : saveStatus === 'error' ? '마지막 변경 내용이 저장되지 않았습니다.' : null;
+        setUnsavedChanges(reason);
+    }, [currentNote, saveStatus]);
+
+    useEffect(() => () => setUnsavedChanges(null), []);
+
+    const handleAddNewNote = async () => {
         if (!currentNote.trim()) {
             showToast('기록할 내용을 입력해주세요.');
             return;
@@ -787,19 +806,18 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             author: currentUser.name,
         };
 
-        setFormData(prev => {
-            const updatedData = {
-                ...prev,
-                notes: [newNote, ...(prev.notes || [])],
-                latestNote: currentNote,
-                latestNoteDate: timestamp
-            };
-            // [Modified] Immediate save when a note is explicitly added via button
-            if (isEditing) triggerAutoSave(updatedData, true);
-            return updatedData;
-        });
+        const updatedData = {
+            ...latestFormDataRef.current,
+            notes: [newNote, ...(latestFormDataRef.current.notes || [])],
+            latestNote: currentNote,
+            latestNoteDate: timestamp
+        };
+        setFormData(updatedData);
+        latestFormDataRef.current = updatedData;
         setCurrentNote('');
-        showToast('기록이 추가 및 자동 저장되었습니다.');
+        if (!isEditing) return;
+        const saved = await performSave(updatedData);
+        showToast(saved ? '기록이 추가되어 저장되었습니다.' : '기록을 저장하지 못했습니다. 상단의 저장 버튼을 눌러 다시 저장해 주세요.');
     };
 
     const inputClass = "w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-bold focus:ring-2 focus:ring-blue-500/10 focus:bg-white transition-all outline-none text-xs";

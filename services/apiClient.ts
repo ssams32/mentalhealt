@@ -230,6 +230,14 @@ class ApiClient {
         });
     }
 
+    async deletePendingReferral(id: string): Promise<any> {
+        return this.request(`/pending-referrals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    }
+
+    async getReferral(id: string): Promise<Referral> {
+        return this.request<Referral>(`/referrals/${encodeURIComponent(id)}`);
+    }
+
     async updateReferral(referral: Partial<Referral>, idempotencyKey?: string): Promise<{ success: boolean; data: Referral }> {
         const targetId = referral.referralId || referral.refNo || referral.clientId;
         const url = targetId ? `/referrals/${encodeURIComponent(targetId)}` : '/referrals';

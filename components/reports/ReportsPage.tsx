@@ -744,8 +744,7 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
     const [selectedSaStatsYear, setSelectedSaStatsYear] = useState<string>('');
 
     // 데이터 필터링 및 중복 제거 로직 (ReferralDashboardV2와 일치)
-    const filteredReferrals = useMemo(() => {
-        if (activeTab === 'suicide') return []; // Short-circuit
+    const periodReferrals = useMemo(() => {
         if (!referrals || referrals.length === 0) return [];
 
         // 1. 중복 제거 (clientId 또는 refNo_name_date 기준)
@@ -768,8 +767,12 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         if (endDate) {
             data = data.filter(r => r.requestDate <= endDate);
         }
+        return data;
+    }, [referrals, startDate, endDate]);
 
-        // 3. 탭/팀 필터 적용
+    const filteredReferrals = useMemo(() => {
+        if (activeTab === 'suicide') return [];
+        let data = periodReferrals;
         if (activeTab === 'team' && selectedTeam !== '전체') {
             data = data.filter(r =>
                 r.team === selectedTeam ||
@@ -781,11 +784,10 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         }
 
         return data;
-    }, [referrals, activeTab, selectedTeam, startDate, endDate]);
+    }, [periodReferrals, activeTab, selectedTeam]);
 
     // 자살시도자 데이터 (탭에 따라 필터링) - Optimized short-circuit
-    const filteredSaReferrals = useMemo(() => {
-        if (activeTab !== 'suicide' && activeTab !== 'all' && activeTab !== 'nambu') return [];
+    const periodSaReferrals = useMemo(() => {
         if (!suicideAttempterReferrals || suicideAttempterReferrals.length === 0) return [];
         let data = [...suicideAttempterReferrals];
 
@@ -797,27 +799,22 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             data = data.filter(r => (r.receiptDate || '') <= endDate);
         }
 
-        if (activeTab === 'nambu') {
-            data = data.filter(r => (r.region || '').includes('남부'));
-        }
         return data;
-    }, [suicideAttempterReferrals, activeTab, startDate, endDate]);
+    }, [suicideAttempterReferrals, startDate, endDate]);
+
+    const filteredSaReferrals = useMemo(() => {
+        if (activeTab !== 'suicide' && activeTab !== 'all' && activeTab !== 'nambu') return [];
+        if (activeTab === 'nambu') return periodSaReferrals.filter(r => (r.region || '').includes('남부'));
+        return periodSaReferrals;
+    }, [periodSaReferrals, activeTab]);
 
     const userTeamMap = useMemo(() => {
         return buildUserTeamMap(users || []);
     }, [users]);
 
-    const referralSegmentSummary = useMemo(() => {
-        const summary = buildReferralSegmentSummary(filteredReferrals);
-        console.log('[Referral Segment Summary]', summary);
-        return summary;
-    }, [filteredReferrals]);
+    const referralSegmentSummary = useMemo(() => buildReferralSegmentSummary(periodReferrals), [periodReferrals]);
 
-    const suicideSegmentSummary = useMemo(() => {
-        const summary = buildSuicideSegmentSummary(filteredSaReferrals, userTeamMap);
-        console.log('[Suicide Attempter Segment Summary]', summary);
-        return summary;
-    }, [filteredSaReferrals, userTeamMap]);
+    const suicideSegmentSummary = useMemo(() => buildSuicideSegmentSummary(periodSaReferrals, userTeamMap), [periodSaReferrals, userTeamMap]);
 
     // 12. 진단명 현황 (실제 데이터 집계 + 정규화)
     const diagnosisData = useMemo(() => {
@@ -1081,19 +1078,15 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         // 데이터 집계
         filteredSaReferrals.forEach(r => {
             const recordYear = saYearOf(r);
-            if (recordYear && effectiveSaYear && recordYear !== effectiveSaYear) return;
+            if (!recordYear || (effectiveSaYear && recordYear !== effectiveSaYear)) return;
+            const month = Number(String(r.receiptDate || '').match(/^\d{4}[-./](\d{1,2})/)?.[1]);
+            if (!month || month < 1 || month > 12) return;
 
-            // 처리구분별 분포 (processingStatus)
             const pStatus = r.processingStatus || '미상';
             processingCounts[pStatus] = (processingCounts[pStatus] || 0) + 1;
 
-            // 등록 여부별 분포 (registrationStatus)
             const rStatus = r.registrationStatus || '미상';
             registrationCounts[rStatus] = (registrationCounts[rStatus] || 0) + 1;
-
-            if (!r.receiptDate || !recordYear) return;
-            const month = parseInt(r.receiptDate.split('-')[1]);
-            if (isNaN(month) || month < 1 || month > 12) return;
 
             const monthIndex = month - 1;
             const stat = monthlyStats[monthIndex];
@@ -1203,7 +1196,14 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
 
     // --- 테이블 데이터 생성 ---
 
-    // 지역 / 월별 현황 데이터 (Optimized O(N))
+    const regionMonthYears = useMemo(() => {
+        const years = new Set<string>();
+        filteredReferrals.forEach(r => { const y = String(r.requestDate || '').match(/^(\d{4})/)?.[1]; if (y) years.add(y); });
+        return [...years].sort((a, b) => b.localeCompare(a));
+    }, [filteredReferrals]);
+    const [selectedRegionMonthYear, setSelectedRegionMonthYear] = useState<string>('');
+    const effectiveRegionMonthYear = regionMonthYears.includes(selectedRegionMonthYear) ? selectedRegionMonthYear : (regionMonthYears[0] || '');
+
     const regionMonthData = useMemo(() => {
         if (activeTab === 'suicide') return { data: [], totalRow: {}, months: [] }; // Short-circuit
         const regions = Array.from(new Set(filteredReferrals.map(r => r.region || '미상'))) as string[];
@@ -1224,8 +1224,10 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
 
         filteredReferrals.forEach(r => {
             const region = r.region || '미상';
-            const month = r.requestDate ? r.requestDate.substring(5, 7) : null;
-            if (month && counts[region]) {
+            const m = String(r.requestDate || '').match(/^(\d{4})[-./](\d{1,2})/);
+            if (!m || m[1] !== effectiveRegionMonthYear) return;
+            const month = m[2].padStart(2, '0');
+            if (counts[region]) {
                 counts[region][month]++;
             }
         });
@@ -1252,7 +1254,7 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         totalRow.total = grandTotal;
 
         return { data, totalRow, months: allMonths };
-    }, [filteredReferrals]);
+    }, [filteredReferrals, effectiveRegionMonthYear]);
 
     // 지역 / 연령별 현황 데이터 (Optimized O(N))
     const regionAgeData = useMemo(() => {
@@ -1533,7 +1535,19 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                             </div>
 
                             <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm overflow-hidden">
-                                <h3 className="text-2xl font-black text-slate-900 mb-10 tracking-tight">지역 / 월별 추이 분석</h3>
+                                <div className="flex items-center justify-between gap-4 mb-10">
+                                    <h3 className="text-2xl font-black text-slate-900 tracking-tight">지역 / 월별 추이 분석</h3>
+                                    {regionMonthYears.length > 0 && (
+                                        <select
+                                            value={effectiveRegionMonthYear}
+                                            onChange={(e) => setSelectedRegionMonthYear(e.target.value)}
+                                            className="px-3 py-2 text-sm font-bold border border-slate-200 rounded-xl bg-white"
+                                            aria-label="지역/월별 표 기준 연도"
+                                        >
+                                            {regionMonthYears.map(y => <option key={y} value={y}>{y}년</option>)}
+                                        </select>
+                                    )}
+                                </div>
                                 <div className="overflow-x-auto">
                                     <table className="w-full text-[11px] border-collapse">
                                         <thead>

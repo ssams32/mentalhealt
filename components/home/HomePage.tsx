@@ -69,15 +69,22 @@ const HomePage: React.FC<HomePageProps> = ({
             clientId: pending.clientId || `CL-${Date.now()}`
         };
         onAddReferral(newReferral);
-        // 백엔드에서 pending 항목 삭제 (실패해도 무시)
-        try { await fetch(`/api/pending-referrals/${pending.id}`, { method: 'DELETE' }); } catch { }
-        updateWebsiteItems(prev => prev.filter(p => p.id !== pending.id));
+        try {
+            await apiClient.deletePendingReferral(pending.id);
+            updateWebsiteItems(prev => prev.filter(p => p.id !== pending.id));
+        } catch (err: any) {
+            showToast?.(`의뢰는 등록됐지만 홈페이지 대기 목록에서 지우지 못했습니다: ${err?.message || '네트워크 오류'}`);
+        }
     };
 
     const handleDismissReferral = async (id: string) => {
         if (!window.confirm('이 홈페이지 의뢰를 정말 삭제하시겠습니까? (삭제하면 의뢰대장에 추가할 수 없게 됩니다.)')) return;
-        await fetch(`/api/pending-referrals/${id}`, { method: 'DELETE' });
-        updateWebsiteItems(prev => prev.filter(p => p.id !== id));
+        try {
+            await apiClient.deletePendingReferral(id);
+            updateWebsiteItems(prev => prev.filter(p => p.id !== id));
+        } catch (err: any) {
+            showToast?.(`홈페이지 의뢰를 삭제하지 못했습니다: ${err?.message || '네트워크 오류'}`);
+        }
     };
 
     const handleImportReferral = async (pending: any) => {

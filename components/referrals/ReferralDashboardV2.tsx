@@ -1,3 +1,4 @@
+import { confirmLeaveWithUnsavedChanges } from '../../utils/unsavedChanges';
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { Referral, User, Team, Attachment } from '../../types';
 import { CRI_LEVELS } from '../../constants';
@@ -166,6 +167,13 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
             });
     }, [allReferrals]);
 
+    const findOriginalReferral = useCallback((copy: Referral) =>
+        (copy.referralId && allReferrals.find(r => r.referralId === copy.referralId))
+        || (copy.refNo && allReferrals.find(r => r.refNo === copy.refNo))
+        || (copy.clientId && allReferrals.find(r => r.clientId === copy.clientId))
+        || undefined,
+    [allReferrals]);
+
     const uniqueUnregistered = useMemo(() => {
         const seen = new Set();
         return unregisteredCandidates.filter(r => {
@@ -174,8 +182,8 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
             if (seen.has(key)) return false;
             seen.add(key);
             return true;
-        });
-    }, [unregisteredCandidates]);
+        }).map(copy => findOriginalReferral(copy) || copy);
+    }, [unregisteredCandidates, findOriginalReferral]);
 
     const getReferralKey = useCallback((r: Referral) => {
         return r.clientId || `${r.refNo || 'NOID'}_${r.name || 'NONAME'}_${r.requestDate || ''}_${r.requestAgency || ''}`;
@@ -212,7 +220,8 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                     (r.refNo && r.refNo.includes(searchTerm)) ||
                     (r.requestAgency && r.requestAgency.includes(searchTerm)) ||
                     (r.assignee && r.assignee.includes(searchTerm)) ||
-                    (r.referralPath && r.referralPath.includes(searchTerm));
+                    (r.referralPath && r.referralPath.includes(searchTerm)) ||
+                    (/\d{3,}/.test(searchTerm.replace(/\D/g, '')) && String(r.phone || '').replace(/\D/g, '').includes(searchTerm.replace(/\D/g, '')));
 
                 const assigneeMatch = !assigneeSearch || (r.assignee && r.assignee.includes(assigneeSearch));
 
@@ -409,7 +418,7 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
         if (!window.confirm(`'${candidate.name}'의 미등록 관리 상태를 해제하시겠습니까?`)) return;
 
         try {
-            const updatedReferral = { ...candidate, isUnregistered: false };
+            const updatedReferral = { ...(findOriginalReferral(candidate) || candidate), isUnregistered: false };
             try {
                 const submissionData = { ...updatedReferral };
                 if (!submissionData.assignee && (submissionData as any).counselor) {
@@ -794,7 +803,7 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                         return (
                             <div
                                 key={getReferralKey(referral)}
-                                onClick={() => setSelectedReferralKey(getReferralKey(referral))}
+                                onClick={() => { if (confirmLeaveWithUnsavedChanges()) setSelectedReferralKey(getReferralKey(referral)); }}
                                 className={`group relative p-[var(--card-padding-md)] rounded-xl border transition-all cursor-pointer hover:shadow-md mx-1 ${isSelected
                                     ? 'bg-white border-indigo-500 ring-[3px] ring-indigo-500/10 shadow-sm z-10'
                                     : 'bg-white border-slate-100 hover:border-indigo-200 hover:bg-slate-50/50'
@@ -938,7 +947,7 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
             {/* Mobile Back Button Header */}
             <div className={`lg:hidden flex items-center p-4 bg-white border-b border-slate-200 ${!selectedReferralKey ? 'hidden' : ''}`}>
                 <button
-                    onClick={() => { setAutoSelectFirst(false); setSelectedReferralKey(null); }}
+                    onClick={() => { if (!confirmLeaveWithUnsavedChanges()) return; setAutoSelectFirst(false); setSelectedReferralKey(null); }}
                     className="flex items-center gap-2 text-slate-500 hover:text-slate-800 transition-colors"
                 >
                     <ChevronLeft size={20} />

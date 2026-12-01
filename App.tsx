@@ -20,6 +20,8 @@ import InactivityTimer from './components/auth/InactivityTimer';
 import Toast from './components/common/Toast';
 import HomePage from './components/home/HomePage';
 import { PASSWORD_RECOMMENDATION_TEXT } from './utils/passwordPolicy';
+import { confirmLeaveWithUnsavedChanges } from './utils/unsavedChanges';
+import { mergeReferralEdits } from './utils/referralMerge';
 import { lazyPage } from './utils/lazyPage';
 
 const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
@@ -431,16 +433,15 @@ function App() {
 
     // Notification effect when new website referrals arrive
     useEffect(() => {
-        if (websiteReferralItems.length > 0) {
-            const lastSeenCount = Number(safeSessionStorage.getItem('lastSeenPendingCount') || 0);
-            if (websiteReferralItems.length > lastSeenCount) {
-                setToastMessage(`📢 홈페이지에서 ${websiteReferralItems.length - lastSeenCount}건의 신규 의뢰가 접수되었습니다.`);
-                safeSessionStorage.setItem('lastSeenPendingCount', String(websiteReferralItems.length));
-            }
-        } else {
-            safeSessionStorage.setItem('lastSeenPendingCount', '0');
+        const currentIds = websiteReferralItems.map((item: any) => String(item.id || item.externalIdx || '')).filter(Boolean);
+        let seenIds: string[] = [];
+        try { seenIds = JSON.parse(safeSessionStorage.getItem('seenPendingReferralIds') || '[]'); } catch { seenIds = []; }
+        const newCount = currentIds.filter(id => !seenIds.includes(id)).length;
+        if (newCount > 0) {
+            setToastMessage(`📢 홈페이지에서 ${newCount}건의 신규 의뢰가 접수되었습니다.`);
         }
-    }, [websiteReferralItems.length]);
+        safeSessionStorage.setItem('seenPendingReferralIds', JSON.stringify(currentIds));
+    }, [websiteReferralItems]);
 
     useEffect(() => { removeLedgerCacheLeftByOlderVersions(); }, []);
 
@@ -612,8 +613,20 @@ function App() {
                 });
                 return saved;
             } else {
-                // Normal Update with OCC
-                const updateRes = await apiClient.updateReferral(updatedReferral);
+                const updateRes = await apiClient.updateReferral(updatedReferral).catch(async (error: any) => {
+                    if (error?.code !== 'VERSION_CONFLICT') throw error;
+                    const id = updatedReferral.referralId || updatedReferral.refNo;
+                    const base = referralsRef.current.find(r => (r.referralId && r.referralId === updatedReferral.referralId) || r.refNo === updatedReferral.refNo);
+                    const latest = await apiClient.getReferral(id);
+                    const { merged, conflicts } = base ? mergeReferralEdits(base, updatedReferral, latest) : { merged: undefined, conflicts: ['전체'] };
+                    if (!merged) {
+                        setReferrals(prev => prev.map(r => (r.referralId && r.referralId === latest.referralId) || r.refNo === latest.refNo ? latest : r));
+                        const conflictError: any = new Error(`다른 직원이 같은 항목(${conflicts.join(', ')})을 먼저 수정했습니다. 최신 내용으로 불러왔으니 확인 후 다시 입력해 주세요.`);
+                        conflictError.code = 'VERSION_CONFLICT_UNRESOLVED';
+                        throw conflictError;
+                    }
+                    return apiClient.updateReferral(merged);
+                });
                 const saved = updateRes.data || updatedReferral;
                 if (!options?.silent) showToast('의뢰가 수정되었습니다.');
 
@@ -1095,7 +1108,7 @@ function App() {
                 <Sidebar
                     currentUser={currentUser}
                     activePage={activePage}
-                    setActivePage={setActivePage}
+                    setActivePage={(page: Page) => { if (confirmLeaveWithUnsavedChanges()) setActivePage(page); }}
                     onNavigateToReferral={(targetReferralId) => {
                         setPendingTransfer({ targetReferralId } as any);
                         setActivePage('referrals');

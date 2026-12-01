@@ -49,7 +49,10 @@ const ReferralFormModal: React.FC<ReferralFormModalProps> = ({
             <div className="bg-white/95 w-full max-w-[var(--modal-w-lg)] h-full max-h-[var(--modal-max-h)] rounded-[2rem] shadow-2xl overflow-hidden relative flex flex-col animate-in zoom-in-95 duration-300 ring-1 ring-white/20">
                 {/* Close Button Absolute Positioned (Optional, Editor has cancel button but this is global close) */}
                 <button
-                    onClick={onClose}
+                    onClick={() => {
+                        if (!referralData?.refNo && !window.confirm('작성 중인 신규 의뢰가 저장되지 않습니다. 창을 닫을까요?')) return;
+                        onClose();
+                    }}
                     className="absolute top-5 right-5 z-50 p-2 bg-slate-100/80 hover:bg-slate-200 text-slate-500 rounded-full transition-all backdrop-blur-sm"
                 >
                     <X size={20} />
