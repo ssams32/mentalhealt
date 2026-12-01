@@ -1,0 +1,200 @@
+const FIELD_LABELS = {
+    requesterPhone: ['의뢰자연락처', '의뢰기관연락처', '담당자연락처', '기관연락처', '의뢰자전화', '기관전화번호', '기관전화'],
+    phone: ['대상자연락처', '대상자휴대폰', '본인연락처', '연락처', '휴대폰', '휴대전화', '핸드폰', '전화번호'],
+    name: ['대상자성명', '대상자명', '내담자명', '성명', '이름', '대상자', '내담자'],
+    birthDate: ['생년월일', '주민등록번호', '주민번호'],
+    age: ['만나이', '나이', '연령'],
+    gender: ['성별'],
+    address: ['실거주지', '거주지', '주소'],
+    agency: ['의뢰기관명', '의뢰기관', '소속기관', '기관명'],
+    requesterName: ['의뢰자성명', '의뢰담당자', '의뢰자', '의뢰인', '담당자', '작성자'],
+    requestDate: ['의뢰일자', '의뢰날짜', '의뢰일', '작성일자', '작성일', '접수일'],
+    reason: ['의뢰사유', '의뢰내용', '주호소', '주요문제', '주문제', '의뢰목적', '요청사항'],
+};
+const STOP_LABELS = ['보호자연락처', '보호자', '관계', '비고', '특이사항', '서명', '진단명', '기타사항', '첨부'];
+const MULTI_VALUE_FIELDS = new Set(['address', 'reason']);
+const MAX_FOLLOWING_LINES = 10;
+const REQUIRED_FOR_REVIEW = ['name', 'phone', 'age', 'gender', 'address', 'agency', 'reason'];
+
+const LABELS = [
+    ...Object.entries(FIELD_LABELS).flatMap(([field, labels]) => labels.map(label => ({ field, label }))),
+    ...STOP_LABELS.map(label => ({ field: null, label })),
+]
+    .sort((a, b) => b.label.length - a.label.length)
+    .map(entry => ({ ...entry, pattern: new RegExp([...entry.label].join('\\s*'), 'y') }));
+
+const RRN = /(\d{2})(\d{2})(\d{2})\s*-\s*([1-8])\d{6}/;
+const maskRrn = (text) => text.replace(/(\d{6})\s*-\s*([1-8])\d{6}/g, '$1-*******');
+
+function labelAt(text, index, atCellStart) {
+    for (const entry of LABELS) {
+        entry.pattern.lastIndex = index;
+        if (!entry.pattern.test(text)) continue;
+        const after = text.slice(entry.pattern.lastIndex);
+        const bounded = atCellStart ? /^($|[\s:：(])/.test(after) : /^\s*[:：]/.test(after);
+        if (bounded) return { ...entry, end: entry.pattern.lastIndex };
+    }
+    return null;
+}
+
+function cellSegments(cell) {
+    const marks = [];
+    for (let i = 0; i < cell.length; i += 1) {
+        const atStart = i === 0;
+        if (!atStart && !/[\s,;/(]/.test(cell[i - 1])) continue;
+        const found = labelAt(cell, i, atStart);
+        if (found) {
+            marks.push({ start: i, ...found });
+            i = found.end - 1;
+        }
+    }
+    const segments = [];
+    const lead = cell.slice(0, marks[0]?.start ?? cell.length).trim();
+    if (lead) segments.push({ field: undefined, rest: lead });
+    marks.forEach((mark, k) => {
+        const rest = cell.slice(mark.end, marks[k + 1]?.start ?? cell.length).replace(/^\s*[:：]?\s*/, '').replace(/[\s,;/]+$/, '');
+        segments.push({ field: mark.field, isLabel: true, rest });
+    });
+    return segments;
+}
+
+function splitCells(line) {
+    const trimmed = line.trim().replace(/^#+\s*/, '');
+    if (/^\|?\s*:?-{3,}/.test(trimmed)) return [];
+    const cells = trimmed.startsWith('|') ? trimmed.replace(/^\||\|$/g, '').split('|') : trimmed.split('\t');
+    return cells.map(cell => cell.trim()).filter(Boolean);
+}
+
+const tokenize = (text) => text.split('\n').map(line => ({ raw: line.trim(), items: splitCells(line).flatMap(cellSegments) }));
+
+function valueFor(lines, lineIndex, itemIndex, field) {
+    const items = lines[lineIndex].items;
+    const parts = items[itemIndex].rest ? [items[itemIndex].rest] : [];
+    let j = itemIndex + 1;
+    while (j < items.length && !items[j].isLabel && (MULTI_VALUE_FIELDS.has(field) || parts.length === 0)) {
+        parts.push(items[j].rest);
+        j += 1;
+    }
+    if (parts.length > 0) return { value: parts.join(' '), lastLine: lineIndex };
+    if (itemIndex !== items.length - 1) return null;
+
+    const following = [];
+    let k = lineIndex + 1;
+    while (k < lines.length && following.length < MAX_FOLLOWING_LINES) {
+        const next = lines[k].items;
+        if (next.length === 0 || next[0].isLabel) break;
+        following.push(next.map(item => item.rest).join(' '));
+        k += 1;
+        if (!MULTI_VALUE_FIELDS.has(field)) break;
+    }
+    return following.length > 0 ? { value: following.join('\n'), lastLine: k - 1 } : null;
+}
+
+function isValidDate(y, m, d) {
+    const date = new Date(Date.UTC(y, m - 1, d));
+    return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
+
+function parseDate(text) {
+    const m = text.match(/(\d{4})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})/);
+    if (!m) return undefined;
+    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    return isValidDate(y, mo, d) ? `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}` : undefined;
+}
+
+function parsePhone(text) {
+    const m = text.match(/(0\d{1,2})[\s.\-)]*(\d{3,4})[\s.\-]*(\d{4})(?!\d)/);
+    return m ? `${m[1]}-${m[2]}-${m[3]}` : undefined;
+}
+
+const parsePersonName = (text) => text.match(/[가-힣]{2,5}/)?.[0];
+
+const NORMALIZERS = {
+    name: (v) => ({ name: parsePersonName(v) }),
+    phone: (v) => ({ phone: parsePhone(v) }),
+    requesterPhone: (v) => ({ requesterPhone: parsePhone(v) }),
+    requesterName: (v) => ({ requesterName: parsePersonName(v), requesterPhone: parsePhone(v) }),
+    gender: (v) => ({ gender: { 남: '남성', 여: '여성' }[v.trim()[0]] }),
+    age: (v) => {
+        const age = Number(v.match(/\d{1,3}/)?.[0]);
+        return { age: age > 0 && age <= 120 ? age : undefined };
+    },
+    birthDate: (v) => {
+        const rrn = v.match(RRN);
+        if (rrn) {
+            const [, yy, mm, dd, digit] = rrn;
+            const century = ['3', '4', '7', '8'].includes(digit) ? 2000 : 1900;
+            const y = century + Number(yy);
+            return {
+                birthDate: isValidDate(y, Number(mm), Number(dd)) ? `${y}-${mm}-${dd}` : undefined,
+                gender: Number(digit) % 2 === 1 ? '남성' : '여성',
+            };
+        }
+        return { birthDate: parseDate(v) };
+    },
+    address: (v) => ({ address: v.replace(/\s+/g, ' ').trim() || undefined }),
+    agency: (v) => ({ agency: v.replace(/\([^)]*\)/g, '').replace(/0\d{1,2}[\s.\-)]*\d{3,4}[\s.\-]*\d{4}/g, '').replace(/[\s,;/]+$/, '').trim() || undefined }),
+    requestDate: (v) => ({ requestDate: parseDate(v) }),
+    reason: (v) => ({ reason: v.split('\n').map(line => line.trim()).filter(Boolean).join('\n') || undefined }),
+};
+
+function ageOn(birthDate, onDate) {
+    const [by, bm, bd] = birthDate.split('-').map(Number);
+    const [y, m, d] = onDate.split('-').map(Number);
+    return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);
+}
+
+const kstDate = (iso) => new Date(new Date(iso).getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+const PATH_RULES = [
+    [/경찰/, '경찰서'],
+    [/소방|119/, '소방'],
+    [/보건소/, '보건소'],
+    [/시청/, '이천시청'],
+    [/행정복지센터|주민센터|읍사무소|면사무소|동사무소/, '읍면동 행정복지센터'],
+    [/정신건강복지센터|정신보건|중독관리/, '정신보건기관'],
+    [/병원|의원|의료원|클리닉/, '의료기관'],
+    [/복지관/, '지역사회복지관'],
+];
+
+/** Maps an agency name to one of the ledger's referral paths (REFERRAL_PATH_OPTIONS). */
+export function classifyReferralPath(agency) {
+    if (!agency) return undefined;
+    return PATH_RULES.find(([pattern]) => pattern.test(agency))?.[1] ?? '의뢰기관';
+}
+
+/**
+ * Rule-based extraction of referral fields from parsed attachments and the mail body.
+ * `documents` are tried in order and the first labelled value wins; nothing is guessed from
+ * unlabelled text. Resident registration numbers yield only a birth date and gender, and their
+ * back digits are masked in every returned string.
+ */
+export function extractReferral({ documents, receivedAt }) {
+    const fields = {};
+    const evidence = {};
+    for (const { source, text } of documents) {
+        const lines = tokenize(text || '');
+        lines.forEach((line, lineIndex) => line.items.forEach((item, itemIndex) => {
+            if (!item.isLabel || !item.field) return;
+            const found = valueFor(lines, lineIndex, itemIndex, item.field);
+            if (!found) return;
+            const sourceText = maskRrn(lines.slice(lineIndex, found.lastLine + 1).map(l => l.raw).join('\n')).slice(0, 300);
+            for (const [field, value] of Object.entries(NORMALIZERS[item.field](found.value))) {
+                if (value === undefined || fields[field] !== undefined) continue;
+                fields[field] = typeof value === 'string' ? maskRrn(value) : value;
+                evidence[field] = { source, text: sourceText };
+            }
+        }));
+    }
+    if (!fields.requestDate && receivedAt) {
+        fields.requestDate = kstDate(receivedAt);
+        evidence.requestDate = { source: 'mail', text: '메일 받은 날짜' };
+    }
+    if (fields.age === undefined && fields.birthDate) {
+        fields.age = ageOn(fields.birthDate, fields.requestDate || kstDate(new Date().toISOString()));
+        evidence.age = evidence.birthDate;
+    }
+    const referralPath = classifyReferralPath(fields.agency);
+    if (referralPath) fields.referralPath = referralPath;
+    return { fields, evidence, needsCheck: REQUIRED_FOR_REVIEW.filter(field => fields[field] === undefined) };
+}

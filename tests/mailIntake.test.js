@@ -69,7 +69,7 @@ const formPdf = fs.readFileSync(path.join(fixtures, 'form-table.pdf'));
 const scanPdf = fs.readFileSync(path.join(fixtures, 'scan-image-only.pdf'));
 
 describe('runMailCycle', () => {
-    let dir, data, store, logs;
+    let dir, data, store, logs, queue;
     const logger = { info: (...a) => logs.push(a.join(' ')), warn: (...a) => logs.push(a.join(' ')), error: (...a) => logs.push(a.join(' ')) };
 
     beforeEach(() => {
@@ -77,13 +77,14 @@ describe('runMailCycle', () => {
         data = memoryData();
         store = createMailStore({ dir, getData: data.getData, persistData: data.persistData });
         logs = [];
+        queue = { calls: [], async enqueue(record) { this.calls.push(record); return { pendingId: `mail_${record.mailKey}`, created: true }; } };
     });
 
     const parse = (filePath, options) => parseDocument(filePath, { ...options, ocrSetting: false });
 
     it('saves the original mail, the attachment and its markdown, and records the result', async () => {
         const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'a1@test', attachments: [{ fileName: '의뢰서.pdf', content: formPdf }] }) }]);
-        const summary = await runMailCycle({ source, store, parse, logger });
+        const summary = await runMailCycle({ queue, source, store, parse, logger });
 
         assert.deepEqual(summary, { fetched: 1, processed: 1, skipped: 0, failed: 0 });
         const [record] = store.list();
@@ -102,8 +103,8 @@ describe('runMailCycle', () => {
 
     it('does not create a second record for the same mail', async () => {
         const raw = buildRawMail({ messageId: 'same@test' });
-        await runMailCycle({ source: fakeSource([{ uid: 1, raw }]), store, parse, logger });
-        const summary = await runMailCycle({ source: fakeSource([{ uid: 7, raw }]), store, parse, logger });
+        await runMailCycle({ queue, source: fakeSource([{ uid: 1, raw }]), store, parse, logger });
+        const summary = await runMailCycle({ queue, source: fakeSource([{ uid: 7, raw }]), store, parse, logger });
 
         assert.equal(summary.skipped, 1);
         assert.equal(store.list().length, 1);
@@ -111,8 +112,8 @@ describe('runMailCycle', () => {
 
     it('asks the source only for mail after the last one it saw', async () => {
         const source = fakeSource([{ uid: 3, raw: buildRawMail({ messageId: 'c@test' }) }]);
-        await runMailCycle({ source, store, parse, logger });
-        await runMailCycle({ source, store, parse, logger });
+        await runMailCycle({ queue, source, store, parse, logger });
+        await runMailCycle({ queue, source, store, parse, logger });
 
         assert.deepEqual(source.calls[1], { uidValidity: 1, lastUid: 3 });
         assert.equal(store.list().length, 1);
@@ -120,7 +121,7 @@ describe('runMailCycle', () => {
 
     it('marks a scanned attachment that yields no text for review', async () => {
         const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'scan@test', attachments: [{ fileName: 'scan.pdf', content: scanPdf }] }) }]);
-        await runMailCycle({ source, store, parse, logger });
+        await runMailCycle({ queue, source, store, parse, logger });
 
         const [record] = store.list();
         assert.equal(record.status, 'needs_review');
@@ -129,7 +130,7 @@ describe('runMailCycle', () => {
 
     it('keeps attachments with path-like names inside the mail folder', async () => {
         const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'evil@test', attachments: [{ fileName: '../../escape.pdf', content: formPdf }] }) }]);
-        await runMailCycle({ source, store, parse, logger });
+        await runMailCycle({ queue, source, store, parse, logger });
 
         const [record] = store.list();
         const stored = store.filePath(record.mailKey, record.attachments[0].storedName);
@@ -139,7 +140,7 @@ describe('runMailCycle', () => {
 
     it('keeps attachments it cannot read as originals without analysing them', async () => {
         const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'jpg@test', attachments: [{ fileName: '사진.jpg', contentType: 'image/jpeg', content: Buffer.from('JPEG') }] }) }]);
-        await runMailCycle({ source, store, parse, logger });
+        await runMailCycle({ queue, source, store, parse, logger });
 
         const [record] = store.list();
         assert.equal(record.attachments[0].analysed, false);
@@ -152,7 +153,7 @@ describe('runMailCycle', () => {
             { fileName: '의뢰서.hwp', contentType: 'application/x-hwp', content: fs.readFileSync(path.join(fixtures, 'referral-form.hwp')) },
             { fileName: '의뢰서.hwpx', contentType: 'application/octet-stream', content: fs.readFileSync(path.join(fixtures, 'referral-form.hwpx')) },
         ] }) }]);
-        await runMailCycle({ source, store, parse, logger });
+        await runMailCycle({ queue, source, store, parse, logger });
 
         const [record] = store.list();
         assert.deepEqual(record.attachments.map(a => a.format), ['hwp', 'hwpx']);
@@ -164,7 +165,7 @@ describe('runMailCycle', () => {
 
     it('opens an encrypted PDF with the password written in the mail, without storing or logging it', async () => {
         const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'locked@test', body: '의뢰서 보냅니다.\n비밀번호 : 900101', attachments: [{ fileName: '의뢰서.pdf', content: fs.readFileSync(path.join(fixtures, 'form-table-locked.pdf')) }] }) }]);
-        await runMailCycle({ source, store, parse, logger });
+        await runMailCycle({ queue, source, store, parse, logger });
 
         const [record] = store.list();
         const att = record.attachments[0];
@@ -178,7 +179,7 @@ describe('runMailCycle', () => {
 
     it('sends an encrypted PDF it cannot open to review', async () => {
         const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'nopw@test', body: '암호는 대상자 생년월일입니다.', attachments: [{ fileName: '의뢰서.pdf', content: fs.readFileSync(path.join(fixtures, 'form-table-locked.pdf')) }] }) }]);
-        await runMailCycle({ source, store, parse, logger });
+        await runMailCycle({ queue, source, store, parse, logger });
 
         const [record] = store.list();
         assert.equal(record.status, 'needs_review');
@@ -190,16 +191,16 @@ describe('runMailCycle', () => {
         const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'flaky@test', attachments: [{ fileName: 'a.pdf', content: formPdf }] }) }]);
         const broken = async () => { throw new Error('parser crashed'); };
 
-        const first = await runMailCycle({ source, store, parse: broken, logger });
+        const first = await runMailCycle({ queue, source, store, parse: broken, logger });
         assert.equal(first.failed, 1);
         assert.equal(store.list()[0].status, 'failed');
         assert.equal(store.list()[0].attempts, 1);
 
-        await runMailCycle({ source, store, parse, logger });
+        await runMailCycle({ queue, source, store, parse, logger });
         assert.equal(store.list()[0].status, 'parsed');
 
         const other = fakeSource([{ uid: 2, raw: buildRawMail({ messageId: 'dead@test', attachments: [{ fileName: 'b.pdf', content: formPdf }] }) }]);
-        for (let i = 0; i < MAX_ATTEMPTS + 2; i += 1) await runMailCycle({ source: other, store, parse: broken, logger });
+        for (let i = 0; i < MAX_ATTEMPTS + 2; i += 1) await runMailCycle({ queue, source: other, store, parse: broken, logger });
         const dead = store.list().find(r => r.messageId === 'dead@test');
         assert.equal(dead.attempts, MAX_ATTEMPTS);
         assert.equal(dead.status, 'failed');
@@ -208,7 +209,7 @@ describe('runMailCycle', () => {
     it('gives up on an attachment that takes longer than the time limit', async () => {
         const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'slow@test', attachments: [{ fileName: 'a.pdf', content: formPdf }] }) }]);
         const hang = () => new Promise(() => {});
-        const summary = await runMailCycle({ source, store, parse: hang, logger, parseTimeoutMs: 50 });
+        const summary = await runMailCycle({ queue, source, store, parse: hang, logger, parseTimeoutMs: 50 });
 
         assert.equal(summary.failed, 1);
         assert.match(store.list()[0].error, /timeout/i);
@@ -216,14 +217,63 @@ describe('runMailCycle', () => {
 
     it('never writes the subject, sender or body to the log', async () => {
         const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'pii@test', subject: '홍길동 의뢰', body: '연락처 010-9999-8888', attachments: [{ fileName: '홍길동.pdf', content: formPdf }] }) }]);
-        await runMailCycle({ source, store, parse, logger });
-        await runMailCycle({ source: fakeSource([{ uid: 2, raw: buildRawMail({ messageId: 'pii2@test', attachments: [{ fileName: '홍길동.pdf', content: formPdf }] }) }]), store, parse: async () => { throw new Error('홍길동 파싱 실패'); }, logger });
+        await runMailCycle({ queue, source, store, parse, logger });
+        await runMailCycle({ queue, source: fakeSource([{ uid: 2, raw: buildRawMail({ messageId: 'pii2@test', attachments: [{ fileName: '홍길동.pdf', content: formPdf }] }) }]), store, parse: async () => { throw new Error('홍길동 파싱 실패'); }, logger });
 
         const joined = logs.join('\n');
         assert.ok(logs.length > 0);
         for (const secret of ['홍길동', '010-9999-8888', 'sender@example.test', '테스트기관', 'pii@test']) {
             assert.equal(joined.includes(secret), false, `log contains ${secret}`);
         }
+    });
+});
+
+describe('runMailCycle: review queue', () => {
+    let store, logs;
+    const logger = { info: (...a) => logs.push(a.join(' ')), warn: (...a) => logs.push(a.join(' ')), error: (...a) => logs.push(a.join(' ')) };
+    const parse = (filePath, options) => parseDocument(filePath, { ...options, ocrSetting: false });
+
+    beforeEach(() => {
+        const data = memoryData();
+        store = createMailStore({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'mail-q-')), getData: data.getData, persistData: data.persistData });
+        logs = [];
+    });
+
+    it('queues each analysed mail once and remembers the pending id', async () => {
+        const calls = [];
+        const queue = { async enqueue(record) { calls.push(record); return { pendingId: `mail_${record.mailKey}`, created: true }; } };
+        const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'q1@test', attachments: [{ fileName: 'a.pdf', content: formPdf }] }) }]);
+        await runMailCycle({ queue, source, store, parse, logger });
+        await runMailCycle({ queue, source, store, parse, logger });
+
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].status, 'parsed');
+        assert.equal(calls[0].attachments[0].markdownFile, 'attachment-1.pdf.md');
+        assert.equal(store.list()[0].pendingId, `mail_${calls[0].mailKey}`);
+    });
+
+    it('retries a mail whose queueing failed', async () => {
+        let fail = true;
+        const queue = { async enqueue(record) { if (fail) throw new Error('disk full'); return { pendingId: `mail_${record.mailKey}`, created: true }; } };
+        const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'q2@test' }) }]);
+        await runMailCycle({ queue, source, store, parse, logger });
+        assert.equal(store.list()[0].status, 'failed');
+
+        fail = false;
+        await runMailCycle({ queue, source, store, parse, logger });
+        assert.equal(store.list()[0].status, 'parsed');
+    });
+
+    it('queues a mail for staff once it has failed for the last time', async () => {
+        const calls = [];
+        const queue = { async enqueue(record) { calls.push(record); return { pendingId: `mail_${record.mailKey}`, created: true }; } };
+        const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'q3@test', attachments: [{ fileName: 'a.pdf', content: formPdf }] }) }]);
+        const broken = async () => { throw new Error('parser crashed'); };
+        for (let i = 0; i < MAX_ATTEMPTS + 1; i += 1) await runMailCycle({ queue, source, store, parse: broken, logger });
+
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].status, 'failed');
+        assert.equal(calls[0].attempts, MAX_ATTEMPTS);
     });
 });
 
@@ -260,6 +310,7 @@ describe('mail intake admin API', () => {
         const data = memoryData();
         const intake = createMailIntake({
             dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'mail-api-')),
+            attachmentsDir: fs.mkdtempSync(path.join(os.tmpdir(), 'mail-api-att-')),
             getData: data.getData,
             persistData: data.persistData,
             requireAdmin: options.requireAdmin ?? ((req, res, next) => next()),

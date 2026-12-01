@@ -91,10 +91,20 @@ async function analyse(record, { store, parse, parseTimeoutMs }) {
 
 /**
  * One intake cycle: save mail the source has not given before, then analyse every mail that is new
- * or failed fewer than MAX_ATTEMPTS times. Failed mail is retried from the saved original, so the
- * mailbox is never read twice for it. Logs carry only counts and hashed mail keys.
+ * or failed fewer than MAX_ATTEMPTS times and hand it to the review queue. Failed mail is retried
+ * from the saved original, so the mailbox is never read twice for it; after the last attempt it is
+ * queued anyway so staff see it. Logs carry only counts and hashed mail keys.
  */
-export async function runMailCycle({ source, store, parse, logger = console, parseTimeoutMs = DEFAULT_PARSE_TIMEOUT_MS }) {
+async function queueAfterLastFailure(record, { queue, store, logger }) {
+    try {
+        const { pendingId } = await queue.enqueue(record);
+        await store.upsert({ ...record, pendingId });
+    } catch {
+        logger.error(`[mail-intake] mail ${record.mailKey} could not be queued for review`);
+    }
+}
+
+export async function runMailCycle({ source, store, parse, queue, logger = console, parseTimeoutMs = DEFAULT_PARSE_TIMEOUT_MS }) {
     const summary = { fetched: 0, processed: 0, skipped: 0, failed: 0 };
     const { messages, cursor } = await source.fetchNew(store.cursor());
     summary.fetched = messages.length;
@@ -106,14 +116,18 @@ export async function runMailCycle({ source, store, parse, logger = console, par
     const due = store.list().filter(r => r.status === 'new' || (r.status === 'failed' && r.attempts < MAX_ATTEMPTS));
     for (const record of due) {
         const attempts = record.attempts + 1;
+        const updatedAt = new Date().toISOString();
         try {
-            const result = await analyse(record, { store, parse, parseTimeoutMs });
-            await store.upsert({ ...record, ...result, attempts, error: null, updatedAt: new Date().toISOString() });
+            const analysed = { ...record, ...(await analyse(record, { store, parse, parseTimeoutMs })), attempts, error: null, updatedAt };
+            const { pendingId } = await queue.enqueue(analysed);
+            await store.upsert({ ...analysed, pendingId });
             summary.processed += 1;
         } catch (err) {
-            await store.upsert({ ...record, status: 'failed', attempts, error: err.message, updatedAt: new Date().toISOString() });
+            const failed = { ...record, status: 'failed', attempts, error: err.message, updatedAt };
+            await store.upsert(failed);
             summary.failed += 1;
             logger.warn(`[mail-intake] mail ${record.mailKey} failed (attempt ${attempts}/${MAX_ATTEMPTS})`);
+            if (attempts >= MAX_ATTEMPTS) await queueAfterLastFailure(failed, { queue, store, logger });
         }
     }
     logger.info(`[mail-intake] cycle fetched=${summary.fetched} processed=${summary.processed} skipped=${summary.skipped} failed=${summary.failed}`);

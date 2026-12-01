@@ -292,7 +292,7 @@ class ApiClient {
         return (rawData || []).map(item => ({
             ...item,
             id: item.id || item.externalIdx || `pend_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-            name: item.name || item.SameName || item.requesterName || '이름 미입력',
+            name: item.source === 'mail' ? (item.name || '') : (item.name || item.SameName || item.requesterName || '이름 미입력'),
             phone: item.phone || item.agencyPhone || item.phoneNumber || '',
             age: item.age || '',
             gender: item.gender || '미상',

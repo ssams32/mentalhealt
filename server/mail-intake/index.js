@@ -4,6 +4,7 @@ import { loadMailIntakeConfig } from './config.js';
 import { createMailStore } from './mailStore.js';
 import { createImapMailSource } from './mailSource.js';
 import { runMailCycle } from './intake.js';
+import { createReferralQueue } from './referralQueue.js';
 import { parseDocument } from './documentParser.js';
 
 const FIRST_RUN_DELAY_MS = 60 * 1000;
@@ -14,6 +15,7 @@ const FIRST_RUN_DELAY_MS = 60 * 1000;
  */
 export function createMailIntake({
     dataDir,
+    attachmentsDir,
     getData,
     persistData,
     requireAdmin,
@@ -24,13 +26,14 @@ export function createMailIntake({
 }) {
     const config = loadMailIntakeConfig(env);
     const store = createMailStore({ dir: path.join(dataDir, 'mail-intake'), getData, persistData });
+    const queue = createReferralQueue({ getData, persistData, attachmentsDir, store });
     let running = null;
     let lastRun = null;
 
     async function runOnce() {
         if (running) return running;
         const startedAt = new Date().toISOString();
-        running = runMailCycle({ source: createSource(config), store, parse, logger })
+        running = runMailCycle({ source: createSource(config), store, parse, queue, logger })
             .then(summary => { lastRun = { startedAt, finishedAt: new Date().toISOString(), summary }; return lastRun; })
             .catch(err => {
                 lastRun = { startedAt, finishedAt: new Date().toISOString(), error: err.code || 'MAIL_CYCLE_FAILED' };

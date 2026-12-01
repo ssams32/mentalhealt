@@ -432,12 +432,15 @@ function App() {
 
     // Notification effect when new website referrals arrive
     useEffect(() => {
-        const currentIds = websiteReferralItems.map((item: any) => String(item.id || item.externalIdx || '')).filter(Boolean);
+        const itemId = (item: any) => String(item.id || item.externalIdx || '');
+        const currentIds = websiteReferralItems.map(itemId).filter(Boolean);
         let seenIds: string[] = [];
         try { seenIds = JSON.parse(safeSessionStorage.getItem('seenPendingReferralIds') || '[]'); } catch { seenIds = []; }
-        const newCount = currentIds.filter(id => !seenIds.includes(id)).length;
-        if (newCount > 0) {
-            setToastMessage(`📢 홈페이지에서 ${newCount}건의 신규 의뢰가 접수되었습니다.`);
+        const newItems = websiteReferralItems.filter((item: any) => itemId(item) && !seenIds.includes(itemId(item)));
+        if (newItems.length > 0) {
+            const mailCount = newItems.filter((item: any) => item.source === 'mail').length;
+            const channels = [newItems.length - mailCount > 0 ? `홈페이지 ${newItems.length - mailCount}건` : '', mailCount > 0 ? `메일 ${mailCount}건` : ''].filter(Boolean).join(', ');
+            setToastMessage(`📢 신규 의뢰가 접수되었습니다 (${channels}).`);
         }
         safeSessionStorage.setItem('seenPendingReferralIds', JSON.stringify(currentIds));
     }, [websiteReferralItems]);
@@ -700,6 +703,7 @@ function App() {
             return s;
         };
 
+        const isMail = item.source === 'mail';
         const validGender = (item.gender === '남성' || item.gender === '여성' || item.gender === '기타') ? item.gender : undefined;
 
         let validAge: number | undefined = undefined;
@@ -713,7 +717,7 @@ function App() {
         }
 
         let receiptDate = '';
-        const rawDate = item.externalReceivedAt || item.registrationDate || item.createdAt || '';
+        const rawDate = (isMail && item.requestDate) || item.externalReceivedAt || item.registrationDate || item.createdAt || '';
         if (rawDate) {
             const dateMatch = String(rawDate).match(/^(\d{4}-\d{2}-\d{2})/);
             if (dateMatch) {
@@ -739,9 +743,10 @@ function App() {
             problem: cleanStr(item.problem),
             reason: cleanStr(item.reason),
             requestDate: receiptDate,
-            referralPath: cleanStr(item.referralPath) || '홈페이지',
-            isWebsiteReferral: true,
-            source: 'website'
+            referralPath: cleanStr(item.referralPath) || (isMail ? '' : '홈페이지'),
+            isWebsiteReferral: !isMail,
+            source: isMail ? 'mail' : 'website',
+            ...(isMail && Array.isArray(item.attachments) ? { attachments: item.attachments } : {})
         };
     }, []);
 

@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { User as UserType } from '../../types';
 import { AlertTriangle, Bell, User, Phone, Building2, ChevronRight, FileInput, Trash2, X } from 'lucide-react';
+import MailReferralDetails from './MailReferralDetails';
 
 interface PendingReferral {
     id: string;
@@ -47,6 +48,12 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onDismi
         });
     }, [pendingReferrals]);
 
+    const arrivalSummary = useMemo(() => {
+        const mailCount = cleanReferrals.filter(p => p.source === 'mail').length;
+        const webCount = cleanReferrals.length - mailCount;
+        return [webCount > 0 ? `홈페이지 ${webCount}건` : '', mailCount > 0 ? `메일 ${mailCount}건` : ''].filter(Boolean).join(', ');
+    }, [cleanReferrals]);
+
     return (
         <div className={`rounded-3xl border-2 p-6 mb-6 shadow-lg ${cleanReferrals.length > 0
             ? 'bg-gradient-to-br from-amber-50 to-orange-50 border-amber-200'
@@ -65,7 +72,7 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onDismi
                     </h3>
                     <p className={`text-xs font-bold ${cleanReferrals.length > 0 ? 'text-amber-600' : 'text-slate-400'}`}>
                         {cleanReferrals.length > 0
-                            ? `홈페이지에서 ${cleanReferrals.length}건의 새로운 의뢰가 도착했습니다.`
+                            ? `${arrivalSummary}의 새로운 의뢰가 도착했습니다.`
                             : '대기 중인 신규 의뢰가 없습니다.'
                         }
                     </p>
@@ -95,6 +102,9 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onDismi
                                 <div>
                                     <div className="flex items-center gap-2">
                                         <span className="text-lg font-black text-slate-900">{referral.name || '이름 미입력'}</span>
+                                        {referral.source === 'mail' && (
+                                            <span className="text-[10px] font-black text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded-full">메일</span>
+                                        )}
                                         <span className="text-xs font-bold text-slate-400">
                                             ({referral.gender || '성별미상'}{referral.age ? `, ${String(referral.age).replace('세', '')}세` : ''})
                                         </span>
@@ -116,14 +126,14 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onDismi
                         {/* Expanded Content */}
                         {expandedId === referral.id && (
                             <div className="px-4 pb-4 border-t border-slate-100 animate-in slide-in-from-top-2 duration-200">
-                                {/* Details */}
-                                {referral.problem && (
+                                {referral.source === 'mail' && referral.mail && <MailReferralDetails item={referral as any} />}
+                                {referral.source !== 'mail' && referral.problem && (
                                     <div className="mt-3 p-3 bg-slate-50 rounded-xl">
                                         <span className="text-[10px] font-black text-slate-400 uppercase">주문제</span>
                                         <p className="text-xs font-bold text-slate-700 mt-1">{referral.problem}</p>
                                     </div>
                                 )}
-                                {referral.reason && (
+                                {referral.source !== 'mail' && referral.reason && (
                                     <div className="mt-2 p-3 bg-slate-50 rounded-xl max-h-32 overflow-y-auto">
                                         <span className="text-[10px] font-black text-slate-400 uppercase">의뢰 사유</span>
                                         <p className="text-xs font-bold text-slate-600 mt-1 whitespace-pre-wrap">{referral.reason}</p>

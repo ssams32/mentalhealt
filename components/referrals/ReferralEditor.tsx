@@ -209,7 +209,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
 
             // Consolidate available external fields into a summary block (missing fields remain blank, no fabricated text)
             const summaryParts = [
-                `[홈페이지 의뢰 상세 정보]`,
+                `[${referralData.source === 'mail' ? '메일' : '홈페이지'} 의뢰 상세 정보]`,
                 referralData.externalIdx ? `등록번호: ${referralData.externalIdx}` : '',
                 referralData.problem ? `주문제: ${referralData.problem}` : '',
                 referralData.medicalInsurance ? `의료보장: ${referralData.medicalInsurance}` : '',
@@ -268,7 +268,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             // [NEW] Trigger PNG Summary Generation for new external imports
             // Only trigger if it's a NEW import (not editing) and doesn't already have the summary
             const hasExistingSummary = referralData.attachments?.some((a: any) => a.name && a.name.startsWith('[홈페이지의뢰요약]'));
-            if (referralData.externalIdx && !hasExistingSummary && (!isEditing || !referralData.refNo)) {
+            if (referralData.externalIdx && referralData.source !== 'mail' && !hasExistingSummary && (!isEditing || !referralData.refNo)) {
                 setTimeout(() => setIsGeneratingImage(true), 1000);
             }
         } else if (!isEditing) {

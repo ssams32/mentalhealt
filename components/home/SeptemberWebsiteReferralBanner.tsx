@@ -151,6 +151,7 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
             if (item.referralPath === '온라인설문' || item.requestAgency === '온라인 자가검진') return false;
             // Strictly exclude voice calls
             if (item.source === 'voice_call' || item.voiceCallId || item.referralPath === '음성통화' || item.referralPath === '음성접수') return false;
+            if (item.source === 'mail') return false;
             // Exclude scanner probes or test spam
             if (/sparrow|dast|<script|alert\(/i.test(`${item.name} ${item.phone} ${item.problem} ${item.reason}`)) return false;
             // Explicit website channel requirement (fail-closed, externalIdx alone is not sufficient)

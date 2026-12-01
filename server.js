@@ -992,7 +992,7 @@ const notificationRouter = createNotificationRouter({
 
 app.use('/api/surveys', surveyImportRouter);
 app.use('/api/external-api', externalApiEngine.engineRouter);
-const mailIntake = createMailIntake({ dataDir: DATA_DIR, getData, persistData, requireAdmin });
+const mailIntake = createMailIntake({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, getData, persistData, requireAdmin });
 app.use('/api/mail-intake', mailIntake.router);
 app.use('/api/notifications', notificationRouter);
 
@@ -1925,6 +1925,9 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
         ) || referrals.find(r =>
             r && Array.isArray(r.attachments) && r.attachments.some(a => a && (a.url === exactFileUrl || a.url === `/attachments/${safeFolder}/${safeFile}`))
         );
+        const connectedPendingReferral = getData('PendingReferrals', []).some(p =>
+            p && Array.isArray(p.attachments) && p.attachments.some(a => a && a.url === exactFileUrl)
+        );
 
         const submissions = surveyRepository.getSurveySubmissions();
         const connectedSurvey = submissions.find(s =>
@@ -1943,8 +1946,8 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
         if (isAdmin) {
             isAuthorized = true;
         } else {
-            // 의뢰 첨부는 의뢰 내용과 같이 재직 중인 전 직원이 열람한다. 열람할 때마다 활동 로그에 남는다.
-            if (connectedReferral) {
+            // 의뢰 첨부(등록 전 대기 의뢰 포함)는 의뢰 내용과 같이 재직 중인 전 직원이 열람한다. 열람할 때마다 활동 로그에 남는다.
+            if (connectedReferral || connectedPendingReferral) {
                 isAuthorized = true;
             }
 
@@ -5198,7 +5201,7 @@ function getWebsiteReferralsSummary() {
 
     // 1. Pending referrals
     pendingReferrals.forEach(p => {
-        if (!isWebsiteReferralItem(p) || p.dismissedAt) return;
+        if (!isWebsiteReferralItem(p) || p.dismissedAt || p.source === 'mail') return;
         const extId = p.externalIdx || (p.id && String(p.id).startsWith('ext_') ? p.id : null);
         if (!extId && !p.isWebsiteReferral) return;
 
