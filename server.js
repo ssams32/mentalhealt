@@ -58,6 +58,7 @@ import {
 
 // --- Track C: External Homepage API Engine ---
 import { createExternalApiEngine, startExternalApiEngine } from './server/external-api/index.js';
+import { createMailIntake } from './server/mail-intake/index.js';
 
 // --- In-App Internal Notifications ---
 import {
@@ -991,6 +992,8 @@ const notificationRouter = createNotificationRouter({
 
 app.use('/api/surveys', surveyImportRouter);
 app.use('/api/external-api', externalApiEngine.engineRouter);
+const mailIntake = createMailIntake({ dataDir: DATA_DIR, getData, persistData, requireAdmin });
+app.use('/api/mail-intake', mailIntake.router);
 app.use('/api/notifications', notificationRouter);
 
 // 백업 대상 지정/실행 (대상은 BACKUP_TARGET_N_* 환경변수로만 등록됨)
@@ -1007,6 +1010,7 @@ surveyAutoImportScheduler.start();
 
 // Track C: External Homepage API Engine — 스케줄러 기동
 startExternalApiEngine(externalApiEngine);
+mailIntake.start();
 
 // Startup workflow recovery for pending deletions or lease reacquisition
 surveyImportService.recoverPendingWorkflows('startup_recovery').catch(err => {

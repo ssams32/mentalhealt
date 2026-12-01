@@ -1,0 +1,112 @@
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { simpleParser } from 'mailparser';
+import { mailKeyFor } from './mailStore.js';
+
+export const MAX_ATTEMPTS = 3;
+const DEFAULT_PARSE_TIMEOUT_MS = 2 * 60 * 1000;
+const MAX_ANALYSED_BYTES = 25 * 1024 * 1024;
+const ORIGINAL = 'message.eml';
+
+const sha256 = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
+
+function storedNameFor(index, fileName) {
+    const ext = path.extname(fileName || '').toLowerCase();
+    return `attachment-${index + 1}${/^\.[a-z0-9]{1,8}$/.test(ext) ? ext : ''}`;
+}
+
+const isPdf = (attachment) => attachment.contentType === 'application/pdf' || /\.pdf$/i.test(attachment.filename || '');
+
+function withTimeout(promise, ms) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`parse timeout after ${ms}ms`)), ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function saveNewMail(raw, store) {
+    const mail = await simpleParser(raw);
+    const messageId = mail.messageId?.replace(/^<|>$/g, '') || `sha256:${sha256(raw)}`;
+    const mailKey = mailKeyFor(messageId);
+    if (store.find(mailKey)) return false;
+    store.writeFile(mailKey, ORIGINAL, raw);
+    await store.upsert({
+        mailKey,
+        messageId,
+        receivedAt: (mail.date ?? new Date()).toISOString(),
+        from: mail.from?.text ?? '',
+        subject: mail.subject ?? '',
+        status: 'new',
+        attempts: 0,
+        attachments: [],
+        createdAt: new Date().toISOString(),
+    });
+    return true;
+}
+
+async function analyse(record, { store, parse, parseTimeoutMs }) {
+    const mail = await simpleParser(store.readFile(record.mailKey, ORIGINAL));
+    store.writeFile(record.mailKey, 'body.txt', mail.text ?? '');
+    const attachments = [];
+    for (const [index, attachment] of mail.attachments.entries()) {
+        const storedName = storedNameFor(index, attachment.filename);
+        store.writeFile(record.mailKey, storedName, attachment.content);
+        const entry = {
+            fileName: attachment.filename || storedName,
+            storedName,
+            contentType: attachment.contentType,
+            size: attachment.size,
+            sha256: sha256(attachment.content),
+            analysed: false,
+        };
+        if (isPdf(attachment) && attachment.size <= MAX_ANALYSED_BYTES) {
+            const doc = await withTimeout(parse(store.filePath(record.mailKey, storedName)), parseTimeoutMs);
+            const markdownFile = `${storedName}.md`;
+            store.writeFile(record.mailKey, markdownFile, doc.markdown);
+            Object.assign(entry, {
+                analysed: true,
+                markdownFile,
+                pages: doc.pageCount,
+                parseMs: doc.elapsedMs,
+                usedOcr: doc.usedOcr,
+                needsManualReview: doc.needsManualReview,
+                ...(doc.error ? { error: doc.error } : {}),
+            });
+        }
+        attachments.push(entry);
+    }
+    const needsReview = attachments.some(a => !a.analysed || a.needsManualReview);
+    return { attachments, bodyFile: 'body.txt', status: needsReview ? 'needs_review' : 'parsed' };
+}
+
+/**
+ * One intake cycle: save mail the source has not given before, then analyse every mail that is new
+ * or failed fewer than MAX_ATTEMPTS times. Failed mail is retried from the saved original, so the
+ * mailbox is never read twice for it. Logs carry only counts and hashed mail keys.
+ */
+export async function runMailCycle({ source, store, parse, logger = console, parseTimeoutMs = DEFAULT_PARSE_TIMEOUT_MS }) {
+    const summary = { fetched: 0, processed: 0, skipped: 0, failed: 0 };
+    const { messages, cursor } = await source.fetchNew(store.cursor());
+    summary.fetched = messages.length;
+    for (const { raw } of messages) {
+        if (!(await saveNewMail(raw, store))) summary.skipped += 1;
+    }
+    await store.saveCursor(cursor);
+
+    const due = store.list().filter(r => r.status === 'new' || (r.status === 'failed' && r.attempts < MAX_ATTEMPTS));
+    for (const record of due) {
+        const attempts = record.attempts + 1;
+        try {
+            const result = await analyse(record, { store, parse, parseTimeoutMs });
+            await store.upsert({ ...record, ...result, attempts, error: null, updatedAt: new Date().toISOString() });
+            summary.processed += 1;
+        } catch (err) {
+            await store.upsert({ ...record, status: 'failed', attempts, error: err.message, updatedAt: new Date().toISOString() });
+            summary.failed += 1;
+            logger.warn(`[mail-intake] mail ${record.mailKey} failed (attempt ${attempts}/${MAX_ATTEMPTS})`);
+        }
+    }
+    logger.info(`[mail-intake] cycle fetched=${summary.fetched} processed=${summary.processed} skipped=${summary.skipped} failed=${summary.failed}`);
+    return summary;
+}
