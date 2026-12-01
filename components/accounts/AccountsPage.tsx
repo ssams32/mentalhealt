@@ -1,7 +1,7 @@
 
 import { BanknoteIcon, ClipboardCheckIcon, ClipboardIcon, ClipboardListIcon, DatabaseIcon, FileHeartIcon, FileOutputIcon, FileSpreadsheetIcon, HeartPulseIcon, KeyRoundIcon, Loader2Icon, MicIcon, MicOffIcon, PieChartIcon, PlusIcon, SearchIcon, ShieldCheckIcon, ShieldIcon, UserCogIcon, UsersIcon } from 'lucide-react';
 import React, { useState, useMemo, useEffect } from 'react';
-import { User, Log, Permission, AnyLog, Team } from '../../types';
+import { User, Permission, Team } from '../../types';
 import PageContainer from '../layout/PageContainer';
 import { getTeams, getTeamsConfig } from '../../services/orgConfig';
 import OrgSettingsPanel from '../setup/OrgSettingsPanel';
@@ -25,7 +25,6 @@ declare const google: any;
 interface AccountsPageProps {
     users: User[];
     setUsers: React.Dispatch<React.SetStateAction<User[]>>;
-    logs: AnyLog[];
     currentUser: User;
     onForceLogout: () => void;
     showToast: (msg: string) => void;
@@ -42,7 +41,7 @@ const USER_EXCEL_HEADERS: Record<string, string> = {
     status: '상태'
 };
 
-const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, currentUser, onForceLogout, showToast, autoOpenChangePassword, onAutoOpenChangePasswordHandled }) => {
+const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUser, onForceLogout, showToast, autoOpenChangePassword, onAutoOpenChangePasswordHandled }) => {
     const [activeTab, setActiveTab] = useState<'users' | 'activity' | 'org' | 'externalApi'>('users');
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -234,15 +233,6 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                 budget: { read: true, write: false, delete: false },
                 accounts: { read: false, write: false, delete: false },
             } as Permission;
-        }
-
-        const disposalLog = logs.find(l =>
-            l.userId === user.id &&
-            ((l as any).action === 'ASSET_DISPOSE' || (l as any).details?.includes('폐기'))
-        );
-
-        if (disposalLog) {
-            alert(`⚠️ [경고] 해당 사용자(${user.name})는 최근 할당된 자산이 폐기되었습니다. 권한 회수를 검토하십시오.`);
         }
 
         setEditingUser(userToEdit);

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
-import { User, Referral, SuicideAttempterReferral, Log, Team, Page, Note, Attachment, AnyLog } from './types';
+import { User, Referral, SuicideAttempterReferral, Team, Page, Note, Attachment } from './types';
 import { initialReferrals, initialSuicideAttempterReferrals, PAGES_CONFIG, VOICE_CALLS_VISIBLE } from './constants';
 import { apiClient, registerSessionExpiredHandler, notifySessionExpired, resetSessionExpiredGuard } from './services/apiClient';
 import { safeSessionStorage } from './utils/safeLocalStorage';
@@ -106,7 +106,6 @@ function App() {
     const [referrals, setReferrals] = useState<Referral[]>(initialReferrals);
     const [unregisteredCandidates, setUnregisteredCandidates] = useState<Referral[]>([]);
     const [suicideAttempterReferrals, setSuicideAttempterReferrals] = useState<SuicideAttempterReferral[]>(initialSuicideAttempterReferrals);
-    const [logs, setLogs] = useState<AnyLog[]>([]);
 
     const [isLoadingData, setIsLoadingData] = useState(true);
     const [isReferralsLoading, setIsReferralsLoading] = useState(true);
@@ -213,12 +212,7 @@ function App() {
             setIsReferralsLoading(false);
         });
 
-        // 3. Background Data: Logs, SAs, Unregistered (독립적 병렬 로드 - 서로 블로킹 없음)
-        apiClient.getLogs().then(loadedLogs => {
-            if (Array.isArray(loadedLogs)) {
-                setLogs(loadedLogs);
-            }
-        }).catch(e => console.error("Logs fetch failed", e));
+        // 3. Background Data: SAs, Unregistered (독립적 병렬 로드 - 서로 블로킹 없음)
 
         apiClient.getSuicideAttempters().then(loadedSAs => {
             if (Array.isArray(loadedSAs)) {
@@ -459,7 +453,6 @@ function App() {
         setReferrals([]);
         setUnregisteredCandidates([]);
         setSuicideAttempterReferrals([]);
-        setLogs([]);
         setUsers([]);
         setWebsiteReferralItems([]);
         setPendingTransfer(null);
@@ -509,42 +502,16 @@ function App() {
         await refreshOrgConfig();
         setCurrentUser(user);
         setSelectedTeam('all'); // 로그인 시 전체팀 의뢰가 기본으로 한눈에 보이도록 설정
-        const newLog: Log = { logId: `log_${Date.now()}`, userId: user.id, loginTime: new Date().toLocaleString('ko-KR'), logoutTime: null };
-        setLogs(prevLogs => [newLog, ...prevLogs]);
 
-        // Save to Sheets & Load protected data
         if (apiClient.isAvailable()) {
             setIsReferralsLoading(true);
             loadProtectedData();
-            await apiClient.createLog(newLog).catch(e => console.warn('Create log failed', e));
         }
     };
 
     // 공통 로그아웃 로직 (무조건 로컬 완료)
     const performLogout = useCallback(async () => {
         try {
-            const updatedLogs = logs.map(log =>
-                'userId' in log && log.userId === currentUser?.id && !log.logoutTime
-                    ? { ...log, logoutTime: new Date().toLocaleString('ko-KR') } as Log
-                    : log
-            );
-
-            setLogs(updatedLogs);
-
-            // Update in Sheets (best-effort)
-            if (apiClient.isAvailable()) {
-                try {
-                    const logToUpdate = updatedLogs.find(log =>
-                        log.userId === currentUser?.id && log.logoutTime
-                    );
-                    if (logToUpdate) {
-                        await apiClient.updateLog(logToUpdate as Log);
-                    }
-                } catch (logErr) {
-                    console.warn('[Auth] Update logout log error (best-effort):', logErr);
-                }
-            }
-
             // [Track A1] Revoke server session cookie
             try {
                 await apiClient.logout();
@@ -559,7 +526,7 @@ function App() {
             setActivePage('referrals');
             showToast('로그아웃 되었습니다.');
         }
-    }, [currentUser, logs, showToast, clearClientSessionData]);
+    }, [currentUser, showToast, clearClientSessionData]);
 
     // 수동 로그아웃 핸들러
     const handleLogout = useCallback(() => {
@@ -1069,7 +1036,6 @@ function App() {
                 return <AccountsPage
                     users={users}
                     setUsers={setUsers}
-                    logs={logs}
                     currentUser={currentUser}
                     onForceLogout={handleAutoLogout}
                     showToast={showToast}

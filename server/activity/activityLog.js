@@ -33,8 +33,8 @@ const ROUTE_ACTIONS = [
     ['PATCH', /^\/api\/users\/([^/]+)\/online-survey-access$/, '계정', '온라인 설문 권한 변경', (req, m) => decodeURIComponent(m[1])],
     ['PATCH', /^\/api\/users\/([^/]+)\/voice-access$/, '계정', '음성 분석 권한 변경', (req, m) => decodeURIComponent(m[1])],
     ['POST', /^\/api\/users\/import$/, '계정', '계정 엑셀 가져오기'],
-    ['POST', /^\/api\/users\/reset-password$/, '계정', '비밀번호 초기화', req => req.body?.userId || req.body?.id],
-    ['POST', /^\/api\/users\/change-password$/, '계정', '비밀번호 변경'],
+    ['POST', /^\/api\/users\/reset-password$/, '계정', '비밀번호 초기화', req => req.body?.targetId],
+    ['POST', /^\/api\/users\/change-password$/, '계정', '비밀번호 변경', req => req.body?.userId],
     ['PUT', /^\/api\/settings$/, '기관 설정', '기관 설정 변경'],
     ['POST', /^\/api\/suicideattempters$/, '자살시도자', '등록', req => req.body?.name],
     ['PUT', /^\/api\/suicideattempters$/, '자살시도자', '수정', req => req.body?.name],
@@ -113,6 +113,7 @@ export function createActivityLog({ getData, persistData }) {
         entries.forEach((entry, i) => logs.push({
             id: `act_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`,
             at,
+            kind: entry.kind || 'work',
             userId: actorId || '',
             user: userNameOf(actorId) || actorId || 'system',
             menu: entry.menu || '',
@@ -141,7 +142,7 @@ export function createActivityLog({ getData, persistData }) {
     const list = ({ user = '', kind = '', q = '', from = '', to = '', limit = DEFAULT_LIMIT } = {}) => {
         const names = new Map(getData('Users', []).filter(Boolean).map(u => [u.id, u.name]));
         const work = getData(ACTIVITY_FILE, []).filter(Boolean).map(l => ({
-            kind: 'work',
+            kind: l.kind || 'work',
             at: l.at || parseLogTime(l.timestamp),
             userId: l.userId || [...names].find(([, name]) => name === l.user)?.[0] || '',
             user: l.user || names.get(l.userId) || l.userId || '',

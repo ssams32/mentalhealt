@@ -320,8 +320,6 @@ class ApiClient {
 
     // Logs
     async getLogs(): Promise<Log[]> { return this.request<Log[]>('/logs'); }
-    async createLog(log: Log | ActivityLog): Promise<any> { return this.request('/logs', { method: 'POST', body: JSON.stringify(log) }); }
-    async updateLog(log: Log): Promise<any> { return this.request('/logs', { method: 'PUT', body: JSON.stringify(log) }); }
     async logActivity(menu: string, action: string, details: string): Promise<any> {
         return this.request('/activity', { method: 'POST', body: JSON.stringify({ menu, action, details }) });
     }

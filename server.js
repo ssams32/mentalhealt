@@ -544,6 +544,7 @@ const sessionRepository = new SessionRepository(getData, persistData);
 const authService = new AuthService(sessionRepository, () => getData('Users', []));
 const { requireAuth, optionalAuth, requireAdmin } = createAuthMiddleware(authService);
 const authRouter = createAuthRouter(authService, requireAuth, {
+    recordAccess: (userId, action, details) => activityLog.record(userId, [{ kind: 'access', action, details }]),
     // [P0-D2] 최초 관리자 bootstrap — Users.json이 비어있을 때만 login 경유로 생성.
     // 초기 비밀번호는 ADMIN_INIT_PASSWORD 환경변수만 사용 ('1234' 하드코딩 fallback 금지).
     // 미설정 시 fail-closed: 503 반환, 서버는 정상 기동.
@@ -3923,19 +3924,8 @@ app.delete('/api/pending-referrals/:id', requireAuth, async (req, res) => {
     res.json({ success: true });
 });
 
-app.get('/api/logs', requireAuth, (req, res) => {
+app.get('/api/logs', requireAdmin, (req, res) => {
     res.json(getData('Logs', []));
-});
-
-app.post('/api/logs', requireAuth, (req, res) => {
-    const log = req.body;
-    if (!log || !log.logId) {
-        return res.status(400).json({ success: false, error: 'Invalid log data' });
-    }
-    const logs = getData('Logs', []);
-    logs.push(log);
-    saveData('Logs', logs);
-    res.json({ success: true });
 });
 
 app.get('/api/analysis-results', requireAuth, (req, res) => {
@@ -4002,24 +3992,6 @@ app.delete('/api/analysis-results/:id', requireAuth, async (req, res) => {
         return res.status(500).json({ success: false, error: 'Failed to delete saved analysis' });
     }
 
-    res.json({ success: true });
-});
-
-app.put('/api/logs', requireAuth, (req, res) => {
-    const updatedLog = req.body;
-    if (!updatedLog || !updatedLog.logId) {
-        return res.status(400).json({ success: false, error: 'Invalid log data' });
-    }
-    const logs = getData('Logs', []);
-    const index = logs.findIndex(l => l.logId === updatedLog.logId);
-    if (index !== -1) {
-        logs[index] = { ...logs[index], ...updatedLog };
-        saveData('Logs', logs);
-        return res.json({ success: true });
-    }
-    // 없으면 추가 (신규)
-    logs.push(updatedLog);
-    saveData('Logs', logs);
     res.json({ success: true });
 });
 
