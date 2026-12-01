@@ -58,7 +58,8 @@ import {
     Copy,
     Plus,
     Edit2,
-    Building2
+    Building2,
+    MoreHorizontal,
 } from 'lucide-react';
 import { formatKstDateTime, getKstPresetDateStrings } from '../../server/survey/kstUtils.js';
 
@@ -182,7 +183,7 @@ interface AssignableStaff {
 }
 
 type MainTab = 'applicants' | 'system';
-type FilterTab = 'all' | 'consultation_requested' | 'screening_only' | 'additional_review' | 'completed';
+type FilterTab = 'todo' | 'all' | 'consultation_requested' | 'pending_review' | 'screening_only' | 'additional_review' | 'completed';
 
 export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
     currentUser,
@@ -252,7 +253,8 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
     // --- State: View & Tabs ---
     const [mainTab, setMainTab] = useState<MainTab>('applicants');
-    const [filterTab, setFilterTab] = useState<FilterTab>('all');
+    const [filterTab, setFilterTab] = useState<FilterTab>('todo');
+    const [isDetailMoreOpen, setIsDetailMoreOpen] = useState<boolean>(false);
     const [searchQuery, setSearchQuery] = useState<string>('');
     const [isChartsOpen, setIsChartsOpen] = useState<boolean>(false);
 
@@ -1657,6 +1659,19 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
         return isConsultationRequest(item) && item.processingStatus === 'PENDING_STAFF_REVIEW';
     };
 
+    const isConsultationDone = (item: any) =>
+        Boolean(item.referralId) || item.consultationStatus === '상담완료' || item.consultationStatus === '종결' || item.processingStatus === 'COMPLETED';
+
+    const isTodo = (item: any) => isConsultationRequest(item) && !isConsultationDone(item);
+
+    const isOfficialHighRisk = (item: any) => {
+        const sev = String(item.severity || '').toLowerCase();
+        return sev.includes('심각') || sev.includes('고위험') || sev.includes('중증') || sev.includes('고스트레스') || sev.includes('추가 확인 권장');
+    };
+
+    const isMyAssignment = (item: any) =>
+        Boolean(item.assignedUserId) && (String(item.assignedUserId) === String(currentUser.id) || String(item.assignedUserId) === String(currentUser.username));
+
     const getRecordTimestamp = (item: any): number => {
         const dates = [item?.updatedAt, item?.importedAt, item?.submittedAt, item?.createdAt];
         for (const d of dates) {
@@ -1733,10 +1748,9 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
         // 담당자 검토 대기 (isConsultationRequest && processingStatus === 'PENDING_STAFF_REVIEW')
         const pendingStaffReview = validUniqueItems.filter(isPendingStaffReview).length;
 
-        // 내게 배정된 건
-        const myAssigned = uniqueItems.filter(i =>
-            i.assignedUserId && (i.assignedUserId === currentUser.id || i.assignedUserId === currentUser.username)
-        ).length;
+        const myAssigned = uniqueItems.filter(i => isMyAssignment(i) && !isConsultationDone(i)).length;
+        const todo = validUniqueItems.filter(isTodo).length;
+        const highRisk = validUniqueItems.filter(isOfficialHighRisk).length;
 
         // 리포트 준비 완료
         const reportReady = uniqueItems.filter(i => i.hasReport).length;
@@ -1753,6 +1767,8 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
             conversionRate,
             pendingStaffReview,
             myAssigned,
+            todo,
+            highRisk,
             reportReady,
             currentStoredCount,
             cumulativeProcessed,
@@ -1764,7 +1780,11 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
     const filteredImports = useMemo(() => {
         return imports.filter(item => {
             // Tab filter
-            if (filterTab === 'consultation_requested') {
+            if (filterTab === 'todo') {
+                if (!isTodo(item)) return false;
+            } else if (filterTab === 'pending_review') {
+                if (!isPendingStaffReview(item)) return false;
+            } else if (filterTab === 'consultation_requested') {
                 if (!isConsultationRequest(item)) return false;
             } else if (filterTab === 'screening_only') {
                 if (!isScreeningOnly(item)) return false;
@@ -1783,7 +1803,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                     if (item.assignedUserId && item.assignmentStatus !== 'unassigned') return false;
                     if (item.referralId) return false;
                 } else if (quickStatusFilter === 'my_assigned') {
-                    if (String(item.assignedUserId) !== String(currentUser.id) && String(item.assignedUserId) !== String(currentUser.username)) return false;
+                    if (!isMyAssignment(item)) return false;
                     if (item.referralId) return false;
                 } else if (quickStatusFilter === 'pending_referral') {
                     if (!item.assignedUserId || item.assignmentStatus === 'unassigned') return false;
@@ -1793,11 +1813,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                 } else if (quickStatusFilter === 'expiring_soon') {
                     if (!getExpiryInfo(item.retentionUntil)) return false;
                 } else if (quickStatusFilter === 'high_risk') {
-                    // P0 Fix: Use only official severity/resultCode fields — no totalScore fallback
-                    const sev = String(item.severity || '').toLowerCase();
-                    const isOfficialHigh = sev.includes('심각') || sev.includes('고위험') || sev.includes('중증')
-                        || sev.includes('고스트레스') || sev.includes('추가 확인 권장');
-                    if (!isOfficialHigh) return false;
+                    if (!isOfficialHighRisk(item)) return false;
                 }
             }
 
@@ -1881,6 +1897,17 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
             return timeB - timeA;
         });
     }, [imports, filterTab, quickStatusFilter, staffFilter, searchQuery, sortBy, currentUser]);
+
+    useEffect(() => {
+        setIsDetailMoreOpen(false);
+    }, [selectedSubmissionId]);
+
+    useEffect(() => {
+        if (filteredImports.length === 0) return;
+        if (!filteredImports.some(i => i.submissionId === selectedSubmissionId)) {
+            setSelectedSubmissionId(filteredImports[0].submissionId);
+        }
+    }, [filteredImports, selectedSubmissionId]);
 
     // Selection Summary
     const selectionSummary = useMemo(() => {
@@ -2216,127 +2243,40 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                 </div>
             </header>
 
-            {/* 2. Business Summary Cards (7개 표준 지표) */}
-            <div className="px-4 pt-3 pb-2 shrink-0">
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-[13px]">
-                    {/* Card 1: 전체 검사 완료자 */}
-                    <div
-                        onClick={() => setFilterTab('all')}
-                        className={`p-[21px] rounded-[24px] border transition-all cursor-pointer ${filterTab === 'all' ? 'bg-teal-50/80 border-teal-300 shadow-sm ring-2 ring-teal-400/20' : 'bg-white border-slate-200/80 hover:border-slate-300 shadow-sm'}`}
-                    >
-                        <div className="flex items-center justify-between text-slate-500">
-                            <span className="text-[11px] font-bold">전체 검사 완료자</span>
-                            <ClipboardList className="w-4 h-4 text-teal-600" />
-                        </div>
-                        <div className="mt-0.5 flex items-baseline gap-1">
-                            <span className="text-xl font-black text-slate-900">{metrics.totalScreeningCompleted}</span>
-                            <span className="text-xs text-slate-400 font-medium">명</span>
-                        </div>
-                    </div>
-
-                    {/* Card 2: 상담 요청자 */}
-                    <div
-                        onClick={() => setFilterTab('consultation_requested')}
-                        className={`p-[21px] rounded-[24px] border transition-all cursor-pointer ${filterTab === 'consultation_requested' ? 'bg-blue-50/80 border-blue-300 shadow-sm ring-2 ring-blue-400/20' : 'bg-white border-slate-200/80 hover:border-slate-300 shadow-sm'}`}
-                    >
-                        <div className="flex items-center justify-between text-slate-500">
-                            <span className="text-[11px] font-bold">상담 요청자</span>
-                            <UserCheck className="w-4 h-4 text-blue-600" />
-                        </div>
-                        <div className="mt-0.5 flex items-baseline gap-1">
-                            <span className="text-xl font-black text-blue-600">{metrics.consultationRequested}</span>
-                            <span className="text-xs text-slate-400 font-medium">명</span>
-                        </div>
-                    </div>
-
-                    {/* Card 3: 상담 미요청자 */}
-                    <div
-                        onClick={() => setFilterTab('screening_only')}
-                        className={`p-[21px] rounded-[24px] border transition-all cursor-pointer ${filterTab === 'screening_only' ? 'bg-slate-100 border-slate-400 shadow-sm ring-2 ring-slate-400/20' : 'bg-white border-slate-200/80 hover:border-slate-300 shadow-sm'}`}
-                    >
-                        <div className="flex items-center justify-between text-slate-500">
-                            <span className="text-[11px] font-bold">상담 미요청자</span>
-                            <UserX className="w-4 h-4 text-slate-500" />
-                        </div>
-                        <div className="mt-0.5 flex items-baseline gap-1">
-                            <span className="text-xl font-black text-slate-700">{metrics.consultationNotRequested}</span>
-                            <span className="text-xs text-slate-400 font-medium">명</span>
-                        </div>
-                    </div>
-
-                    {/* Card 4: 상담 전환율 */}
-                    <div className="p-[21px] rounded-[24px] bg-white border border-slate-200/80 shadow-sm">
-                        <div className="flex items-center justify-between text-slate-500">
-                            <span className="text-[11px] font-bold">상담 전환율</span>
-                            <TrendingUp className="w-4 h-4 text-emerald-600" />
-                        </div>
-                        <div className="mt-0.5 flex items-baseline gap-1">
-                            <span className="text-xl font-black text-emerald-600">{metrics.conversionRate}%</span>
-                        </div>
-                    </div>
-
-                    {/* Card 5: 담당자 검토 대기 */}
-                    <div
-                        onClick={() => setFilterTab('consultation_requested')}
-                        className="p-[21px] rounded-[24px] bg-white border border-slate-200/80 hover:border-slate-300 shadow-sm cursor-pointer"
-                    >
-                        <div className="flex items-center justify-between text-slate-500">
-                            <span className="text-[11px] font-bold">담당자 검토 대기</span>
-                            <Clock className="w-4 h-4 text-amber-500" />
-                        </div>
-                        <div className="mt-0.5 flex items-baseline gap-1">
-                            <span className="text-xl font-black text-amber-600">{metrics.pendingStaffReview}</span>
-                            <span className="text-xs text-slate-400 font-medium">건</span>
-                        </div>
-                    </div>
-
-                    {/* Card 6: 내게 배정된 건 */}
-                    <div className="p-[21px] rounded-[24px] bg-white border border-slate-200/80 shadow-sm">
-                        <div className="flex items-center justify-between text-slate-500">
-                            <span className="text-[11px] font-bold">내게 배정된 건</span>
-                            <UserCheck className="w-4 h-4 text-indigo-600" />
-                        </div>
-                        <div className="mt-0.5 flex items-baseline gap-1">
-                            <span className="text-xl font-black text-indigo-600">{metrics.myAssigned}</span>
-                            <span className="text-xs text-slate-400 font-medium">건</span>
-                        </div>
-                    </div>
-
-                    {/* Card 7: 리포트 준비 완료 */}
-                    <div className="p-[21px] rounded-[24px] bg-white border border-slate-200/80 shadow-sm">
-                        <div className="flex items-center justify-between text-slate-500">
-                            <span className="text-[11px] font-bold">리포트 준비 완료</span>
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                        </div>
-                        <div className="mt-0.5 flex items-baseline gap-1">
-                            <span className="text-xl font-black text-slate-900">{metrics.reportReady}</span>
-                            <span className="text-xs text-slate-400 font-medium">건</span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {/* 2-1. Statistics Charts (접이식 통계 차트) */}
-            <div className="px-4 py-1.5 shrink-0">
-                <div className="bg-slate-50/70 border border-slate-200/80 rounded-2xl px-4 py-2.5 transition-all">
-                    <div className="flex items-center justify-between">
+            <div className="px-4 pt-3 pb-1.5 shrink-0">
+                <div className="bg-white border border-slate-200/80 rounded-2xl px-3 py-2 shadow-xs">
+                    <div className="flex items-center gap-2 flex-wrap">
+                        {[
+                            { key: 'consult', label: '상담 요청', value: metrics.consultationRequested, unit: '명', tone: 'text-blue-600', isActive: filterTab === 'consultation_requested' && quickStatusFilter === 'all', onClick: () => { setFilterTab('consultation_requested'); setQuickStatusFilter('all'); } },
+                            { key: 'review', label: '담당자 검토 대기', value: metrics.pendingStaffReview, unit: '건', tone: 'text-amber-600', isActive: filterTab === 'pending_review', onClick: () => { setFilterTab('pending_review'); setQuickStatusFilter('all'); } },
+                            { key: 'mine', label: '내게 배정', value: metrics.myAssigned, unit: '건', tone: 'text-indigo-600', isActive: quickStatusFilter === 'my_assigned', onClick: () => { setFilterTab('all'); setQuickStatusFilter('my_assigned'); } },
+                            { key: 'risk', label: '고위험', value: metrics.highRisk, unit: '명', tone: 'text-rose-600', isActive: quickStatusFilter === 'high_risk', onClick: () => { setFilterTab('all'); setQuickStatusFilter('high_risk'); } },
+                        ].map(stat => (
+                            <button
+                                key={stat.key}
+                                type="button"
+                                onClick={stat.onClick}
+                                className={`flex items-baseline gap-1.5 px-3 py-1.5 rounded-xl border transition ${stat.isActive ? 'bg-slate-900 border-slate-900 text-white' : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-600'}`}
+                            >
+                                <span className="text-xs font-bold">{stat.label}</span>
+                                <span className={`text-lg font-black ${stat.isActive ? 'text-white' : stat.tone}`}>{stat.value}</span>
+                                <span className="text-[11px] font-medium opacity-70">{stat.unit}</span>
+                            </button>
+                        ))}
                         <button
                             type="button"
                             onClick={() => setIsChartsOpen(!isChartsOpen)}
                             aria-expanded={isChartsOpen}
-                            className="flex items-center gap-2 text-sm font-bold text-slate-700 hover:text-slate-900 transition-colors focus:outline-none"
+                            className="ml-auto flex items-center gap-2 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-50"
+                            title="통계 차트 펼치기/접기"
                         >
-                            <span className="text-base">📊</span>
-                            <span>통계 차트</span>
-                            {isChartsOpen ? (
-                                <ChevronDown className="w-4 h-4 text-slate-400" />
-                            ) : (
-                                <ChevronRight className="w-4 h-4 text-slate-400" />
-                            )}
+                            <span className="hidden md:inline">전체 {metrics.totalScreeningCompleted}명 · 상담 미요청 {metrics.consultationNotRequested}명 · 전환율 {metrics.conversionRate}% · 리포트 {metrics.reportReady}건</span>
+                            <span className="font-bold text-slate-700">통계</span>
+                            {isChartsOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
                         </button>
                     </div>
                     {isChartsOpen && (
-                        <div className="mt-4 pt-4 border-t border-slate-200/70">
+                        <div className="mt-3 pt-3 border-t border-slate-200/70">
                             <SurveyCharts imports={imports} />
                         </div>
                     )}
@@ -2380,96 +2320,79 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                 <div className="flex-1 overflow-hidden px-4 py-2 flex flex-col min-h-0">
                     {/* Filter Tabs, Staff Workload & Date Range Bar */}
                     <div className="bg-white rounded-2xl border border-slate-200/90 px-3 py-2 mb-2 shadow-xs space-y-2 shrink-0">
-                        {/* Row 1: Quick Status Filter Tabs + Staff Workload Inline + Sort Dropdown */}
                         <div className="flex items-center gap-2 flex-wrap">
-                            <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar py-0.5 shrink-0" role="tablist" aria-label="상태 빠른 필터">
-                                {[
-                                    { id: 'all', label: '전체' },
-                                    { id: 'unassigned', label: '미배정' },
-                                    ...(currentUser.role !== 'admin' ? [{ id: 'my_assigned', label: '나에게 배정' }] : []),
-                                    { id: 'pending_referral', label: '의뢰 등록 대기' },
-                                    { id: 'registered', label: '등록 완료' },
-                                    { id: 'expiring_soon', label: '만료 임박' },
-                                    { id: 'high_risk', label: '고위험' }
-                                ].map(tab => (
+                            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl" role="tablist" aria-label="목록 보기">
+                                {([
+                                    { id: 'todo', label: '처리할 일', count: metrics.todo },
+                                    { id: 'consultation_requested', label: '상담 요청', count: metrics.consultationRequested },
+                                    { id: 'screening_only', label: '검사만', count: metrics.consultationNotRequested },
+                                    { id: 'all', label: '전체', count: metrics.totalScreeningCompleted },
+                                ] as { id: FilterTab; label: string; count: number }[]).map(tab => (
                                     <button
                                         key={tab.id}
                                         type="button"
-                                        onClick={() => setQuickStatusFilter(tab.id)}
-                                        className={`px-[13px] py-[8px] rounded-xl text-xs font-bold whitespace-nowrap transition-all flex items-center justify-center ${
-                                            quickStatusFilter === tab.id
-                                                ? 'bg-teal-600 text-white shadow-xs'
-                                                : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/60'
-                                        }`}
+                                        role="tab"
+                                        aria-selected={filterTab === tab.id}
+                                        onClick={() => setFilterTab(tab.id)}
+                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 ${filterTab === tab.id ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
                                     >
                                         {tab.label}
+                                        <span className={`px-1.5 rounded-full text-[10px] font-black ${filterTab === tab.id ? 'bg-teal-100 text-teal-800' : 'bg-slate-200 text-slate-600'}`}>{tab.count}</span>
                                     </button>
                                 ))}
                             </div>
 
-                            {/* Admin Staff Workload Summary Chips (Row 1 Inline) */}
+                            <select
+                                value={quickStatusFilter}
+                                onChange={e => setQuickStatusFilter(e.target.value)}
+                                className={`h-8 px-2.5 text-xs font-bold border rounded-xl focus:outline-none cursor-pointer ${quickStatusFilter !== 'all' ? 'border-teal-400 bg-teal-50 text-teal-800' : 'border-slate-200 bg-slate-50'}`}
+                                aria-label="처리 상태 필터"
+                            >
+                                <option value="all">처리 상태: 전체</option>
+                                <option value="unassigned">미배정</option>
+                                <option value="my_assigned">나에게 배정</option>
+                                <option value="pending_referral">의뢰 등록 대기</option>
+                                <option value="registered">등록 완료</option>
+                                <option value="expiring_soon">만료 임박</option>
+                                <option value="high_risk">고위험</option>
+                            </select>
+
                             {currentUser.role === 'admin' && assignableStaff.length > 0 && (
-                                <div className="flex items-center gap-2 overflow-x-auto custom-scrollbar border-l border-slate-200 pl-2 shrink-0" role="region" aria-label="담당자별 업무량 요약">
-                                    <span className="text-[11px] font-black text-slate-500 whitespace-nowrap flex items-center gap-1 shrink-0">
-                                        <Users className="w-3.5 h-3.5 text-indigo-600" />
-                                        직원별 미처리:
-                                    </span>
-                                    <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
-                                        {assignableStaff.map(staff => {
-                                            const isSelected = staffFilter === staff.id;
-                                            const count = staff.pendingAssignmentCount ?? 0;
-                                            return (
-                                                <button
-                                                    key={staff.id}
-                                                    type="button"
-                                                    onClick={() => setStaffFilter(prev => prev === staff.id ? 'all' : staff.id)}
-                                                    className={`px-[13px] py-[8px] rounded-xl text-xs font-bold border transition flex items-center gap-1.5 whitespace-nowrap ${
-                                                        isSelected
-                                                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                                                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                                                    }`}
-                                                    title={`${staff.name} (${staff.team || '소속팀 없음'}): 미처리 ${count}건. 클릭하여 이 직원만 필터링`}
-                                                >
-                                                    <span>{staff.name}</span>
-                                                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                                                        isSelected
-                                                            ? 'bg-white text-indigo-700'
-                                                            : (count > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-600')
-                                                    }`}>
-                                                        {count}
-                                                    </span>
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
+                                <select
+                                    value={staffFilter}
+                                    onChange={e => setStaffFilter(e.target.value)}
+                                    className={`h-8 px-2.5 text-xs font-bold border rounded-xl focus:outline-none cursor-pointer max-w-[200px] ${staffFilter !== 'all' ? 'border-indigo-400 bg-indigo-50 text-indigo-800' : 'border-slate-200 bg-slate-50'}`}
+                                    aria-label="담당자 필터"
+                                >
+                                    <option value="all">담당자: 전체</option>
+                                    <option value="unassigned">미배정만</option>
+                                    {[...assignableStaff]
+                                        .sort((x, y) => (y.pendingAssignmentCount ?? 0) - (x.pendingAssignmentCount ?? 0))
+                                        .map(staff => (
+                                            <option key={staff.id} value={staff.id}>
+                                                {staff.name} (미처리 {staff.pendingAssignmentCount ?? 0})
+                                            </option>
+                                        ))}
+                                </select>
                             )}
 
-                            {/* Quick Presets (1행으로 이동해 필터바를 2행으로 유지) */}
-                            <div className="flex items-center gap-1 pl-2 border-l border-slate-200 flex-wrap shrink-0">
-                                {[
-                                    { id: 'today', label: '오늘' },
-                                    { id: '7days', label: '최근 7일' },
-                                    { id: '30days', label: '최근 30일' },
-                                    { id: 'all', label: '전체 기간' }
-                                ].map(p => (
-                                    <button
-                                        key={p.id}
-                                        type="button"
-                                        onClick={() => handleSelectPreset(p.id as any)}
-                                        className={`px-[13px] py-[8px] text-xs font-bold rounded-xl transition flex items-center justify-center ${
-                                            activePreset === p.id
-                                                ? 'bg-slate-800 text-white shadow-xs'
-                                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                                        }`}
-                                    >
-                                        {p.label}
-                                    </button>
-                                ))}
-                            </div>
-
-                            {/* Sort Dropdown */}
-                            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600 ml-auto shrink-0">
+                            {hasOnlineSurveyAccess(currentUser) && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        handleStartCreateCampaign();
+                                        setIsCampaignModalOpen(true);
+                                    }}
+                                    className="ml-auto h-8 px-3 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition flex items-center gap-1.5 shadow-2xs shrink-0"
+                                >
+                                    <Building2 className="w-3.5 h-3.5" />
+                                    <span>캠페인 관리</span>
+                                    <span className="px-1.5 py-0.2 bg-indigo-200/70 text-indigo-800 rounded-full text-[10px] font-black">
+                                        {campaignsList.length}
+                                    </span>
+                                </button>
+                            )}
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600 shrink-0">
                                 <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
                                 <select
                                     value={sortBy}
@@ -2488,11 +2411,28 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                         {/* Row 2+3 Combined: Date Range Inputs & Presets & Campaign & Search & Admin Campaign Management */}
                         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                            <div className="flex items-center gap-1 shrink-0">
+                                {[
+                                    { id: 'today', label: '오늘' },
+                                    { id: '7days', label: '7일' },
+                                    { id: '30days', label: '30일' },
+                                    { id: 'all', label: '전체 기간' }
+                                ].map(p => (
+                                    <button
+                                        key={p.id}
+                                        type="button"
+                                        onClick={() => handleSelectPreset(p.id as any)}
+                                        className={`h-8 px-2.5 text-xs font-bold rounded-xl transition ${activePreset === p.id ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                                    >
+                                        {p.label}
+                                    </button>
+                                ))}
+                            </div>
                             {/* Date Range Inputs & Buttons */}
                             <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                                 <span className="text-xs font-bold text-slate-600 flex items-center gap-1 shrink-0">
                                     <CalendarRange className="w-3.5 h-3.5 text-teal-600" />
-                                    접수기간:
+                                    기간:
                                 </span>
                                 <div className="flex items-center gap-1">
                                     <input
@@ -2578,23 +2518,6 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 )}
                             </div>
 
-                            {/* Campaign Management Button (Admin & Staff with Online Survey Access) */}
-                            {hasOnlineSurveyAccess(currentUser) && (
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        handleStartCreateCampaign();
-                                        setIsCampaignModalOpen(true);
-                                    }}
-                                    className="h-8 px-3 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition flex items-center gap-1.5 shadow-2xs shrink-0"
-                                >
-                                    <Building2 className="w-3.5 h-3.5" />
-                                    <span>캠페인 관리</span>
-                                    <span className="px-1.5 py-0.2 bg-indigo-200/70 text-indigo-800 rounded-full text-[10px] font-black">
-                                        {campaignsList.length}
-                                    </span>
-                                </button>
-                            )}
                         </div>
 
                         {dateError && (
@@ -2809,273 +2732,170 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         const isSelected = item.submissionId === selectedSubmissionId;
                                         const scaleInfo = getAssessmentTitle(item.assessmentId);
                                         const isChecked = selectedSubmissionIds.has(item.submissionId);
+                                        const isConsult = isConsultationRequest(item);
+                                        const isDone = isConsultationDone(item);
+                                        const canAssign = hasSurveyAssignmentAccess(currentUser) && !isDone;
+                                        const isRowAssigning = assigningRowId === item.submissionId;
+                                        const isAssignExpanded = expandedAssignCardId === item.submissionId;
+                                        const exp = getExpiryInfo(item.retentionUntil);
+                                        const isTransferAbnormal = String(item.internalStatus) === 'IMPORT_FAILED' || Boolean(item.lastErrorCode)
+                                            || String(item.internalStatus || '').startsWith('QUARANTINED')
+                                            || ['PENDING', 'LEASED', 'IMPORTING'].includes(String(item.internalStatus)) || String(item.externalStatus) === 'PENDING';
 
                                         return (
                                             <div
                                                 key={item.submissionId}
                                                 onClick={() => {
                                                     setSelectedSubmissionId(item.submissionId);
-                                                    // 데스크톱(lg+): 우측 패널만 갱신 — 모달 자동 오픈 금지 (jun UX 지적 반영)
-                                                    // 모바일: 기존 동작 유지 (우측 패널이 없으므로 상세 화면 + 모달)
                                                     if (!window.matchMedia('(min-width: 1024px)').matches) {
                                                         setIsMobileDetailOpen(true);
                                                         setIsLargeDetailModalOpen(true);
                                                     }
                                                 }}
-                                                className={`px-3 py-1.5 rounded-2xl border transition-all cursor-pointer text-left relative space-y-0.5 ${
+                                                className={`px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer text-left ${
                                                     isSelected
-                                                        ? 'bg-teal-50/60 border-teal-400 shadow-md ring-2 ring-teal-500/20'
+                                                        ? 'bg-teal-50/60 border-teal-400 ring-2 ring-teal-500/20'
                                                         : (isChecked ? 'bg-indigo-50/40 border-indigo-200' : 'bg-white border-slate-200/80 hover:border-slate-300 hover:bg-slate-50/50')
                                                 }`}
                                             >
-                                                {/* Header Line */}
-                                                <div className="flex items-center justify-between gap-2 flex-wrap">
-                                                    <div className="flex items-center gap-1.5">
-                                                        {/* Individual Checkbox (compact target; whole card is clickable) */}
-                                                        <div
-                                                            className="min-w-[30px] min-h-[30px] flex items-center justify-center -ml-1.5 -mt-0.5 shrink-0 cursor-pointer"
-                                                            onClick={e => e.stopPropagation()}
-                                                        >
-                                                            <input
-                                                                type="checkbox"
-                                                                checked={isChecked}
-                                                                onChange={e => toggleSelect(item.submissionId, e)}
-                                                                aria-label={`${item.maskedClientName || item.submissionId} 선택`}
-                                                                className="w-4 h-4 rounded text-teal-600 focus:ring-teal-500 cursor-pointer"
-                                                            />
-                                                        </div>
-
-                                                        {renderPriorityBadge(item.assignmentPriority)}
-                                                        <span className="text-sm font-black text-slate-900">
-                                                            {item.maskedClientName || '이름없음'}
-                                                        </span>
+                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                    <div className="w-6 h-6 flex items-center justify-center -ml-1 shrink-0" onClick={e => e.stopPropagation()}>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={isChecked}
+                                                            onChange={e => toggleSelect(item.submissionId, e)}
+                                                            aria-label={`${item.maskedClientName || item.submissionId} 선택`}
+                                                            className="w-4 h-4 rounded text-teal-600 focus:ring-teal-500 cursor-pointer"
+                                                        />
                                                     </div>
-                                                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                                    <span className="text-sm font-black text-slate-900 shrink-0">{item.maskedClientName || '이름없음'}</span>
+                                                    <div className="flex items-center gap-1 min-w-0 flex-wrap">
+                                                        {(item.assignmentPriority === 'IMMEDIATE_REVIEW' || item.assignmentPriority === 'PRIORITY_REVIEW') && renderPriorityBadge(item.assignmentPriority)}
+                                                        {isConsult && renderRequestTypeBadge(item)}
+                                                        {isConsult && renderStatusBadge(item.consultationStatus, item.isSbqrQuarantined)}
+                                                        {!isConsult && item.isSbqrQuarantined && renderStatusBadge(item.consultationStatus, true)}
+                                                        {isOfficialHighRisk(item) && (
+                                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-200">고위험</span>
+                                                        )}
+                                                        {item.referralId && (
+                                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">의뢰 등록</span>
+                                                        )}
+                                                        {isTransferAbnormal && renderTransferStatusBadge(item)}
                                                         {renderFixtureBadge(item)}
-                                                        {renderCampaignBadge(item)}
-                                                        {renderRequestTypeBadge(item)}
-                                                        {renderTransferStatusBadge(item)}
-                                                        {renderStatusBadge(item.consultationStatus, item.isSbqrQuarantined)}
-                                                        {/* Expiry Countdown Badge */}
-                                                        {(() => {
-                                                            const exp = getExpiryInfo(item.retentionUntil);
-                                                            if (!exp) return null;
-                                                            const isRegistered = Boolean(item.referralId);
-                                                            return (
-                                                                <span
-                                                                    className={`px-2 py-0.5 rounded-full text-[10px] font-black border flex items-center gap-1 ${
-                                                                        exp.isUrgent
-                                                                            ? 'bg-rose-50 text-rose-700 border-rose-200 animate-pulse'
-                                                                            : 'bg-amber-50 text-amber-700 border-amber-200'
-                                                                    }`}
-                                                                    title={
-                                                                        isRegistered
-                                                                            ? `원본 설문 ${exp.label} (의뢰대장 및 첨부 PDF는 유지됩니다)`
-                                                                            : `원본 및 PDF ${exp.label}`
-                                                                    }
-                                                                    aria-label={
-                                                                        isRegistered
-                                                                            ? `원본 설문 ${exp.label} (의뢰대장·PDF 유지)`
-                                                                            : `원본 및 PDF ${exp.label}`
-                                                                    }
-                                                                >
-                                                                    <AlertTriangle className="w-3 h-3" />
-                                                                    {isRegistered ? `설문 ${exp.label}` : exp.label}
-                                                                </span>
-                                                            );
-                                                        })()}
+                                                        {getCampaignLabelInfo(item).type !== 'unspecified' && renderCampaignBadge(item)}
+                                                        {exp && (
+                                                            <span
+                                                                className={`px-2 py-0.5 rounded-full text-[10px] font-black border flex items-center gap-1 ${exp.isUrgent ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-amber-50 text-amber-700 border-amber-200'}`}
+                                                                title={item.referralId ? `원본 설문 ${exp.label} (의뢰대장 및 첨부 PDF는 유지됩니다)` : `원본 및 PDF ${exp.label}`}
+                                                            >
+                                                                <AlertTriangle className="w-3 h-3" />
+                                                                {item.referralId ? `설문 ${exp.label}` : exp.label}
+                                                            </span>
+                                                        )}
                                                     </div>
+                                                    <span className="ml-auto text-[11px] text-slate-400 font-medium shrink-0 whitespace-nowrap">
+                                                        {formatKstDateTime(item.screeningCompletedAt || item.submittedAt || item.importedAt, 'list')}
+                                                    </span>
                                                 </div>
 
-                                                {/* Info Line: Date · Region · Scale/Score · Report (한 행 통합) */}
-                                                <div className="flex items-center justify-between gap-2 text-xs pt-1 border-t border-slate-100">
-                                                    <div className="flex items-center gap-2 min-w-0 flex-1">
-                                                        <span className="flex items-center gap-1 text-[11px] text-slate-500 font-medium shrink-0">
-                                                            <Clock className="w-3 h-3 text-slate-400" />
-                                                            {formatKstDateTime(item.screeningCompletedAt || item.submittedAt || item.importedAt, 'list')}
-                                                        </span>
-                                                        <span className="text-[11px] font-medium text-slate-500 shrink-0">
-                                                            {item.maskedPhone}
-                                                        </span>
-                                                        <span className="text-[11px] text-slate-600 font-bold shrink-0 hidden sm:inline">
-                                                            {item.region}
-                                                        </span>
-                                                        <div className="flex items-center gap-1.5 min-w-0">
-                                                            <scaleInfo.icon className={`w-3.5 h-3.5 shrink-0 ${scaleInfo.color}`} />
-                                                            <span className="font-bold text-slate-700 truncate">
-                                                                {item.contactOnly ? '접촉 전용' : formatAssessmentDisplay(item.assessmentId)}
-                                                            </span>
-                                                            {!item.contactOnly && item.totalScore !== null && (
-                                                                <span className="font-extrabold text-slate-900 shrink-0">
-                                                                    ({item.totalScore}점)
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                    </div>
+                                                <div className="flex items-center gap-2 text-[11px] mt-0.5 pl-6 min-w-0">
+                                                    <span className="text-slate-500 shrink-0">{item.maskedPhone}</span>
+                                                    {item.region && <span className="text-slate-600 font-bold shrink-0 hidden sm:inline">{item.region}</span>}
+                                                    <span className="flex items-center gap-1 min-w-0 text-slate-700">
+                                                        <scaleInfo.icon className={`w-3.5 h-3.5 shrink-0 ${scaleInfo.color}`} />
+                                                        <span className="font-bold truncate">{item.contactOnly ? '접촉 전용' : formatAssessmentDisplay(item.assessmentId)}</span>
+                                                        {!item.contactOnly && item.totalScore !== null && <span className="font-extrabold text-slate-900 shrink-0">({item.totalScore}점)</span>}
+                                                    </span>
+                                                    {!item.hasReport && <span className="text-slate-400 shrink-0">리포트 대기</span>}
 
-                                                    <div className="flex items-center gap-2">
-                                                        {item.hasReport ? (
-                                                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                                                                리포트 완료
+                                                    <div className="ml-auto flex items-center gap-1.5 shrink-0" onClick={e => e.stopPropagation()}>
+                                                        {isRowAssigning ? (
+                                                            <span className="flex items-center gap-1 text-indigo-700 font-bold">
+                                                                <RefreshCw className="w-3 h-3 animate-spin" /> 배정 중
                                                             </span>
                                                         ) : (
-                                                            <span className="text-[10px] font-medium text-slate-400">
-                                                                리포트 대기
-                                                            </span>
+                                                            <>
+                                                                <span className="text-slate-500" title={item.assignedAt ? `${formatKstDateTime(item.assignedAt, 'list')} 배정` : undefined}>
+                                                                    담당 <strong className={item.assignedUserId ? 'text-indigo-700' : 'text-amber-700'}>{getStaffDisplayName(item.assignedUserId)}</strong>
+                                                                </span>
+                                                                {canAssign && !isAssignExpanded && (
+                                                                    <button
+                                                                        type="button"
+                                                                        data-assign-toggle={item.submissionId}
+                                                                        onClick={() => setExpandedAssignCardId(item.submissionId)}
+                                                                        className={`h-6 px-2 rounded-lg text-[11px] font-bold border transition flex items-center gap-0.5 ${!item.assignedUserId ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100' : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400'}`}
+                                                                        aria-label={`담당자 ${item.assignedUserId ? '변경' : '선택'}: ${item.maskedClientName || item.submissionId}`}
+                                                                    >
+                                                                        {item.assignedUserId ? '변경' : '배정'}
+                                                                        <ChevronDown className="w-3 h-3" />
+                                                                    </button>
+                                                                )}
+                                                            </>
                                                         )}
                                                         <button
                                                             type="button"
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
+                                                            onClick={() => {
                                                                 setSelectedSubmissionId(item.submissionId);
                                                                 setIsLargeDetailModalOpen(true);
                                                             }}
-                                                            className="px-2 py-0.5 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-md border border-indigo-200 transition flex items-center gap-1 shrink-0"
-                                                            title="상세·배정 대형 창 열기"
+                                                            className="w-6 h-6 flex items-center justify-center text-indigo-600 hover:bg-indigo-50 rounded-md"
+                                                            title="큰 화면으로 상세 보기"
+                                                            aria-label="큰 화면으로 상세 보기"
                                                         >
-                                                            <Maximize2 className="w-3 h-3" />
-                                                            상세검토
+                                                            <Maximize2 className="w-3.5 h-3.5" />
                                                         </button>
-                                                        <ChevronRight className="w-4 h-4 text-slate-400" />
                                                     </div>
                                                 </div>
 
-                                                {/* Assigned Staff (Compact one-line; expands to inline dropdown on demand) */}
-                                                {(() => {
-                                                    const isCompletedOrRegistered = Boolean(
-                                                        item.referralId ||
-                                                        item.consultationStatus === '상담완료' ||
-                                                        item.consultationStatus === '종결' ||
-                                                        item.processingStatus === 'COMPLETED'
-                                                    );
-                                                    const isAdmin = currentUser.role === 'admin';
-                                                    const canAssign = hasSurveyAssignmentAccess(currentUser);
-                                                    const isRowAssigning = assigningRowId === item.submissionId;
-                                                    const isAssignExpanded = expandedAssignCardId === item.submissionId;
-
-                                                    if (isRowAssigning) {
-                                                        return (
-                                                            <div className="mt-1 pt-1 border-t border-slate-100 flex items-center">
-                                                                <div className="flex items-center gap-2 px-2.5 py-1.5 bg-indigo-50 border border-indigo-200 rounded-lg text-xs font-bold text-indigo-700 w-full animate-pulse">
-                                                                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-600 shrink-0" />
-                                                                    <span>[ 배정 중... ]</span>
-                                                                </div>
-                                                            </div>
-                                                        );
-                                                    }
-
-                                                    if (canAssign && !isCompletedOrRegistered && isAssignExpanded) {
-                                                        return (
-                                                            <div
-                                                                className="mt-1 pt-1 border-t border-slate-100 flex items-center gap-2"
-                                                                onClick={e => e.stopPropagation()}
+                                                {canAssign && isAssignExpanded && !isRowAssigning && (
+                                                    <div className="mt-1.5 pt-1.5 border-t border-slate-100 flex items-center gap-2" onClick={e => e.stopPropagation()}>
+                                                        <div className="relative flex-1">
+                                                            <select
+                                                                id={`staff-assign-${item.submissionId}`}
+                                                                value={item.assignedUserId || ''}
+                                                                onChange={e => {
+                                                                    handleInlineAssignStaff(item, e.target.value);
+                                                                    setExpandedAssignCardId(null);
+                                                                }}
+                                                                disabled={assigningRowId !== null}
+                                                                className="w-full h-9 px-3 pr-8 rounded-xl text-xs font-bold border border-slate-300 bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none appearance-none truncate cursor-pointer"
+                                                                aria-label={`담당자 선택: ${item.maskedClientName || item.submissionId}`}
                                                             >
-                                                                <div className="relative flex-1">
-                                                                    <select
-                                                                        id={`staff-assign-${item.submissionId}`}
-                                                                        value={item.assignedUserId || ''}
-                                                                        onChange={e => {
-                                                                            handleInlineAssignStaff(item, e.target.value);
-                                                                            setExpandedAssignCardId(null);
-                                                                        }}
-                                                                        disabled={assigningRowId !== null}
-                                                                        className={`w-full min-h-[40px] h-10 px-3 pr-8 rounded-xl text-xs font-bold transition border focus:ring-2 focus:ring-indigo-500 focus:outline-none appearance-none truncate cursor-pointer ${
-                                                                            !item.assignedUserId
-                                                                                ? 'bg-amber-50/90 border-amber-300 text-amber-900 hover:bg-amber-100/70 shadow-xs'
-                                                                                : 'bg-white border-slate-300 text-slate-800 hover:border-slate-400'
-                                                                        }`}
-                                                                        title={item.assignedUserId ? getStaffDisplayName(item.assignedUserId) : '담당자 선택'}
-                                                                        aria-label={`담당자 선택: ${item.maskedClientName || item.submissionId}`}
-                                                                    >
-                                                                        <option value="" disabled={Boolean(item.assignedUserId)}>
-                                                                            {item.assignedUserId ? '담당자 변경 선택 ▼' : '[ 담당자 선택 ▼ ]'}
-                                                                        </option>
-                                                                        {assignableStaff.map(staff => (
-                                                                            <option key={staff.id} value={staff.id} title={getStaffOptionLabel(staff, assignableStaff)}>
-                                                                                {getStaffOptionLabel(staff, assignableStaff)}
-                                                                            </option>
-                                                                        ))}
-                                                                    </select>
-                                                                    <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500">
-                                                                        <ChevronDown className="w-4 h-4" />
-                                                                    </div>
-                                                                </div>
-
-                                                                {/* Safe Single Unassign Button */}
-                                                                {isAdmin && item.assignedUserId && (
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={e => {
-                                                                            e.stopPropagation();
-                                                                            handleUnassign(item);
-                                                                        }}
-                                                                        className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 rounded-xl transition shrink-0"
-                                                                        title="담당자 배정 취소 (미배정으로 전환)"
-                                                                        aria-label="담당자 배정 취소"
-                                                                    >
-                                                                        <UserMinus className="w-4 h-4" />
-                                                                    </button>
-                                                                )}
-
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={e => {
-                                                                        e.stopPropagation();
-                                                                        setExpandedAssignCardId(null);
-                                                                    }}
-                                                                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-xl transition shrink-0"
-                                                                    title="담당자 선택 접기"
-                                                                    aria-label="담당자 선택 접기"
-                                                                >
-                                                                    <ChevronUp className="w-4 h-4" />
-                                                                </button>
+                                                                <option value="" disabled={Boolean(item.assignedUserId)}>
+                                                                    {item.assignedUserId ? '담당자 변경 선택 ▼' : '[ 담당자 선택 ▼ ]'}
+                                                                </option>
+                                                                {assignableStaff.map(staff => (
+                                                                    <option key={staff.id} value={staff.id} title={getStaffOptionLabel(staff, assignableStaff)}>
+                                                                        {getStaffOptionLabel(staff, assignableStaff)}
+                                                                    </option>
+                                                                ))}
+                                                            </select>
+                                                            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500">
+                                                                <ChevronDown className="w-4 h-4" />
                                                             </div>
-                                                        );
-                                                    }
-
-                                                    // Collapsed one-line: 담당자명 + (배정 가능 시) 선택/변경 버튼
-                                                    return (
-                                                        <div
-                                                            className="mt-1 pt-1 border-t border-slate-100 flex items-center justify-between gap-2 min-h-[24px]"
-                                                            onClick={e => e.stopPropagation()}
-                                                        >
-                                                            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600 truncate min-w-0" title={getStaffDisplayName(item.assignedUserId)}>
-                                                                <UserCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                                                <span className="truncate">
-                                                                    담당: <strong className={item.assignedUserId ? 'text-indigo-700 font-bold' : 'text-amber-700 font-bold'}>{getStaffDisplayName(item.assignedUserId)}</strong>
-                                                                </span>
-                                                                {isCompletedOrRegistered && (
-                                                                    <span className="text-[10px] text-slate-400 font-medium shrink-0">등록 완료 · 읽기 전용</span>
-                                                                )}
-                                                                {item.assignedAt && (
-                                                                    <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap hidden xl:inline">
-                                                                        {formatKstDateTime(item.assignedAt, 'list')} 배정
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                            {canAssign && !isCompletedOrRegistered && (
-                                                                <button
-                                                                    type="button"
-                                                                    data-assign-toggle={item.submissionId}
-                                                                    onClick={e => {
-                                                                        e.stopPropagation();
-                                                                        setExpandedAssignCardId(item.submissionId);
-                                                                    }}
-                                                                    className={`h-6 px-2.5 rounded-lg text-[11px] font-bold border transition flex items-center gap-1 shrink-0 cursor-pointer ${
-                                                                        !item.assignedUserId
-                                                                            ? 'bg-amber-50/90 border-amber-300 text-amber-900 hover:bg-amber-100/70'
-                                                                            : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400'
-                                                                    }`}
-                                                                    title={item.assignedUserId ? '담당자 변경' : '담당자 선택'}
-                                                                    aria-label={`담당자 ${item.assignedUserId ? '변경' : '선택'}: ${item.maskedClientName || item.submissionId}`}
-                                                                >
-                                                                    {item.assignedUserId ? '담당자 변경' : '담당자 선택'}
-                                                                    <ChevronDown className="w-3.5 h-3.5" />
-                                                                </button>
-                                                            )}
                                                         </div>
-                                                    );
-                                                })()}
+                                                        {currentUser.role === 'admin' && item.assignedUserId && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleUnassign(item)}
+                                                                className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 rounded-xl transition shrink-0"
+                                                                title="담당자 배정 취소 (미배정으로 전환)"
+                                                                aria-label="담당자 배정 취소"
+                                                            >
+                                                                <UserMinus className="w-4 h-4" />
+                                                            </button>
+                                                        )}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setExpandedAssignCardId(null)}
+                                                            className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-xl transition shrink-0"
+                                                            title="담당자 선택 접기"
+                                                            aria-label="담당자 선택 접기"
+                                                        >
+                                                            <ChevronUp className="w-4 h-4" />
+                                                        </button>
+                                                    </div>
+                                                )}
                                             </div>
                                         );
                                     })
@@ -3142,30 +2962,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                 <Maximize2 className="w-3 h-3" />
                                                 대형 화면 검토·배정
                                             </button>
-                                            {/* Staff Soft Delete Button (Online survey access required, admin or staff) */}
-                                            {hasOnlineSurveyAccess(currentUser) && (
-                                                <button
-                                                    onClick={() => handleOpenStaffDeleteModal(currentSelectedItem)}
-                                                    className="flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold rounded-lg border border-slate-300 shadow-sm transition"
-                                                    title="직원용 안전 삭제: 온라인 설문 결과 삭제 (기본 목록에서 제외, 관리자 복구 가능)"
-                                                >
-                                                    <Trash2 className="w-3 h-3 text-rose-600" />
-                                                    삭제
-                                                </button>
-                                            )}
-
-                                            {currentUser.role === 'admin' && (
-                                                <button
-                                                    onClick={() => handleOpenDeleteSubjectModal(currentSelectedItem)}
-                                                    className="flex items-center gap-1 px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold rounded-lg border border-rose-200 shadow-sm transition"
-                                                    title="관리자 전용: 대상자 및 관련 자료 완전 삭제"
-                                                >
-                                                    <Trash2 className="w-3 h-3" />
-                                                    대상자 삭제
-                                                </button>
-                                            )}
-
-                                            {hasSurveyAssignmentAccess(currentUser) && (
+                                            {hasSurveyAssignmentAccess(currentUser) && Boolean(currentSelectedItem.assignedUserId) && currentSelectedItem.assignmentStatus !== 'unassigned' && (
                                                 <button
                                                     onClick={() => handleOpenAssignModal(currentSelectedItem)}
                                                     className="flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold rounded-lg border border-indigo-200 shadow-sm transition"
@@ -3226,6 +3023,47 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     </button>
                                                 )
                                             ) : null}
+
+                                            {(hasOnlineSurveyAccess(currentUser) || currentUser.role === 'admin') && (
+                                                <div className="relative ml-auto">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setIsDetailMoreOpen(open => !open)}
+                                                        className="w-7 h-7 flex items-center justify-center text-slate-500 hover:bg-slate-100 rounded-lg border border-slate-200"
+                                                        title="더보기 (삭제)"
+                                                        aria-label="더보기"
+                                                        aria-expanded={isDetailMoreOpen}
+                                                    >
+                                                        <MoreHorizontal className="w-4 h-4" />
+                                                    </button>
+                                                    {isDetailMoreOpen && (
+                                                        <div className="absolute right-0 top-8 z-20 w-56 bg-white border border-slate-200 rounded-xl shadow-lg p-1" onMouseLeave={() => setIsDetailMoreOpen(false)}>
+                                                            {hasOnlineSurveyAccess(currentUser) && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => { setIsDetailMoreOpen(false); handleOpenStaffDeleteModal(currentSelectedItem); }}
+                                                                    className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 rounded-lg text-left"
+                                                                    title="온라인 설문 결과 삭제 (기본 목록에서 제외, 관리자 복구 가능)"
+                                                                >
+                                                                    <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                                                                    설문 결과 삭제 (복구 가능)
+                                                                </button>
+                                                            )}
+                                                            {currentUser.role === 'admin' && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => { setIsDetailMoreOpen(false); handleOpenDeleteSubjectModal(currentSelectedItem); }}
+                                                                    className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-lg text-left"
+                                                                    title="관리자 전용: 대상자 및 관련 자료 완전 삭제"
+                                                                >
+                                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                                    대상자 완전 삭제 (관리자)
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
 
