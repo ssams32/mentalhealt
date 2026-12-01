@@ -2222,6 +2222,22 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                         </div>
                     )}
 
+                    {hasOnlineSurveyAccess(currentUser) && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                handleStartCreateCampaign();
+                                setIsCampaignModalOpen(true);
+                            }}
+                            className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-md hover:shadow-lg transition"
+                            title="설문 캠페인(기관·행사별 링크와 QR) 만들기와 수정"
+                        >
+                            <Building2 className="w-4 h-4" />
+                            캠페인 관리
+                            <span className="px-1.5 bg-white/25 rounded-full text-[10px] font-black">{campaignsList.length}</span>
+                        </button>
+                    )}
+
                     <button
                         onClick={handleImportClick}
                         disabled={importing || (statusSummary?.isImportRunning ?? false) || syncProgress.isSyncing}
@@ -2376,23 +2392,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 </select>
                             )}
 
-                            {hasOnlineSurveyAccess(currentUser) && (
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        handleStartCreateCampaign();
-                                        setIsCampaignModalOpen(true);
-                                    }}
-                                    className="ml-auto h-8 px-3 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition flex items-center gap-1.5 shadow-2xs shrink-0"
-                                >
-                                    <Building2 className="w-3.5 h-3.5" />
-                                    <span>캠페인 관리</span>
-                                    <span className="px-1.5 py-0.2 bg-indigo-200/70 text-indigo-800 rounded-full text-[10px] font-black">
-                                        {campaignsList.length}
-                                    </span>
-                                </button>
-                            )}
-                            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600 shrink-0">
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600 ml-auto shrink-0">
                                 <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
                                 <select
                                     value={sortBy}
