@@ -92,7 +92,7 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
             if (onSyncComplete) onSyncComplete();
             if (showToast) {
                 showToast(res.scraperDisabled
-                    ? `🌐 홈페이지 의뢰 목록을 새로 불러왔습니다: ${res.total}건 (미확인 ${res.unseen}건)`
+                    ? `🔄 신규 의뢰 목록을 새로 불러왔습니다 (홈페이지 ${res.total}건, 미확인 ${res.unseen}건)`
                     : `🌐 홈페이지 동기화 완료: 의뢰 ${res.total}건 (미확인 ${res.unseen}건)`);
             }
         } catch (err: any) {
@@ -151,7 +151,6 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
             if (item.referralPath === '온라인설문' || item.requestAgency === '온라인 자가검진') return false;
             // Strictly exclude voice calls
             if (item.source === 'voice_call' || item.voiceCallId || item.referralPath === '음성통화' || item.referralPath === '음성접수') return false;
-            if (item.source === 'mail') return false;
             // Exclude scanner probes or test spam
             if (/sparrow|dast|<script|alert\(/i.test(`${item.name} ${item.phone} ${item.problem} ${item.reason}`)) return false;
             // Explicit website channel requirement (fail-closed, externalIdx alone is not sufficient)
@@ -222,9 +221,9 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                             <div className="flex items-center gap-2 flex-wrap">
                                 <h3 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
                                     {hasReferrals ? (
-                                        <>홈페이지 의뢰 <span className="text-amber-600 font-black">{totalCount}건</span></>
+                                        <>신규 의뢰 <span className="text-amber-600 font-black">{totalCount}건</span></>
                                     ) : (
-                                        '접수된 홈페이지 의뢰 없음'
+                                        '접수된 신규 의뢰 없음'
                                     )}
                                 </h3>
 
@@ -288,7 +287,7 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                             title="홈페이지(imhc.co.kr)에서 최신 의뢰를 즉시 가져옵니다"
                         >
                             <RefreshCw size={16} className={`${isSyncing ? 'animate-spin text-amber-600' : 'text-slate-500'}`} />
-                            <span>{isSyncing ? '동기화 중...' : '홈페이지 의뢰 새로고침'}</span>
+                            <span>{isSyncing ? '동기화 중...' : '신규 의뢰 새로고침'}</span>
                         </button>
 
                         {/* View/Details button */}
@@ -300,7 +299,7 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                                     : 'bg-slate-600 hover:bg-slate-700'
                                 }`}
                         >
-                            <span>홈페이지 의뢰 확인하기</span>
+                            <span>신규 의뢰 확인하기</span>
                             <ChevronRight size={16} />
                         </button>
                     </div>
@@ -333,7 +332,7 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                                 <div>
                                     <div className="flex items-center gap-2 flex-wrap">
                                         <h2 id="website-referrals-modal-title" className="text-lg sm:text-xl font-black text-amber-950 tracking-tight">
-                                            홈페이지 의뢰 대상자 목록
+                                            신규 의뢰 대상자 목록
                                         </h2>
                                         <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-900 font-extrabold border border-amber-300">
                                             총 {cleanWebsiteItems.length}건
@@ -360,7 +359,7 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                                     <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-100 text-amber-500 flex items-center justify-center mb-3">
                                         <Globe size={24} />
                                     </div>
-                                    <p className="text-base font-bold text-amber-900">접수된 홈페이지 의뢰가 없습니다.</p>
+                                    <p className="text-base font-bold text-amber-900">접수된 신규 의뢰가 없습니다.</p>
                                     <p className="text-xs text-amber-700/70 mt-1">새로운 의뢰가 접수되면 자동으로 표시됩니다.</p>
                                 </div>
                             ) : (

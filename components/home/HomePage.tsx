@@ -60,12 +60,12 @@ const HomePage: React.FC<HomePageProps> = ({
     const updateWebsiteItems = setWebsiteReferralItems || setPendingReferrals || (() => {});
 
     const handleDismissReferral = async (id: string) => {
-        if (!window.confirm('이 홈페이지 의뢰를 목록에서 제외하시겠습니까?\n(홈 화면 아래 "제외한 홈페이지 의뢰"에서 다시 되살릴 수 있습니다.)')) return;
+        if (!window.confirm('이 신규 의뢰를 목록에서 제외하시겠습니까?\n(홈 화면 아래 "제외한 신규 의뢰"에서 다시 되살릴 수 있습니다.)')) return;
         try {
             await apiClient.deletePendingReferral(id);
             updateWebsiteItems(prev => prev.filter(p => p.id !== id));
         } catch (err: any) {
-            showToast?.(`홈페이지 의뢰를 제외하지 못했습니다: ${err?.message || '네트워크 오류'}`);
+            showToast?.(`신규 의뢰를 제외하지 못했습니다: ${err?.message || '네트워크 오류'}`);
         }
     };
 

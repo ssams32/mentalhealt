@@ -30,7 +30,7 @@ const DismissedWebsiteReferrals: React.FC<DismissedWebsiteReferralsProps> = ({ o
             const res = await apiClient.restorePendingReferral(item.id);
             setItems(prev => (prev || []).filter(p => p.id !== item.id));
             onRestored(res.item);
-            showToast?.(`'${item.name}' 의뢰를 홈페이지 의뢰 목록으로 되살렸습니다.`);
+            showToast?.(`'${item.name}' 의뢰를 신규 의뢰 목록으로 되살렸습니다.`);
         } catch (err: any) {
             showToast?.(`되살리지 못했습니다: ${err?.message || '네트워크 오류'}`);
         }
@@ -39,7 +39,7 @@ const DismissedWebsiteReferrals: React.FC<DismissedWebsiteReferralsProps> = ({ o
     return (
         <div className="bg-white border border-slate-200 rounded-2xl px-4 py-2.5">
             <button type="button" onClick={toggle} className="text-xs font-bold text-slate-500 hover:text-slate-800">
-                {isOpen ? '▾' : '▸'} 제외한 홈페이지 의뢰 보기
+                {isOpen ? '▾' : '▸'} 제외한 신규 의뢰 보기
             </button>
             {isOpen && (
                 <div className="mt-2 max-h-64 overflow-y-auto custom-scrollbar divide-y divide-slate-100">
