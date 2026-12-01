@@ -239,12 +239,18 @@ export function createBackupService({
       }
     } catch (e) {
       console.error("[BACKUP] Failed to read settings:", e.message);
+      return {
+        ...getDefaultBackupSettings(),
+        lastRunError: `백업 설정 파일을 읽지 못해 자동 백업이 꺼진 상태입니다. 설정을 다시 저장해 주세요. (${e.message})`,
+      };
     }
     return getDefaultBackupSettings();
   };
 
   const writeSettings = (settings) => {
-    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+    const tempPath = `${settingsPath}.tmp`;
+    fs.writeFileSync(tempPath, JSON.stringify(settings, null, 2));
+    fs.renameSync(tempPath, settingsPath);
     return settings;
   };
 

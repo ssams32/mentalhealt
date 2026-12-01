@@ -2194,8 +2194,12 @@ app.post('/api/referrals', requireAuth, async (req, res) => {
                     }
                 }
 
+                const claimsOnlineSurvey = String(req.body.source || req.body.sourceType || '').toUpperCase() === 'ONLINE_SURVEY';
                 const created = {
                     ...req.body,
+                    source: claimsOnlineSurvey && !linkedSubmission ? undefined : req.body.source,
+                    sourceType: claimsOnlineSurvey && !linkedSubmission ? undefined : req.body.sourceType,
+                    lastModifiedBy: req.auth?.id || req.auth?.userId || null,
                     referralId,
                     refNo: assignedRefNo,
                     clientId,
