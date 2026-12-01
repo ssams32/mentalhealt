@@ -1,3 +1,4 @@
+import { CheckCircle2Icon, ChevronRightIcon, ClockIcon, UserIcon } from 'lucide-react';
 import React from 'react';
 import { Project, Task } from '../types';
 
@@ -22,7 +23,7 @@ const TaskDashboard: React.FC<TaskDashboardProps> = ({ project }) => {
             <div className="space-y-3">
                 {tasks.length === 0 ? (
                     <div className="text-center py-10 text-slate-400">
-                        <i className="fas fa-check-circle text-4xl mb-3 opacity-20"></i>
+                        <CheckCircle2Icon className="inline-block w-[1em] h-[1em] text-4xl mb-3 opacity-20" />
                         <p className="text-sm font-bold">No tasks yet.</p>
                         <p className="text-xs">Type <code>[]</code> in the editor to create one.</p>
                     </div>
@@ -43,17 +44,17 @@ const TaskDashboard: React.FC<TaskDashboardProps> = ({ project }) => {
                                 </p>
                                 <div className="flex items-center gap-4 mt-2 text-xs text-slate-400">
                                     <span className="flex items-center gap-1">
-                                        <i className="far fa-clock"></i> {task.dueDate || 'No due date'}
+                                        <ClockIcon className="inline-block w-[1em] h-[1em]" /> {task.dueDate || 'No due date'}
                                     </span>
                                     {task.assigneeId && (
                                         <span className="flex items-center gap-1">
-                                            <i className="far fa-user"></i> {task.assigneeId}
+                                            <UserIcon className="inline-block w-[1em] h-[1em]" /> {task.assigneeId}
                                         </span>
                                     )}
                                 </div>
                             </div>
                             <button className="opacity-0 group-hover:opacity-100 p-2 text-slate-400 hover:text-blue-500 transition">
-                                <i className="fas fa-chevron-right"></i>
+                                <ChevronRightIcon className="inline-block w-[1em] h-[1em]" />
                             </button>
                         </div>
                     ))

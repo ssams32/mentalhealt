@@ -1,3 +1,4 @@
+import { AlertCircleIcon } from 'lucide-react';
 import React, { useState, useEffect, useRef } from 'react';
 import { Referral, User, Attachment, Note, ReferralNote, Team } from '../../types';
 import { GENDER_OPTIONS, DIAGNOSIS_OPTIONS, CRI_LEVELS, INTERVENTION_GUIDE_TEXT, ACTION_RESULT_OPTIONS } from '../../constants';
@@ -1005,7 +1006,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             {/* Scrollable Body */}
             <div className="flex-1 overflow-y-auto custom-scrollbar p-6 space-y-4 bg-slate-50/20">
                 {/* 유효성 검사 오류 메시지 표시 영역 */}
-                {error && <div className="bg-red-50 p-3 rounded-xl border border-red-100 animate-shake"><p className="text-red-600 text-[11px] font-bold flex items-center gap-2"><i className="fas fa-exclamation-circle"></i> {error}</p></div>}
+                {error && <div className="bg-red-50 p-3 rounded-xl border border-red-100 animate-shake"><p className="text-red-600 text-[11px] font-bold flex items-center gap-2"><AlertCircleIcon className="inline-block w-[1em] h-[1em]" /> {error}</p></div>}
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
                     {/* 의뢰 상세가 앞으로 옴 */}

@@ -1,4 +1,5 @@
 
+import { CalendarCheckIcon, FileSpreadsheetIcon } from 'lucide-react';
 import React, { useMemo } from 'react';
 import { SuicideAttempterReferral } from '../../types';
 import * as XLSX from 'xlsx';
@@ -34,7 +35,7 @@ const QuarterlyInfographic = ({ quarterlyData }: { quarterlyData: any[] }) => {
 
                 return (
                     <div key={idx} className={`p-5 rounded-[2rem] border ${colors} shadow-sm transition hover:shadow-md`}>
-                        <div className="flex justify-between items-center mb-4"><span className="text-xs font-extrabold uppercase">{idx + 1}분기 요약</span><i className="fas fa-calendar-check text-xl opacity-50"></i></div>
+                        <div className="flex justify-between items-center mb-4"><span className="text-xs font-extrabold uppercase">{idx + 1}분기 요약</span><CalendarCheckIcon className="inline-block w-[1em] h-[1em] text-xl opacity-50" /></div>
                         <div className="flex items-end gap-2 mb-4"><span className="text-3xl font-extrabold text-slate-800">{data.total}</span><span className="text-xs font-bold text-slate-500 mb-1.5">건</span></div>
                         <div className="space-y-3">
                             <div>
@@ -203,7 +204,7 @@ const SuicideAttempterStatsTable: React.FC<{ data: SuicideAttempterReferral[] }>
                     onClick={handleDownloadExcel}
                     className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-xl font-bold hover:bg-green-700 transition shadow-sm text-sm"
                 >
-                    <i className="fas fa-file-excel"></i>
+                    <FileSpreadsheetIcon className="inline-block w-[1em] h-[1em]" />
                     엑셀 다운로드
                 </button>
             </div>

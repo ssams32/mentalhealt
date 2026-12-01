@@ -1,3 +1,4 @@
+import { PenIcon, PlusIcon, StickyNoteIcon, Trash2Icon, XIcon } from 'lucide-react';
 import React, { useState, useEffect } from 'react';
 import { ReferralNote, User } from '../../types';
 
@@ -112,7 +113,7 @@ const NotesModal: React.FC<NotesModalProps> = ({
                         <p className="text-sm text-slate-400 font-medium">상담 및 개입 내용을 기록하고 관리합니다.</p>
                     </div>
                     <button onClick={onClose} className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 transition">
-                        <i className="fas fa-times"></i>
+                        <XIcon className="inline-block w-[1em] h-[1em]" />
                     </button>
                 </div>
 
@@ -125,7 +126,7 @@ const NotesModal: React.FC<NotesModalProps> = ({
                 <div className="space-y-3 min-h-[200px] max-h-[350px] overflow-y-auto pr-2 custom-scrollbar">
                     {notes.length === 0 ? (
                         <div className="flex flex-col items-center justify-center h-48 text-slate-300 border-2 border-dashed border-slate-100 rounded-2xl bg-slate-50/50">
-                            <i className="fas fa-note-sticky text-3xl mb-2"></i>
+                            <StickyNoteIcon className="inline-block w-[1em] h-[1em] text-3xl mb-2" />
                             <p className="font-bold text-sm">작성된 내역이 없습니다.</p>
                         </div>
                     ) : (
@@ -155,14 +156,14 @@ const NotesModal: React.FC<NotesModalProps> = ({
                                                         className="text-slate-400 hover:text-blue-500 transition p-1"
                                                         title="수정"
                                                     >
-                                                        <i className="fas fa-pen text-xs"></i>
+                                                        <PenIcon className="inline-block w-[1em] h-[1em] text-xs" />
                                                     </button>
                                                     <button
                                                         onClick={() => handleDeleteNote(note.id)}
                                                         className="text-slate-400 hover:text-red-500 transition p-1"
                                                         title="삭제"
                                                     >
-                                                        <i className="fas fa-trash text-xs"></i>
+                                                        <Trash2Icon className="inline-block w-[1em] h-[1em] text-xs" />
                                                     </button>
                                                 </div>
                                             </div>
@@ -191,7 +192,7 @@ const NotesModal: React.FC<NotesModalProps> = ({
                         className="w-full flex items-center justify-center space-x-2 px-[13px] py-[13px] rounded-2xl cursor-pointer transition shadow-lg bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed group"
                         disabled={!newNoteContent.trim()}
                     >
-                        <i className="fas fa-plus group-hover:scale-110 transition-transform"></i>
+                        <PlusIcon className="inline-block w-[1em] h-[1em] group-hover:scale-110 transition-transform" />
                         <span className="font-bold text-sm">내역 추가</span>
                     </button>
                 </div>

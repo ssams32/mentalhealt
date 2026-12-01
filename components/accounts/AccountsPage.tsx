@@ -1,4 +1,5 @@
 
+import { BanknoteIcon, ClipboardCheckIcon, ClipboardIcon, ClipboardListIcon, DatabaseIcon, FileHeartIcon, FileOutputIcon, FileSpreadsheetIcon, HeartPulseIcon, KeyRoundIcon, Loader2Icon, MicIcon, MicOffIcon, PieChartIcon, PlusIcon, SearchIcon, ShieldCheckIcon, ShieldIcon, UserCogIcon, UsersIcon } from 'lucide-react';
 import React, { useState, useMemo, useEffect } from 'react';
 import { User, Log, Permission, AnyLog, Team } from '../../types';
 import PageContainer from '../layout/PageContainer';
@@ -536,13 +537,13 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
             headerContent={
                 <div className="flex items-center gap-3">
                     <button onClick={handleOpenChangePasswordModal} className="bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 px-[13px] py-[8px] rounded-xl font-bold text-sm shadow-sm transition flex items-center gap-2">
-                        <i className="fas fa-key"></i> 비밀번호 변경
+                        <KeyRoundIcon className="inline-block w-[1em] h-[1em]" /> 비밀번호 변경
                     </button>
 
                     {currentUser.role === 'admin' && activeTab === 'users' && (
                         <>
                             <button onClick={handleExport} className="bg-indigo-600 text-white px-[13px] py-[8px] rounded-xl font-bold text-sm shadow-lg shadow-indigo-600/20 transition flex items-center gap-2 hover:bg-indigo-700">
-                                <i className="fas fa-file-export"></i> 엑셀 저장
+                                <FileOutputIcon className="inline-block w-[1em] h-[1em]" /> 엑셀 저장
                             </button>
 
                             <div className="relative group">
@@ -554,13 +555,13 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                                     disabled={isImporting}
                                 />
                                 <button disabled={isImporting} className="bg-emerald-600 text-white px-[13px] py-[8px] rounded-xl font-bold text-sm shadow-lg shadow-emerald-600/20 transition flex items-center gap-2 hover:bg-emerald-700">
-                                    {isImporting ? <i className="fas fa-spinner fa-spin"></i> : <i className="fas fa-file-excel"></i>}
+                                    {isImporting ? <Loader2Icon className="inline-block w-[1em] h-[1em] animate-spin" /> : <FileSpreadsheetIcon className="inline-block w-[1em] h-[1em]" />}
                                     <span>{isImporting ? '가져오는 중...' : '계정 엑셀 가져오기'}</span>
                                 </button>
                             </div>
 
                             <button onClick={handleOpenAddModal} className="bg-slate-900 text-white px-[13px] py-[8px] rounded-xl font-bold text-sm shadow-lg shadow-slate-900/20 transition flex items-center gap-2">
-                                <i className="fas fa-plus"></i> 사용자 추가
+                                <PlusIcon className="inline-block w-[1em] h-[1em]" /> 사용자 추가
                             </button>
                         </>
                     )}
@@ -605,7 +606,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
             {currentUser.role === 'user' ? (
                 <div className="flex flex-col items-center justify-center p-20 bg-white rounded-[3rem] border border-slate-100 shadow-sm text-center">
                     <div className="w-20 h-20 bg-blue-50 text-blue-500 rounded-3xl flex items-center justify-center text-3xl mb-6 shadow-inner">
-                        <i className="fas fa-user-shield"></i>
+                        <ShieldCheckIcon className="inline-block w-[1em] h-[1em]" />
                     </div>
                     <h3 className="text-xl font-black text-slate-900 mb-3">개인 정보 및 보안</h3>
                     <p className="text-slate-500 mb-8 max-w-sm">
@@ -613,7 +614,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                         비밀번호 변경이 필요하시면 상단의 버튼을 눌러주세요.
                     </p>
                     <button onClick={handleOpenChangePasswordModal} className="bg-blue-600 text-white px-8 py-4 rounded-2xl font-black text-sm shadow-xl shadow-blue-200 hover:bg-blue-700 transition transform hover:scale-105 active:scale-95 flex items-center gap-3">
-                        <i className="fas fa-key"></i> 비밀번호 변경하기
+                        <KeyRoundIcon className="inline-block w-[1em] h-[1em]" /> 비밀번호 변경하기
                     </button>
                 </div>
             ) : activeTab === 'users' ? (
@@ -623,16 +624,16 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                         {/* Summary Badges */}
                         <div className="flex flex-wrap items-center gap-3">
                             <div className="flex items-center gap-2 px-[13px] py-[8px] rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
-                                <i className="fas fa-users text-slate-400"></i>
+                                <UsersIcon className="inline-block w-[1em] h-[1em] text-slate-400" />
                                 <span>활성 사용자 <strong className="text-slate-900">{permissionSummary.totalActive}</strong>명</span>
                             </div>
                             <div className="flex items-center gap-2 px-[13px] py-[8px] rounded-xl bg-teal-50 border border-teal-200 text-xs font-bold text-teal-800">
-                                <i className="fas fa-clipboard-check text-teal-600"></i>
+                                <ClipboardCheckIcon className="inline-block w-[1em] h-[1em] text-teal-600" />
                                 <span>온라인 설문 <strong className="text-teal-900">{permissionSummary.surveyCount}</strong>명</span>
                             </div>
                             {VOICE_CALLS_VISIBLE && (
                                 <div className="flex items-center gap-2 px-[13px] py-[8px] rounded-xl bg-purple-50 border border-purple-200 text-xs font-bold text-purple-800">
-                                    <i className="fas fa-microphone text-purple-600"></i>
+                                    <MicIcon className="inline-block w-[1em] h-[1em] text-purple-600" />
                                     <span>음성 녹음 분석(AI) <strong className="text-purple-900">{permissionSummary.voiceCount}</strong>명</span>
                                 </div>
                             )}
@@ -641,7 +642,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                         {/* Search & Filter Dropdown */}
                         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                             <div className="relative min-w-[200px]">
-                                <i className="fas fa-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                                <SearchIcon className="inline-block w-[1em] h-[1em] absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs" />
                                 <input
                                     type="text"
                                     value={searchQuery}
@@ -698,7 +699,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                                                 <td className="px-6 py-4 whitespace-nowrap">
                                                     {u.role === 'admin' ? (
                                                         <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200" title="관리자는 전권한 자동 허용">
-                                                            <i className="fas fa-shield-alt text-indigo-500"></i>
+                                                            <ShieldIcon className="inline-block w-[1em] h-[1em] text-indigo-500" />
                                                             관리자 (자동)
                                                         </span>
                                                     ) : (() => {
@@ -722,7 +723,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                                                                                 : 'bg-slate-100 text-slate-500 hover:bg-slate-200 border border-slate-200'
                                                                 }`}
                                                             >
-                                                                <i className={`fas ${isBusy ? 'fa-spinner fa-spin text-amber-600' : hasSurvey ? 'fa-clipboard-check text-teal-600' : 'fa-clipboard text-slate-400'}`}></i>
+                                                                {isBusy ? <Loader2Icon className="inline-block w-[1em] h-[1em] animate-spin text-amber-600" /> : hasSurvey ? <ClipboardCheckIcon className="inline-block w-[1em] h-[1em] text-teal-600" /> : <ClipboardIcon className="inline-block w-[1em] h-[1em] text-slate-400" />}
                                                                 <span>{isBusy ? '변경 중...' : isInactive ? '사용 불가' : hasSurvey ? '허용됨 (ON)' : '미부여 (OFF)'}</span>
                                                             </button>
                                                         );
@@ -734,7 +735,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                                                 <td className="px-6 py-4 whitespace-nowrap">
                                                     {u.role === 'admin' ? (
                                                         <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200" title="관리자는 전권한 자동 허용">
-                                                            <i className="fas fa-shield-alt text-indigo-500"></i>
+                                                            <ShieldIcon className="inline-block w-[1em] h-[1em] text-indigo-500" />
                                                             관리자 (자동)
                                                         </span>
                                                     ) : (() => {
@@ -758,7 +759,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                                                                                 : 'bg-slate-100 text-slate-500 hover:bg-slate-200 border border-slate-200'
                                                                 }`}
                                                             >
-                                                                <i className={`fas ${isBusy ? 'fa-spinner fa-spin text-amber-600' : hasVoice ? 'fa-microphone text-purple-600' : 'fa-microphone-slash text-slate-400'}`}></i>
+                                                                {isBusy ? <Loader2Icon className="inline-block w-[1em] h-[1em] animate-spin text-amber-600" /> : hasVoice ? <MicIcon className="inline-block w-[1em] h-[1em] text-purple-600" /> : <MicOffIcon className="inline-block w-[1em] h-[1em] text-slate-400" />}
                                                                 <span>{isBusy ? '변경 중...' : isInactive ? '사용 불가' : hasVoice ? '허용됨 (ON)' : '미부여 (OFF)'}</span>
                                                             </button>
                                                         );
@@ -840,7 +841,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                                                 {/* Online Survey Permission */}
                                                 <div className="flex items-center justify-between gap-2">
                                                     <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                                                        <i className="fas fa-clipboard-list text-teal-600"></i>
+                                                        <ClipboardListIcon className="inline-block w-[1em] h-[1em] text-teal-600" />
                                                         온라인 설문
                                                     </span>
                                                     {u.role === 'admin' ? (
@@ -862,7 +863,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                                                                             : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
                                                             }`}
                                                         >
-                                                            <i className={`fas ${isSurveyBusy ? 'fa-spinner fa-spin text-amber-600' : hasSurvey ? 'fa-clipboard-check text-teal-600' : 'fa-clipboard text-slate-400'}`}></i>
+                                                            {isSurveyBusy ? <Loader2Icon className="inline-block w-[1em] h-[1em] animate-spin text-amber-600" /> : hasSurvey ? <ClipboardCheckIcon className="inline-block w-[1em] h-[1em] text-teal-600" /> : <ClipboardIcon className="inline-block w-[1em] h-[1em] text-slate-400" />}
                                                             <span>{isSurveyBusy ? '변경 중...' : isInactive ? '사용 불가' : hasSurvey ? '허용됨 (ON)' : '미부여 (OFF)'}</span>
                                                         </button>
                                                     )}
@@ -871,7 +872,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                                                 {VOICE_CALLS_VISIBLE && (
                                                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/60">
                                                     <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                                                        <i className="fas fa-microphone text-purple-600"></i>
+                                                        <MicIcon className="inline-block w-[1em] h-[1em] text-purple-600" />
                                                         음성 녹음 분석(AI)
                                                     </span>
                                                     {u.role === 'admin' ? (
@@ -893,7 +894,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                                                                             : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
                                                             }`}
                                                         >
-                                                            <i className={`fas ${isVoiceBusy ? 'fa-spinner fa-spin text-amber-600' : hasVoice ? 'fa-microphone text-purple-600' : 'fa-microphone-slash text-slate-400'}`}></i>
+                                                            {isVoiceBusy ? <Loader2Icon className="inline-block w-[1em] h-[1em] animate-spin text-amber-600" /> : hasVoice ? <MicIcon className="inline-block w-[1em] h-[1em] text-purple-600" /> : <MicOffIcon className="inline-block w-[1em] h-[1em] text-slate-400" />}
                                                             <span>{isVoiceBusy ? '변경 중...' : isInactive ? '사용 불가' : hasVoice ? '허용됨 (ON)' : '미부여 (OFF)'}</span>
                                                         </button>
                                                     )}
@@ -936,20 +937,20 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, logs, curr
                 {/* Permission Editor - Improved Compact Grid UI */}
                 <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100">
                     <h4 className="text-sm font-extrabold text-slate-700 mb-4 flex items-center gap-2">
-                        <i className="fas fa-shield-alt text-blue-500"></i> 접근 권한 설정
+                        <ShieldIcon className="inline-block w-[1em] h-[1em] text-blue-500" /> 접근 권한 설정
                     </h4>
                     <div className="grid grid-cols-2 gap-3 max-h-64 overflow-y-auto pr-1 custom-scrollbar">
                         {(['referrals', 'suicideAttempters', 'caseAnalysis', 'data', 'reports', 'budget', 'accounts'] as (keyof Permission)[]).map(menu => (
                             <div key={menu} className="flex flex-col p-3 bg-white rounded-xl shadow-[0_2px_8px_rgba(0,0,0,0.04)] border border-slate-100/50">
                                 <div className="flex items-center gap-2 mb-2">
                                     <span className="w-6 h-6 flex items-center justify-center bg-slate-100 rounded-full text-xs text-slate-500">
-                                        {menu === 'referrals' ? <i className="fas fa-file-medical"></i> :
-                                            menu === 'suicideAttempters' ? <i className="fas fa-heartbeat"></i> :
-                                                menu === 'caseAnalysis' ? <i className="fas fa-users-cog"></i> :
-                                                    menu === 'data' ? <i className="fas fa-database"></i> :
-                                                        menu === 'reports' ? <i className="fas fa-chart-pie"></i> :
-                                                            menu === 'budget' ? <i className="fas fa-won-sign"></i> :
-                                                                <i className="fas fa-user-shield"></i>}
+                                        {menu === 'referrals' ? <FileHeartIcon className="inline-block w-[1em] h-[1em]" /> :
+                                            menu === 'suicideAttempters' ? <HeartPulseIcon className="inline-block w-[1em] h-[1em]" /> :
+                                                menu === 'caseAnalysis' ? <UserCogIcon className="inline-block w-[1em] h-[1em]" /> :
+                                                    menu === 'data' ? <DatabaseIcon className="inline-block w-[1em] h-[1em]" /> :
+                                                        menu === 'reports' ? <PieChartIcon className="inline-block w-[1em] h-[1em]" /> :
+                                                            menu === 'budget' ? <BanknoteIcon className="inline-block w-[1em] h-[1em]" /> :
+                                                                <ShieldCheckIcon className="inline-block w-[1em] h-[1em]" />}
                                     </span>
                                     <span className="text-xs font-bold text-slate-700">
                                         {menu === 'referrals' ? '의뢰관리' :

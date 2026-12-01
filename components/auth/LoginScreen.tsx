@@ -1,4 +1,5 @@
 
+import { LockIcon } from 'lucide-react';
 import React, { useState } from 'react';
 import { User } from '../../types';
 
@@ -94,7 +95,7 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, users }) => {
                     </form>
 
                     <div className="mt-10 flex items-center justify-center gap-2 text-[10px] text-slate-400 font-bold tracking-widest uppercase">
-                        <i className="fas fa-lock"></i> Authorized Access Only
+                        <LockIcon className="inline-block w-[1em] h-[1em]" /> Authorized Access Only
                     </div>
                 </div>
             </div>

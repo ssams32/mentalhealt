@@ -1,3 +1,4 @@
+import { InboxIcon } from 'lucide-react';
 import React, { useMemo, useState, useCallback, useEffect, useRef } from 'react';
 import _ from 'lodash';
 import { SuicideAttempterReferral, User, ReferralNote } from '../../types';
@@ -140,7 +141,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     if (data.length === 0) {
         return (
             <div className="flex flex-col items-center justify-center py-20 bg-slate-50/50 rounded-3xl border border-slate-100 border-dashed">
-                <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mb-4"><i className="fas fa-inbox text-slate-300 text-2xl"></i></div>
+                <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mb-4"><InboxIcon className="inline-block w-[1em] h-[1em] text-slate-300 text-2xl" /></div>
                 <p className="text-slate-500 font-bold text-lg">등록된 자살시도자가 없습니다.</p>
                 <p className="text-slate-400 text-sm mt-1">새로운 사례를 등록해주세요.</p>
             </div>

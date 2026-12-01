@@ -1,3 +1,4 @@
+import { CodeIcon, FileSpreadsheetIcon, FolderOpenIcon, HardDriveIcon } from 'lucide-react';
 import React, { useEffect, useState } from "react";
 import { Referral, SuicideAttempterReferral, Page } from "../../types";
 import PageContainer from "../layout/PageContainer";
@@ -357,7 +358,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
         <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100 flex flex-col justify-between h-64">
           <div>
             <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-2xl flex items-center justify-center text-2xl mb-4">
-              <i className="fas fa-file-excel"></i>
+              <FileSpreadsheetIcon className="inline-block w-[1em] h-[1em]" />
             </div>
             <h3 className="text-xl font-extrabold text-slate-900 mb-2">
               일반의뢰 엑셀
@@ -376,7 +377,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
         <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100 flex flex-col justify-between h-64">
           <div>
             <div className="w-12 h-12 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center text-2xl mb-4">
-              <i className="fas fa-file-excel"></i>
+              <FileSpreadsheetIcon className="inline-block w-[1em] h-[1em]" />
             </div>
             <h3 className="text-xl font-extrabold text-slate-900 mb-2">
               자살시도자 엑셀
@@ -395,7 +396,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
         <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100 flex flex-col justify-between h-64">
           <div>
             <div className="w-12 h-12 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center text-2xl mb-4">
-              <i className="fas fa-code"></i>
+              <CodeIcon className="inline-block w-[1em] h-[1em]" />
             </div>
             <h3 className="text-xl font-extrabold text-slate-900 mb-2">
               일반의뢰 JSON 백업
@@ -414,7 +415,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
         <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100 flex flex-col justify-between h-64">
           <div>
             <div className="w-12 h-12 bg-indigo-100 text-indigo-600 rounded-2xl flex items-center justify-center text-2xl mb-4">
-              <i className="fas fa-code"></i>
+              <CodeIcon className="inline-block w-[1em] h-[1em]" />
             </div>
             <h3 className="text-xl font-extrabold text-slate-900 mb-2">
               자살시도자 JSON 백업
@@ -434,7 +435,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
       <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100">
         <div className="flex items-center gap-3 mb-6">
           <div className="w-12 h-12 bg-slate-100 text-slate-600 rounded-2xl flex items-center justify-center text-2xl">
-            <i className="fas fa-folder-open"></i>
+            <FolderOpenIcon className="inline-block w-[1em] h-[1em]" />
           </div>
           <div>
             <h3 className="text-lg font-extrabold text-slate-900">
@@ -484,7 +485,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
         <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100">
           <div className="flex items-center gap-3 mb-6">
             <div className="w-12 h-12 bg-violet-100 text-violet-600 rounded-2xl flex items-center justify-center text-2xl">
-              <i className="fas fa-hard-drive"></i>
+              <HardDriveIcon className="inline-block w-[1em] h-[1em]" />
             </div>
             <div>
               <h3 className="text-lg font-extrabold text-slate-900">

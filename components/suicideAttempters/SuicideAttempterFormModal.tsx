@@ -1,3 +1,4 @@
+import { AlertCircleIcon, CircleUserIcon, FileIcon, HistoryIcon, HospitalIcon, ListIcon, Loader2Icon, MapPinnedIcon, PaperclipIcon, PenIcon, SquarePenIcon, Trash2Icon, XIcon } from 'lucide-react';
 import React, { useState, useEffect, useCallback } from 'react';
 import { SuicideAttempterReferral, ReferralNote, Attachment, User } from '../../types';
 import { GENDER_OPTIONS, PROCESSING_STATUS_OPTIONS, DISPOSAL_REASON_OPTIONS, INTERVENTION_STATUS_OPTIONS, REGISTRATION_STATUS_OPTIONS, DIAGNOSIS_OPTIONS, INFO_TARGET_OPTIONS } from '../../constants';
@@ -310,7 +311,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                     onClick={() => setIsAttachmentModalOpen(true)}
                                     className="flex items-center gap-2 px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-xl font-bold text-xs transition-all border border-indigo-100"
                                 >
-                                    <i className="fas fa-paperclip"></i>
+                                    <PaperclipIcon className="inline-block w-[1em] h-[1em]" />
                                     첨부파일 관리
                                     {formData.attachments && formData.attachments.length > 0 && (
                                         <span className="bg-indigo-600 text-white text-[10px] w-5 h-5 flex items-center justify-center rounded-full border-2 border-white font-black">
@@ -338,24 +339,24 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                     disabled={isSubmitting}
                                     className="px-6 py-2 bg-slate-900 text-white hover:bg-slate-800 rounded-xl font-black shadow-lg shadow-slate-900/10 transition-all text-xs border border-slate-900 disabled:bg-slate-500 disabled:border-slate-500 flex items-center gap-2"
                                 >
-                                    {isSubmitting && <i className="fas fa-spinner fa-spin"></i>}
+                                    {isSubmitting && <Loader2Icon className="inline-block w-[1em] h-[1em] animate-spin" />}
                                     {isSubmitting ? '저장 중...' : '저장하기'}
                                 </button>
                             </div>
 
                             <button onClick={handleModalClose} className="p-2 hover:bg-slate-100 rounded-full transition-colors">
-                                <i className="fas fa-times text-slate-400 text-xl"></i>
+                                <XIcon className="inline-block w-[1em] h-[1em] text-slate-400 text-xl" />
                             </button>
                         </div>
                     </div>
                     <form onSubmit={handleSubmit} className="space-y-0 p-10 overflow-y-auto flex-grow bg-slate-50/30">
-                        {error && <div className="bg-red-50 p-5 rounded-3xl border-2 border-red-100 mb-8 animation-shake"><p className="text-red-600 font-black text-sm flex items-center gap-2"><i className="fas fa-exclamation-circle"></i> {error}</p></div>}
+                        {error && <div className="bg-red-50 p-5 rounded-3xl border-2 border-red-100 mb-8 animation-shake"><p className="text-red-600 font-black text-sm flex items-center gap-2"><AlertCircleIcon className="inline-block w-[1em] h-[1em]" /> {error}</p></div>}
 
                         <div className="grid grid-cols-12 gap-x-5 gap-y-6">
 
                             {/* SECTION 1: IDENTITY */}
                             <div className={sectionHeaderClass}>
-                                <span className={`${sectionTitleClass} bg-blue-600 text-white border-blue-800`}><i className="fas fa-user-circle mr-2"></i> 대상자 인적사항</span>
+                                <span className={`${sectionTitleClass} bg-blue-600 text-white border-blue-800`}><CircleUserIcon className="inline-block w-[1em] h-[1em] mr-2" /> 대상자 인적사항</span>
                                 <div className="h-0.5 flex-1 bg-gradient-to-r from-blue-100 to-transparent rounded-full"></div>
                             </div>
 
@@ -393,7 +394,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
 
                             {/* SECTION 2: AGENCY & STAFF */}
                             <div className={sectionHeaderClass}>
-                                <span className={`${sectionTitleClass} bg-emerald-600 text-white border-emerald-800`}><i className="fas fa-hospital mr-2"></i> 의뢰 및 담당자 정보</span>
+                                <span className={`${sectionTitleClass} bg-emerald-600 text-white border-emerald-800`}><HospitalIcon className="inline-block w-[1em] h-[1em] mr-2" /> 의뢰 및 담당자 정보</span>
                                 <div className="h-0.5 flex-1 bg-gradient-to-r from-emerald-100 to-transparent rounded-full"></div>
                             </div>
                             <div className="col-span-12 md:col-span-3">
@@ -436,7 +437,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
 
                             {/* SECTION 3: LOCATION & STATUS */}
                             <div className={sectionHeaderClass}>
-                                <span className={`${sectionTitleClass} bg-indigo-600 text-white border-indigo-800`}><i className="fas fa-map-marked-alt mr-2"></i> 거주지 및 서비스 상태</span>
+                                <span className={`${sectionTitleClass} bg-indigo-600 text-white border-indigo-800`}><MapPinnedIcon className="inline-block w-[1em] h-[1em] mr-2" /> 거주지 및 서비스 상태</span>
                                 <div className="h-0.5 flex-1 bg-gradient-to-r from-indigo-100 to-transparent rounded-full"></div>
                             </div>
                             <div className="col-span-12 md:col-span-4">
@@ -460,7 +461,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
 
                             {/* SECTION 4: PATH & FOLLOW-UP */}
                             <div className={sectionHeaderClass}>
-                                <span className={`${sectionTitleClass} bg-slate-700 text-white border-slate-900`}><i className="fas fa-stream mr-2"></i> 개입 경로 및 사후 상태</span>
+                                <span className={`${sectionTitleClass} bg-slate-700 text-white border-slate-900`}><ListIcon className="inline-block w-[1em] h-[1em] mr-2" /> 개입 경로 및 사후 상태</span>
                                 <div className="h-0.5 flex-1 bg-gradient-to-r from-slate-200 to-transparent rounded-full"></div>
                             </div>
                             <div className="col-span-12 md:col-span-4">
@@ -515,13 +516,13 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
 
                             {/* SECTION 5: NOTES */}
                             <div className={sectionHeaderClass}>
-                                <span className={`${sectionTitleClass} bg-amber-500 text-white border-amber-700`}><i className="fas fa-edit mr-2"></i> 상담/개입내역 기록</span>
+                                <span className={`${sectionTitleClass} bg-amber-500 text-white border-amber-700`}><SquarePenIcon className="inline-block w-[1em] h-[1em] mr-2" /> 상담/개입내역 기록</span>
                                 <div className="h-0.5 flex-1 bg-gradient-to-r from-amber-100 to-transparent rounded-full"></div>
                             </div>
 
                             <div className="col-span-12 md:col-span-12 flex flex-col h-full pt-2">
                                 <label className="flex items-center justify-between text-[11px] font-black text-slate-400 mb-3 uppercase pl-1">
-                                    <span><i className="fas fa-history mr-1 opacity-50"></i> 과거 기록 아카이브</span>
+                                    <span><HistoryIcon className="inline-block w-[1em] h-[1em] mr-1 opacity-50" /> 과거 기록 아카이브</span>
                                     <span className="font-bold">기록 담당: {currentUser.name}</span>
                                 </label>
 
@@ -535,8 +536,8 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                                             <div className="text-xs font-bold text-amber-600/80">{note.author} <span className="text-slate-400 font-normal ml-1">{note.createdAt}</span></div>
                                                             {editingNoteId !== note.id && (
                                                                 <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                                                    <button type="button" onClick={() => handleEditStart(note)} className="text-slate-400 hover:text-blue-500"><i className="fas fa-pen text-[10px]"></i></button>
-                                                                    <button type="button" onClick={() => handleDeleteNote(note.id)} className="text-slate-400 hover:text-red-500"><i className="fas fa-trash text-[10px]"></i></button>
+                                                                    <button type="button" onClick={() => handleEditStart(note)} className="text-slate-400 hover:text-blue-500"><PenIcon className="inline-block w-[1em] h-[1em] text-[10px]" /></button>
+                                                                    <button type="button" onClick={() => handleDeleteNote(note.id)} className="text-slate-400 hover:text-red-500"><Trash2Icon className="inline-block w-[1em] h-[1em] text-[10px]" /></button>
                                                                 </div>
                                                             )}
                                                         </div>
@@ -570,13 +571,13 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                             <div className={`${sectionHeaderClass} bg-slate-50/50 p-4 rounded-2xl border border-slate-100`}>
                                 <div className="flex items-center gap-3">
                                     <span className={`${sectionTitleClass} bg-indigo-600 text-white border-indigo-800`}>
-                                        <i className="fas fa-paperclip mr-2"></i> 첨부파일 일람
+                                        <PaperclipIcon className="inline-block w-[1em] h-[1em] mr-2" /> 첨부파일 일람
                                     </span>
                                     {formData.attachments && formData.attachments.length > 0 ? (
                                         <div className="flex flex-wrap gap-2 ml-4">
                                             {formData.attachments.map(att => (
                                                 <span key={att.id} className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-[10px] font-bold text-slate-500 shadow-sm flex items-center gap-1">
-                                                    <i className="fas fa-file text-indigo-400"></i>
+                                                    <FileIcon className="inline-block w-[1em] h-[1em] text-indigo-400" />
                                                     {att.name}
                                                 </span>
                                             ))}

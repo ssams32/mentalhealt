@@ -1,4 +1,5 @@
 
+import { BarChart3Icon } from 'lucide-react';
 import React from 'react';
 
 interface StatCardProps {
@@ -27,7 +28,7 @@ const StatCard: React.FC<StatCardProps> = ({ title, value, color }) => (
             </p>
         </div>
         <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-white text-lg shadow-lg ${color}`}>
-            <i className="fas fa-chart-bar"></i>
+            <BarChart3Icon className="inline-block w-[1em] h-[1em]" />
         </div>
     </div>
 );

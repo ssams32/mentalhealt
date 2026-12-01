@@ -1,3 +1,4 @@
+import { MinusIcon, PlusIcon, Undo2Icon } from 'lucide-react';
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Upload, FileText, Image as ImageIcon, Trash2, Eye, Download, Search, Loader2 } from 'lucide-react';
 // import { createWorker } from 'tesseract.js';
@@ -499,14 +500,14 @@ const DocumentAttachmentModal: React.FC<DocumentAttachmentModalProps> = ({
                                                 {(!previewUrl?.includes('drive.google.com') && (selectedFile.type.startsWith('image/') || selectedFile.type === 'application/pdf')) && (
                                                     <div className="flex items-center bg-slate-100 rounded-lg p-1 mr-2">
                                                         <button onClick={handleZoomOut} className="p-[8px] hover:bg-white rounded-md transition-colors text-slate-600" title="축소">
-                                                            <i className="fas fa-minus text-xs"></i>
+                                                            <MinusIcon className="inline-block w-[1em] h-[1em] text-xs" />
                                                         </button>
                                                         <span className="text-xs font-mono w-12 text-center text-slate-600">{Math.round(zoomLevel * 100)}%</span>
                                                         <button onClick={handleZoomIn} className="p-[8px] hover:bg-white rounded-md transition-colors text-slate-600" title="확대">
-                                                            <i className="fas fa-plus text-xs"></i>
+                                                            <PlusIcon className="inline-block w-[1em] h-[1em] text-xs" />
                                                         </button>
                                                         <button onClick={handleZoomReset} className="p-[8px] hover:bg-white rounded-md transition-colors text-slate-600 ml-1" title="초기화">
-                                                            <i className="fas fa-undo text-xs"></i>
+                                                            <Undo2Icon className="inline-block w-[1em] h-[1em] text-xs" />
                                                         </button>
                                                     </div>
                                                 )}
