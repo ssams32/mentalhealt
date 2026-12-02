@@ -1275,6 +1275,9 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
             }
             body.surveyPublicUrl = raw;
         }
+        if (body.homeWorkQueueVisible !== undefined && typeof body.homeWorkQueueVisible !== 'boolean') {
+            return res.status(400).json({ success: false, error: '홈 화면 "오늘 할 일" 표시 설정은 켜기 또는 끄기여야 합니다.' });
+        }
         const merged = { ...current, ...body, setupCompleted: true };
         await persistData('Settings', merged);
         res.json({ success: true, settings: merged });

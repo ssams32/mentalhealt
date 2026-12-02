@@ -416,3 +416,70 @@ describe('changing and removing a category', () => {
         assert.equal((await api.call('admin', 'DELETE', '/categories/cat-pc')).status, 404);
     }));
 });
+
+describe('stacking furniture in a room', () => {
+    const desk = { id: 'o-desk', kind: 'desk-dual', label: '김직원 책상', x: 1, y: 1, width: 2, depth: 1, rotation: 0 };
+    const drawer = { id: 'o-drawer', kind: 'drawer-mobile', label: '이동 서랍', x: 1, y: 1, width: 1, depth: 1, rotation: 0, level: 'under' };
+    const printer = { id: 'o-printer', kind: 'printer', label: '프린터', x: 2, y: 1, width: 1, depth: 1, rotation: 0, level: 'top' };
+    const save = (api, objects) => api.call('admin', 'PUT', '/rooms/room-a/layout', { gridWidth: 10, gridDepth: 8, objects });
+    const layout = async (api) => (await api.call('staff', 'GET', '/rooms/room-a/layout')).json.data;
+
+    it('lets a piece go under or on top of another piece and remembers where it was put', withApi(async (api) => {
+        assert.equal((await save(api, [desk, drawer, printer])).status, 200);
+        assert.deepEqual((await layout(api)).objects.map(o => [o.label, o.level]), [['김직원 책상', 'floor'], ['이동 서랍', 'under'], ['프린터', 'top']]);
+    }));
+
+    it('still refuses two pieces in the same spot on the same level', withApi(async (api) => {
+        assert.equal((await save(api, [desk, { ...drawer, level: 'floor' }])).status, 400);
+        assert.equal((await save(api, [desk, printer, { ...printer, id: 'o-printer-2' }])).status, 400);
+        assert.equal((await save(api, [desk, { ...printer, level: 'somewhere' }])).status, 400);
+    }));
+});
+
+describe('characters and seats', () => {
+    const avatar = { hairStyle: 'ponytail', topColor: 'mint', hat: 'cap' };
+    const desk = { id: 'o-desk', kind: 'desk-dual', label: '1번 자리', x: 1, y: 1, width: 2, depth: 1, rotation: 0, userId: 'staff' };
+    const other = { id: 'o-desk-2', kind: 'desk-dual', label: '2번 자리', x: 4, y: 1, width: 2, depth: 1, rotation: 0 };
+    const save = (api, room, objects) => api.call('admin', 'PUT', `/rooms/${room}/layout`, { gridWidth: 10, gridDepth: 8, objects });
+    const layout = async (api, room = 'room-a') => (await api.call('staff', 'GET', `/rooms/${room}/layout`)).json.data;
+    const withUsers = (run) => withApi(async (api) => {
+        api.tables.Users = Object.values(USERS).map(user => ({ ...user, status: 'active' })).concat([{ id: 'gone', name: '퇴사자', role: 'user', status: 'suspended' }]);
+        await run(api);
+    });
+
+    it('lets each person save their own character and read it back', withUsers(async (api) => {
+        assert.equal((await api.call('staff', 'GET', '/avatars/me')).json.data, null);
+        assert.equal((await api.call('staff', 'PUT', '/avatars/me', { avatar })).status, 200);
+        assert.deepEqual((await api.call('staff', 'GET', '/avatars/me')).json.data, avatar);
+        assert.equal((await api.call('lead', 'GET', '/avatars/me')).json.data, null);
+    }));
+
+    it('refuses a character that is not a small set of plain choices', withUsers(async (api) => {
+        assert.equal((await api.call('staff', 'PUT', '/avatars/me', { avatar: 'cat' })).status, 400);
+        assert.equal((await api.call('staff', 'PUT', '/avatars/me', { avatar: { hairStyle: '<script>' } })).status, 400);
+        assert.equal((await api.call('staff', 'PUT', '/avatars/me', { avatar: { hairStyle: ['a'] } })).status, 400);
+        assert.equal((await api.call('staff', 'PUT', '/avatars/me', { avatar: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`part${String.fromCharCode(97 + (i % 26))}${i > 25 ? 'x' : ''}`, 'a'])) })).status, 400);
+    }));
+
+    it('shows the owner of a seat, with name and character, to everyone who opens the room', withUsers(async (api) => {
+        await api.call('staff', 'PUT', '/avatars/me', { avatar });
+        assert.equal((await save(api, 'room-a', [desk, other])).status, 200);
+        const data = await layout(api);
+        assert.deepEqual(data.objects.map(o => [o.label, o.userId]), [['1번 자리', 'staff'], ['2번 자리', null]]);
+        assert.deepEqual(data.people, [{ userId: 'staff', name: '김직원', avatar }]);
+    }));
+
+    it('gives a person one seat only: assigning a new seat frees the old one, in any room', withUsers(async (api) => {
+        await save(api, 'room-a', [desk, other]);
+        await save(api, 'room-b', [{ ...desk, id: 'o-b', label: '상담실 자리' }]);
+        assert.deepEqual((await layout(api, 'room-a')).objects.map(o => o.userId), [null, null]);
+        assert.deepEqual((await layout(api, 'room-b')).objects.map(o => o.userId), ['staff']);
+        assert.equal((await save(api, 'room-a', [desk, { ...other, userId: 'staff' }])).status, 400);
+    }));
+
+    it('accepts only active staff as seat owners', withUsers(async (api) => {
+        assert.equal((await save(api, 'room-a', [{ ...desk, userId: 'gone' }])).status, 400);
+        assert.equal((await save(api, 'room-a', [{ ...desk, userId: 'nobody' }])).status, 400);
+        assert.equal((await save(api, 'room-a', [{ ...desk, userId: null }])).status, 200);
+    }));
+});

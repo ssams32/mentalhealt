@@ -125,7 +125,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     };
 
     return (
-        <div className="p-4 md:p-6 max-w-6xl mx-auto">
+        <div className={`p-4 md:p-6 mx-auto ${tab === 'map' ? 'max-w-[100rem]' : 'max-w-6xl'}`}>
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 mb-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>

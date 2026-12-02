@@ -1,3 +1,8 @@
+import { FURNITURE_KINDS, FurnitureKind, Level, Shape } from './officeCatalog';
+
+export { FURNITURE_KINDS };
+export type { FurnitureKind, Level };
+
 export interface LayoutObject {
     id: string;
     furnitureId?: string | null;
@@ -8,122 +13,21 @@ export interface LayoutObject {
     width: number;
     depth: number;
     rotation: number;
+    level?: Level;
+    userId?: string | null;
 }
 
-export interface FurnitureKind {
-    kind: string;
-    name: string;
-    width: number;
-    depth: number;
-    height: number;
-    color: string;
-}
-
-export const FURNITURE_KINDS: FurnitureKind[] = [
-    { kind: 'desk', name: '책상', width: 2, depth: 1, height: 44, color: '#d9a566' },
-    { kind: 'table', name: '회의 테이블', width: 3, depth: 2, height: 24, color: '#c98f55' },
-    { kind: 'chair', name: '의자', width: 1, depth: 1, height: 30, color: '#5b8def' },
-    { kind: 'sofa', name: '소파', width: 2, depth: 1, height: 24, color: '#9a86d1' },
-    { kind: 'cabinet', name: '캐비닛', width: 1, depth: 1, height: 58, color: '#9aa5b1' },
-    { kind: 'bookshelf', name: '책장', width: 2, depth: 1, height: 62, color: '#b07d4f' },
-    { kind: 'drawer', name: '서랍장', width: 1, depth: 1, height: 28, color: '#c7a37c' },
-    { kind: 'pc', name: '컴퓨터', width: 1, depth: 1, height: 40, color: '#4b5563' },
-    { kind: 'printer', name: '프린터·복합기', width: 1, depth: 1, height: 30, color: '#7b8794' },
-    { kind: 'fridge', name: '냉장고', width: 1, depth: 1, height: 64, color: '#cfd8e3' },
-    { kind: 'box', name: '기타', width: 1, depth: 1, height: 24, color: '#f0a63a' },
-];
-
-type PartSpec = [x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, color: string];
-
-const legs = (inset: number, size: number, height: number, color: string): PartSpec[] => [
-    [inset, inset, inset + size, inset + size, 0, height, color],
-    [1 - inset - size, inset, 1 - inset, inset + size, 0, height, color],
-    [inset, 1 - inset - size, inset + size, 1 - inset, 0, height, color],
-    [1 - inset - size, 1 - inset - size, 1 - inset, 1 - inset, 0, height, color],
-];
-const BOOK_COLORS = ['#e06c5a', '#4f8fd6', '#5fae6e', '#e2b04a', '#8e6fc9'];
-const books = (shelfTop: number, offset: number): PartSpec[] => [0.09, 0.26, 0.43, 0.6, 0.77].map((x, i) => (
-    [x, 0.3, x + 0.14, 0.82, shelfTop, shelfTop + 11 + ((i + offset) % 3), BOOK_COLORS[(i + offset) % BOOK_COLORS.length]] as PartSpec
-));
-
-/** Shape of each kind as boxes inside its unit floor square (x, y from 0 to 1; heights in pixels), facing the front-left. */
-const PARTS: Record<string, PartSpec[]> = {
-    desk: [
-        ...legs(0.04, 0.07, 19, '#8b6a44'),
-        [0, 0, 1, 1, 19, 23, '#d9a566'],
-        [0.46, 0.2, 0.54, 0.32, 23, 27, '#475569'],
-        [0.3, 0.22, 0.7, 0.3, 27, 44, '#334155'],
-        [0.36, 0.56, 0.64, 0.76, 23, 24, '#e2e8f0'],
-    ],
-    table: [...legs(0.04, 0.06, 20, '#8b6a44'), [0, 0, 1, 1, 20, 24, '#c98f55']],
-    chair: [
-        ...legs(0.2, 0.09, 11, '#475569'),
-        [0.16, 0.16, 0.84, 0.84, 11, 15, '#5b8def'],
-        [0.16, 0.16, 0.84, 0.26, 15, 30, '#4a7be0'],
-    ],
-    sofa: [
-        [0, 0, 1, 0.24, 0, 24, '#8a75c4'],
-        [0, 0.24, 1, 1, 0, 10, '#9a86d1'],
-        [0, 0.24, 0.1, 1, 10, 16, '#8a75c4'],
-        [0.9, 0.24, 1, 1, 10, 16, '#8a75c4'],
-        [0.12, 0.26, 0.49, 0.96, 10, 13, '#b7a7e6'],
-        [0.51, 0.26, 0.88, 0.96, 10, 13, '#b7a7e6'],
-    ],
-    cabinet: [
-        [0.06, 0.06, 0.94, 0.94, 0, 58, '#9aa5b1'],
-        [0.4, 0.94, 0.46, 0.97, 24, 34, '#475569'],
-        [0.54, 0.94, 0.6, 0.97, 24, 34, '#475569'],
-    ],
-    bookshelf: [
-        [0, 0, 1, 0.14, 0, 62, '#9c6c40'],
-        [0, 0.14, 0.05, 0.9, 0, 62, '#b07d4f'],
-        [0.95, 0.14, 1, 0.9, 0, 62, '#b07d4f'],
-        [0.05, 0.14, 0.95, 0.9, 0, 3, '#b07d4f'],
-        ...books(3, 0),
-        [0.05, 0.14, 0.95, 0.9, 20, 22, '#b07d4f'],
-        ...books(22, 2),
-        [0.05, 0.14, 0.95, 0.9, 40, 42, '#b07d4f'],
-        ...books(42, 4),
-        [0.05, 0.14, 0.95, 0.9, 59, 62, '#b07d4f'],
-    ],
-    drawer: [
-        [0.08, 0.1, 0.92, 0.92, 0, 28, '#c7a37c'],
-        [0.35, 0.92, 0.65, 0.95, 5, 7, '#6b4f2e'],
-        [0.35, 0.92, 0.65, 0.95, 13, 15, '#6b4f2e'],
-        [0.35, 0.92, 0.65, 0.95, 21, 23, '#6b4f2e'],
-    ],
-    pc: [
-        ...legs(0.05, 0.08, 15, '#8b6a44'),
-        [0.62, 0.3, 0.86, 0.8, 0, 14, '#374151'],
-        [0.02, 0.06, 0.98, 0.94, 15, 18, '#d9a566'],
-        [0.42, 0.26, 0.54, 0.4, 18, 22, '#475569'],
-        [0.22, 0.3, 0.74, 0.37, 22, 40, '#334155'],
-        [0.3, 0.6, 0.66, 0.8, 18, 19, '#e2e8f0'],
-    ],
-    printer: [
-        [0.1, 0.12, 0.9, 0.88, 0, 18, '#7b8794'],
-        [0.1, 0.12, 0.9, 0.7, 18, 24, '#9aa7b6'],
-        [0.62, 0.72, 0.88, 0.86, 18, 20, '#334155'],
-        [0.25, 0.88, 0.75, 0.98, 8, 10, '#f8fafc'],
-        [0.3, 0.14, 0.7, 0.2, 24, 30, '#f8fafc'],
-    ],
-    fridge: [
-        [0.08, 0.08, 0.92, 0.92, 0, 36, '#cfd8e3'],
-        [0.08, 0.08, 0.92, 0.92, 37, 64, '#dbe3ec'],
-        [0.78, 0.92, 0.83, 0.95, 14, 30, '#64748b'],
-        [0.78, 0.92, 0.83, 0.95, 42, 58, '#64748b'],
-    ],
-    box: [[0.05, 0.05, 0.95, 0.95, 0, 24, '#f0a63a']],
-};
-
-const FALLBACK_KIND = FURNITURE_KINDS[FURNITURE_KINDS.length - 1];
+const KIND_BY_ID = new Map(FURNITURE_KINDS.map(kind => [kind.kind, kind]));
+const FALLBACK_KIND = KIND_BY_ID.get('box') as FurnitureKind;
 
 export function furnitureKind(kind: string): FurnitureKind {
-    return FURNITURE_KINDS.find(k => k.kind === kind) || FALLBACK_KIND;
+    return KIND_BY_ID.get(kind) || FALLBACK_KIND;
 }
 
 type Footprint = Pick<LayoutObject, 'width' | 'depth' | 'rotation'>;
-type Placed = Pick<LayoutObject, 'id' | 'x' | 'y' | 'width' | 'depth' | 'rotation'>;
+type Placed = Pick<LayoutObject, 'id' | 'x' | 'y' | 'width' | 'depth' | 'rotation'> & { level?: Level };
+
+export const levelOf = (object: { level?: Level }): Level => object.level || 'floor';
 
 export function footprintOf(object: Footprint): { width: number; depth: number } {
     const turned = object.rotation === 90 || object.rotation === 270;
@@ -136,19 +40,27 @@ const overlaps = (a: Placed, b: Placed) => {
     return a.x < b.x + fb.width && a.x + fa.width > b.x && a.y < b.y + fb.depth && a.y + fa.depth > b.y;
 };
 
+/** A piece fits when it is inside the room and no other piece on the same level (floor, on top, underneath) is in its way. */
 export function canPlace(object: Placed, others: Placed[], gridWidth: number, gridDepth: number): boolean {
     const { width, depth } = footprintOf(object);
     if (object.x < 0 || object.y < 0 || object.x + width > gridWidth || object.y + depth > gridDepth) return false;
-    return others.every(other => other.id === object.id || !overlaps(object, other));
+    return others.every(other => other.id === object.id || levelOf(other) !== levelOf(object) || !overlaps(object, other));
 }
 
-export function firstFreeCell(size: { width: number; depth: number }, objects: Placed[], gridWidth: number, gridDepth: number): { x: number; y: number } | null {
+export function firstFreeCell(piece: { width: number; depth: number; level?: Level }, objects: Placed[], gridWidth: number, gridDepth: number): { x: number; y: number } | null {
     for (let y = 0; y < gridDepth; y += 1) {
         for (let x = 0; x < gridWidth; x += 1) {
-            if (canPlace({ id: '', x, y, width: size.width, depth: size.depth, rotation: 0 }, objects, gridWidth, gridDepth)) return { x, y };
+            if (canPlace({ id: '', x, y, width: piece.width, depth: piece.depth, rotation: 0, level: piece.level }, objects, gridWidth, gridDepth)) return { x, y };
         }
     }
     return null;
+}
+
+/** Height a piece rests at: the floor, or for a piece put on top, the surface of the tallest floor piece beneath it. */
+export function elevationOf(object: LayoutObject, objects: LayoutObject[]): number {
+    if (levelOf(object) !== 'top') return 0;
+    const supports = objects.filter(other => other.id !== object.id && levelOf(other) === 'floor' && overlaps(object, other));
+    return Math.max(0, ...supports.map(support => { const kind = furnitureKind(support.kind); return kind.surface ?? kind.height; }));
 }
 
 function backToFront<T>(items: T[], behind: (a: T, b: T) => boolean, nearness: (item: T) => number): T[] {
@@ -170,32 +82,79 @@ export function drawOrder<T extends Placed>(objects: T[]): T[] {
     return backToFront(objects, behind, (o) => { const f = footprintOf(o); return o.x + o.y + (f.width + f.depth) / 2; });
 }
 
-export interface ScenePart { x0: number; y0: number; x1: number; y1: number; z0: number; z1: number; color: string; }
+export interface ScenePart {
+    type: 'box' | 'cyl';
+    x0: number; y0: number; x1: number; y1: number; z0: number; z1: number;
+    color: string;
+    top?: string;
+    front?: string;
+    frontFace?: 'x' | 'y';
+}
 
 const EDGE = 1e-9;
-const QUARTER_TURNS: Array<(u0: number, v0: number, u1: number, v1: number) => [number, number, number, number]> = [
-    (u0, v0, u1, v1) => [u0, v0, u1, v1],
-    (u0, v0, u1, v1) => [1 - v1, u0, 1 - v0, u1],
-    (u0, v0, u1, v1) => [1 - u1, 1 - v1, 1 - u0, 1 - v0],
-    (u0, v0, u1, v1) => [v0, 1 - u1, v1, 1 - u0],
-];
+const FRONT_FACE_BY_QUARTER: Array<'x' | 'y' | undefined> = ['y', undefined, undefined, 'x'];
+const partBehind = (a: ScenePart, b: ScenePart) => a.x1 <= b.x0 + EDGE || a.y1 <= b.y0 + EDGE || a.z1 <= b.z0 + EDGE;
+const partNearness = (part: ScenePart) => part.x0 + part.x1 + part.y0 + part.y1 + (part.z0 + part.z1) / 100;
 
-/** The boxes a piece is drawn from, in room cells and pixel heights, turned with the piece and listed back to front. */
-export function partsOf(object: LayoutObject): ScenePart[] {
-    const { width, depth } = footprintOf(object);
-    const turn = QUARTER_TURNS[(((object.rotation / 90) % 4) + 4) % 4];
-    const parts = (PARTS[object.kind] || PARTS[FALLBACK_KIND.kind]).map(([u0, v0, u1, v1, z0, z1, color]) => {
-        const [x0, y0, x1, y1] = turn(u0, v0, u1, v1);
-        return { x0: object.x + x0 * width, y0: object.y + y0 * depth, x1: object.x + x1 * width, y1: object.y + y1 * depth, z0, z1, color };
+function placedParts(object: LayoutObject, elevation: number): ScenePart[] {
+    const kind = furnitureKind(object.kind);
+    const quarter = (((object.rotation / 90) % 4) + 4) % 4;
+    const [scaleX, scaleY] = [object.width / kind.width, object.depth / kind.depth];
+    const turn = (u: number, v: number): [number, number] => {
+        const [a, b] = [u * scaleX, v * scaleY];
+        return [[a, b], [object.depth - b, a], [object.width - a, object.depth - b], [b, object.width - a]][quarter] as [number, number];
+    };
+    return kind.shapes.map((shape: Shape) => {
+        const [ua, va, ub, vb] = shape.type === 'box' ? [shape.x0, shape.y0, shape.x1, shape.y1] : [shape.cx - shape.r, shape.cy - shape.r, shape.cx + shape.r, shape.cy + shape.r];
+        const [[xa, ya], [xb, yb]] = [turn(ua, va), turn(ub, vb)];
+        const frontFace = shape.type === 'box' && shape.front ? FRONT_FACE_BY_QUARTER[quarter] : undefined;
+        return {
+            type: shape.type,
+            x0: object.x + Math.min(xa, xb), y0: object.y + Math.min(ya, yb), x1: object.x + Math.max(xa, xb), y1: object.y + Math.max(ya, yb),
+            z0: elevation + shape.z0, z1: elevation + shape.z1,
+            color: shape.color,
+            ...(shape.top ? { top: shape.top } : {}),
+            ...(frontFace && shape.type === 'box' ? { front: shape.front, frontFace } : {}),
+        };
     });
-    const behind = (a: ScenePart, b: ScenePart) => a.x1 <= b.x0 + EDGE || a.y1 <= b.y0 + EDGE || a.z1 <= b.z0 + EDGE;
-    return backToFront(parts, behind, part => part.x0 + part.x1 + part.y0 + part.y1 + (part.z0 + part.z1) / 100);
+}
+
+/** The boxes and cylinders a piece is drawn from, in room cells and pixel heights, turned with the piece and listed back to front. */
+export function partsOf(object: LayoutObject, elevation: number = 0): ScenePart[] {
+    return backToFront(placedParts(object, elevation), partBehind, partNearness);
+}
+
+/**
+ * Everything to paint for a room, back to front. Pieces that share floor space (one under or on top of
+ * another) are sorted together part by part, so a drawer under a desk shows between the desk's legs and top.
+ */
+export function sceneParts(objects: LayoutObject[]): Array<{ objectId: string; part: ScenePart }> {
+    const group = objects.map((_, index) => index);
+    const find = (index: number): number => (group[index] === index ? index : (group[index] = find(group[index])));
+    objects.forEach((a, i) => objects.forEach((b, j) => { if (j > i && overlaps(a, b)) group[find(i)] = find(j); }));
+    const stacks = new Map<number, LayoutObject[]>();
+    objects.forEach((object, index) => stacks.set(find(index), [...(stacks.get(find(index)) || []), object]));
+    const bounds = [...stacks.values()].map((stack, index) => {
+        const x0 = Math.min(...stack.map(o => o.x));
+        const y0 = Math.min(...stack.map(o => o.y));
+        return {
+            id: String(index), stack, x: x0, y: y0, rotation: 0,
+            width: Math.max(...stack.map(o => o.x + footprintOf(o).width)) - x0,
+            depth: Math.max(...stack.map(o => o.y + footprintOf(o).depth)) - y0,
+        };
+    });
+    return drawOrder(bounds).flatMap(({ stack }) => {
+        const tagged = stack.flatMap(object => placedParts(object, elevationOf(object, objects)).map(part => ({ objectId: object.id, part })));
+        return backToFront(tagged, (a, b) => partBehind(a.part, b.part), item => partNearness(item.part));
+    });
 }
 
 const HALF_TILE_WIDTH = 32;
 const HALF_TILE_HEIGHT = 16;
 const MARGIN = 28;
 export const WALL_HEIGHT = 84;
+
+type Project = (x: number, y: number, z?: number) => { sx: number; sy: number };
 
 /** Isometric drawing frame of a room of `gridWidth` × `gridDepth` cells: size, projection and its inverse on the floor. */
 export function sceneOf(gridWidth: number, gridDepth: number) {
@@ -206,13 +165,14 @@ export function sceneOf(gridWidth: number, gridDepth: number) {
         const down = (sy - originY) / HALF_TILE_HEIGHT;
         return { x: (across + down) / 2, y: (down - across) / 2 };
     };
+    const project: Project = (x, y, z = 0) => ({
+        sx: originX + (x - y) * HALF_TILE_WIDTH,
+        sy: originY + (x + y) * HALF_TILE_HEIGHT - z,
+    });
     return {
         width: (gridWidth + gridDepth) * HALF_TILE_WIDTH + MARGIN * 2,
         height: (gridWidth + gridDepth) * HALF_TILE_HEIGHT + WALL_HEIGHT + MARGIN * 2,
-        project: (x: number, y: number, z: number = 0) => ({
-            sx: originX + (x - y) * HALF_TILE_WIDTH,
-            sy: originY + (x + y) * HALF_TILE_HEIGHT - z,
-        }),
+        project,
         pointAt,
         cellAt: (sx: number, sy: number) => {
             const point = pointAt(sx, sy);
@@ -222,6 +182,63 @@ export function sceneOf(gridWidth: number, gridDepth: number) {
 }
 
 export function shade(hex: string, factor: number): string {
-    const channel = (start: number) => Math.round(parseInt(hex.slice(start, start + 2), 16) * factor).toString(16).padStart(2, '0');
+    const channel = (start: number) => Math.min(255, Math.round(parseInt(hex.slice(start, start + 2), 16) * factor)).toString(16).padStart(2, '0');
     return `#${channel(1)}${channel(3)}${channel(5)}`;
+}
+
+const ROUND_STEPS = 14;
+const pointsText = (corners: Array<{ sx: number; sy: number }>) => corners.map(corner => `${Math.round(corner.sx * 10) / 10},${Math.round(corner.sy * 10) / 10}`).join(' ');
+
+function hullOf(points: Array<{ sx: number; sy: number }>) {
+    const sorted = [...points].sort((a, b) => a.sx - b.sx || a.sy - b.sy);
+    const cross = (o: typeof sorted[0], a: typeof sorted[0], b: typeof sorted[0]) => (a.sx - o.sx) * (b.sy - o.sy) - (a.sy - o.sy) * (b.sx - o.sx);
+    const half = (list: typeof sorted) => list.reduce<typeof sorted>((chain, point) => {
+        while (chain.length >= 2 && cross(chain[chain.length - 2], chain[chain.length - 1], point) <= 0) chain.pop();
+        return [...chain, point];
+    }, []);
+    const lower = half(sorted);
+    const upper = half([...sorted].reverse());
+    return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+}
+
+/** The visible faces of a part as SVG polygons, with the lighting applied: side faces darker, a lit front (a screen) kept bright. */
+export function facesOf(part: ScenePart, project: Project): Array<{ points: string; fill: string }> {
+    const { x0, y0, x1, y1, z0, z1, color } = part;
+    if (part.type === 'cyl') {
+        const [cx, cy, rx, ry] = [(x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2];
+        const ring = (z: number) => Array.from({ length: ROUND_STEPS }, (_, i) => {
+            const angle = (i / ROUND_STEPS) * Math.PI * 2;
+            return project(cx + Math.cos(angle) * rx, cy + Math.sin(angle) * ry, z);
+        });
+        return [
+            { points: pointsText(hullOf([...ring(z0), ...ring(z1)])), fill: shade(color, 0.78) },
+            { points: pointsText(ring(z1)), fill: part.top || color },
+        ];
+    }
+    return [
+        { points: pointsText([project(x0, y1, z0), project(x1, y1, z0), project(x1, y1, z1), project(x0, y1, z1)]), fill: part.frontFace === 'y' && part.front ? part.front : shade(color, 0.86) },
+        { points: pointsText([project(x1, y0, z0), project(x1, y1, z0), project(x1, y1, z1), project(x1, y0, z1)]), fill: part.frontFace === 'x' && part.front ? shade(part.front, 0.9) : shade(color, 0.7) },
+        { points: pointsText([project(x0, y0, z1), project(x1, y0, z1), project(x1, y1, z1), project(x0, y1, z1)]), fill: part.top || color },
+    ];
+}
+
+type Sample = [kind: string, x: number, y: number, rotation?: number, level?: Level, label?: string];
+const SAMPLE_OFFICE: Sample[] = [
+    ['plant', 0, 0],
+    ['desk-dual', 1, 1, 0, 'floor', '1번 자리'], ['drawer-mobile', 2, 1, 0, 'under'], ['pc-tower', 1, 1, 0, 'under'], ['chair-office', 1, 2, 180],
+    ['desk-dual-drawer', 4, 1, 0, 'floor', '2번 자리'], ['pc-tower', 4, 1, 0, 'under'], ['chair-mesh', 4, 2, 180],
+    ['desk-empty', 7, 1, 0, 'floor', '3번 자리'], ['monitor-dual', 7, 1, 0, 'top'], ['drawer-mobile', 8, 1, 0, 'under'], ['chair-office', 7, 2, 180],
+    ['cabinet', 10, 0], ['file-cabinet', 11, 0], ['trash', 3, 2],
+    ['bookshelf', 0, 3, 270], ['cabinet-low', 0, 5, 270], ['printer', 0, 5, 270, 'top'], ['mfp', 0, 6, 270], ['water', 0, 7, 270], ['fridge-small', 0, 8, 270], ['microwave', 0, 8, 270, 'top'],
+    ['table', 4, 6, 0, 'floor', '회의 테이블'], ['laptop', 5, 6, 0, 'top'], ['chair', 4, 5], ['chair', 5, 5], ['chair', 6, 5], ['chair', 4, 8, 180], ['chair', 5, 8, 180], ['chair', 6, 8, 180],
+    ['whiteboard', 8, 4], ['rug', 9, 6, 0, 'under'], ['sofa', 9, 6, 270], ['table-tea', 10, 6, 90], ['plant-large', 11, 9], ['air-conditioner', 11, 2],
+];
+
+/** A furnished example office for an empty room; pieces that do not fit the room are left out. */
+export function sampleLayout(gridWidth: number, gridDepth: number): LayoutObject[] {
+    return SAMPLE_OFFICE.reduce<LayoutObject[]>((placed, [kindId, x, y, rotation = 0, level, label], index) => {
+        const kind = furnitureKind(kindId);
+        const piece: LayoutObject = { id: `sample-${index}`, kind: kind.kind, label: label || kind.name, x, y, width: kind.width, depth: kind.depth, rotation, level: level || kind.level };
+        return canPlace(piece, placed, gridWidth, gridDepth) ? [...placed, piece] : placed;
+    }, []);
 }

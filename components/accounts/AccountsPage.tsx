@@ -9,6 +9,7 @@ import ExternalApiAdminPage from '../externalApi/ExternalApiAdminPage';
 import ActivityLogPanel from './ActivityLogPanel';
 import MailIntakePanel from './MailIntakePanel';
 import IntakeAssignmentSettingsPanel from './IntakeAssignmentSettingsPanel';
+import HomeScreenSettingsPanel from './HomeScreenSettingsPanel';
 import { VOICE_CALLS_VISIBLE } from '../../constants';
 import { apiClient } from '../../services/apiClient';
 import * as XLSX from 'xlsx';
@@ -915,6 +916,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
                 <ActivityLogPanel users={users} userFilter={activityUser} onUserFilterChange={setActivityUser} />
             ) : activeTab === 'org' ? (
                 <>
+                    <HomeScreenSettingsPanel showToast={showToast} />
                     <IntakeAssignmentSettingsPanel users={users} showToast={showToast} />
                     <OrgSettingsPanel showToast={showToast} />
                 </>

@@ -265,13 +265,13 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
             {/* Mobile Bottom Navigation (Glassmorphism) */}
             <div className="md:hidden fixed bottom-4 left-4 right-4 bg-white/90 backdrop-blur-lg border border-white/50 shadow-2xl rounded-2xl z-50 px-2 py-1">
                 <nav className="flex items-center justify-around h-16">
-                    {(['home', 'referrals', 'suicideAttempters', 'reports', 'budget'] as Page[]).map((page) => {
+                    {(['home', 'referrals', 'suicideAttempters', 'reports', 'budget', 'assets'] as Page[]).map((page) => {
                         const config = PAGES_CONFIG[page];
                         const isActive = activePage === page;
                         const IconComponent = PAGE_ICONS[page];
 
                         return (
-                            <button key={page} onClick={() => setActivePage(page)}
+                            <button key={page} onClick={() => setActivePage(page)} aria-label={config?.title || page}
                                 className={`flex flex-col items-center justify-center w-12 h-12 rounded-xl transition-all duration-200
                                 ${isActive ? 'text-[var(--brand-primary)] bg-[var(--brand-light)]' : 'text-slate-400'}`}>
                                 <IconComponent size={20} className={isActive ? 'animate-bounce-subtle' : ''} />

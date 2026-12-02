@@ -33,6 +33,7 @@ export interface OrgSettings {
     regions: string[];
     referralPaths: string[];
     surveyPublicUrl: string;
+    homeWorkQueueVisible: boolean;
 }
 
 // 폴백 기본값: constants.ts의 현재 값과 100% 동일 (서버 시드와 일치)
@@ -50,6 +51,7 @@ const DEFAULT_SETTINGS: OrgSettings = {
     regions: [...ICHEON_REGIONS],
     referralPaths: [...REFERRAL_PATH_OPTIONS],
     surveyPublicUrl: '',
+    homeWorkQueueVisible: true,
 };
 
 let cache: OrgSettings | null = null;
@@ -90,6 +92,7 @@ function sanitize(raw: any): OrgSettings | null {
         regions: Array.isArray(raw.regions) && raw.regions.length > 0 ? raw.regions.map(String) : [...DEFAULT_SETTINGS.regions],
         referralPaths: Array.isArray(raw.referralPaths) && raw.referralPaths.length > 0 ? raw.referralPaths.map(String) : [...DEFAULT_SETTINGS.referralPaths],
         surveyPublicUrl: typeof raw.surveyPublicUrl === 'string' ? raw.surveyPublicUrl.trim() : '',
+        homeWorkQueueVisible: raw.homeWorkQueueVisible !== false,
     };
 }
 

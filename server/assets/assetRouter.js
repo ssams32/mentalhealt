@@ -69,6 +69,7 @@ const INVENTORY_TARGETS_FILE = 'Asset_InventoryTargets';
 const INVENTORY_CHECKS_FILE = 'Asset_InventoryChecks';
 const IMPORTS_FILE = 'Asset_Imports';
 const IMPORT_ROWS_FILE = 'Asset_ImportRows';
+const AVATARS_FILE = 'Asset_Avatars';
 
 const MAX_REGISTER_QUANTITY = 50;
 const UNCATEGORIZED_NUMBER_PREFIX = '비품';
@@ -77,6 +78,10 @@ const DEFAULT_ROOM_GRID = { width: 12, depth: 10 };
 const ROOM_GRID_LIMIT = { min: 4, max: 30 };
 const MAX_LAYOUT_OBJECTS = 200;
 const UNKNOWN_FURNITURE_KIND = 'box';
+const LAYOUT_LEVELS = ['floor', 'top', 'under'];
+const MAX_AVATAR_PARTS = 30;
+const AVATAR_PART_NAME = /^[A-Za-z]{1,20}$/;
+const AVATAR_CHOICE = /^[a-z0-9-]{1,24}$/;
 
 /** 검색 정규화: NFKC + 소문자 + 공백·하이픈·언더스코어 제거 (부분일치용). */
 export function normalizeSearchText(value) {
@@ -931,13 +936,42 @@ export function createAssetRouter(deps = {}) {
                 kind: (furnitureById.get(o.furnitureId) || {}).furnitureType || UNKNOWN_FURNITURE_KIND,
                 label: o.label || '',
                 x: o.coordX, y: o.coordY, width: o.widthCells, depth: o.depthCells, rotation: o.rotationDeg,
+                level: LAYOUT_LEVELS[o.zLayer] || LAYOUT_LEVELS[0],
+                userId: (furnitureById.get(o.furnitureId) || {}).seatUserId || null,
             })),
             assets: locations.filter((l) => assetById.has(l.assetId)).map((l) => {
                 const asset = assetById.get(l.assetId);
                 return { id: asset.id, name: asset.name, assetNumber: asset.assetNumber, furnitureId: l.furnitureId || null };
             }),
+            people: objects.map((o) => (furnitureById.get(o.furnitureId) || {}).seatUserId).filter(Boolean).flatMap((userId) => {
+                const user = activeUsers().find((u) => String(u.id) === userId);
+                return user ? [{ userId, name: user.name, avatar: avatars()[userId] || null }] : [];
+            }),
         };
     }
+
+    const activeUsers = () => getData('Users', []).filter((u) => u && (u.status || 'active') === 'active');
+    const avatars = () => {
+        const saved = getData(AVATARS_FILE, {});
+        return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    };
+
+    router.get('/avatars/me', (req, res) => res.json({ success: true, data: avatars()[String(req.auth.id)] || null }));
+
+    router.put('/avatars/me', async (req, res) => {
+        try {
+            const avatar = (req.body || {}).avatar;
+            const parts = avatar && typeof avatar === 'object' && !Array.isArray(avatar) ? Object.entries(avatar) : null;
+            if (!parts || parts.length > MAX_AVATAR_PARTS || !parts.every(([part, choice]) => AVATAR_PART_NAME.test(part) && typeof choice === 'string' && AVATAR_CHOICE.test(choice))) {
+                return res.status(400).json({ success: false, error: '캐릭터 정보가 올바르지 않습니다.' });
+            }
+            await persistData(AVATARS_FILE, { ...avatars(), [String(req.auth.id)]: Object.fromEntries(parts) });
+            return res.json({ success: true, data: Object.fromEntries(parts) });
+        } catch (err) {
+            console.error('[AVATAR_SAVE_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '캐릭터를 저장하는 중 오류가 발생했습니다.' });
+        }
+    });
 
     router.get('/rooms/:id/layout', (req, res) => {
         const room = load(SPACES_FILE).find((s) => s.id === req.params.id && s.kind === 'room' && s.isActive);
@@ -970,20 +1004,29 @@ export function createAssetRouter(deps = {}) {
                     x: Number(raw && raw.x), y: Number(raw && raw.y),
                     width: Number(raw && raw.width), depth: Number(raw && raw.depth),
                     rotation: Number(raw && raw.rotation) || 0,
+                    zLayer: LAYOUT_LEVELS.indexOf(asString(raw && raw.level) || LAYOUT_LEVELS[0]),
+                    userId: asString(raw && raw.userId) || null,
                 };
                 if (!object.label) return res.status(400).json({ success: false, error: '이름이 없는 가구가 있습니다. 가구 이름을 입력해 주세요.' });
                 const wholeNumbers = [object.x, object.y, object.width, object.depth].every(Number.isInteger);
-                if (!wholeNumbers || object.width < 1 || object.depth < 1 || !FLOOR_PLAN_ROTATIONS.includes(object.rotation) || objects.some((o) => o.id === object.id)) {
+                if (!wholeNumbers || object.width < 1 || object.depth < 1 || object.zLayer < 0 || !FLOOR_PLAN_ROTATIONS.includes(object.rotation) || objects.some((o) => o.id === object.id)) {
                     return res.status(400).json({ success: false, error: '가구 위치 정보가 올바르지 않습니다.' });
                 }
                 objects.push(object);
             }
+            const seatOwners = objects.map((o) => o.userId).filter(Boolean);
+            if (new Set(seatOwners).size !== seatOwners.length) {
+                return res.status(400).json({ success: false, error: '한 사람을 두 자리의 주인으로 지정할 수 없습니다.' });
+            }
+            if (!seatOwners.every((userId) => activeUsers().some((u) => String(u.id) === userId))) {
+                return res.status(400).json({ success: false, error: '자리 주인은 재직 중인 직원만 지정할 수 있습니다.' });
+            }
             const layoutCheck = validateFloorPlanLayout(gridWidth, gridDepth, objects.map((o) => ({
-                id: o.id, coordX: o.x, coordY: o.y, widthCells: o.width, depthCells: o.depth, zLayer: 0, rotationDeg: o.rotation,
+                id: o.id, coordX: o.x, coordY: o.y, widthCells: o.width, depthCells: o.depth, zLayer: o.zLayer, rotationDeg: o.rotation,
             })));
             if (!layoutCheck.valid) {
                 return res.status(400).json({
-                    success: false, error: '가구가 서로 겹치거나 방 밖으로 나가 있어 저장하지 않았습니다.', code: 'LAYOUT_INVALID',
+                    success: false, error: '같은 높이에 놓인 가구가 서로 겹치거나 방 밖으로 나가 있어 저장하지 않았습니다.', code: 'LAYOUT_INVALID',
                     detail: { outOfBoundsIds: layoutCheck.outOfBoundsIds, collisionPairs: layoutCheck.collisionPairs },
                 });
             }
@@ -996,10 +1039,10 @@ export function createAssetRouter(deps = {}) {
             for (const object of objects) {
                 let furniture = keptIds.has(object.furnitureId) ? null : activeFurniture.get(object.furnitureId);
                 if (furniture) {
-                    Object.assign(furniture, { name: object.label, furnitureType: object.kind, updatedAt: nowIso() });
+                    Object.assign(furniture, { name: object.label, furnitureType: object.kind, seatUserId: object.userId, updatedAt: nowIso() });
                 } else {
                     do { sequence++; } while (usedCodes.has(`fn${sequence}`));
-                    furniture = newSpace('furniture', room.id, `FN${sequence}`, object.label, { furnitureType: object.kind });
+                    furniture = newSpace('furniture', room.id, `FN${sequence}`, object.label, { furnitureType: object.kind, seatUserId: object.userId });
                     usedCodes.add(furniture.code.toLowerCase());
                     spaces.push(furniture);
                     object.furnitureId = furniture.id;
@@ -1009,6 +1052,9 @@ export function createAssetRouter(deps = {}) {
             const removedIds = new Set([...activeFurniture.keys()].filter((id) => !keptIds.has(id)));
             for (const space of spaces) {
                 if (removedIds.has(space.id)) Object.assign(space, { isActive: false, updatedAt: nowIso() });
+            }
+            for (const space of spaces) {
+                if (space.kind === 'furniture' && space.parentId !== room.id && seatOwners.includes(space.seatUserId)) Object.assign(space, { seatUserId: null, updatedAt: nowIso() });
             }
             Object.assign(room, { gridWidth, gridDepth, updatedAt: nowIso() });
             await persistData(SPACES_FILE, spaces);
@@ -1036,7 +1082,7 @@ export function createAssetRouter(deps = {}) {
             await persistData(FLOOR_PLAN_VERSIONS_FILE, [...versions, version]);
             await replaceVersionObjects(version.id, objects.map((o) => ({
                 id: o.id, objectType: 'FURNITURE', furnitureId: o.furnitureId, assetId: null, zoneId: null, label: o.label,
-                coordX: o.x, coordY: o.y, widthCells: o.width, depthCells: o.depth, zLayer: 0, rotationDeg: o.rotation, colorHex: null,
+                coordX: o.x, coordY: o.y, widthCells: o.width, depthCells: o.depth, zLayer: o.zLayer, rotationDeg: o.rotation, colorHex: null,
             })));
             const published = await publishVersion(plan, version, req);
             if (published.error) return res.status(published.error.status).json(published.error.body);

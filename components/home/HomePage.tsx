@@ -3,7 +3,7 @@ import React, { useMemo, useState, useEffect } from 'react';
 import { IntakeAssignmentInfo, Referral, SuicideAttempterReferral, User, Team } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import DismissedWebsiteReferrals from './DismissedWebsiteReferrals';
-import { getOrgShortName } from '../../services/orgConfig';
+import { getOrgConfig, getOrgShortName } from '../../services/orgConfig';
 import {
     FileText, Users, AlertTriangle, Trash2, Monitor, Bell,
     ArrowRight, TrendingUp, Clock, CheckCircle2, AlertCircle, BarChart3
@@ -11,6 +11,7 @@ import {
 import { ChevronDown } from 'lucide-react';
 import ReferralInbox from './ReferralInbox';
 import WorkQueuePanel from './WorkQueuePanel';
+import KeyStatsPanel from './KeyStatsPanel';
 import SeptemberWebsiteReferralBanner from './SeptemberWebsiteReferralBanner';
 
 interface HomePageProps {
@@ -130,7 +131,9 @@ const HomePage: React.FC<HomePageProps> = ({
             thisMonth,
             suicideTotal: uniqueSuicide.length,
             unregisteredCount: uniqueUnregistered.length,
-            trashCount
+            trashCount,
+            uniqueReferrals,
+            uniqueSuicide,
         };
     }, [referrals, suicideAttempters, unregistered, trashCount]);
 
@@ -229,13 +232,17 @@ const HomePage: React.FC<HomePageProps> = ({
                 )}
             </div>
 
-            <WorkQueuePanel
-                referrals={referrals}
-                suicideAttempters={suicideAttempters}
-                currentUser={currentUser}
-                onOpenReferral={(refNo) => onImportReferral({ targetReferralId: refNo, source: 'registered' })}
-                onOpenSuicideAttempters={() => onNavigate('suicideAttempters')}
-            />
+            <KeyStatsPanel referrals={stats.uniqueReferrals} suicideAttempters={stats.uniqueSuicide} />
+
+            {getOrgConfig().homeWorkQueueVisible && (
+                <WorkQueuePanel
+                    referrals={referrals}
+                    suicideAttempters={suicideAttempters}
+                    currentUser={currentUser}
+                    onOpenReferral={(refNo) => onImportReferral({ targetReferralId: refNo, source: 'registered' })}
+                    onOpenSuicideAttempters={() => onNavigate('suicideAttempters')}
+                />
+            )}
 
             {/* 📊 통계 섹션 (단 1회 렌더링, 중복 수치 카드 제거) */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-[var(--space-5)] mb-[var(--space-7)]">
