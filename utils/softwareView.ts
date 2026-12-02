@@ -29,11 +29,16 @@ export interface SoftwarePc {
     userName?: string | null;
     place?: string | null;
     model?: string | null;
+    os?: string | null;
     cpu?: string | null;
     memory?: string | null;
     storage?: string | null;
+    graphics?: string | null;
     purchasedOn?: string | null;
     notes?: string | null;
+    computerName?: string | null;
+    detectedAt?: string | null;
+    detectedBy?: string | null;
 }
 
 export interface SoftwareInstall { id: string; licenseId: string; pcId: string; installedOn?: string | null; notes?: string | null; }
@@ -64,6 +69,15 @@ export function pcRows<P extends { id: string; name: string }>(pcs: P[], license
         const byKind = Object.fromEntries(SOFTWARE_KINDS.map(kind => [kind, items.filter(item => item.license.kind === kind)])) as Record<SoftwareKind, InstalledItem[]>;
         return { pc, byKind, lacksAntivirus: byKind.ANTIVIRUS.length === 0 };
     });
+}
+
+const OS_FAMILY_WORDS: Array<[string, string[]]> = [['Windows', ['windows', '윈도']], ['macOS', ['mac', '맥']]];
+
+/** The operating-system licence a detected system most likely is: the only one of its family in the ledger, or none. */
+export function licenseForDetectedOs(detectedOs: string, licenses: SoftwareLicense[]): string | null {
+    const family = OS_FAMILY_WORDS.find(([name]) => detectedOs.startsWith(name));
+    const candidates = family ? licenses.filter(license => license.kind === 'OS' && family[1].some(word => license.name.toLowerCase().includes(word))) : [];
+    return candidates.length === 1 ? candidates[0].id : null;
 }
 
 /** Everything that needs someone's attention on the given day. */

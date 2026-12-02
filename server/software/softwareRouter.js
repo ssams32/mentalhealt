@@ -1,14 +1,57 @@
 import express from 'express';
 import crypto from 'crypto';
+import { helperBatch } from './helperFile.js';
+import { matchedLicenseIds } from './programMatch.js';
 
 const LICENSES_FILE = 'Software_Licenses';
 const PCS_FILE = 'Software_Pcs';
 const INSTALLS_FILE = 'Software_Installs';
+const PROGRAMS_FILE = 'Software_PcPrograms';
 
 export const SOFTWARE_KINDS = ['OS', 'ANTIVIRUS', 'HWP', 'OFFICE', 'OTHER'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const LICENSE_TEXT_FIELDS = ['version', 'vendor', 'notes'];
-const PC_TEXT_FIELDS = ['userName', 'place', 'model', 'cpu', 'memory', 'storage', 'notes'];
+const PC_TEXT_FIELDS = ['userName', 'place', 'model', 'os', 'cpu', 'memory', 'storage', 'graphics', 'notes'];
+const SELF_REPORTED = ['os', 'cpu', 'graphics', 'memory'];
+const MAX_SEEN_LENGTH = 120;
+const blankPc = () => ({ purchasedOn: null, computerName: null, detectedAt: null, detectedBy: null, ...Object.fromEntries(PC_TEXT_FIELDS.map((field) => [field, null])) });
+const HELPER_TOKEN_MINUTES = 30;
+const HELPER_BASE = /^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/;
+const MAX_HELPER_TEXT = 200;
+const MAX_HELPER_PROGRAMS = 3000;
+const MAX_HELPER_PARTS = 16;
+const MAX_MEMORY_GB = 4096;
+const PLACEHOLDER_MAKER = /^(system manufacturer|system product name|to be filled by o\.e\.m\.|default string)$/i;
+
+const shortText = (value) => typeof value === 'string' && value.length <= MAX_HELPER_TEXT;
+const shortTexts = (value) => Array.isArray(value) && value.length <= MAX_HELPER_PARTS && value.every(shortText);
+
+/** What the helper file sent, checked and put in the ledger's own words; null when it is not a helper report. */
+function helperReading(body) {
+    if (!body || typeof body !== 'object' || !shortText(body.computerName) || !text(body.computerName)) return null;
+    const programs = body.programs;
+    if (!Array.isArray(programs) || programs.length > MAX_HELPER_PROGRAMS || !programs.every((p) => p && shortText(p.name) && shortText(p.version ?? ''))) return null;
+    if (![body.cpu, body.graphics, body.antivirus].every(shortTexts)) return null;
+    const disks = body.disks;
+    if (!Array.isArray(disks) || disks.length > MAX_HELPER_PARTS || !disks.every((d) => d && shortText(d.model) && Number.isFinite(d.sizeGb))) return null;
+    if (![body.manufacturer, body.model, body.os].every(shortText)) return null;
+    const memoryGb = Number(body.memoryGb);
+    const named = new Map(programs.filter((p) => text(p.name)).map((p) => [`${text(p.name)}\n${text(p.version)}`, { name: text(p.name), version: text(p.version) }]));
+    return {
+        computerName: text(body.computerName),
+        os: text(body.os),
+        antivirus: body.antivirus.map(text).filter(Boolean),
+        programs: [...named.values()].sort((a, b) => a.name.localeCompare(b.name, 'ko')),
+        fields: {
+            model: [body.manufacturer, body.model].map(text).filter((part) => part && !PLACEHOLDER_MAKER.test(part)).join(' ') || null,
+            os: text(body.os).replace(/^Microsoft\s+/, '') || null,
+            cpu: [...new Set(body.cpu.map(text).filter(Boolean))].join(', ') || null,
+            memory: memoryGb >= 1 && memoryGb <= MAX_MEMORY_GB ? `${Math.round(memoryGb)}GB` : null,
+            storage: disks.map((d) => `${text(d.model)} ${Math.round(d.sizeGb)}GB`.trim()).join(', ') || null,
+            graphics: body.graphics.map(text).filter(Boolean).join(', ') || null,
+        },
+    };
+}
 
 const text = (value) => (value === null || value === undefined ? '' : String(value).trim());
 const sameName = (a, b) => text(a).toLowerCase() === text(b).toLowerCase();
@@ -70,13 +113,16 @@ function pcChanges(body, pcs, ownId) {
 /**
  * Software and computer ledger: licences the centre owns, its computers with their
  * specifications, and which licence is installed on which computer.
- * Everyone signed in may read; admins and team leads may change; product keys are for admins only.
+ * Everyone signed in may read, may report what their own browser sees of their computer and may
+ * fetch the helper file, whose one-time code lets that file post one full reading without a session;
+ * admins and team leads may change the ledgers; product keys are for admins only.
  */
-export function createSoftwareRouter({ requireAuth, getData, persistData }) {
+export function createSoftwareRouter({ requireAuth, getData, persistData, now = Date.now }) {
     const router = express.Router();
-    router.use(requireAuth);
+    const helperTokens = new Map();
 
     const load = (file) => getData(file, []).map((row) => ({ ...row }));
+    const programLists = () => ({ ...getData(PROGRAMS_FILE, {}) });
     const isAdmin = (req) => req.auth.role === 'admin';
     const requireWrite = (req, res, next) => (isAdmin(req) || req.auth.role === 'manager'
         ? next()
@@ -89,6 +135,58 @@ export function createSoftwareRouter({ requireAuth, getData, persistData }) {
         console.error(`[${tag}]:`, err.message);
         return res.status(500).json({ success: false, error: '저장하는 중 오류가 발생했습니다.' });
     };
+
+    router.post('/pcs/helper-report', async (req, res) => {
+        try {
+            const code = text(req.get('X-Helper-Token'));
+            const grant = helperTokens.get(code);
+            if (!grant || grant.expiresAt < now()) {
+                helperTokens.delete(code);
+                return res.status(401).json({ success: false, error: '도우미 파일의 사용 시간이 지났거나 이미 쓴 파일입니다. 다시 내려받아 주세요.' });
+            }
+            const reading = helperReading(req.body);
+            if (!reading) return res.status(400).json({ success: false, error: '도우미 파일이 보낸 내용을 읽지 못했습니다.' });
+            helperTokens.delete(code);
+
+            const pcs = load(PCS_FILE);
+            let pc = pcs.find((p) => p.id === grant.pcId) || pcs.find((p) => sameName(p.computerName, reading.computerName));
+            if (!pc) {
+                const name = [grant.name, reading.computerName, `${reading.computerName}-${crypto.randomBytes(2).toString('hex')}`].find((candidate) => candidate && !pcs.some((p) => sameName(p.name, candidate)));
+                pc = { id: crypto.randomUUID(), ...blankPc(), name, userName: grant.userName, createdBy: grant.userId, createdAt: nowIso() };
+                pcs.push(pc);
+            }
+            const read = Object.fromEntries(Object.entries(reading.fields).filter(([, value]) => value));
+            Object.assign(pc, read, { computerName: reading.computerName, detectedAt: nowIso(), detectedBy: `${grant.userName} (도우미 파일)`, updatedAt: nowIso() });
+            await persistData(PCS_FILE, pcs);
+            await persistData(PROGRAMS_FILE, { ...programLists(), [pc.id]: { at: nowIso(), antivirus: reading.antivirus, programs: reading.programs } });
+
+            const installs = load(INSTALLS_FILE);
+            const added = matchedLicenseIds(load(LICENSES_FILE), reading)
+                .filter((licenseId) => !installs.some((i) => i.licenseId === licenseId && i.pcId === pc.id))
+                .map((licenseId) => ({ id: crypto.randomUUID(), licenseId, pcId: pc.id, installedOn: null, notes: '도우미 파일이 찾아서 연결', createdBy: grant.userId, createdAt: nowIso() }));
+            if (added.length) await persistData(INSTALLS_FILE, [...installs, ...added]);
+            const linked = added.length ? ` 소프트웨어 대장과 맞는 소프트웨어 ${added.length}개를 연결했습니다.` : '';
+            return res.json({ success: true, message: `"${pc.name}"에 사양과 프로그램 ${reading.programs.length}개를 넣었습니다.${linked}`, pcId: pc.id });
+        } catch (err) {
+            return failed(res, 'SOFTWARE_HELPER_REPORT_ERROR', err);
+        }
+    });
+
+    router.use(requireAuth);
+
+    router.get('/helper', (req, res) => {
+        const base = text(req.query.base);
+        if (!HELPER_BASE.test(base)) return res.status(400).json({ success: false, error: '접속 주소를 알 수 없어 도우미 파일을 만들지 못했습니다.' });
+        const pcId = text(req.query.pcId) || null;
+        if (pcId && !load(PCS_FILE).some((p) => p.id === pcId)) return res.status(404).json({ success: false, error: 'PC를 찾을 수 없습니다.' });
+        for (const [code, grant] of helperTokens) if (grant.expiresAt < now()) helperTokens.delete(code);
+        const token = crypto.randomBytes(24).toString('base64url');
+        helperTokens.set(token, { userId: req.auth.id, userName: req.auth.name, pcId, name: text(req.query.name).slice(0, 60) || null, expiresAt: now() + HELPER_TOKEN_MINUTES * 60 * 1000 });
+        return res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="pc-spec-helper.bat"', 'Cache-Control': 'no-store' })
+            .send(Buffer.from(helperBatch({ base, token }), 'utf8'));
+    });
+
+    router.get('/pcs/:id/programs', (req, res) => res.json({ success: true, data: programLists()[req.params.id] || null }));
 
     router.get('/licenses', (req, res) => {
         const data = load(LICENSES_FILE).map((license) => shownLicense(license, req));
@@ -126,7 +224,7 @@ export function createSoftwareRouter({ requireAuth, getData, persistData }) {
         }
     });
 
-    const removeWithInstalls = (file, ownerKey, missing, tag) => async (req, res) => {
+    const removeWithInstalls = (file, ownerKey, missing, tag, afterRemoval = async () => {}) => async (req, res) => {
         try {
             const rows = load(file);
             if (!rows.some((row) => row.id === req.params.id)) return res.status(404).json({ success: false, error: missing });
@@ -134,6 +232,7 @@ export function createSoftwareRouter({ requireAuth, getData, persistData }) {
             const kept = installs.filter((install) => install[ownerKey] !== req.params.id);
             await persistData(INSTALLS_FILE, kept);
             await persistData(file, rows.filter((row) => row.id !== req.params.id));
+            await afterRemoval(req.params.id);
             return res.json({ success: true, removedInstallCount: installs.length - kept.length });
         } catch (err) {
             return failed(res, tag, err);
@@ -153,14 +252,51 @@ export function createSoftwareRouter({ requireAuth, getData, persistData }) {
             const body = req.body || {};
             const { changes, status, error } = pcChanges({ ...body, name: body.name ?? '' }, pcs, null);
             if (error) return res.status(status).json({ success: false, error });
-            const pc = {
-                id: crypto.randomUUID(), purchasedOn: null, ...Object.fromEntries(PC_TEXT_FIELDS.map((field) => [field, null])),
-                ...changes, createdBy: req.auth.id, createdAt: nowIso(), updatedAt: nowIso(),
-            };
+            const pc = { id: crypto.randomUUID(), ...blankPc(), ...changes, createdBy: req.auth.id, createdAt: nowIso(), updatedAt: nowIso() };
             await persistData(PCS_FILE, [...pcs, pc]);
             return res.status(201).json({ success: true, data: pc });
         } catch (err) {
             return failed(res, 'SOFTWARE_PC_CREATE_ERROR', err);
+        }
+    });
+
+    router.post('/pcs/self-report', async (req, res) => {
+        try {
+            const body = req.body || {};
+            const seen = Object.fromEntries(SELF_REPORTED.map((field) => [field, text(body[field])]));
+            if (Object.values(seen).some((value) => value.length > MAX_SEEN_LENGTH)) return res.status(400).json({ success: false, error: '읽어 온 사양이 올바르지 않습니다.' });
+            const software = body.software === undefined ? {} : body.software;
+            const checked = software && typeof software === 'object' && !Array.isArray(software) ? Object.entries(software) : null;
+            const licenseIds = new Set(load(LICENSES_FILE).map((l) => l.id));
+            if (!checked || !checked.every(([licenseId, installed]) => licenseIds.has(licenseId) && typeof installed === 'boolean')) {
+                return res.status(400).json({ success: false, error: '소프트웨어 체크 내용이 올바르지 않습니다.' });
+            }
+            const pcs = load(PCS_FILE);
+            let pc = body.pcId ? pcs.find((p) => p.id === body.pcId) : null;
+            if (body.pcId && !pc) return res.status(404).json({ success: false, error: 'PC를 찾을 수 없습니다.' });
+            const isNew = !pc;
+            if (isNew) {
+                const { changes, status, error } = pcChanges({ name: body.name ?? '' }, pcs, null);
+                if (error) return res.status(status).json({ success: false, error });
+                pc = { id: crypto.randomUUID(), ...blankPc(), ...changes, userName: req.auth.name, createdBy: req.auth.id, createdAt: nowIso() };
+                pcs.push(pc);
+            }
+            Object.assign(pc, {
+                os: seen.os || pc.os, graphics: seen.graphics || pc.graphics, memory: seen.memory || pc.memory, cpu: pc.cpu || seen.cpu || null,
+                detectedAt: nowIso(), detectedBy: req.auth.name, updatedAt: nowIso(),
+            });
+            await persistData(PCS_FILE, pcs);
+
+            const installs = load(INSTALLS_FILE);
+            const here = (licenseId) => installs.find((i) => i.licenseId === licenseId && i.pcId === pc.id);
+            const added = checked.filter(([licenseId, installed]) => installed && !here(licenseId)).map(([licenseId]) => ({
+                id: crypto.randomUUID(), licenseId, pcId: pc.id, installedOn: null, notes: '사양 자동 입력 때 체크', createdBy: req.auth.id, createdAt: nowIso(),
+            }));
+            const removedIds = new Set(checked.filter(([licenseId, installed]) => !installed && here(licenseId)).map(([licenseId]) => here(licenseId).id));
+            if (added.length || removedIds.size) await persistData(INSTALLS_FILE, [...installs.filter((i) => !removedIds.has(i.id)), ...added]);
+            return res.status(isNew ? 201 : 200).json({ success: true, data: pc, addedCount: added.length, removedCount: removedIds.size });
+        } catch (err) {
+            return failed(res, 'SOFTWARE_PC_SELF_REPORT_ERROR', err);
         }
     });
 
@@ -179,7 +315,10 @@ export function createSoftwareRouter({ requireAuth, getData, persistData }) {
         }
     });
 
-    router.delete('/pcs/:id', requireWrite, removeWithInstalls(PCS_FILE, 'pcId', 'PC를 찾을 수 없습니다.', 'SOFTWARE_PC_DELETE_ERROR'));
+    router.delete('/pcs/:id', requireWrite, removeWithInstalls(PCS_FILE, 'pcId', 'PC를 찾을 수 없습니다.', 'SOFTWARE_PC_DELETE_ERROR', async (pcId) => {
+        const { [pcId]: removed, ...kept } = programLists();
+        if (removed) await persistData(PROGRAMS_FILE, kept);
+    }));
 
     router.get('/installs', (req, res) => {
         const data = load(INSTALLS_FILE);

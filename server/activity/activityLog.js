@@ -82,6 +82,7 @@ const ROUTE_ACTIONS = [
     ['PATCH', /^\/api\/software\/licenses\/[^/]+$/, '소프트웨어', '소프트웨어 고침', req => req.body?.name],
     ['DELETE', /^\/api\/software\/licenses\/[^/]+$/, '소프트웨어', '소프트웨어 뺌'],
     ['POST', /^\/api\/software\/pcs$/, '소프트웨어', 'PC 등록', req => req.body?.name],
+    ['POST', /^\/api\/software\/pcs\/self-report$/, '소프트웨어', '내 PC 사양 자동 입력', req => req.body?.name],
     ['PATCH', /^\/api\/software\/pcs\/[^/]+$/, '소프트웨어', 'PC 고침', req => req.body?.name],
     ['DELETE', /^\/api\/software\/pcs\/[^/]+$/, '소프트웨어', 'PC 뺌'],
     ['POST', /^\/api\/software\/installs$/, '소프트웨어', '설치 기록 추가'],

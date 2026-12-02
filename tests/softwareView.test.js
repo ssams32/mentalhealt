@@ -11,7 +11,7 @@ const src = fs.readFileSync(path.join(__dirname, '../utils/softwareView.ts'), 'u
 const { outputText } = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } });
 const tmpFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'software-view-')), 'softwareView.mjs');
 fs.writeFileSync(tmpFile, outputText);
-const { licenseState, pcRows, softwareAlerts, SOFTWARE_KINDS } = await import(pathToFileURL(tmpFile).href);
+const { licenseState, pcRows, softwareAlerts, licenseForDetectedOs, SOFTWARE_KINDS } = await import(pathToFileURL(tmpFile).href);
 
 const TODAY = '2026-12-02';
 const license = (id, kind, name, extra = {}) => ({ id, kind, name, version: null, seats: null, expiresOn: null, ...extra });
@@ -57,6 +57,23 @@ describe('what each computer has', () => {
 
     it('marks the computers that have no antivirus', () => {
         assert.deepEqual(rows.map(row => row.lacksAntivirus), [false, true, true]);
+    });
+});
+
+describe('guessing which licence a detected system is', () => {
+    const windows11 = license('w11', 'OS', '윈도우 11');
+    const office = license('o', 'OFFICE', 'MS Office for Windows');
+
+    it('picks the one Windows licence in the ledger for a Windows computer', () => {
+        assert.equal(licenseForDetectedOs('Windows 10 또는 11', [windows11, office]), 'w11');
+        assert.equal(licenseForDetectedOs('Windows 7', [license('w', 'OS', 'Windows 10 Pro')]), 'w');
+    });
+
+    it('picks nothing when there are two, none, or the computer runs something else', () => {
+        assert.equal(licenseForDetectedOs('Windows 10 또는 11', [windows11, license('w10', 'OS', '윈도우 10')]), null);
+        assert.equal(licenseForDetectedOs('Windows 10 또는 11', [office]), null);
+        assert.equal(licenseForDetectedOs('macOS', [windows11]), null);
+        assert.equal(licenseForDetectedOs('', [windows11]), null);
     });
 });
 

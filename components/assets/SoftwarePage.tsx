@@ -79,7 +79,7 @@ const SoftwarePage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
             </div>
 
             {!loaded && !error && <p className="text-sm text-slate-500">불러오는 중…</p>}
-            {loaded && view === 'pcs' && <SoftwarePcPanel pcs={pcs} licenses={licenses} installs={installs} today={today} canWrite={canWrite} run={run} />}
+            {loaded && view === 'pcs' && <SoftwarePcPanel pcs={pcs} licenses={licenses} installs={installs} today={today} canWrite={canWrite} myName={currentUser.name} run={run} />}
             {loaded && view === 'licenses' && <SoftwareLicensePanel pcs={pcs} licenses={licenses} installs={installs} today={today} canWrite={canWrite} isAdmin={isAdmin} run={run} />}
         </div>
     );
