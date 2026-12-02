@@ -1,7 +1,6 @@
 /**
  * server/assets/assetExcelSanitizer.js — Stage 3
- * utils/assetExcelSanitizer.ts의 서버(JS) 미러. Stage 1·2의 상태머신 미러와 같은
- * 이중 유지 패턴이다: 수식 주입 방어 규칙이 바뀌면 TS본과 이 파일을 함께 고친다.
+ * 엑셀 수식 주입 방어 규칙.
  * 가져오기 검증(경고 + 중화)과 내보내기(텍스트 셀 중화, 숫자 셀은 숫자 유지)에서 쓴다.
  */
 

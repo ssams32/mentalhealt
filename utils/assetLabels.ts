@@ -35,6 +35,14 @@ export function pagesOf<T>(items: T[], sheet: LabelSheet): T[][] {
     return Array.from({ length: Math.ceil(items.length / perPage) }, (_, page) => items.slice(page * perPage, (page + 1) * perPage));
 }
 
+const NARROW_LETTER_EM = 0.55;
+
+/** Font size at which one line of text fits the given width: the usual size, or smaller for a long text. */
+export function fittedFontMm(text: string, widthMm: number, usualMm: number): number {
+    const ems = Array.from(text).reduce((sum, letter) => sum + (letter.charCodeAt(0) < 0x2e80 ? NARROW_LETTER_EM : 1), 0);
+    return ems * usualMm <= widthMm ? usualMm : roundMm(widthMm / ems - 0.005);
+}
+
 const QR_PARAM = 'qr';
 const QR_TOKEN = /^[A-Za-z0-9_-]{16,32}$/;
 

@@ -101,7 +101,8 @@ const AssetDataPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
         run(async () => {
             const done = (await assetApi(`/imports/${job.id}/rollback`, 'POST', {})).data;
             await loadPreview(job.id);
-            return `되돌렸습니다: 등록 취소 ${done.insertedRolledBack}개, 원래대로 ${done.updatedRestored}개.`;
+            const cleared = [done.removedCategoryCount ? `분류 ${done.removedCategoryCount}개` : '', done.removedRoomCount ? `사무실 ${done.removedRoomCount}곳` : ''].filter(Boolean).join(', ');
+            return `되돌렸습니다: 등록 취소 ${done.insertedRolledBack}개, 원래대로 ${done.updatedRestored}개.${cleared ? ` 이 엑셀로 새로 생겼던 ${cleared}도 함께 뺐습니다.` : ''}`;
         });
     };
 

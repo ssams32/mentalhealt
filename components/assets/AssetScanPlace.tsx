@@ -44,7 +44,7 @@ const AssetScanPlace: React.FC<{ scan: ScannedPlace; onChecked: () => Promise<vo
                 <p className="flex items-center gap-1.5 text-base font-black text-slate-800">
                     <MapPin size={18} className="text-orange-500" />{scan.place.roomName || '사무실 미정'} · 비품 {scan.items.length}개
                 </p>
-                {scan.place.roomId && <RoomSpotMap roomId={scan.place.roomId} furnitureId={scan.place.furnitureId} />}
+                {scan.place.roomId && <RoomSpotMap roomId={scan.place.roomId} marks={[{ furnitureId: scan.place.furnitureId, tone: 'spot' }]} />}
             </div>
 
             <div className="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-3" aria-label="여기에 있는 비품">

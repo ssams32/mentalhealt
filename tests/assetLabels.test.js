@@ -11,10 +11,25 @@ const src = fs.readFileSync(path.join(__dirname, '../utils/assetLabels.ts'), 'ut
 const { outputText } = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } });
 const tmpFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asset-labels-')), 'assetLabels.mjs');
 fs.writeFileSync(tmpFile, outputText);
-const { LABEL_SHEETS, sheetMargins, pagesOf, qrLink, qrTokenFromSearch } = await import(pathToFileURL(tmpFile).href);
+const { LABEL_SHEETS, sheetMargins, pagesOf, qrLink, qrTokenFromSearch, fittedFontMm } = await import(pathToFileURL(tmpFile).href);
 
 const sheet = (cells) => LABEL_SHEETS.find(s => s.columns * s.rows === cells);
 const TOKEN = 'Ab3_dEf-GhIjKlMnOpQrStUv';
+
+describe('fitting one line of text into a label', () => {
+    it('keeps the usual size when the text fits', () => {
+        assert.equal(fittedFontMm('이천센터', 34, 3), 3);
+    });
+
+    it('shrinks a long name just enough to fit the width', () => {
+        const size = fittedFontMm('이천시정신건강복지센터', 30, 3.4);
+        assert.ok(size < 3.4 && size * 11 <= 30 && size * 11 > 29, String(size));
+    });
+
+    it('counts Latin letters, digits and spaces as narrower than Korean letters', () => {
+        assert.ok(fittedFontMm('ABCDEFGHIJ 1234567890', 30, 3) > fittedFontMm('가나다라마바사아자차카타파하가나다라마바사', 30, 3));
+    });
+});
 
 describe('label sheets', () => {
     it('offers the 21-, 24- and 65-cell A4 sheets and an 8-cell sheet for the full form, each fitting on the page', () => {

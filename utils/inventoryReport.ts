@@ -24,6 +24,18 @@ const UNCHECKED_LABEL = '확인 안 함';
 const NO_ROOM_LABEL = '위치 미정';
 const WAITING_STATUSES = ['UNCHECKED', 'RECHECK_REQUESTED'];
 
+export interface RoomProgress { roomId: string | null; room: string; total: number; waiting: number; }
+
+/** How far a survey is in each room that has assets to check, rooms by name and assets without a room last. */
+export function roomProgressOf(targets: Array<{ status: string; registeredLocation?: { roomId?: string | null } | null }>, rooms: Array<{ id: string; name: string }>): RoomProgress[] {
+    const known = [...rooms].sort((a, b) => a.name.localeCompare(b.name, 'ko')).map(room => ({ roomId: room.id as string | null, room: room.name }));
+    const roomIdOf = (target: { registeredLocation?: { roomId?: string | null } | null }) => (known.some(room => room.roomId === target.registeredLocation?.roomId) ? target.registeredLocation?.roomId as string : null);
+    return [...known, { roomId: null, room: NO_ROOM_LABEL }].map(room => {
+        const inRoom = targets.filter(target => roomIdOf(target) === room.roomId);
+        return { ...room, total: inRoom.length, waiting: inRoom.filter(target => WAITING_STATUSES.includes(target.status)).length };
+    }).filter(room => room.total > 0);
+}
+
 interface ReportTarget {
     status: string;
     registeredLocation?: { roomId?: string | null } | null;

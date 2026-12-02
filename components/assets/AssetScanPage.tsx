@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, MapPin, X } from 'lucide-react';
 import { getOrgName } from '../../services/orgConfig';
+import { toKSTDateString } from '../../utils/date';
 import { assetApi } from './assetApi';
 import { AssetItem, CheckInput, RESULT_LABEL, RoomItem, STATUS_LABEL } from './assetText';
 import AssetProblemForm from './AssetProblemForm';
@@ -98,7 +99,13 @@ const AssetScanPage: React.FC<{ token: string; onClose: () => void }> = ({ token
                             <span>등록된 위치: {[place.roomName, place.furnitureName, place.shelfSlot].filter(Boolean).join(' · ') || '정해지지 않음'}</span>
                         </p>
                         {place.roomId && !place.furnitureName && <p className="text-xs font-bold text-slate-400">어느 자리인지는 아직 정해지지 않았습니다. "사무실 배치"에서 자리에 두면 그림에 표시됩니다.</p>}
-                        {place.roomId && <RoomSpotMap roomId={place.roomId} furnitureId={place.furnitureId} />}
+                        {place.roomId && <RoomSpotMap roomId={place.roomId} marks={place.furnitureId ? [{ furnitureId: place.furnitureId, tone: 'spot' }] : []} />}
+                        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm" aria-label="비품 정보">
+                            <dt className="font-bold text-slate-500">관리책임자</dt>
+                            <dd className="font-bold text-slate-800">{asset.custodianName || asset.deputyCustodianName ? `정 ${asset.custodianName || '-'} · 부 ${asset.deputyCustodianName || '-'}` : '정해지지 않음'}</dd>
+                            <dt className="font-bold text-slate-500">마지막 재물조사</dt>
+                            <dd className="font-bold text-slate-800">{asset.location?.lastVerifiedAt ? `${toKSTDateString(new Date(asset.location.lastVerifiedAt))} 확인` : '확인한 기록 없음'}</dd>
+                        </dl>
                     </div>
                 )}
 

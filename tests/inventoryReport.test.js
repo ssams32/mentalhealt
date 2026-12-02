@@ -11,7 +11,7 @@ const src = fs.readFileSync(path.join(__dirname, '../utils/inventoryReport.ts'),
 const { outputText } = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } });
 const tmpFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'inventory-report-')), 'inventoryReport.mjs');
 fs.writeFileSync(tmpFile, outputText);
-const { inventoryReportOf } = await import(pathToFileURL(tmpFile).href);
+const { inventoryReportOf, roomProgressOf } = await import(pathToFileURL(tmpFile).href);
 
 const rooms = [{ id: 'r1', name: '1층 사무실' }, { id: 'r2', name: '상담실' }];
 const target = (number, name, roomId, status, check) => ({ id: number, assetId: number, status, registeredLocation: { roomId }, asset: { name, assetNumber: number }, check });
@@ -22,6 +22,21 @@ const targets = [
     target('A-2', '모니터', 'r1', 'SUBMITTED', { resultStatus: 'DAMAGED', approvalStatus: 'PENDING' }),
     target('C-1', '냉장고', null, 'UNCHECKED', null),
 ];
+
+describe('survey progress by room', () => {
+    it('counts for each room how many assets there are and how many are still to be checked, unplaced assets last', () => {
+        assert.deepEqual(roomProgressOf(targets, rooms), [
+            { roomId: 'r1', room: '1층 사무실', total: 3, waiting: 0 },
+            { roomId: 'r2', room: '상담실', total: 1, waiting: 0 },
+            { roomId: null, room: '위치 미정', total: 1, waiting: 1 },
+        ]);
+    });
+
+    it('counts an asset sent back for a recheck as still to be checked, and leaves out rooms with nothing to survey', () => {
+        const recheck = [target('A-1', '노트북', 'r1', 'RECHECK_REQUESTED', { resultStatus: 'DAMAGED', approvalStatus: 'RECHECK_REQUESTED' }), target('A-2', '모니터', 'r1', 'UNCHECKED', null)];
+        assert.deepEqual(roomProgressOf(recheck, rooms), [{ roomId: 'r1', room: '1층 사무실', total: 2, waiting: 2 }]);
+    });
+});
 
 describe('inventory survey report', () => {
     const report = inventoryReportOf(targets, rooms);

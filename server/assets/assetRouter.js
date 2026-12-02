@@ -70,6 +70,7 @@ const INVENTORY_CHECKS_FILE = 'Asset_InventoryChecks';
 const IMPORTS_FILE = 'Asset_Imports';
 const IMPORT_ROWS_FILE = 'Asset_ImportRows';
 const AVATARS_FILE = 'Asset_Avatars';
+const SETTINGS_FILE = 'Asset_Settings';
 
 const MAX_REGISTER_QUANTITY = 50;
 const UNCATEGORIZED_NUMBER_PREFIX = '비품';
@@ -322,9 +323,13 @@ export function createAssetRouter(deps = {}) {
         if (!q) return res.json({ success: true, data: [], total: 0, query: q });
         const needle = normalizeSearchText(q);
         const assets = load(ASSETS_FILE).filter((a) => a.isActive && inTeamScope(req, a));
+        const spaces = load(SPACES_FILE);
+        const locations = load(LOCATIONS_FILE);
         const matched = assets.filter((a) => {
+            const place = placeOf(locations.find((l) => l.assetId === a.id), spaces);
             const haystacks = [
                 a.assetNumber, a.name, a.manufacturer, a.modelName, a.serialNumber, a.team,
+                a.custodianName, a.deputyCustodianName, place.roomName, place.furnitureName,
             ].map(normalizeSearchText);
             return haystacks.some((h) => h && h.includes(needle));
         });
@@ -417,6 +422,29 @@ export function createAssetRouter(deps = {}) {
         } catch (err) {
             console.error('[ASSET_CREATE_ERROR]:', err.message);
             return res.status(500).json({ success: false, error: '자산 생성 중 오류가 발생했습니다.' });
+        }
+    });
+
+    router.post('/assets/custodians', requireAssetWrite, async (req, res) => {
+        try {
+            const body = req.body || {};
+            const assetIds = Array.isArray(body.assetIds) ? body.assetIds.map(asString).filter(Boolean) : [];
+            const names = Object.fromEntries([['custodianName', asString(body.custodianName)], ['deputyCustodianName', asString(body.deputyCustodianName)]].filter(([, name]) => name));
+            if (!assetIds.length) return res.status(400).json({ success: false, error: '관리책임자를 넣을 비품을 골라 주세요.' });
+            if (!Object.keys(names).length) return res.status(400).json({ success: false, error: '관리책임자 정·부 중 한 사람 이상의 이름을 적어 주세요.' });
+            const assets = load(ASSETS_FILE);
+            const chosen = assetIds.map((id) => assets.find((a) => a.id === id && a.isActive));
+            if (chosen.some((asset) => !asset)) return res.status(404).json({ success: false, error: '목록에 없는 비품이 섞여 있습니다. 화면을 새로 고친 뒤 다시 해 주세요.' });
+            if (!isAdmin(req) && chosen.some((asset) => asset.team && asset.team !== req.auth.team)) {
+                return res.status(403).json({ success: false, error: '다른 팀 비품이 섞여 있습니다.' });
+            }
+            for (const asset of chosen) Object.assign(asset, names, { updatedAt: nowIso() });
+            await persistData(ASSETS_FILE, assets);
+            await appendAudit({ action: 'ASSET_CUSTODIANS_SET', entityType: 'Asset', entityId: null, req, detail: { assetCount: chosen.length, fields: Object.keys(names) } });
+            return res.json({ success: true, updatedCount: chosen.length });
+        } catch (err) {
+            console.error('[ASSET_CUSTODIANS_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '관리책임자를 저장하는 중 오류가 발생했습니다.' });
         }
     });
 
@@ -1430,7 +1458,24 @@ export function createAssetRouter(deps = {}) {
 
     const surveysInProgress = () => load(INVENTORY_PLANS_FILE).filter((plan) => plan.isActive && plan.status === 'IN_PROGRESS');
 
-    const canSubmitInventory = (req) => isAdmin(req) || isManager(req) || hasAuditFlag(req);
+    const inventorySettings = () => ({ allStaffCanSubmit: getData(SETTINGS_FILE, {}).allStaffCanSubmit === true });
+
+    const canSubmitInventory = (req) => isAdmin(req) || isManager(req) || hasAuditFlag(req) || inventorySettings().allStaffCanSubmit;
+
+    router.get('/inventory-settings', (req, res) => res.json({ success: true, data: { ...inventorySettings(), canSubmit: canSubmitInventory(req) } }));
+
+    router.put('/inventory-settings', requireAdmin, async (req, res) => {
+        try {
+            const allStaffCanSubmit = (req.body || {}).allStaffCanSubmit;
+            if (typeof allStaffCanSubmit !== 'boolean') return res.status(400).json({ success: false, error: '설정 값이 올바르지 않습니다.' });
+            await persistData(SETTINGS_FILE, { ...getData(SETTINGS_FILE, {}), allStaffCanSubmit });
+            await appendAudit({ action: 'INVENTORY_SETTINGS_CHANGED', entityType: 'Settings', entityId: null, req, detail: { allStaffCanSubmit } });
+            return res.json({ success: true, data: { ...inventorySettings(), canSubmit: canSubmitInventory(req) } });
+        } catch (err) {
+            console.error('[INVENTORY_SETTINGS_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '설정을 저장하는 중 오류가 발생했습니다.' });
+        }
+    });
 
     router.get('/place-qr', (req, res) => {
         const spaces = load(SPACES_FILE);
@@ -1459,6 +1504,28 @@ export function createAssetRouter(deps = {}) {
         } catch (err) {
             console.error('[PLACE_QR_ISSUE_ERROR]:', err.message);
             return res.status(500).json({ success: false, error: '보관함 QR 발급 중 오류가 발생했습니다.' });
+        }
+    });
+
+    router.post('/place-qr/:furnitureId/reissue', requireAdmin, async (req, res) => {
+        try {
+            const furniture = load(SPACES_FILE).find((s) => s.id === req.params.furnitureId && s.kind === 'furniture' && s.isActive);
+            if (!furniture) return res.status(404).json({ success: false, error: '가구를 찾을 수 없습니다.' });
+            const qrs = load(QR_CODES_FILE);
+            const now = nowIso();
+            const created = newQrRow({
+                furnitureId: furniture.id,
+                tokenVersion: qrs.filter((q) => q.furnitureId === furniture.id).reduce((m, q) => Math.max(m, q.tokenVersion || 0), 0) + 1,
+            }, new Set(qrs.map((q) => q.publicToken)), req, now);
+            const replaced = qrs.map((q) => (q.furnitureId === furniture.id && isValidQr(q)
+                ? { ...q, status: 'REVOKED', revokedBy: req.auth ? req.auth.id : null, revokedAt: now, revokeReason: 'REISSUE', replacedByQrId: created.id }
+                : q));
+            await persistData(QR_CODES_FILE, [...replaced, created]);
+            await appendAudit({ action: 'PLACE_QR_REISSUED', entityType: 'QrCode', entityId: created.id, req, detail: { furnitureId: furniture.id, tokenVersion: created.tokenVersion } });
+            return res.json({ success: true, data: serializeQr(created) });
+        } catch (err) {
+            console.error('[PLACE_QR_REISSUE_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '보관함 QR을 새로 만드는 중 오류가 발생했습니다.' });
         }
     });
 
@@ -2426,6 +2493,8 @@ export function createAssetRouter(deps = {}) {
                 }
             }
             job.status = 'COMMITTED';
+            job.createdCategoryIds = createdCategories.map((c) => c.id);
+            job.createdRoomIds = createdRooms.map((r) => r.id);
             job.committedRows = insertedCount + updatedCount;
             job.committedAt = nowIso();
             await persistData(IMPORT_ROWS_FILE, load(IMPORT_ROWS_FILE).map((r) => {
@@ -2504,6 +2573,18 @@ export function createAssetRouter(deps = {}) {
             await persistData(ASSETS_FILE, assets);
             if (qrRevoked) await persistData(QR_CODES_FILE, qrs);
             if (locationChanged) await persistData(LOCATIONS_FILE, locations);
+            const activeAssetIds = new Set(assets.filter((a) => a.isActive).map((a) => a.id));
+            const categories = load(CATEGORIES_FILE);
+            const removedCategories = categories.filter((c) => (job.createdCategoryIds || []).includes(c.id) && c.isActive
+                && !assets.some((a) => a.isActive && a.categoryId === c.id));
+            for (const category of removedCategories) Object.assign(category, { isActive: false, updatedAt: nowIso() });
+            if (removedCategories.length) await persistData(CATEGORIES_FILE, categories);
+            const spaces = load(SPACES_FILE);
+            const removedRooms = spaces.filter((s) => (job.createdRoomIds || []).includes(s.id) && s.isActive
+                && !locations.some((l) => l.roomId === s.id && activeAssetIds.has(l.assetId))
+                && !spaces.some((child) => child.parentId === s.id && child.isActive));
+            for (const room of removedRooms) Object.assign(room, { isActive: false, updatedAt: nowIso() });
+            if (removedRooms.length) await persistData(SPACES_FILE, spaces);
             job.status = 'ROLLED_BACK';
             job.rolledBackAt = nowIso();
             await persistData(IMPORT_ROWS_FILE, load(IMPORT_ROWS_FILE).map((r) => {
@@ -2512,7 +2593,7 @@ export function createAssetRouter(deps = {}) {
             }));
             await persistData(IMPORTS_FILE, jobs);
             await appendAudit({ action: 'IMPORT_ROLLED_BACK', entityType: 'DataImport', entityId: job.id, req, detail: { filename: job.filename, insertedRolledBack, updatedRestored } });
-            return res.json({ success: true, data: { job: serializeImportJob(job), insertedRolledBack, updatedRestored } });
+            return res.json({ success: true, data: { job: serializeImportJob(job), insertedRolledBack, updatedRestored, removedCategoryCount: removedCategories.length, removedRoomCount: removedRooms.length } });
         } catch (err) {
             console.error('[ASSET_IMPORT_ROLLBACK_ERROR]:', err.message);
             return res.status(500).json({ success: false, error: '가져오기 롤백 중 오류가 발생했습니다.' });

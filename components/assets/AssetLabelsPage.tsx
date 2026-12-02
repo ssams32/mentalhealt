@@ -4,7 +4,7 @@ import QRCode from 'qrcode';
 import { Printer, QrCode, RefreshCw } from 'lucide-react';
 import { User } from '../../types';
 import { getOrgName } from '../../services/orgConfig';
-import { LABEL_SHEETS, LabelSheet, pagesOf, qrLink, sheetMargins } from '../../utils/assetLabels';
+import { LABEL_SHEETS, LabelSheet, fittedFontMm, pagesOf, qrLink, sheetMargins } from '../../utils/assetLabels';
 import { toKSTDateString } from '../../utils/date';
 import { assetApi } from './assetApi';
 import { AssetItem, RoomItem } from './assetText';
@@ -57,15 +57,19 @@ const readSettings = (): { sheetId?: string; baseUrl?: string; offsetX?: number;
     try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch { return {}; }
 };
 
+const LABEL_PADDING_MM = 2;
+const LABEL_GAP_MM = 1.5;
+
 const LabelSheetPage: React.FC<{ labels: PrintLabel[]; sheet: LabelSheet; offsetX: number; offsetY: number; centerName: string; lastPage: boolean }> = ({ labels, sheet, offsetX, offsetY, centerName, lastPage }) => {
     const margins = sheetMargins(sheet);
     const qrSize = Math.min(sheet.heightMm - 6, sheet.widthMm * 0.38);
     const fontMm = sheet.heightMm * 0.11;
+    const textWidthMm = sheet.widthMm - LABEL_PADDING_MM * 2 - LABEL_GAP_MM - qrSize;
     return (
         <div style={{ position: 'relative', width: '210mm', height: '296mm', overflow: 'hidden', breakAfter: lastPage ? 'auto' : 'page', background: 'white' }}>
             {labels.map((label, index) => (
                 <div key={label.id} style={{
-                    position: 'absolute', boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: '1.5mm', padding: '2mm', overflow: 'hidden',
+                    position: 'absolute', boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: `${LABEL_GAP_MM}mm`, padding: `${LABEL_PADDING_MM}mm`, overflow: 'hidden',
                     left: `${margins.leftMm + offsetX + (index % sheet.columns) * (sheet.widthMm + sheet.gapXMm)}mm`,
                     top: `${margins.topMm + offsetY + Math.floor(index / sheet.columns) * (sheet.heightMm + sheet.gapYMm)}mm`,
                     width: `${sheet.widthMm}mm`, height: `${sheet.heightMm}mm`, color: '#000',
@@ -74,7 +78,7 @@ const LabelSheetPage: React.FC<{ labels: PrintLabel[]; sheet: LabelSheet; offset
                         <>
                             <img src={label.qrImage} alt="" style={{ width: `${qrSize}mm`, height: `${qrSize}mm`, flexShrink: 0 }} />
                             <div style={{ minWidth: 0, lineHeight: 1.25, fontFamily: "'맑은 고딕','Malgun Gothic',sans-serif" }}>
-                                <div style={{ fontSize: `${fontMm * 0.8}mm`, color: '#444', whiteSpace: 'nowrap', overflow: 'hidden' }}>{centerName}</div>
+                                <div style={{ fontSize: `${fittedFontMm(centerName, textWidthMm, fontMm * 0.8)}mm`, color: '#444', whiteSpace: 'nowrap', overflow: 'hidden' }}>{centerName}</div>
                                 <div style={{ fontSize: `${fontMm}mm`, fontWeight: 700, wordBreak: 'break-all', maxHeight: `${fontMm * 2.6}mm`, overflow: 'hidden' }}>{label.title}</div>
                                 <div style={{ fontSize: `${fontMm * 0.9}mm`, ...CAPTION_STYLE[label.kind] }}>{label.caption}</div>
                             </div>
@@ -152,6 +156,10 @@ const AssetLabelsPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     };
     const issueMissing = () => run(async () => `QR ${(await assetApi('/qr-codes/issue-missing', 'POST', {})).issuedCount}개를 만들었습니다.`);
     const issueMissingPlaces = () => run(async () => `보관함·자리 QR ${(await assetApi('/place-qr/issue-missing', 'POST', {})).issuedCount}개를 만들었습니다.`);
+    const reissuePlace = (place: PlaceQr) => {
+        if (!window.confirm(`"${place.name}"의 QR을 새로 만듭니다. 지금 붙어 있는 라벨은 더 이상 쓸 수 없게 됩니다. 계속할까요?`)) return;
+        run(async () => { await assetApi(`/place-qr/${place.furnitureId}/reissue`, 'POST', {}); return `"${place.name}"의 QR을 새로 만들었습니다. 라벨을 다시 인쇄해 붙여 주세요.`; });
+    };
     const reissue = (asset: AssetItem) => {
         if (!window.confirm(`"${asset.name}"의 QR을 새로 만듭니다. 지금 붙어 있는 라벨은 더 이상 쓸 수 없게 됩니다. 계속할까요?`)) return;
         run(async () => { await assetApi(`/assets/${asset.id}/qr-codes/reissue`, 'POST', {}); return `"${asset.name}"의 QR을 새로 만들었습니다. 라벨을 다시 인쇄해 붙여 주세요.`; });
@@ -242,6 +250,7 @@ const AssetLabelsPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                                 <th className="text-left px-3 py-2 font-medium">가구 이름</th>
                                 <th className="text-left px-3 py-2 font-medium">사무실</th>
                                 <th className="text-right px-3 py-2 font-medium">들어 있는 비품</th>
+                                {isAdmin && <th className="px-3 py-2" />}
                             </tr>
                         </thead>
                         <tbody>
@@ -251,9 +260,10 @@ const AssetLabelsPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                                     <td className="px-3 py-2 font-medium text-slate-900">{place.name}</td>
                                     <td className="px-3 py-2 text-slate-600">{place.roomName || '-'}</td>
                                     <td className="px-3 py-2 text-right text-slate-600">{place.assetCount}개</td>
+                                    {isAdmin && <td className="px-3 py-2 text-right"><button onClick={() => reissuePlace(place)} className="text-xs text-slate-500 inline-flex items-center gap-1 hover:text-orange-600"><RefreshCw size={12} />QR 새로 만들기</button></td>}
                                 </tr>
                             ))}
-                            {visiblePlaces.length === 0 && <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-400">QR이 있는 보관함·자리가 없습니다.</td></tr>}
+                            {visiblePlaces.length === 0 && <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-400">QR이 있는 보관함·자리가 없습니다.</td></tr>}
                         </tbody>
                     </table>
                 </div>

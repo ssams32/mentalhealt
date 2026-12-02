@@ -5,10 +5,11 @@ import { User } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import { todayKST } from '../../utils/date';
 import { getOrgName } from '../../services/orgConfig';
-import { inventoryReportOf } from '../../utils/inventoryReport';
+import { inventoryReportOf, roomProgressOf } from '../../utils/inventoryReport';
 import { assetApi } from './assetApi';
 import { CheckInput, FOLLOW_UP_LABEL, PLAN_STATUS_LABEL, RESULT_LABEL, RoomItem } from './assetText';
 import AssetProblemForm from './AssetProblemForm';
+import RoomSpotMap, { SpotMark } from './RoomSpotMap';
 
 interface Check {
     id: string;
@@ -23,7 +24,7 @@ interface Target {
     id: string;
     assetId: string;
     status: string;
-    registeredLocation?: { roomId?: string | null } | null;
+    registeredLocation?: { roomId?: string | null; furnitureId?: string | null } | null;
     asset?: { name: string; assetNumber: string } | null;
     check?: Check | null;
 }
@@ -69,14 +70,17 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
     const [name, setName] = useState(() => { const [year, month] = todayKST().split('-'); return `${year}년 ${Number(month)}월 재물조사`; });
     const [roomId, setRoomId] = useState('');
     const [filter, setFilter] = useState<Filter>('waiting');
+    const [roomShown, setRoomShown] = useState<string | null | undefined>(undefined);
     const [query, setQuery] = useState('');
     const [problemFor, setProblemFor] = useState<string | null>(null);
     const [followUp, setFollowUp] = useState<Record<string, string>>({});
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
 
+    const [settings, setSettings] = useState({ allStaffCanSubmit: false, canSubmit: false });
+
     const isAdmin = currentUser.role === 'admin';
-    const canSubmit = isAdmin || currentUser.role === 'manager' || hasAuditFlag(currentUser);
+    const canSubmit = settings.canSubmit;
 
     const loadPlan = useCallback(async (id: string) => setPlan((await assetApi(`/inventory-plans/${id}`)).data), []);
     const loadPlans = useCallback(async () => {
@@ -87,8 +91,9 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
 
     useEffect(() => {
         (async () => {
-            const [list, roomList] = await Promise.all([loadPlans(), assetApi('/spaces?kind=room')]);
+            const [list, roomList, saved] = await Promise.all([loadPlans(), assetApi('/spaces?kind=room'), assetApi('/inventory-settings')]);
             setRooms(roomList.data || []);
+            setSettings(saved.data);
             const running = list.find(p => p.status === 'IN_PROGRESS');
             if (running) await loadPlan(running.id);
             if (isAdmin) setStaff((await apiClient.getUsers()).filter(u => u.status === 'active' && u.role === 'user'));
@@ -164,6 +169,12 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
         run(async () => { await assetApi(`/inventory-plans/${planId}/cancel`, 'POST', {}); await loadPlan(planId as string); return '재물조사를 취소했습니다.'; });
     };
 
+    const toggleAllStaff = () => run(async () => {
+        const saved = (await assetApi('/inventory-settings', 'PUT', { allStaffCanSubmit: !settings.allStaffCanSubmit })).data;
+        setSettings(saved);
+        return saved.allStaffCanSubmit ? '이제 모든 직원이 재물조사에 참여할 수 있습니다.' : '지정한 직원만 재물조사에 참여합니다.';
+    });
+
     const toggleStaff = (user: User) => run(async () => {
         const granted = !hasAuditFlag(user);
         const updated: User = (await assetApi(`/admin/asset-audit-access/${user.id}`, 'POST', { granted })).user;
@@ -173,7 +184,13 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
 
     const roomName = (id?: string | null) => rooms.find(r => r.id === id)?.name || '위치 미정';
     const needle = query.trim().toLowerCase();
-    const shown = targets.filter(t => (filter === 'all' || groupOf(t) === filter)
+    const roomProgress = roomProgressOf(targets, rooms);
+    const inRoomShown = (target: Target) => roomShown === undefined || (roomProgress.some(room => room.roomId === target.registeredLocation?.roomId) ? target.registeredLocation?.roomId : null) === roomShown;
+    const roomMarks: SpotMark[] = roomShown ? Array.from(new Set(targets.filter(inRoomShown).map(t => t.registeredLocation?.furnitureId).filter((id): id is string => Boolean(id)))).map(furnitureId => {
+        const left = targets.filter(t => inRoomShown(t) && t.registeredLocation?.furnitureId === furnitureId && isWaiting(t)).length;
+        return { furnitureId, tone: left ? 'waiting' : 'done', note: left ? `${left}개 남음` : undefined };
+    }) : [];
+    const shown = targets.filter(t => (filter === 'all' || groupOf(t) === filter) && inRoomShown(t)
         && (!needle || `${t.asset?.name} ${t.asset?.assetNumber}`.toLowerCase().includes(needle)));
     const donePercent = targets.length ? Math.round(((targets.length - waitingCount) / targets.length) * 100) : 0;
     const field = 'px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white';
@@ -231,11 +248,38 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
                         </div>
                     </div>
 
+                    {roomProgress.length > 0 && (
+                        <div className="space-y-2" aria-label="사무실별 진행">
+                            <div className="flex flex-wrap gap-2">
+                                <button onClick={() => setRoomShown(undefined)} aria-pressed={roomShown === undefined} className={`px-3 py-2 rounded-xl text-sm font-semibold ${roomShown === undefined ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>모든 사무실</button>
+                                {roomProgress.map(room => (
+                                    <button key={room.roomId || 'none'} onClick={() => setRoomShown(room.roomId)} aria-pressed={roomShown === room.roomId}
+                                        className={`px-3 py-2 rounded-xl text-left text-sm font-semibold border ${roomShown === room.roomId ? 'border-slate-900 bg-white' : 'border-slate-200 bg-white'}`}>
+                                        <span className="flex items-center gap-2">
+                                            {room.room}
+                                            <span className={`text-xs font-bold ${room.waiting ? 'text-orange-700' : 'text-emerald-700'}`}>{room.waiting ? `${room.waiting}개 남음` : '끝'}</span>
+                                        </span>
+                                        <span className="mt-1 block h-1.5 w-32 rounded-full bg-slate-200 overflow-hidden">
+                                            <span className="block h-full bg-emerald-500" style={{ width: `${Math.round(((room.total - room.waiting) / room.total) * 100)}%` }} />
+                                        </span>
+                                        <span className="text-[11px] font-medium text-slate-500">확인 {room.total - room.waiting} / {room.total}</span>
+                                    </button>
+                                ))}
+                            </div>
+                            {roomShown && (
+                                <div className="max-w-2xl">
+                                    <RoomSpotMap roomId={roomShown} marks={roomMarks} />
+                                    <p className="text-xs text-slate-500 mt-1">주황색은 아직 확인할 비품이 남은 자리, 초록색은 확인이 끝난 자리입니다. 자리가 정해지지 않은 비품은 그림에 나오지 않습니다.</p>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     <div className="flex flex-wrap items-center gap-2">
                         {FILTERS.map(([key, label]) => (
                             <button key={key} onClick={() => setFilter(key)} aria-pressed={filter === key}
                                 className={`px-3 py-1.5 rounded-xl text-sm font-semibold ${filter === key ? 'bg-orange-600 text-white' : 'bg-slate-100 text-slate-700'}`}>
-                                {label} {key === 'all' ? targets.length : count(key)}
+                                {label} {targets.filter(t => inRoomShown(t) && (key === 'all' || groupOf(t) === key)).length}
                             </button>
                         ))}
                         <input aria-label="비품 검색" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="품명·자산번호 검색" className={`${field} flex-1 min-w-[10rem]`} />
@@ -290,11 +334,14 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
             {isAdmin && staff.length > 0 && (
                 <details className="rounded-xl border border-slate-200 p-3">
                     <summary className="text-sm font-semibold text-slate-700 cursor-pointer">재물조사에 참여할 직원 지정</summary>
-                    <p className="text-xs text-slate-500 mt-2">관리자와 팀장은 항상 참여할 수 있습니다. 새로 지정한 직원은 다시 로그인해야 적용됩니다.</p>
+                    <label className="mt-2 flex items-center gap-2 text-sm font-semibold text-slate-800">
+                        <input type="checkbox" checked={settings.allStaffCanSubmit} onChange={toggleAllStaff} />모든 직원이 참여 (한 명씩 지정하지 않아도 됨)
+                    </label>
+                    <p className="text-xs text-slate-500 mt-2">관리자와 팀장은 항상 참여할 수 있습니다. 한 명씩 지정한 직원은 다시 로그인해야 적용됩니다.</p>
                     <div className="flex flex-wrap gap-3 mt-2">
                         {staff.map(user => (
-                            <label key={user.id} className="text-sm text-slate-700 flex items-center gap-1.5">
-                                <input type="checkbox" checked={hasAuditFlag(user)} onChange={() => toggleStaff(user)} />{user.name} <span className="text-xs text-slate-400">{user.team}</span>
+                            <label key={user.id} className={`text-sm flex items-center gap-1.5 ${settings.allStaffCanSubmit ? 'text-slate-400' : 'text-slate-700'}`}>
+                                <input type="checkbox" disabled={settings.allStaffCanSubmit} checked={settings.allStaffCanSubmit || hasAuditFlag(user)} onChange={() => toggleStaff(user)} />{user.name} <span className="text-xs text-slate-400">{user.team}</span>
                             </label>
                         ))}
                     </div>

@@ -38,6 +38,9 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     const [edit, setEdit] = useState<EditForm | null>(null);
     const [editError, setEditError] = useState('');
     const [tab, setTab] = useState<'list' | 'map' | 'qr' | 'inventory' | 'places' | 'data' | 'dashboard' | 'auditlog'>('list');
+    const [picked, setPicked] = useState<string[]>([]);
+    const [people, setPeople] = useState({ custodianName: '', deputyCustodianName: '' });
+    const [peopleMessage, setPeopleMessage] = useState('');
 
     const canWrite = currentUser.role === 'admin' || currentUser.role === 'manager';
     const canDelete = currentUser.role === 'admin';
@@ -92,6 +95,25 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     };
 
     const select = (asset: AssetItem | null) => { setSelected(asset); setEdit(null); setEditError(''); };
+
+    const pickedShown = assets.filter(a => picked.includes(a.id));
+    const allPicked = assets.length > 0 && pickedShown.length === assets.length;
+    const togglePick = (id: string) => setPicked(picked.includes(id) ? picked.filter(x => x !== id) : [...picked, id]);
+    const setPeopleOfPicked = async (event: React.FormEvent) => {
+        event.preventDefault();
+        setError(''); setPeopleMessage('');
+        try {
+            const names = { custodianName: people.custodianName.trim(), deputyCustodianName: people.deputyCustodianName.trim() };
+            const saved = await assetApi('/assets/custodians', 'POST', { assetIds: pickedShown.map(a => a.id), ...names });
+            const changed = Object.fromEntries(Object.entries(names).filter(([, name]) => name));
+            setAssets(assets.map(a => (picked.includes(a.id) ? { ...a, ...changed } : a)));
+            if (selected && picked.includes(selected.id)) setSelected({ ...selected, ...changed });
+            setPicked([]);
+            setPeopleMessage(`비품 ${saved.updatedCount}개의 관리책임자를 넣었습니다.`);
+        } catch (e: any) {
+            setError(e.message);
+        }
+    };
     const handleSaveEdit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!selected || !edit) return;
@@ -168,7 +190,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                         onKeyDown={(e) => { if (e.key === 'Enter') handleSearch(); }}
-                        placeholder="자산번호·품명·제조사·모델·시리얼 검색"
+                        placeholder="자산번호·품명·관리책임자·사무실·자리·제조사·모델·시리얼 검색"
                         className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-200"
                     />
                     <button onClick={handleSearch} className="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold">검색</button>
@@ -228,6 +250,22 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                 </form>
             )}
 
+            {tab === 'list' && peopleMessage && <p className="text-sm text-green-700 mb-2" role="status">{peopleMessage}</p>}
+            {tab === 'list' && canWrite && pickedShown.length > 0 && (
+                <form onSubmit={setPeopleOfPicked} className="bg-orange-50 border border-orange-200 rounded-2xl p-3 mb-3 flex flex-wrap items-end gap-2" aria-label="관리책임자 한꺼번에 넣기">
+                    <span className="text-sm font-bold text-orange-900 self-center">고른 비품 {pickedShown.length}개</span>
+                    <label className="text-xs font-semibold text-slate-700">관리책임자(정)
+                        <input value={people.custodianName} onChange={(e) => setPeople({ ...people, custodianName: e.target.value })} className="mt-1 block w-32 px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white" placeholder="이름" />
+                    </label>
+                    <label className="text-xs font-semibold text-slate-700">관리책임자(부)
+                        <input value={people.deputyCustodianName} onChange={(e) => setPeople({ ...people, deputyCustodianName: e.target.value })} className="mt-1 block w-32 px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white" placeholder="이름" />
+                    </label>
+                    <button type="submit" disabled={!people.custodianName.trim() && !people.deputyCustodianName.trim()} className="px-4 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold disabled:opacity-40">한꺼번에 넣기</button>
+                    <button type="button" onClick={() => setPicked([])} className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-600 text-sm">선택 풀기</button>
+                    <span className="text-xs text-slate-500 basis-full">빈칸으로 둔 쪽은 지금 적혀 있는 이름을 그대로 둡니다.</span>
+                </form>
+            )}
+
             {tab === 'list' && (<div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
                 {loading ? (
                     <p className="p-5 text-sm text-slate-500">불러오는 중…</p>
@@ -237,21 +275,25 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                     <table className="w-full text-sm">
                         <thead className="bg-slate-50 text-slate-500">
                             <tr>
+                                {canWrite && <th className="px-3 py-3 w-10"><input type="checkbox" aria-label="보이는 비품 모두 고르기" checked={allPicked} onChange={() => setPicked(allPicked ? [] : assets.map(a => a.id))} /></th>}
                                 <th className="text-left px-4 py-3 font-medium">자산번호</th>
                                 <th className="text-left px-4 py-3 font-medium">품명</th>
                                 <th className="text-left px-4 py-3 font-medium">분류</th>
                                 <th className="text-left px-4 py-3 font-medium">상태</th>
                                 <th className="text-left px-4 py-3 font-medium">있는 곳</th>
+                                <th className="text-left px-4 py-3 font-medium">관리책임자 (정 / 부)</th>
                             </tr>
                         </thead>
                         <tbody>
                             {assets.map((a) => (
                                 <tr key={a.id} onClick={() => select(a)} className="border-t border-slate-100 hover:bg-orange-50 cursor-pointer">
+                                    {canWrite && <td className="px-3 py-3 text-center" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`${a.name} ${a.assetNumber} 고르기`} checked={picked.includes(a.id)} onChange={() => togglePick(a.id)} /></td>}
                                     <td className="px-4 py-3 font-mono text-xs">{a.assetNumber}</td>
                                     <td className="px-4 py-3 font-medium text-slate-900">{a.name}</td>
                                     <td className="px-4 py-3 text-slate-600">{a.categoryName || '-'}</td>
                                     <td className="px-4 py-3 text-slate-600">{STATUS_LABEL[a.operationalStatus] || a.operationalStatus}</td>
                                     <td className="px-4 py-3 text-slate-600">{a.roomName || '-'}</td>
+                                    <td className="px-4 py-3 text-slate-600">{a.custodianName || a.deputyCustodianName ? `${a.custodianName || '-'} / ${a.deputyCustodianName || '-'}` : '-'}</td>
                                 </tr>
                             ))}
                         </tbody>
