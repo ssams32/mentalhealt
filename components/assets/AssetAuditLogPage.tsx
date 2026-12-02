@@ -1,12 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { User } from '../../types';
-
-/**
- * AssetAuditLogPage — Stage 3 감사로그 뷰어 (읽기 전용).
- * admin 전용이다. 감사로그에 대한 쓰기·수정·삭제 기능은 의도적으로 없다.
- * 카테고리 필터는 JSON 이식 감사 행의 entityType과 동일 값으로 매핑한다
- * (예: Asset / InventoryCheck / DataImport). 액션은 정확 일치 필터다.
- */
+import { AUDIT_GROUPS, auditGroupOf, auditText } from '../../utils/assetAuditText';
+import { toKSTMinuteString } from '../../utils/date';
+import { assetApi } from './assetApi';
 
 interface AuditRow {
     id: string;
@@ -20,72 +16,67 @@ interface AuditRow {
     createdAt: string;
 }
 
-const CATEGORIES = ['', 'Asset', 'AssetCategory', 'AssetSpace', 'FloorPlan', 'QrCode', 'InventoryPlan', 'InventoryCheck', 'AssetLocation', 'DataImport', 'Export', 'User'];
+const SHOWN_LIMIT = 500;
 
 const AssetAuditLogPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
-    const [rows, setRows] = useState<AuditRow[]>([]);
+    const [rows, setRows] = useState<AuditRow[] | null>(null);
     const [total, setTotal] = useState(0);
-    const [action, setAction] = useState('');
-    const [category, setCategory] = useState('');
-    const [actorId, setActorId] = useState('');
+    const [group, setGroup] = useState('');
+    const [person, setPerson] = useState('');
     const [error, setError] = useState('');
+    const isAdmin = currentUser.role === 'admin';
 
     const load = useCallback(async () => {
         setError('');
         try {
-            const params = new URLSearchParams({ limit: '200' });
-            if (action.trim()) params.set('action', action.trim());
-            if (category) params.set('category', category);
-            if (actorId.trim()) params.set('actorId', actorId.trim());
-            const res = await fetch(`/api/assets-v2/audit-logs?${params.toString()}`, { credentials: 'include' });
-            const json = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(res.status === 403 ? '감사로그 조회는 관리자 전용입니다.' : (json.error || '감사로그를 불러오지 못했습니다.'));
-            setRows(json.data || []);
-            setTotal(json.total || 0);
+            const logs = await assetApi(`/audit-logs?limit=${SHOWN_LIMIT}`);
+            setRows(logs.data || []);
+            setTotal(logs.total || 0);
         } catch (e: any) {
-            setError(e.message || '감사로그를 불러오지 못했습니다.');
+            setError(e.message);
         }
-    }, [action, category, actorId]);
+    }, []);
 
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => { if (isAdmin) load(); }, [isAdmin, load]);
 
-    if (currentUser.role !== 'admin') {
-        return <p className="text-sm text-slate-500">감사로그 조회는 관리자 전용입니다.</p>;
-    }
+    if (!isAdmin) return <p className="text-sm text-slate-500">변경 기록은 관리자만 볼 수 있습니다.</p>;
+
+    const needle = person.trim();
+    const shown = (rows || []).filter(row => (!group || auditGroupOf(row.action) === group) && (!needle || (row.actorName || '').includes(needle)));
 
     return (
         <div>
-            <p className="text-sm text-slate-500 mb-3">읽기 전용 뷰어입니다. 감사로그를 수정·삭제할 수 없습니다 (서버에도 해당 API가 없습니다).</p>
-            <div className="flex flex-wrap gap-2 mb-4">
-                <input value={action} onChange={(e) => setAction(e.target.value)} placeholder="액션 (예: IMPORT_COMMITTED)" className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
-                <select value={category} onChange={(e) => setCategory(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-300 text-sm">
-                    {CATEGORIES.map((c) => (
-                        <option key={c} value={c}>{c === '' ? '카테고리 전체' : c}</option>
-                    ))}
+            <p className="text-sm text-slate-500 mb-3">누가 언제 무엇을 했는지 보여 줍니다. 이 기록은 고치거나 지울 수 없습니다.</p>
+            <div className="flex flex-wrap gap-2 mb-3">
+                <select aria-label="기록 종류" value={group} onChange={(e) => setGroup(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+                    <option value="">모든 종류</option>
+                    {AUDIT_GROUPS.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
                 </select>
-                <input value={actorId} onChange={(e) => setActorId(e.target.value)} placeholder="행위자 ID" className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
-                <button onClick={load} className="px-4 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold">조회</button>
+                <input aria-label="한 사람 이름" value={person} onChange={(e) => setPerson(e.target.value)} placeholder="한 사람 이름" className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+                <button onClick={load} className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold">새로 고침</button>
             </div>
-            {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
-            <p className="text-sm text-slate-500 mb-2">총 {total}건 (최신 200건 표시)</p>
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-                <table className="w-full text-sm">
-                    <thead className="bg-slate-50 text-slate-500">
-                        <tr><th className="text-left px-3 py-2">일시</th><th className="text-left px-3 py-2">액션</th><th className="text-left px-3 py-2">카테고리</th><th className="text-left px-3 py-2">행위자</th><th className="text-left px-3 py-2">상세</th></tr>
-                    </thead>
-                    <tbody>
-                        {rows.map((r) => (
-                            <tr key={r.id} className="border-t border-slate-100">
-                                <td className="px-3 py-2 whitespace-nowrap">{new Date(r.createdAt).toLocaleString()}</td>
-                                <td className="px-3 py-2">{r.action}</td>
-                                <td className="px-3 py-2">{r.entityType}</td>
-                                <td className="px-3 py-2">{r.actorName || r.actorId || '-'}</td>
-                                <td className="px-3 py-2 break-all">{r.detail ? JSON.stringify(r.detail) : '-'}</td>
-                            </tr>
-                        ))}
-                        {rows.length === 0 && <tr><td colSpan={5} className="px-3 py-4 text-slate-500">표시할 감사로그가 없습니다.</td></tr>}
-                    </tbody>
-                </table>
+            {error && <p className="text-sm text-red-600 mb-3" role="alert">{error}</p>}
+            <p className="text-sm text-slate-500 mb-2">
+                {rows ? `${shown.length}건${total > rows.length ? ` (전체 ${total}건 중 최근 ${rows.length}건에서 찾음)` : ''}` : '불러오는 중…'}
+            </p>
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 max-h-[65vh] overflow-y-auto" aria-label="변경 기록 목록">
+                <div className="hidden md:grid grid-cols-[9.5rem_7rem_13rem_1fr] gap-3 px-4 py-2 bg-slate-50 text-slate-500 text-sm font-medium sticky top-0">
+                    <span>언제</span><span>누가</span><span>무엇을</span><span>내용</span>
+                </div>
+                <ul className="divide-y divide-slate-100">
+                    {shown.map(row => {
+                        const text = auditText(row);
+                        return (
+                            <li key={row.id} className="px-4 py-2.5 text-sm md:grid md:grid-cols-[9.5rem_7rem_13rem_1fr] md:gap-3">
+                                <span className="text-slate-500 whitespace-nowrap">{toKSTMinuteString(new Date(row.createdAt))}</span>
+                                <span className="text-slate-700 ml-2 md:ml-0">{row.actorName || '-'}</span>
+                                <span className="block font-semibold text-slate-900 mt-1 md:mt-0">{text.what}</span>
+                                <span className="block text-slate-600 break-words">{text.detail}</span>
+                            </li>
+                        );
+                    })}
+                    {rows && shown.length === 0 && <li className="px-4 py-6 text-center text-slate-400 text-sm">해당하는 기록이 없습니다.</li>}
+                </ul>
             </div>
         </div>
     );

@@ -33,6 +33,7 @@ export interface AssetItem {
     roomName?: string | null;
     custodianName?: string | null;
     deputyCustodianName?: string | null;
+    photoUpdatedAt?: string | null;
     location?: { roomId?: string | null; furnitureId?: string | null; shelfSlot?: string | null; lastVerifiedAt?: string | null } | null;
     acquisitionDate?: string | null;
     acquisitionCost?: number | null;

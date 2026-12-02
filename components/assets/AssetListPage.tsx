@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { User } from '../../types';
 import AssetOfficeMap from './AssetOfficeMap';
 import AssetLabelsPage from './AssetLabelsPage';
@@ -10,15 +10,21 @@ import AssetInventoryPage from './AssetInventoryPage';
 import AssetDataPage from './AssetDataPage';
 import AssetDashboard from './AssetDashboard';
 import AssetAuditLogPage from './AssetAuditLogPage';
+import AssetHistoryList from './AssetHistoryList';
+import AssetPhoto from './AssetPhoto';
+import { AssetSort, EVERYTHING, NO_ROOM, assetsInView } from '../../utils/assetListView';
 
-const EMPTY_FORM = { name: '', categoryId: '', roomId: '', quantity: '1', assetNumber: '', manufacturer: '', modelName: '', acquisitionDate: '', custodianName: '', deputyCustodianName: '', notes: '' };
+const EMPTY_FORM = { name: '', categoryId: '', roomId: '', quantity: '1', assetNumber: '', manufacturer: '', modelName: '', acquisitionDate: '', acquisitionCost: '', custodianName: '', deputyCustodianName: '', notes: '' };
+const SORTS: Array<[AssetSort, string]> = [['number', '자산번호 순'], ['name', '품명 순'], ['newest', '최근 등록 순']];
+const plainNumber = (text: string) => text.replace(/[^0-9.]/g, '');
+const peopleOf = (asset: AssetItem) => (asset.custodianName || asset.deputyCustodianName ? `${asset.custodianName || '-'} / ${asset.deputyCustodianName || '-'}` : '-');
 
-type EditForm = { name: string; assetNumber: string; categoryId: string; roomId: string; operationalStatus: string; manufacturer: string; modelName: string; serialNumber: string; acquisitionDate: string; custodianName: string; deputyCustodianName: string; notes: string };
+type EditForm = { name: string; assetNumber: string; categoryId: string; roomId: string; operationalStatus: string; manufacturer: string; modelName: string; serialNumber: string; acquisitionDate: string; acquisitionCost: string; custodianName: string; deputyCustodianName: string; notes: string };
 
 const editFormOf = (asset: AssetItem): EditForm => ({
     name: asset.name, assetNumber: asset.assetNumber, categoryId: asset.categoryId || '', roomId: asset.location?.roomId || '',
     operationalStatus: asset.operationalStatus, manufacturer: asset.manufacturer || '', modelName: asset.modelName || '',
-    serialNumber: asset.serialNumber || '', acquisitionDate: asset.acquisitionDate || '',
+    serialNumber: asset.serialNumber || '', acquisitionDate: asset.acquisitionDate || '', acquisitionCost: asset.acquisitionCost == null ? '' : String(asset.acquisitionCost),
     custodianName: asset.custodianName || '', deputyCustodianName: asset.deputyCustodianName || '', notes: asset.notes || '',
 });
 
@@ -41,6 +47,8 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     const [picked, setPicked] = useState<string[]>([]);
     const [people, setPeople] = useState({ custodianName: '', deputyCustodianName: '' });
     const [peopleMessage, setPeopleMessage] = useState('');
+    const [view, setView] = useState(EVERYTHING);
+    const detail = useRef<HTMLDivElement>(null);
 
     const canWrite = currentUser.role === 'admin' || currentUser.role === 'manager';
     const canDelete = currentUser.role === 'admin';
@@ -83,7 +91,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
         setFormMessage('');
         try {
             const { roomId, quantity, ...fields } = form;
-            const created: AssetItem[] = (await assetApi('/assets', 'POST', { ...fields, quantity: Number(quantity), location: roomId ? { roomId } : undefined })).created;
+            const created: AssetItem[] = (await assetApi('/assets', 'POST', { ...fields, acquisitionCost: plainNumber(fields.acquisitionCost), quantity: Number(quantity), location: roomId ? { roomId } : undefined })).created;
             if (currentUser.role === 'admin') await assetApi('/qr-codes/issue-missing', 'POST', {});
             const numbers = created.length > 1 ? `${created[0].assetNumber} ~ ${created[created.length - 1].assetNumber}` : created[0].assetNumber;
             setFormMessage(`"${form.name}" ${created.length}개를 등록했습니다 (${numbers}). 같은 분류·사무실로 이어서 등록할 수 있습니다.`);
@@ -95,9 +103,13 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     };
 
     const select = (asset: AssetItem | null) => { setSelected(asset); setEdit(null); setEditError(''); };
+    const selectedId = selected?.id;
+    useEffect(() => { if (selectedId) detail.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [selectedId]);
+    const replaceAsset = (saved: AssetItem) => { setAssets(current => current.map(a => (a.id === saved.id ? saved : a))); setSelected(saved); };
 
-    const pickedShown = assets.filter(a => picked.includes(a.id));
-    const allPicked = assets.length > 0 && pickedShown.length === assets.length;
+    const listed = assetsInView(assets, view);
+    const pickedShown = listed.filter(a => picked.includes(a.id));
+    const allPicked = listed.length > 0 && pickedShown.length === listed.length;
     const togglePick = (id: string) => setPicked(picked.includes(id) ? picked.filter(x => x !== id) : [...picked, id]);
     const setPeopleOfPicked = async (event: React.FormEvent) => {
         event.preventDefault();
@@ -121,7 +133,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
         try {
             const { roomId, ...fields } = edit;
             const roomChanged = roomId !== (selected.location?.roomId || '');
-            const saved: AssetItem = (await assetApi(`/assets/${selected.id}`, 'PATCH', { ...fields, ...(roomChanged ? { location: { roomId: roomId || undefined } } : {}) })).data;
+            const saved: AssetItem = (await assetApi(`/assets/${selected.id}`, 'PATCH', { ...fields, acquisitionCost: plainNumber(fields.acquisitionCost), ...(roomChanged ? { location: { roomId: roomId || undefined } } : {}) })).data;
             select(saved);
             loadList();
         } catch (err: any) {
@@ -196,6 +208,27 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                     <button onClick={handleSearch} className="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold">검색</button>
                     {searching && <button onClick={() => { setQuery(''); setSearching(false); loadList(); }} className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm">전체 보기</button>}
                 </div>)}
+                {tab === 'list' && (
+                    <div className="flex flex-wrap items-center gap-2 mt-2" aria-label="목록 고르기">
+                        <select aria-label="사무실로 고르기" value={view.roomId} onChange={(e) => setView({ ...view, roomId: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white">
+                            <option value="">모든 사무실</option>
+                            {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
+                            <option value={NO_ROOM}>사무실 미정</option>
+                        </select>
+                        <select aria-label="분류로 고르기" value={view.categoryId} onChange={(e) => setView({ ...view, categoryId: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white">
+                            <option value="">모든 분류</option>
+                            {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        </select>
+                        <select aria-label="상태로 고르기" value={view.status} onChange={(e) => setView({ ...view, status: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white">
+                            <option value="">모든 상태</option>
+                            {Object.entries(STATUS_LABEL).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+                        </select>
+                        <select aria-label="정렬" value={view.sort} onChange={(e) => setView({ ...view, sort: e.target.value as AssetSort })} className="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white">
+                            {SORTS.map(([sort, label]) => <option key={sort} value={sort}>{label}</option>)}
+                        </select>
+                        <span className="text-sm text-slate-500" role="status">{listed.length}개{listed.length !== assets.length ? ` (전체 ${assets.length}개 중)` : ''}</span>
+                    </div>
+                )}
                 {tab === 'list' && error && <p className="mt-3 text-sm text-red-600">{error}</p>}
             </div>
 
@@ -223,6 +256,9 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                         </label>
                         <label className="text-sm text-slate-700">취득일
                             <input type="date" value={form.acquisitionDate} onChange={(e) => setForm({ ...form, acquisitionDate: e.target.value })} className={fieldClass} />
+                        </label>
+                        <label className="text-sm text-slate-700">취득가(원)
+                            <input inputMode="numeric" value={form.acquisitionCost} onChange={(e) => setForm({ ...form, acquisitionCost: e.target.value })} className={fieldClass} placeholder="예: 1,250,000" />
                         </label>
                         <label className="text-sm text-slate-700">자산번호
                             <input value={form.assetNumber} disabled={Number(form.quantity) > 1} onChange={(e) => setForm({ ...form, assetNumber: e.target.value })} className={`${fieldClass} disabled:bg-slate-100`} placeholder="비워 두면 자동으로 붙습니다" />
@@ -266,16 +302,31 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                 </form>
             )}
 
-            {tab === 'list' && (<div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            {tab === 'list' && (<div className="bg-white rounded-2xl shadow-sm border border-slate-200 max-h-[60vh] overflow-y-auto" aria-label="비품 목록">
                 {loading ? (
                     <p className="p-5 text-sm text-slate-500">불러오는 중…</p>
                 ) : assets.length === 0 ? (
                     <p className="p-5 text-sm text-slate-500">등록된 비품이 없습니다.</p>
-                ) : (
-                    <table className="w-full text-sm">
-                        <thead className="bg-slate-50 text-slate-500">
+                ) : listed.length === 0 ? (
+                    <p className="p-5 text-sm text-slate-500">고른 조건에 맞는 비품이 없습니다.</p>
+                ) : (<>
+                    <ul className="md:hidden divide-y divide-slate-100">
+                        {listed.map((a) => (
+                            <li key={a.id} className={`flex items-start gap-3 p-3 ${selected?.id === a.id ? 'bg-orange-50' : ''}`}>
+                                {canWrite && <input type="checkbox" className="mt-1.5" aria-label={`${a.name} ${a.assetNumber} 고르기`} checked={picked.includes(a.id)} onChange={() => togglePick(a.id)} />}
+                                <button type="button" onClick={() => select(a)} className="flex-1 min-w-0 text-left">
+                                    <span className="block font-semibold text-slate-900 break-words">{a.name}</span>
+                                    <span className="block font-mono text-xs text-slate-500">{a.assetNumber}</span>
+                                    <span className="block text-xs text-slate-600 mt-0.5">{[a.roomName || '사무실 미정', STATUS_LABEL[a.operationalStatus] || a.operationalStatus, a.categoryName].filter(Boolean).join(' · ')}</span>
+                                    {peopleOf(a) !== '-' && <span className="block text-xs text-slate-500">관리책임자 {peopleOf(a)}</span>}
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                    <table className="hidden md:table w-full text-sm">
+                        <thead className="bg-slate-50 text-slate-500 sticky top-0">
                             <tr>
-                                {canWrite && <th className="px-3 py-3 w-10"><input type="checkbox" aria-label="보이는 비품 모두 고르기" checked={allPicked} onChange={() => setPicked(allPicked ? [] : assets.map(a => a.id))} /></th>}
+                                {canWrite && <th className="px-3 py-3 w-10"><input type="checkbox" aria-label="보이는 비품 모두 고르기" checked={allPicked} onChange={() => setPicked(allPicked ? [] : listed.map(a => a.id))} /></th>}
                                 <th className="text-left px-4 py-3 font-medium">자산번호</th>
                                 <th className="text-left px-4 py-3 font-medium">품명</th>
                                 <th className="text-left px-4 py-3 font-medium">분류</th>
@@ -285,26 +336,26 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                             </tr>
                         </thead>
                         <tbody>
-                            {assets.map((a) => (
-                                <tr key={a.id} onClick={() => select(a)} className="border-t border-slate-100 hover:bg-orange-50 cursor-pointer">
+                            {listed.map((a) => (
+                                <tr key={a.id} onClick={() => select(a)} className={`border-t border-slate-100 hover:bg-orange-50 cursor-pointer ${selected?.id === a.id ? 'bg-orange-50' : ''}`}>
                                     {canWrite && <td className="px-3 py-3 text-center" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`${a.name} ${a.assetNumber} 고르기`} checked={picked.includes(a.id)} onChange={() => togglePick(a.id)} /></td>}
                                     <td className="px-4 py-3 font-mono text-xs">{a.assetNumber}</td>
                                     <td className="px-4 py-3 font-medium text-slate-900">{a.name}</td>
                                     <td className="px-4 py-3 text-slate-600">{a.categoryName || '-'}</td>
                                     <td className="px-4 py-3 text-slate-600">{STATUS_LABEL[a.operationalStatus] || a.operationalStatus}</td>
                                     <td className="px-4 py-3 text-slate-600">{a.roomName || '-'}</td>
-                                    <td className="px-4 py-3 text-slate-600">{a.custodianName || a.deputyCustodianName ? `${a.custodianName || '-'} / ${a.deputyCustodianName || '-'}` : '-'}</td>
+                                    <td className="px-4 py-3 text-slate-600">{peopleOf(a)}</td>
                                 </tr>
                             ))}
                         </tbody>
                     </table>
-                )}
+                </>)}
             </div>)}
 
             {tab === 'list' && selected && (
-                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 mt-4">
-                    <div className="flex items-start justify-between gap-3">
-                        <div>
+                <div ref={detail} className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 mt-4" aria-label="비품 상세">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0">
                             <h2 className="font-bold text-slate-900">{selected.name} <span className="font-mono text-xs text-slate-500 ml-1">{selected.assetNumber}</span></h2>
                             <p className="text-sm text-slate-600 mt-2">
                                 상태: {STATUS_LABEL[selected.operationalStatus] || selected.operationalStatus}
@@ -313,10 +364,12 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                                 {selected.modelName ? ` · 모델: ${selected.modelName}` : ''}
                                 {selected.roomName ? ` · 사무실: ${selected.roomName}` : ''}
                                 {selected.custodianName || selected.deputyCustodianName ? ` · 관리책임자: 정 ${selected.custodianName || '-'} / 부 ${selected.deputyCustodianName || '-'}` : ''}
+                                {selected.acquisitionDate ? ` · 취득일: ${selected.acquisitionDate}` : ''}
+                                {selected.acquisitionCost != null ? ` · 취득가: ${selected.acquisitionCost.toLocaleString('ko-KR')}원` : ''}
                             </p>
                             {selected.notes && <p className="text-sm text-slate-600 mt-1">비고: {selected.notes}</p>}
                         </div>
-                        <div className="flex gap-2 shrink-0">
+                        <div className="flex flex-wrap gap-2 shrink-0">
                             {canWrite && !edit && <button onClick={() => setEdit(editFormOf(selected))} className="px-3 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold">고치기</button>}
                             {canDelete && <button onClick={() => handleDelete(selected.id)} className="px-3 py-2 rounded-xl bg-red-50 text-red-700 text-sm font-semibold">목록에서 빼기</button>}
                             <button onClick={() => select(null)} className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm">닫기</button>
@@ -360,6 +413,9 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                                 <label className="text-sm text-slate-700">취득일
                                     <input type="date" value={edit.acquisitionDate} onChange={(e) => setEdit({ ...edit, acquisitionDate: e.target.value })} className={fieldClass} />
                                 </label>
+                                <label className="text-sm text-slate-700">취득가(원)
+                                    <input inputMode="numeric" value={edit.acquisitionCost} onChange={(e) => setEdit({ ...edit, acquisitionCost: e.target.value })} className={fieldClass} />
+                                </label>
                                 <label className="text-sm text-slate-700">관리책임자(정)
                                     <input value={edit.custodianName} onChange={(e) => setEdit({ ...edit, custodianName: e.target.value })} className={fieldClass} />
                                 </label>
@@ -378,6 +434,10 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                             </div>
                         </form>
                     )}
+                    <div className="mt-4 pt-4 border-t border-slate-100 grid grid-cols-1 md:grid-cols-[minmax(0,20rem)_1fr] gap-4">
+                        <AssetPhoto asset={selected} canChange={canWrite} onChanged={replaceAsset} />
+                        <AssetHistoryList assetId={selected.id} version={`${selected.location?.roomId || ''}:${selected.location?.lastVerifiedAt || ''}`} />
+                    </div>
                 </div>
             )}
         </div>

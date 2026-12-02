@@ -1,7 +1,7 @@
 /**
  * server/assets/assetRouter.js — Stage 1 + Stage 2 (JSON 저장 자산관리)
  * Express 라우터 팩토리. survey/voice-calls 패턴을 따른다:
- *   createAssetRouter({ requireAuth, requireAdmin, getData, persistData })
+ *   createAssetRouter({ requireAuth, requireAdmin, getData, persistData, photoStore })
  * 필수 deps 누락 시 생성 시점에 throw한다.
  * 저장소는 주입받은 getData/persistData만 쓰며, DATA_DIR 아래 Asset_* 파일에 저장한다.
  * 기존 PC_Assets 파일·/api/pcassets 엔드포인트는 읽지도 쓰지도 않는다.
@@ -80,6 +80,9 @@ const ROOM_GRID_LIMIT = { min: 4, max: 30 };
 const MAX_LAYOUT_OBJECTS = 200;
 const UNKNOWN_FURNITURE_KIND = 'box';
 const LAYOUT_LEVELS = ['floor', 'top', 'under'];
+const MAX_PHOTO_BYTES = 1.5 * 1024 * 1024;
+const JPEG_DATA_URL = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/;
+const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
 const MAX_AVATAR_PARTS = 30;
 const AVATAR_PART_NAME = /^[A-Za-z]{1,20}$/;
 const AVATAR_CHOICE = /^[a-z0-9-]{1,24}$/;
@@ -103,12 +106,13 @@ function copyRows(rows) {
 }
 
 export function createAssetRouter(deps = {}) {
-    const { requireAuth, requireAdmin, getData, persistData } = deps;
+    const { requireAuth, requireAdmin, getData, persistData, photoStore } = deps;
 
     if (!requireAuth) throw new Error('createAssetRouter requires requireAuth dependency');
     if (!requireAdmin) throw new Error('createAssetRouter requires requireAdmin dependency');
     if (!getData) throw new Error('createAssetRouter requires getData dependency');
     if (!persistData) throw new Error('createAssetRouter requires persistData dependency');
+    if (!photoStore) throw new Error('createAssetRouter requires photoStore dependency');
 
     const router = express.Router();
 
@@ -218,6 +222,7 @@ export function createAssetRouter(deps = {}) {
             : null;
         return {
             ...asset,
+            photoUpdatedAt: asset.photoUpdatedAt || null,
             categoryName: category ? category.name : null,
             location,
             roomName: room ? room.name : null,
@@ -400,6 +405,7 @@ export function createAssetRouter(deps = {}) {
                     ? null : Number(body.usefulLifeYears),
                 team,
                 custodianUserId: asString(body.custodianUserId) || null,
+                photoUpdatedAt: null,
                 custodianName: asString(body.custodianName) || null,
                 deputyCustodianName: asString(body.deputyCustodianName) || null,
                 operationalStatus,
@@ -422,6 +428,85 @@ export function createAssetRouter(deps = {}) {
         } catch (err) {
             console.error('[ASSET_CREATE_ERROR]:', err.message);
             return res.status(500).json({ success: false, error: '자산 생성 중 오류가 발생했습니다.' });
+        }
+    });
+
+    router.get('/assets/:id/history', (req, res) => {
+        const asset = load(ASSETS_FILE).find((a) => a.id === req.params.id && a.isActive);
+        if (!asset) return res.status(404).json({ success: false, error: '자산을 찾을 수 없습니다.' });
+        if (!inTeamScope(req, asset)) return res.status(403).json({ success: false, error: '해당 팀 자산이 아닙니다.' });
+        const spaces = load(SPACES_FILE);
+        const users = getData('Users', []);
+        const nameOf = (userId) => {
+            const user = users.find((u) => u && String(u.id) === String(userId));
+            return user ? user.name : null;
+        };
+        const plans = load(INVENTORY_PLANS_FILE);
+        const moves = load(LOCATION_HISTORY_FILE).filter((h) => h.assetId === asset.id).map((h) => {
+            const place = placeOf(h, spaces);
+            return { kind: 'location', at: h.createdAt, by: nameOf(h.changedBy), reason: h.reason, roomName: place.roomName, furnitureName: place.furnitureName };
+        });
+        const surveys = load(INVENTORY_CHECKS_FILE).filter((c) => c.assetId === asset.id).map((c) => ({
+            kind: 'survey', at: c.submittedAt, by: nameOf(c.submittedBy), resultStatus: c.resultStatus, approvalStatus: c.approvalStatus,
+            planName: (plans.find((p) => p.id === c.planId) || {}).name || null,
+        }));
+        const data = [...moves, ...surveys].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+        return res.json({ success: true, data, total: data.length });
+    });
+
+    const photoAssetOf = (req, res) => {
+        const assets = load(ASSETS_FILE);
+        const asset = assets.find((a) => a.id === req.params.id && a.isActive);
+        if (!asset) { res.status(404).json({ success: false, error: '자산을 찾을 수 없습니다.' }); return null; }
+        if (!inTeamScope(req, asset)) { res.status(403).json({ success: false, error: '해당 팀 자산이 아닙니다.' }); return null; }
+        return { assets, asset };
+    };
+
+    router.get('/assets/:id/photo', async (req, res) => {
+        try {
+            const found = photoAssetOf(req, res);
+            if (!found) return undefined;
+            const image = found.asset.photoUpdatedAt ? await photoStore.read(found.asset.id) : null;
+            if (!image) return res.status(404).json({ success: false, error: '사진이 없습니다.' });
+            return res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' }).send(image);
+        } catch (err) {
+            console.error('[ASSET_PHOTO_READ_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '사진을 불러오는 중 오류가 발생했습니다.' });
+        }
+    });
+
+    router.put('/assets/:id/photo', requireAssetWrite, async (req, res) => {
+        try {
+            const found = photoAssetOf(req, res);
+            if (!found) return undefined;
+            const encoded = JPEG_DATA_URL.exec(asString((req.body || {}).image));
+            const image = encoded ? Buffer.from(encoded[1], 'base64') : null;
+            if (!image || image.length > MAX_PHOTO_BYTES || !image.subarray(0, JPEG_MAGIC.length).equals(JPEG_MAGIC)) {
+                return res.status(400).json({ success: false, error: '사진 파일을 읽지 못했습니다. 다른 사진으로 다시 해 주세요.' });
+            }
+            await photoStore.save(found.asset.id, image);
+            Object.assign(found.asset, { photoUpdatedAt: nowIso(), updatedAt: nowIso() });
+            await persistData(ASSETS_FILE, found.assets);
+            await appendAudit({ action: 'ASSET_PHOTO_SAVED', entityType: 'Asset', entityId: found.asset.id, req, detail: { assetNumber: found.asset.assetNumber } });
+            return res.json({ success: true, data: serializeAsset(found.asset, req) });
+        } catch (err) {
+            console.error('[ASSET_PHOTO_SAVE_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '사진을 저장하는 중 오류가 발생했습니다.' });
+        }
+    });
+
+    router.delete('/assets/:id/photo', requireAssetWrite, async (req, res) => {
+        try {
+            const found = photoAssetOf(req, res);
+            if (!found) return undefined;
+            await photoStore.remove(found.asset.id);
+            Object.assign(found.asset, { photoUpdatedAt: null, updatedAt: nowIso() });
+            await persistData(ASSETS_FILE, found.assets);
+            await appendAudit({ action: 'ASSET_PHOTO_REMOVED', entityType: 'Asset', entityId: found.asset.id, req, detail: { assetNumber: found.asset.assetNumber } });
+            return res.json({ success: true, data: serializeAsset(found.asset, req) });
+        } catch (err) {
+            console.error('[ASSET_PHOTO_REMOVE_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '사진을 빼는 중 오류가 발생했습니다.' });
         }
     });
 
@@ -2704,6 +2789,16 @@ export function createAssetRouter(deps = {}) {
         const unapprovedCount = checks.filter((c) => c.approvalStatus === 'PENDING').length;
         const locations = load(LOCATIONS_FILE);
         const locByAsset = new Map(locations.map((l) => [l.assetId, l]));
+        const spaces = load(SPACES_FILE);
+        const categories = load(CATEGORIES_FILE);
+        const countedBy = (nameOf) => {
+            const counts = new Map();
+            for (const a of scopedAssets) counts.set(nameOf(a), (counts.get(nameOf(a)) || 0) + 1);
+            return [...counts].map(([name, count]) => ({ name, count }))
+                .sort((a, b) => (a.name === null) - (b.name === null) || b.count - a.count || String(a.name).localeCompare(String(b.name), 'ko'));
+        };
+        const byRoom = countedBy((a) => placeOf(locByAsset.get(a.id), spaces).roomName);
+        const byCategory = countedBy((a) => (categories.find((c) => c.id === a.categoryId) || {}).name || null);
         const cutoff = Date.now() - STALE_DAYS * 24 * 60 * 60 * 1000;
         let staleOver365Days = 0;
         for (const a of scopedAssets) {
@@ -2729,6 +2824,8 @@ export function createAssetRouter(deps = {}) {
                 totalAssets: scopedAssets.length,
                 byOperationalStatus,
                 byVerificationStatus: { VERIFIED: scopedAssets.length - staleOver365Days, UNVERIFIED: staleOver365Days },
+                byRoom,
+                byCategory,
                 discrepancyCount,
                 unapprovedCount,
                 staleOver365Days,

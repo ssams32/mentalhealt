@@ -5,6 +5,7 @@ import { toKSTDateString } from '../../utils/date';
 import { assetApi } from './assetApi';
 import { AssetItem, CheckInput, RESULT_LABEL, RoomItem, STATUS_LABEL } from './assetText';
 import AssetProblemForm from './AssetProblemForm';
+import { photoUrlOf } from './AssetPhoto';
 import AssetScanPlace, { ScannedPlace } from './AssetScanPlace';
 import RoomSpotMap from './RoomSpotMap';
 
@@ -94,6 +95,7 @@ const AssetScanPage: React.FC<{ token: string; onClose: () => void }> = ({ token
                                 {[asset.categoryName, STATUS_LABEL[asset.operationalStatus] || asset.operationalStatus, asset.modelName].filter(Boolean).join(' · ')}
                             </p>
                         </div>
+                        {photoUrlOf(asset) && <img src={photoUrlOf(asset) as string} alt={`${asset.name} 사진`} className="w-full max-h-56 object-contain rounded-2xl border border-slate-200 bg-slate-50" />}
                         <p className="flex items-start gap-1.5 text-base font-black text-slate-800" aria-label="등록된 위치">
                             <MapPin size={18} className="text-orange-500 shrink-0 mt-0.5" />
                             <span>등록된 위치: {[place.roomName, place.furnitureName, place.shelfSlot].filter(Boolean).join(' · ') || '정해지지 않음'}</span>

@@ -23,6 +23,12 @@ async function serve() {
     let actor = 'admin';
     const requireAuth = (req, res, next) => { req.auth = USERS[actor]; next(); };
     const requireAdmin = (req, res, next) => (USERS[actor].role === 'admin' ? requireAuth(req, res, next) : res.status(403).json({ error: 'forbidden' }));
+    const photos = new Map();
+    const photoStore = {
+        save: async (assetId, image) => { photos.set(assetId, image); },
+        read: async (assetId) => photos.get(assetId) || null,
+        remove: async (assetId) => { photos.delete(assetId); },
+    };
     const app = express();
     app.use(express.json());
     app.use('/api/assets-v2', createAssetRouter({
@@ -30,6 +36,7 @@ async function serve() {
         requireAdmin,
         getData: (name, fallback = []) => tables[name] ?? fallback,
         persistData: async (name, value) => { tables[name] = value; },
+        photoStore,
     }));
     const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     const base = `http://127.0.0.1:${server.address().port}/api/assets-v2`;
@@ -37,15 +44,20 @@ async function serve() {
         actor = as;
         const res = await fetch(base + route, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
         const text = await res.text();
-        return { status: res.status, text, json: (res.headers.get('content-type') || '').includes('json') ? JSON.parse(text) : null };
+        return { status: res.status, text, type: res.headers.get('content-type') || '', json: (res.headers.get('content-type') || '').includes('json') ? JSON.parse(text) : null };
     };
     const register = async (input) => (await call('admin', 'POST', '/assets', input)).json.data;
     const startPlan = async (input = {}) => {
         const plan = (await call('admin', 'POST', '/inventory-plans', { name: '12월 재물조사', ...input })).json.data;
         return (await call('admin', 'POST', `/inventory-plans/${plan.id}/start`, {})).json.data;
     };
-    return { call, tables, register, startPlan, close: () => server.close() };
+    return { call, base, tables, photos, register, startPlan, close: () => server.close() };
 }
+
+const fetchPhoto = async (api, assetId) => {
+    const res = await fetch(`${api.base}/assets/${assetId}/photo`);
+    return { status: res.status, type: res.headers.get('content-type'), bytes: Buffer.from(await res.arrayBuffer()) };
+};
 
 const withApi = (run) => async () => {
     const api = await serve();
@@ -146,6 +158,71 @@ describe('the people in charge of an asset', () => {
         const csv = (await api.call('admin', 'GET', '/exports?preset=ALL_ASSETS&format=csv')).text;
         const [titles, row] = csv.replace(/^\uFEFF/, '').trim().split(/\r?\n/).map(line => line.split(','));
         assert.deepEqual([row[titles.indexOf('관리책임자(정)')], row[titles.indexOf('관리책임자(부)')]], ['조명제', '김석주']);
+    }));
+});
+
+describe('the story of one asset', () => {
+    it('lists where it has been and what each survey found, newest first, with names instead of ids', withApi(async (api) => {
+        api.tables.Users = Object.values(USERS);
+        const asset = await api.register({ name: '노트북', location: { roomId: 'room-a' } });
+        await api.call('lead', 'PATCH', `/assets/${asset.id}`, { location: { roomId: 'room-b' } });
+        const plan = await api.startPlan();
+        await api.call('auditor', 'POST', '/inventory-checks', { planId: plan.id, assetId: asset.id, isQrScanned: true });
+        const res = await api.call('staff', 'GET', `/assets/${asset.id}/history`);
+        assert.equal(res.status, 200);
+        assert.deepEqual(res.json.data.map(e => [e.kind, e.roomName || null, e.reason || e.resultStatus, e.by, e.planName || null]), [
+            ['survey', null, 'NORMAL', '조사담당', '12월 재물조사'],
+            ['location', '상담실', 'ASSET_UPDATED', '증진팀장', null],
+            ['location', '1층 사무실', 'ASSET_CREATED', '관리자', null],
+        ]);
+        assert.ok(res.json.data.every(e => !Number.isNaN(Date.parse(e.at))));
+        assert.equal((await api.call('staff', 'GET', '/assets/nope/history')).status, 404);
+    }));
+});
+
+describe('a photo of an asset', () => {
+    const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
+    const asDataUrl = (bytes, type = 'image/jpeg') => `data:${type};base64,${bytes.toString('base64')}`;
+
+    it('is saved by an admin or team lead and shown to everyone on the team', withApi(async (api) => {
+        const asset = await api.register({ name: '노트북' });
+        assert.equal(asset.photoUpdatedAt, null);
+        assert.equal((await api.call('staff', 'GET', `/assets/${asset.id}/photo`)).status, 404);
+        const saved = await api.call('lead', 'PUT', `/assets/${asset.id}/photo`, { image: asDataUrl(JPEG) });
+        assert.equal(saved.status, 200);
+        assert.ok(saved.json.data.photoUpdatedAt);
+        const shown = await fetchPhoto(api, asset.id);
+        assert.deepEqual([shown.status, shown.type, shown.bytes.equals(JPEG)], [200, 'image/jpeg', true]);
+    }));
+
+    it('refuses anything that is not a JPEG picture, and staff without the right', withApi(async (api) => {
+        const asset = await api.register({ name: '노트북' });
+        const put = (as, image) => api.call(as, 'PUT', `/assets/${asset.id}/photo`, { image }).then(r => r.status);
+        assert.equal(await put('admin', asDataUrl(Buffer.from('<svg onload=alert(1)>'), 'image/svg+xml')), 400);
+        assert.equal(await put('admin', asDataUrl(Buffer.from('not a picture'))), 400);
+        assert.equal(await put('admin', ''), 400);
+        assert.equal(await put('staff', asDataUrl(JPEG)), 403);
+        assert.equal(api.photos.size, 0);
+    }));
+
+    it('can be taken off again', withApi(async (api) => {
+        const asset = await api.register({ name: '노트북' });
+        await api.call('admin', 'PUT', `/assets/${asset.id}/photo`, { image: asDataUrl(JPEG) });
+        const removed = await api.call('admin', 'DELETE', `/assets/${asset.id}/photo`);
+        assert.deepEqual([removed.status, removed.json.data.photoUpdatedAt, api.photos.size], [200, null, 0]);
+        assert.equal((await api.call('staff', 'DELETE', `/assets/${asset.id}/photo`)).status, 403);
+    }));
+});
+
+describe('the overview of all assets', () => {
+    it('counts assets by room and by category, largest first, with the ones that have neither', withApi(async (api) => {
+        await api.register({ name: '노트북', categoryId: 'cat-pc', location: { roomId: 'room-a' } });
+        await api.register({ name: '모니터', categoryId: 'cat-pc', location: { roomId: 'room-a' } });
+        await api.register({ name: '소파', location: { roomId: 'room-b' } });
+        await api.register({ name: '의자' });
+        const metrics = (await api.call('staff', 'GET', '/dashboard/metrics')).json.data;
+        assert.deepEqual(metrics.byRoom, [{ name: '1층 사무실', count: 2 }, { name: '상담실', count: 1 }, { name: null, count: 1 }]);
+        assert.deepEqual(metrics.byCategory, [{ name: '컴퓨터', count: 2 }, { name: null, count: 2 }]);
     }));
 });
 

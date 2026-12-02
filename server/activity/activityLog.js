@@ -80,6 +80,8 @@ const ROUTE_ACTIONS = [
     ['DELETE', /^\/api\/surveys\/admin\/submissions\/([^/]+)$/, '온라인 설문', '응답 영구 삭제', (req, m) => m[1]],
     ['POST', /^\/api\/assets-v2\/assets$/, '자산관리', '자산 등록', req => req.body?.name],
     ['POST', /^\/api\/assets-v2\/assets\/custodians$/, '자산관리', '관리책임자 한꺼번에 지정'],
+    ['PUT', /^\/api\/assets-v2\/assets\/[^/]+\/photo$/, '자산관리', '비품 사진 넣기'],
+    ['DELETE', /^\/api\/assets-v2\/assets\/[^/]+\/photo$/, '자산관리', '비품 사진 빼기'],
     ['PATCH', /^\/api\/assets-v2\/assets\/([^/]+)$/, '자산관리', '자산 수정', (req, m) => decodeURIComponent(m[1])],
     ['DELETE', /^\/api\/assets-v2\/assets\/([^/]+)$/, '자산관리', '자산 삭제', (req, m) => decodeURIComponent(m[1])],
     ['POST', /^\/api\/assets-v2\/inventory-checks$/, '자산관리', '재물조사 제출'],
