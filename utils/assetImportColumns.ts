@@ -17,6 +17,8 @@ export const IMPORT_FIELDS: ImportField[] = [
     { key: 'modelName', label: '모델·규격', titles: ['모델명', '모델', '규격', '형식'] },
     { key: 'serialNumber', label: '시리얼번호', titles: ['시리얼번호', '시리얼', '제조번호'] },
     { key: 'operationalStatus', label: '상태', titles: ['상태', '운영상태', '사용상태'] },
+    { key: 'custodianName', label: '관리책임자(정)', titles: ['관리책임자(정)', '책임자(정)', '정책임자', '관리책임자', '관리자', '책임자'] },
+    { key: 'deputyCustodianName', label: '관리책임자(부)', titles: ['관리책임자(부)', '책임자(부)', '부책임자'] },
     { key: 'notes', label: '비고', titles: ['비고', '메모', '특이사항'] },
 ];
 

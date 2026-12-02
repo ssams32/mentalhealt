@@ -5,14 +5,45 @@ import { Printer, QrCode, RefreshCw } from 'lucide-react';
 import { User } from '../../types';
 import { getOrgName } from '../../services/orgConfig';
 import { LABEL_SHEETS, LabelSheet, pagesOf, qrLink, sheetMargins } from '../../utils/assetLabels';
+import { toKSTDateString } from '../../utils/date';
 import { assetApi } from './assetApi';
 import { AssetItem, RoomItem } from './assetText';
 
 interface ActiveQr { assetId: string; publicToken: string; }
 interface PlaceQr { furnitureId: string; name: string; roomId: string | null; roomName: string | null; assetCount: number; publicToken: string | null; }
 type LabelKind = 'asset' | 'place';
-interface LabelSource { id: string; kind: LabelKind; title: string; caption: string; token: string; }
-interface PrintLabel { id: string; kind: LabelKind; title: string; caption: string; qrImage: string; }
+interface AssetRecord { custodian: string; deputy: string; acquiredOn: string; room: string; surveyedOn: string; }
+interface LabelSource { id: string; kind: LabelKind; title: string; caption: string; token: string; record?: AssetRecord; }
+type PrintLabel = Omit<LabelSource, 'token'> & { qrImage: string };
+
+const recordOf = (asset: AssetItem): AssetRecord => ({
+    custodian: asset.custodianName || '',
+    deputy: asset.deputyCustodianName || '',
+    acquiredOn: asset.acquisitionDate || '',
+    room: asset.roomName || '',
+    surveyedOn: asset.location?.lastVerifiedAt ? toKSTDateString(new Date(asset.location.lastVerifiedAt)) : '',
+});
+
+const FormLabel: React.FC<{ label: PrintLabel; record: AssetRecord; sheet: LabelSheet; centerName: string }> = ({ label, record, sheet, centerName }) => {
+    const qrSize = sheet.widthMm * 0.3;
+    const rowMm = (sheet.heightMm - 7) / 8;
+    const cell: React.CSSProperties = { border: '0.25mm solid #000', padding: '0 1mm', height: `${rowMm}mm`, textAlign: 'center', verticalAlign: 'middle', overflow: 'hidden' };
+    const head: React.CSSProperties = { ...cell, fontWeight: 700, background: '#f1f5f9', whiteSpace: 'nowrap' };
+    const rows: Array<[string, string]> = [['비품번호', label.caption], ['비품명', label.title], ['취득일자', record.acquiredOn], ['사용위치', record.room], ['재물조사일자', record.surveyedOn], ['기관명', centerName]];
+    return (
+        <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed', fontSize: `${rowMm * 0.42}mm`, lineHeight: 1.1, fontFamily: "'맑은 고딕','Malgun Gothic',sans-serif" }}>
+            <colgroup><col style={{ width: '23.5%' }} /><col style={{ width: '7.5%' }} /><col /><col style={{ width: `${qrSize + 3}mm` }} /></colgroup>
+            <tbody>
+                <tr>
+                    <td rowSpan={2} style={head}>관리책임자</td><td style={head}>정</td><td style={cell}>{record.custodian}</td>
+                    <td rowSpan={8} style={{ ...cell, padding: 0 }}><img src={label.qrImage} alt="" style={{ width: `${qrSize}mm`, height: `${qrSize}mm`, display: 'block', margin: '0 auto' }} /></td>
+                </tr>
+                <tr><td style={head}>부</td><td style={cell}>{record.deputy}</td></tr>
+                {rows.map(([name, value]) => <tr key={name}><td style={head}>{name}</td><td colSpan={2} style={cell}>{value}</td></tr>)}
+            </tbody>
+        </table>
+    );
+};
 
 const CAPTION_STYLE: Record<LabelKind, React.CSSProperties> = {
     asset: { fontFamily: 'monospace', whiteSpace: 'nowrap' },
@@ -39,12 +70,16 @@ const LabelSheetPage: React.FC<{ labels: PrintLabel[]; sheet: LabelSheet; offset
                     top: `${margins.topMm + offsetY + Math.floor(index / sheet.columns) * (sheet.heightMm + sheet.gapYMm)}mm`,
                     width: `${sheet.widthMm}mm`, height: `${sheet.heightMm}mm`, color: '#000',
                 }}>
-                    <img src={label.qrImage} alt="" style={{ width: `${qrSize}mm`, height: `${qrSize}mm`, flexShrink: 0 }} />
-                    <div style={{ minWidth: 0, lineHeight: 1.25, fontFamily: "'맑은 고딕','Malgun Gothic',sans-serif" }}>
-                        <div style={{ fontSize: `${fontMm * 0.8}mm`, color: '#444', whiteSpace: 'nowrap', overflow: 'hidden' }}>{centerName}</div>
-                        <div style={{ fontSize: `${fontMm}mm`, fontWeight: 700, wordBreak: 'break-all', maxHeight: `${fontMm * 2.6}mm`, overflow: 'hidden' }}>{label.title}</div>
-                        <div style={{ fontSize: `${fontMm * 0.9}mm`, ...CAPTION_STYLE[label.kind] }}>{label.caption}</div>
-                    </div>
+                    {sheet.form && label.record ? <FormLabel label={label} record={label.record} sheet={sheet} centerName={centerName} /> : (
+                        <>
+                            <img src={label.qrImage} alt="" style={{ width: `${qrSize}mm`, height: `${qrSize}mm`, flexShrink: 0 }} />
+                            <div style={{ minWidth: 0, lineHeight: 1.25, fontFamily: "'맑은 고딕','Malgun Gothic',sans-serif" }}>
+                                <div style={{ fontSize: `${fontMm * 0.8}mm`, color: '#444', whiteSpace: 'nowrap', overflow: 'hidden' }}>{centerName}</div>
+                                <div style={{ fontSize: `${fontMm}mm`, fontWeight: 700, wordBreak: 'break-all', maxHeight: `${fontMm * 2.6}mm`, overflow: 'hidden' }}>{label.title}</div>
+                                <div style={{ fontSize: `${fontMm * 0.9}mm`, ...CAPTION_STYLE[label.kind] }}>{label.caption}</div>
+                            </div>
+                        </>
+                    )}
                 </div>
             ))}
         </div>
@@ -98,7 +133,7 @@ const AssetLabelsPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
         && (!needle || place.name.toLowerCase().includes(needle)));
 
     const sources: LabelSource[] = useMemo(() => (kind === 'asset'
-        ? assets.filter(a => tokenOf.has(a.id)).map(a => ({ id: a.id, kind, title: a.name, caption: a.assetNumber, token: tokenOf.get(a.id) as string }))
+        ? assets.filter(a => tokenOf.has(a.id)).map(a => ({ id: a.id, kind, title: a.name, caption: a.assetNumber, token: tokenOf.get(a.id) as string, record: recordOf(a) }))
         : places.filter(place => place.publicToken).map(place => ({ id: place.furnitureId, kind, title: place.name, caption: ['보관함', place.roomName].filter(Boolean).join(' · '), token: place.publicToken as string }))
     ), [kind, assets, places, tokenOf]);
 

@@ -395,6 +395,8 @@ export function createAssetRouter(deps = {}) {
                     ? null : Number(body.usefulLifeYears),
                 team,
                 custodianUserId: asString(body.custodianUserId) || null,
+                custodianName: asString(body.custodianName) || null,
+                deputyCustodianName: asString(body.deputyCustodianName) || null,
                 operationalStatus,
                 usageType: asString(body.usageType) || 'DEDICATED',
                 notes: asString(body.notes) || null,
@@ -453,7 +455,7 @@ export function createAssetRouter(deps = {}) {
                 if (!locationCheck.ok) return res.status(400).json({ success: false, error: locationCheck.error });
                 nextLocation = locationCheck.value;
             }
-            for (const field of ['name', 'manufacturer', 'modelName', 'serialNumber', 'acquisitionMethod', 'usageType', 'notes']) {
+            for (const field of ['name', 'manufacturer', 'modelName', 'serialNumber', 'acquisitionMethod', 'usageType', 'notes', 'custodianName', 'deputyCustodianName']) {
                 if (body[field] !== undefined) asset[field] = asString(body[field]) || null;
             }
             if (body.categoryId !== undefined) {
@@ -2102,6 +2104,8 @@ export function createAssetRouter(deps = {}) {
             const serialNumber = normalizeSerial(importText(row.serialNumber));
             const departmentCode = importText(row.departmentCode) || null;
             const notes = importText(row.notes) || null;
+            const custodianName = importText(row.custodianName) || null;
+            const deputyCustodianName = importText(row.deputyCustodianName) || null;
             const statusText = importText(row.operationalStatus);
             const operationalStatus = STATUS_BY_KOREAN_LABEL[statusText.replace(/\s/g, '')] || statusText || 'IN_USE';
             const dateText = importText(row.acquisitionDate);
@@ -2137,6 +2141,7 @@ export function createAssetRouter(deps = {}) {
                     assetNumber: clean(assetNumber), name: clean(name), category: clean(category), roomName: clean(roomName),
                     manufacturer: clean(manufacturer), modelName: clean(modelName), serialNumber,
                     departmentCode: clean(departmentCode), operationalStatus, acquisitionDate, acquisitionCost, notes: clean(notes),
+                    custodianName: clean(custodianName), deputyCustodianName: clean(deputyCustodianName),
                 },
                 validationStatus: errors.length ? 'ERROR' : (warnings.length ? 'WARNING' : 'VALID'),
                 errorCodes: [...errors, ...warnings].map(([code]) => code),
@@ -2342,6 +2347,7 @@ export function createAssetRouter(deps = {}) {
                             modelName: existing.modelName, serialNumber: existing.serialNumber, team: existing.team,
                             operationalStatus: existing.operationalStatus,
                             acquisitionDate: existing.acquisitionDate, acquisitionCost: existing.acquisitionCost, notes: existing.notes,
+                            custodianName: existing.custodianName ?? null, deputyCustodianName: existing.deputyCustodianName ?? null,
                         },
                         location: loc ? { ...loc } : null,
                     };
@@ -2350,6 +2356,8 @@ export function createAssetRouter(deps = {}) {
                     if (n.acquisitionDate) existing.acquisitionDate = n.acquisitionDate;
                     if (n.acquisitionCost !== null && n.acquisitionCost !== undefined) existing.acquisitionCost = n.acquisitionCost;
                     if (n.notes) existing.notes = n.notes;
+                    if (n.custodianName) existing.custodianName = n.custodianName;
+                    if (n.deputyCustodianName) existing.deputyCustodianName = n.deputyCustodianName;
                     if (room) roomIdByAssetId.set(existing.id, room.id);
                     existing.manufacturer = n.manufacturer;
                     existing.modelName = n.modelName;
@@ -2382,6 +2390,8 @@ export function createAssetRouter(deps = {}) {
                         usefulLifeYears: null,
                         team: n.departmentCode,
                         custodianUserId: null,
+                        custodianName: n.custodianName ?? null,
+                        deputyCustodianName: n.deputyCustodianName ?? null,
                         operationalStatus: n.operationalStatus,
                         usageType: 'DEDICATED',
                         notes: n.notes ?? null,
@@ -2476,6 +2486,7 @@ export function createAssetRouter(deps = {}) {
                             modelName: snap.asset.modelName, serialNumber: snap.asset.serialNumber, team: snap.asset.team,
                             operationalStatus: snap.asset.operationalStatus, updatedAt: nowIso(),
                             ...('notes' in snap.asset ? { acquisitionDate: snap.asset.acquisitionDate, acquisitionCost: snap.asset.acquisitionCost, notes: snap.asset.notes } : {}),
+                            ...('custodianName' in snap.asset ? { custodianName: snap.asset.custodianName, deputyCustodianName: snap.asset.deputyCustodianName } : {}),
                         });
                         updatedRestored++;
                     }
@@ -2537,6 +2548,7 @@ export function createAssetRouter(deps = {}) {
                     a.assetNumber, a.name, category ? category.name : '', a.manufacturer || '', a.modelName || '',
                     a.serialNumber || '', a.operationalStatus, a.team || '', room ? room.name : '',
                     a.acquisitionDate || '', (isAdmin(req) || isManager(req)) ? (a.acquisitionCost ?? '') : '',
+                    a.custodianName || '', a.deputyCustodianName || '',
                 ];
             };
             let headers;
@@ -2551,7 +2563,7 @@ export function createAssetRouter(deps = {}) {
                     l.detail ? JSON.stringify(l.detail) : '',
                 ])];
             } else {
-                headers = ['자산번호', '품명', '분류', '제조사', '모델명', '시리얼', '운영상태', '팀', '사무실', '취득일', '취득가'];
+                headers = ['자산번호', '품명', '분류', '제조사', '모델명', '시리얼', '운영상태', '팀', '사무실', '취득일', '취득가', '관리책임자(정)', '관리책임자(부)'];
                 let list = scopedAssets;
                 if (preset === 'DISCREPANCY_ASSETS') {
                     const badIds = new Set(load(INVENTORY_CHECKS_FILE)

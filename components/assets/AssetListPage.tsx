@@ -11,14 +11,15 @@ import AssetDataPage from './AssetDataPage';
 import AssetDashboard from './AssetDashboard';
 import AssetAuditLogPage from './AssetAuditLogPage';
 
-const EMPTY_FORM = { name: '', categoryId: '', roomId: '', quantity: '1', assetNumber: '', manufacturer: '', modelName: '', acquisitionDate: '', notes: '' };
+const EMPTY_FORM = { name: '', categoryId: '', roomId: '', quantity: '1', assetNumber: '', manufacturer: '', modelName: '', acquisitionDate: '', custodianName: '', deputyCustodianName: '', notes: '' };
 
-type EditForm = { name: string; assetNumber: string; categoryId: string; roomId: string; operationalStatus: string; manufacturer: string; modelName: string; serialNumber: string; acquisitionDate: string; notes: string };
+type EditForm = { name: string; assetNumber: string; categoryId: string; roomId: string; operationalStatus: string; manufacturer: string; modelName: string; serialNumber: string; acquisitionDate: string; custodianName: string; deputyCustodianName: string; notes: string };
 
 const editFormOf = (asset: AssetItem): EditForm => ({
     name: asset.name, assetNumber: asset.assetNumber, categoryId: asset.categoryId || '', roomId: asset.location?.roomId || '',
     operationalStatus: asset.operationalStatus, manufacturer: asset.manufacturer || '', modelName: asset.modelName || '',
-    serialNumber: asset.serialNumber || '', acquisitionDate: asset.acquisitionDate || '', notes: asset.notes || '',
+    serialNumber: asset.serialNumber || '', acquisitionDate: asset.acquisitionDate || '',
+    custodianName: asset.custodianName || '', deputyCustodianName: asset.deputyCustodianName || '', notes: asset.notes || '',
 });
 
 const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
@@ -83,7 +84,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
             if (currentUser.role === 'admin') await assetApi('/qr-codes/issue-missing', 'POST', {});
             const numbers = created.length > 1 ? `${created[0].assetNumber} ~ ${created[created.length - 1].assetNumber}` : created[0].assetNumber;
             setFormMessage(`"${form.name}" ${created.length}개를 등록했습니다 (${numbers}). 같은 분류·사무실로 이어서 등록할 수 있습니다.`);
-            setForm({ ...EMPTY_FORM, categoryId: form.categoryId, roomId: form.roomId });
+            setForm({ ...EMPTY_FORM, categoryId: form.categoryId, roomId: form.roomId, custodianName: form.custodianName, deputyCustodianName: form.deputyCustodianName });
             loadList();
         } catch (e: any) {
             setFormError(e.message || '자산 생성에 실패했습니다.');
@@ -210,6 +211,12 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                         <label className="text-sm text-slate-700">모델명
                             <input value={form.modelName} onChange={(e) => setForm({ ...form, modelName: e.target.value })} className={fieldClass} />
                         </label>
+                        <label className="text-sm text-slate-700">관리책임자(정)
+                            <input value={form.custodianName} onChange={(e) => setForm({ ...form, custodianName: e.target.value })} className={fieldClass} placeholder="이름" />
+                        </label>
+                        <label className="text-sm text-slate-700">관리책임자(부)
+                            <input value={form.deputyCustodianName} onChange={(e) => setForm({ ...form, deputyCustodianName: e.target.value })} className={fieldClass} placeholder="이름" />
+                        </label>
                         <label className="text-sm text-slate-700 md:col-span-3">비고
                             <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={fieldClass} />
                         </label>
@@ -263,6 +270,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                                 {selected.manufacturer ? ` · 제조사: ${selected.manufacturer}` : ''}
                                 {selected.modelName ? ` · 모델: ${selected.modelName}` : ''}
                                 {selected.roomName ? ` · 사무실: ${selected.roomName}` : ''}
+                                {selected.custodianName || selected.deputyCustodianName ? ` · 관리책임자: 정 ${selected.custodianName || '-'} / 부 ${selected.deputyCustodianName || '-'}` : ''}
                             </p>
                             {selected.notes && <p className="text-sm text-slate-600 mt-1">비고: {selected.notes}</p>}
                         </div>
@@ -309,6 +317,12 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                                 </label>
                                 <label className="text-sm text-slate-700">취득일
                                     <input type="date" value={edit.acquisitionDate} onChange={(e) => setEdit({ ...edit, acquisitionDate: e.target.value })} className={fieldClass} />
+                                </label>
+                                <label className="text-sm text-slate-700">관리책임자(정)
+                                    <input value={edit.custodianName} onChange={(e) => setEdit({ ...edit, custodianName: e.target.value })} className={fieldClass} />
+                                </label>
+                                <label className="text-sm text-slate-700">관리책임자(부)
+                                    <input value={edit.deputyCustodianName} onChange={(e) => setEdit({ ...edit, deputyCustodianName: e.target.value })} className={fieldClass} />
                                 </label>
                                 <label className="text-sm text-slate-700 md:col-span-2">비고
                                     <input value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} className={fieldClass} />

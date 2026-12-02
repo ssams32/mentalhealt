@@ -17,8 +17,8 @@ const sheet = (cells) => LABEL_SHEETS.find(s => s.columns * s.rows === cells);
 const TOKEN = 'Ab3_dEf-GhIjKlMnOpQrStUv';
 
 describe('label sheets', () => {
-    it('offers the 21-, 24- and 65-cell A4 sheets, each fitting on the page', () => {
-        assert.deepEqual(LABEL_SHEETS.map(s => s.columns * s.rows), [21, 24, 65]);
+    it('offers the 21-, 24- and 65-cell A4 sheets and an 8-cell sheet for the full form, each fitting on the page', () => {
+        assert.deepEqual(LABEL_SHEETS.map(s => [s.columns * s.rows, s.form]), [[21, false], [24, false], [65, false], [8, true]]);
         for (const s of LABEL_SHEETS) {
             assert.ok(s.columns * s.widthMm + (s.columns - 1) * s.gapXMm <= 210, s.name);
             assert.ok(s.rows * s.heightMm + (s.rows - 1) * s.gapYMm <= 297, s.name);

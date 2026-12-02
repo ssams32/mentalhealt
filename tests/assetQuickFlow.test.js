@@ -36,7 +36,8 @@ async function serve() {
     const call = async (as, method, route, body) => {
         actor = as;
         const res = await fetch(base + route, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-        return { status: res.status, json: await res.json() };
+        const text = await res.text();
+        return { status: res.status, text, json: (res.headers.get('content-type') || '').includes('json') ? JSON.parse(text) : null };
     };
     const register = async (input) => (await call('admin', 'POST', '/assets', input)).json.data;
     const startPlan = async (input = {}) => {
@@ -89,6 +90,25 @@ describe('registering an asset', () => {
         assert.equal((await api.call('admin', 'POST', '/assets', { name: '의자', quantity: 0 })).status, 400);
         assert.equal((await api.call('admin', 'POST', '/assets', { name: '의자', quantity: 51 })).status, 400);
         assert.equal(api.tables.Asset_Assets, undefined);
+    }));
+});
+
+describe('the people in charge of an asset', () => {
+    it('keeps the first and second person in charge, and lets either be changed', withApi(async (api) => {
+        const asset = await api.register({ name: '모니터', custodianName: '조명제', deputyCustodianName: ' 김석주 ' });
+        assert.deepEqual([asset.custodianName, asset.deputyCustodianName], ['조명제', '김석주']);
+        await api.call('lead', 'PATCH', `/assets/${asset.id}`, { deputyCustodianName: '박대리' });
+        const saved = (await api.call('staff', 'GET', `/assets/${asset.id}`)).json.data;
+        assert.deepEqual([saved.custodianName, saved.deputyCustodianName], ['조명제', '박대리']);
+        const plain = await api.register({ name: '의자' });
+        assert.deepEqual([plain.custodianName, plain.deputyCustodianName], [null, null]);
+    }));
+
+    it('writes both names in the exported ledger', withApi(async (api) => {
+        await api.register({ name: '모니터', custodianName: '조명제', deputyCustodianName: '김석주' });
+        const csv = (await api.call('admin', 'GET', '/exports?preset=ALL_ASSETS&format=csv')).text;
+        const [titles, row] = csv.replace(/^\uFEFF/, '').trim().split(/\r?\n/).map(line => line.split(','));
+        assert.deepEqual([row[titles.indexOf('관리책임자(정)')], row[titles.indexOf('관리책임자(부)')]], ['조명제', '김석주']);
     }));
 });
 
@@ -354,6 +374,15 @@ describe('importing the institution ledger', () => {
         await commit(api, job);
         const [asset] = byName(api, '프린터');
         assert.deepEqual([asset.assetNumber, asset.operationalStatus], ['이천-0042', 'IN_STORAGE']);
+    }));
+
+    it('takes the people in charge from the ledger, and keeps them when a later ledger leaves them out', withApi(async (api) => {
+        await commit(api, await upload(api, [{ assetNumber: '사-25-0002', name: '모니터', custodianName: '조명제', deputyCustodianName: '김석주' }]));
+        const [asset] = byName(api, '모니터');
+        assert.deepEqual([asset.custodianName, asset.deputyCustodianName], ['조명제', '김석주']);
+        await commit(api, await upload(api, [{ assetNumber: '사-25-0002', name: '모니터', custodianName: '이과장' }], 'UPSERT'));
+        const [updated] = byName(api, '모니터');
+        assert.deepEqual([updated.custodianName, updated.deputyCustodianName], ['이과장', '김석주']);
     }));
 
     it('skips rows it cannot register and says why', withApi(async (api) => {

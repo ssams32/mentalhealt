@@ -39,6 +39,16 @@ describe('reading the columns of an institution ledger', () => {
         assert.equal(columns.categoryName, null);
     });
 
+    it('tells the first person in charge from the second by the column titles', () => {
+        const columns = guessColumns(['비품번호', '비품명', '관리책임자(정)', '관리책임자(부)', '사용위치', '취득일자']);
+        assert.deepEqual(
+            [columns.assetNumber, columns.name, columns.custodianName, columns.deputyCustodianName, columns.roomName, columns.acquisitionDate],
+            [0, 1, 2, 3, 4, 5],
+        );
+        const single = guessColumns(['품명', '관리책임자']);
+        assert.deepEqual([single.custodianName, single.deputyCustodianName], [1, null]);
+    });
+
     it('offers every field once, with the name as the only required one', () => {
         assert.deepEqual(IMPORT_FIELDS.filter(f => f.required).map(f => f.key), ['name']);
         assert.equal(new Set(IMPORT_FIELDS.map(f => f.key)).size, IMPORT_FIELDS.length);

@@ -7,15 +7,17 @@ export interface LabelSheet {
     heightMm: number;
     gapXMm: number;
     gapYMm: number;
+    form: boolean;
 }
 
 const A4_WIDTH_MM = 210;
 const A4_HEIGHT_MM = 297;
 
 export const LABEL_SHEETS: LabelSheet[] = [
-    { id: 'a4-21', name: '21칸 (3×7, 63.5×38.1mm)', columns: 3, rows: 7, widthMm: 63.5, heightMm: 38.1, gapXMm: 2.5, gapYMm: 0 },
-    { id: 'a4-24', name: '24칸 (3×8, 64×34mm)', columns: 3, rows: 8, widthMm: 64, heightMm: 34, gapXMm: 2, gapYMm: 0 },
-    { id: 'a4-65', name: '65칸 (5×13, 38.1×21.2mm)', columns: 5, rows: 13, widthMm: 38.1, heightMm: 21.2, gapXMm: 2.5, gapYMm: 0 },
+    { id: 'a4-21', name: '21칸 (3×7, 63.5×38.1mm)', columns: 3, rows: 7, widthMm: 63.5, heightMm: 38.1, gapXMm: 2.5, gapYMm: 0, form: false },
+    { id: 'a4-24', name: '24칸 (3×8, 64×34mm)', columns: 3, rows: 8, widthMm: 64, heightMm: 34, gapXMm: 2, gapYMm: 0, form: false },
+    { id: 'a4-65', name: '65칸 (5×13, 38.1×21.2mm)', columns: 5, rows: 13, widthMm: 38.1, heightMm: 21.2, gapXMm: 2.5, gapYMm: 0, form: false },
+    { id: 'a4-8-form', name: '8칸 양식 (2×4, 99.1×67.7mm) · 관리책임자·취득일자·재물조사일자 포함', columns: 2, rows: 4, widthMm: 99.1, heightMm: 67.7, gapXMm: 2.5, gapYMm: 0, form: true },
 ];
 
 const roundMm = (value: number) => Math.round(value * 100) / 100;
