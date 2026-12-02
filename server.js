@@ -74,6 +74,7 @@ import { getNextKstPurgeTime, canAccessReferralAttachment } from './server/surve
 import { createBackupService, createBackupRouter, getBackupTargetsFromEnv } from './server/backup/index.js';
 // --- Stage 1: JSON 자산관리 (server/assets) ---
 import { createAssetRouter, createPhotoStore } from './server/assets/index.js';
+import { createSoftwareRouter } from './server/software/softwareRouter.js';
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1018,6 +1019,7 @@ app.use('/api/backup', createBackupRouter({ backupService, requireAdmin }));
 // Stage 1: JSON 자산관리 API (기존 /api/pcassets와 별개 경로, 기존 라우트 미변경)
 const assetRouter = createAssetRouter({ requireAuth, requireAdmin, getData, persistData, photoStore: createPhotoStore(path.join(ATTACHMENTS_DIR, 'asset-photos')) });
 app.use('/api/assets-v2', assetRouter);
+app.use('/api/software', createSoftwareRouter({ requireAuth, getData, persistData }));
 backupService.startAutoBackupTimer();
 
 // Start autonomous background survey synchronization (60s initial delay, 5m cycle)

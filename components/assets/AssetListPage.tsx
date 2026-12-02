@@ -12,6 +12,7 @@ import AssetDashboard from './AssetDashboard';
 import AssetAuditLogPage from './AssetAuditLogPage';
 import AssetHistoryList from './AssetHistoryList';
 import AssetPhoto from './AssetPhoto';
+import SoftwarePage from './SoftwarePage';
 import { AssetSort, EVERYTHING, NO_ROOM, assetsInView } from '../../utils/assetListView';
 
 const EMPTY_FORM = { name: '', categoryId: '', roomId: '', quantity: '1', assetNumber: '', manufacturer: '', modelName: '', acquisitionDate: '', acquisitionCost: '', custodianName: '', deputyCustodianName: '', notes: '' };
@@ -43,7 +44,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     const [formMessage, setFormMessage] = useState('');
     const [edit, setEdit] = useState<EditForm | null>(null);
     const [editError, setEditError] = useState('');
-    const [tab, setTab] = useState<'list' | 'map' | 'qr' | 'inventory' | 'places' | 'data' | 'dashboard' | 'auditlog'>('list');
+    const [tab, setTab] = useState<'list' | 'map' | 'qr' | 'inventory' | 'software' | 'places' | 'data' | 'dashboard' | 'auditlog'>('list');
     const [picked, setPicked] = useState<string[]>([]);
     const [people, setPeople] = useState({ custodianName: '', deputyCustodianName: '' });
     const [peopleMessage, setPeopleMessage] = useState('');
@@ -180,6 +181,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                         ['map', '사무실 배치'],
                         ['qr', 'QR 라벨'],
                         ['inventory', '재물조사'],
+                        ['software', 'PC·소프트웨어'],
                         ['places', '사무실·분류'],
                         ['data', '엑셀'],
                         ['dashboard', '현황'],
@@ -193,6 +195,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                 {tab === 'qr' && <div className="mt-4"><AssetLabelsPage currentUser={currentUser} /></div>}
                 {tab === 'places' && <div className="mt-4"><AssetPlacesPanel currentUser={currentUser} onChanged={loadList} /></div>}
                 {tab === 'inventory' && <div className="mt-4"><AssetInventoryPage currentUser={currentUser} /></div>}
+                {tab === 'software' && <div className="mt-4"><SoftwarePage currentUser={currentUser} /></div>}
                 {tab === 'data' && <div className="mt-4"><AssetDataPage currentUser={currentUser} /></div>}
                 {tab === 'dashboard' && <div className="mt-4"><AssetDashboard currentUser={currentUser} /></div>}
                 {tab === 'auditlog' && <div className="mt-4"><AssetAuditLogPage currentUser={currentUser} /></div>}
