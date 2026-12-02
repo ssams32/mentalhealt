@@ -4,6 +4,8 @@ import { getOrgName } from '../../services/orgConfig';
 import { assetApi } from './assetApi';
 import { AssetItem, CheckInput, RESULT_LABEL, RoomItem, STATUS_LABEL } from './assetText';
 import AssetProblemForm from './AssetProblemForm';
+import AssetScanPlace, { ScannedPlace } from './AssetScanPlace';
+import RoomSpotMap from './RoomSpotMap';
 
 interface Survey {
     planId: string;
@@ -11,18 +13,22 @@ interface Survey {
     status: string;
     check: { resultStatus: string } | null;
     remaining: { unchecked: number; total: number };
+    nearby: Array<{ assetId: string; name: string; assetNumber: string; furnitureName: string | null; shelfSlot: string | null }>;
 }
 
-interface ScanResult {
+interface ScannedAsset {
+    kind: 'asset';
     asset: AssetItem;
+    place: { roomId: string | null; roomName: string | null; furnitureId: string | null; furnitureName: string | null; shelfSlot: string | null };
     surveys: Survey[];
     canSubmit: boolean;
 }
 
 const WAITING = ['UNCHECKED', 'RECHECK_REQUESTED'];
+const NEARBY_SHOWN = 8;
 
 const AssetScanPage: React.FC<{ token: string; onClose: () => void }> = ({ token, onClose }) => {
-    const [result, setResult] = useState<ScanResult | null>(null);
+    const [scan, setScan] = useState<ScannedAsset | ScannedPlace | null>(null);
     const [rooms, setRooms] = useState<RoomItem[]>([]);
     const [error, setError] = useState('');
     const [reporting, setReporting] = useState(false);
@@ -30,12 +36,14 @@ const AssetScanPage: React.FC<{ token: string; onClose: () => void }> = ({ token
     const [busy, setBusy] = useState(false);
 
     const load = useCallback(async () => {
-        const [scan, roomList] = await Promise.all([assetApi(`/qr/${token}`), assetApi('/spaces?kind=room')]);
-        setResult(scan.data);
+        const [scanned, roomList] = await Promise.all([assetApi(`/qr/${token}`), assetApi('/spaces?kind=room')]);
+        setScan(scanned.data);
         setRooms(roomList.data || []);
     }, [token]);
 
     useEffect(() => { load().catch((e: Error) => setError(e.message)); }, [load]);
+
+    const result = scan?.kind === 'asset' ? scan : null;
 
     const submit = async (survey: Survey, input: CheckInput) => {
         if (!result) return;
@@ -54,6 +62,7 @@ const AssetScanPage: React.FC<{ token: string; onClose: () => void }> = ({ token
     };
 
     const asset = result?.asset;
+    const place = result?.place;
     const survey = result?.surveys[0];
 
     return (
@@ -71,19 +80,25 @@ const AssetScanPage: React.FC<{ token: string; onClose: () => void }> = ({ token
                     </div>
                 )}
 
-                {!result && !error && <p className="text-center text-slate-400 font-bold py-10">불러오는 중...</p>}
+                {!scan && !error && <p className="text-center text-slate-400 font-bold py-10">불러오는 중...</p>}
 
-                {asset && (
-                    <div className="bg-white rounded-3xl p-5 shadow-sm border border-slate-200">
-                        <p className="font-mono text-xs text-slate-400">{asset.assetNumber}</p>
-                        <h1 className="text-2xl font-black text-slate-900 mt-1">{asset.name}</h1>
-                        <p className="text-sm font-bold text-slate-500 mt-1">
-                            {[asset.categoryName, STATUS_LABEL[asset.operationalStatus] || asset.operationalStatus, asset.modelName].filter(Boolean).join(' · ')}
+                {scan?.kind === 'place' && <AssetScanPlace scan={scan} onChecked={load} onError={setError} />}
+
+                {asset && place && (
+                    <div className="bg-white rounded-3xl p-5 shadow-sm border border-slate-200 space-y-3">
+                        <div>
+                            <p className="font-mono text-xs text-slate-400">{asset.assetNumber}</p>
+                            <h1 className="text-2xl font-black text-slate-900 mt-1">{asset.name}</h1>
+                            <p className="text-sm font-bold text-slate-500 mt-1">
+                                {[asset.categoryName, STATUS_LABEL[asset.operationalStatus] || asset.operationalStatus, asset.modelName].filter(Boolean).join(' · ')}
+                            </p>
+                        </div>
+                        <p className="flex items-start gap-1.5 text-base font-black text-slate-800" aria-label="등록된 위치">
+                            <MapPin size={18} className="text-orange-500 shrink-0 mt-0.5" />
+                            <span>등록된 위치: {[place.roomName, place.furnitureName, place.shelfSlot].filter(Boolean).join(' · ') || '정해지지 않음'}</span>
                         </p>
-                        <p className="mt-3 flex items-center gap-1.5 text-base font-black text-slate-800">
-                            <MapPin size={18} className="text-orange-500" />
-                            등록된 위치: {asset.roomName || '정해지지 않음'}
-                        </p>
+                        {place.roomId && !place.furnitureName && <p className="text-xs font-bold text-slate-400">어느 자리인지는 아직 정해지지 않았습니다. "사무실 배치"에서 자리에 두면 그림에 표시됩니다.</p>}
+                        {place.roomId && <RoomSpotMap roomId={place.roomId} furnitureId={place.furnitureId} />}
                     </div>
                 )}
 
@@ -133,6 +148,21 @@ const AssetScanPage: React.FC<{ token: string; onClose: () => void }> = ({ token
                         {WAITING.includes(survey.status) && result.canSubmit && reporting && (
                             <AssetProblemForm large rooms={rooms} registeredRoomId={asset?.location?.roomId} onCancel={() => setReporting(false)} onSubmit={(input) => submit(survey, input)} />
                         )}
+                    </div>
+                )}
+
+                {survey && survey.nearby.length > 0 && (
+                    <div className="bg-white rounded-3xl p-5 shadow-sm border border-slate-200" aria-label="이 사무실에 남은 비품">
+                        <h2 className="text-sm font-black text-slate-700">이 사무실에서 아직 확인하지 않은 비품 {survey.nearby.length}개</h2>
+                        <ul className="mt-2 space-y-1.5">
+                            {survey.nearby.slice(0, NEARBY_SHOWN).map(item => (
+                                <li key={item.assetId} className="flex items-baseline justify-between gap-3 text-sm">
+                                    <span className="font-bold text-slate-900 break-words">{item.name} <span className="font-mono text-[11px] text-slate-400">{item.assetNumber}</span></span>
+                                    <span className="shrink-0 text-xs font-bold text-orange-700">{[item.furnitureName, item.shelfSlot].filter(Boolean).join(' · ') || '자리 미정'}</span>
+                                </li>
+                            ))}
+                        </ul>
+                        {survey.nearby.length > NEARBY_SHOWN && <p className="mt-2 text-xs font-bold text-slate-400">외 {survey.nearby.length - NEARBY_SHOWN}개</p>}
                     </div>
                 )}
 

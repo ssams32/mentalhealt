@@ -2,35 +2,28 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import { MapPin, Pencil, RotateCw, Save, Search, Smile, Sparkles, Trash2, ZoomIn, ZoomOut } from 'lucide-react';
 import { User } from '../../types';
 import {
-    FURNITURE_KINDS, FurnitureKind, LayoutObject, Level, ScenePart, WALL_HEIGHT,
-    canPlace, elevationOf, facesOf, firstFreeCell, footprintOf, furnitureKind, levelOf, partsOf, sampleLayout, sceneOf, sceneParts,
+    FURNITURE_KINDS, FurnitureKind, LayoutObject, Level,
+    canPlace, firstFreeCell, furnitureKind, levelOf, partsOf, sampleLayout, sceneOf, sceneParts,
 } from '../../utils/officeScene';
 import { apiClient } from '../../services/apiClient';
 import { Avatar, avatarFromSeed, normalizeAvatar } from '../../utils/avatar';
 import { assetApi } from './assetApi';
 import { AssetItem, RoomItem } from './assetText';
+import { PartFaces, Project, RoomShell, SpotArrow, footprintPoints, topOf } from './officeDrawing';
 
 const OfficeView3D = lazy(() => import('./three/OfficeView3D'));
 const AvatarEditor = lazy(() => import('./three/AvatarEditor'));
 
-interface PlacedAsset { id: string; name: string; assetNumber: string; furnitureId: string | null; }
+interface PlacedAsset { id: string; name: string; assetNumber: string; furnitureId: string | null; shelfSlot: string | null; }
 interface RoomPerson { userId: string; name: string; avatar: Record<string, string> | null }
 interface RoomLayout { gridWidth: number; gridDepth: number; objects: LayoutObject[]; assets: PlacedAsset[]; people: RoomPerson[]; }
 interface Drag { id: string; startX: number; startY: number; cellX: number; cellY: number; }
-type Found = { assetId: string; roomId: string; furnitureId: string | null };
-type Project = (x: number, y: number, z?: number) => { sx: number; sy: number };
+type Found = { assetId: string; roomId: string; furnitureId: string | null; shelfSlot: string | null };
 
 const ROOM_SIZE = { min: 4, max: 30 };
 const ZOOM = { min: 0.6, max: 3, step: 0.2 };
 const GROUPS = Array.from(new Set(FURNITURE_KINDS.map(kind => kind.group)));
 const LEVELS: Array<[Level, string]> = [['floor', '바닥에'], ['top', '가구 위에'], ['under', '가구 밑에']];
-const points = (corners: Array<{ sx: number; sy: number }>) => corners.map(c => `${c.sx},${c.sy}`).join(' ');
-
-const PartFaces: React.FC<{ part: ScenePart; project: Project }> = ({ part, project }) => (
-    <g stroke="#0f172a" strokeOpacity={0.28} strokeWidth={0.5} strokeLinejoin="round">
-        {facesOf(part, project).map((face, index) => <polygon key={index} points={face.points} fill={face.fill} />)}
-    </g>
-);
 
 const flatProject: Project = (x, y, z = 0) => ({ sx: (x - y) * 32, sy: (x + y) * 16 - z });
 
@@ -161,6 +154,15 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
         loadRoom(roomId).catch((e: Error) => setError(e.message));
     };
 
+    const nameShelf = (asset: PlacedAsset, shelfSlot: string) => {
+        if (shelfSlot === (asset.shelfSlot || '')) return;
+        run(async () => {
+            await assetApi(`/assets/${asset.id}`, 'PATCH', { location: { roomId, furnitureId: asset.furnitureId, shelfSlot } });
+            await Promise.all([loadRoom(roomId), loadAssets()]);
+            return shelfSlot ? `"${asset.name}"이(가) 있는 칸을 "${shelfSlot}"(으)로 적었습니다.` : `"${asset.name}"의 칸 이름을 지웠습니다.`;
+        });
+    };
+
     const moveAsset = (assetId: string, furnitureId: string | null) => run(async () => {
         await assetApi(`/assets/${assetId}`, 'PATCH', { location: { roomId, furnitureId: furnitureId || undefined } });
         setAssetToPlace('');
@@ -208,11 +210,11 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     const needle = query.trim().toLowerCase();
     const matches = needle ? allAssets.filter(a => `${a.name} ${a.assetNumber}`.toLowerCase().includes(needle)).slice(0, 8) : [];
     const locate = (asset: AssetItem) => {
-        const location = asset.location as { roomId?: string | null; furnitureId?: string | null } | null | undefined;
+        const location = asset.location;
         setQuery('');
         if (!location?.roomId) { setFound(null); setError(`"${asset.name}"은(는) 있는 곳이 등록되어 있지 않습니다.`); return; }
         setError('');
-        setFound({ assetId: asset.id, roomId: location.roomId, furnitureId: location.furnitureId || null });
+        setFound({ assetId: asset.id, roomId: location.roomId, furnitureId: location.furnitureId || null, shelfSlot: location.shelfSlot || null });
         setRoomId(location.roomId);
     };
     const foundHere = found && found.roomId === roomId ? found : null;
@@ -222,16 +224,9 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
 
     const kindNeedle = kindQuery.trim().toLowerCase();
     const shownKinds = FURNITURE_KINDS.filter(kind => (kindNeedle ? kind.name.toLowerCase().includes(kindNeedle) : kind.group === group));
-    const floor = [scene.project(0, 0), scene.project(grid.width, 0), scene.project(grid.width, grid.depth), scene.project(0, grid.depth)];
-    const windowFrom = Math.max(0.5, grid.width / 2 - 1.2);
-    const doorFrom = Math.max(0.3, grid.depth - 2.4);
     const field = 'px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white';
     const small = 'px-2.5 py-1.5 rounded-xl text-xs font-semibold';
-    const placeable = selected?.furnitureId ? allAssets.filter(a => (a.location as any)?.furnitureId !== selected.furnitureId) : [];
-    const topOf = (object: LayoutObject) => {
-        const size = footprintOf(object);
-        return scene.project(object.x + size.width / 2, object.y + size.depth / 2, elevationOf(object, objects) + furnitureKind(object.kind).height);
-    };
+    const placeable = selected?.furnitureId ? allAssets.filter(a => a.location?.furnitureId !== selected.furnitureId) : [];
     const hasOwnName = (object: LayoutObject) => !object.label.startsWith(furnitureKind(object.kind).name);
     const personOf = (userId: string) => {
         const known = layout?.people.find(person => person.userId === userId);
@@ -275,7 +270,7 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
             {foundHere && foundAsset && (
                 <p className="flex items-center gap-2 rounded-xl bg-orange-50 border border-orange-200 px-3 py-2 text-sm font-bold text-orange-800" role="status" aria-label="찾은 위치">
                     <MapPin size={16} />"{foundAsset.name}" ({foundAsset.assetNumber}) — {rooms.find(r => r.id === roomId)?.name}
-                    {foundObject ? ` · ${foundObject.label}` : ' · 자리는 정해지지 않았습니다'}
+                    {foundObject ? ` · ${foundObject.label}` : ' · 자리는 정해지지 않았습니다'}{foundHere.shelfSlot ? ` · ${foundHere.shelfSlot}` : ''}
                     <button onClick={() => setFound(null)} className="ml-auto text-xs font-semibold text-orange-600">표시 끄기</button>
                 </p>
             )}
@@ -348,27 +343,14 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                     <div className="overflow-auto rounded-2xl border border-slate-200" style={{ background: 'linear-gradient(180deg,#eef2ff 0%,#f8fafc 60%)', maxHeight: '75vh', display: view === '2d' ? 'block' : 'none' }}>
                         <svg ref={svgRef} viewBox={`0 0 ${scene.width} ${scene.height}`} style={{ width: `${zoom * 100}%`, display: 'block', margin: '0 auto', touchAction: editing ? 'none' : 'auto' }}
                             role="img" aria-label="사무실 배치도" onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp}>
-                            <polygon points={points([scene.project(0, 0), scene.project(0, grid.depth), scene.project(0, grid.depth, WALL_HEIGHT), scene.project(0, 0, WALL_HEIGHT)])} fill="#d9e2f1" stroke="#b9c6dc" />
-                            <polygon points={points([scene.project(0, 0), scene.project(grid.width, 0), scene.project(grid.width, 0, WALL_HEIGHT), scene.project(0, 0, WALL_HEIGHT)])} fill="#e8eef8" stroke="#b9c6dc" />
-                            <polygon points={points([scene.project(0, 0), scene.project(0, grid.depth), scene.project(0, grid.depth, 6), scene.project(0, 0, 6)])} fill="#b9c6dc" />
-                            <polygon points={points([scene.project(0, 0), scene.project(grid.width, 0), scene.project(grid.width, 0, 6), scene.project(0, 0, 6)])} fill="#c9d4e6" />
-                            <polygon points={points([scene.project(windowFrom, 0, 30), scene.project(windowFrom + 2.4, 0, 30), scene.project(windowFrom + 2.4, 0, 68), scene.project(windowFrom, 0, 68)])} fill="#bfe3fb" stroke="#ffffff" strokeWidth={3} />
-                            <line x1={scene.project(windowFrom + 1.2, 0, 30).sx} y1={scene.project(windowFrom + 1.2, 0, 30).sy} x2={scene.project(windowFrom + 1.2, 0, 68).sx} y2={scene.project(windowFrom + 1.2, 0, 68).sy} stroke="#ffffff" strokeWidth={2} />
-                            <polygon points={points([scene.project(0, doorFrom, 0), scene.project(0, doorFrom + 1.4, 0), scene.project(0, doorFrom + 1.4, 64), scene.project(0, doorFrom, 64)])} fill="#b98a5a" stroke="#8b6a44" strokeWidth={2} />
-                            <circle cx={scene.project(0, doorFrom + 0.25, 30).sx} cy={scene.project(0, doorFrom + 0.25, 30).sy} r={2.5} fill="#f5d48a" />
-                            <polygon points={points(floor)} fill="#f3ead9" stroke="#cdbfa6" />
-                            {Array.from({ length: grid.width * grid.depth }, (_, i) => {
-                                const [x, y] = [i % grid.width, Math.floor(i / grid.width)];
-                                return (x + y) % 2 === 0 ? null : <polygon key={i} points={points([scene.project(x, y), scene.project(x + 1, y), scene.project(x + 1, y + 1), scene.project(x, y + 1)])} fill="#eadfc9" />;
-                            })}
+                            <RoomShell scene={scene} grid={grid} />
 
                             {objects.map(object => {
-                                const size = footprintOf(object);
                                 const isSelected = object.id === selectedId;
                                 const isFound = object.id === foundObject?.id;
                                 return (
                                     <g key={object.id} aria-label={object.label} data-level={levelOf(object)} data-object-id={object.id} onPointerDown={(event) => onPointerDown(event, object)} style={{ cursor: editing ? 'grab' : 'pointer' }}>
-                                        <polygon points={points([scene.project(object.x, object.y), scene.project(object.x + size.width, object.y), scene.project(object.x + size.width, object.y + size.depth), scene.project(object.x, object.y + size.depth)])}
+                                        <polygon points={footprintPoints(object, scene.project)}
                                             fill={isFound ? '#fdba74' : isSelected ? '#fde68a' : '#0f172a'} fillOpacity={isFound || isSelected ? 0.9 : levelOf(object) === 'floor' ? 0.08 : 0} stroke={isFound ? '#ea580c' : isSelected ? '#d97706' : 'none'} strokeWidth={2}>
                                             {isFound && <animate attributeName="fill-opacity" values="0.9;0.3;0.9" dur="1s" repeatCount="indefinite" />}
                                         </polygon>
@@ -386,7 +368,7 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                             })}
 
                             {named.map(object => {
-                                const top = topOf(object);
+                                const top = topOf(object, objects, scene.project);
                                 const count = assetsOn(object.furnitureId).length;
                                 return (
                                     <text key={object.id} x={top.sx} y={top.sy - 6} textAnchor="middle" fontSize={12} fontWeight={700} fill="#1e293b" stroke="#ffffff" strokeWidth={3} paintOrder="stroke" style={{ pointerEvents: 'none', userSelect: 'none' }}>
@@ -394,12 +376,7 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                                     </text>
                                 );
                             })}
-                            {foundObject && (
-                                <g style={{ pointerEvents: 'none' }} aria-label="찾은 자리 표시">
-                                    <animateTransform attributeName="transform" type="translate" values="0 0; 0 -8; 0 0" dur="0.8s" repeatCount="indefinite" />
-                                    <polygon points={`${topOf(foundObject).sx - 9},${topOf(foundObject).sy - 40} ${topOf(foundObject).sx + 9},${topOf(foundObject).sy - 40} ${topOf(foundObject).sx},${topOf(foundObject).sy - 24}`} fill="#ea580c" stroke="#ffffff" strokeWidth={2} />
-                                </g>
-                            )}
+                            {foundObject && <SpotArrow at={topOf(foundObject, objects, scene.project)} />}
                         </svg>
                     </div>
 
@@ -434,10 +411,15 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                                 )}
                                 <ul className="space-y-1" aria-label="이 자리에 있는 비품">
                                     {assetsOn(selected.furnitureId).map(asset => (
-                                        <li key={asset.id} className={`flex items-center gap-2 rounded-lg px-2 py-1.5 ${foundHere?.assetId === asset.id ? 'bg-orange-100' : 'bg-slate-50'}`}>
+                                        <li key={asset.id} className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2 py-1.5 ${foundHere?.assetId === asset.id ? 'bg-orange-100' : 'bg-slate-50'}`}>
                                             <span className="font-semibold text-slate-800">{asset.name}</span>
                                             <span className="font-mono text-[11px] text-slate-400">{asset.assetNumber}</span>
                                             {canMoveAssets && !editing && <button onClick={() => moveAsset(asset.id, null)} className="ml-auto text-xs text-slate-400 hover:text-red-600">빼기</button>}
+                                            {canMoveAssets && !editing
+                                                ? <input key={`${asset.id}:${asset.shelfSlot || ''}`} aria-label={`${asset.name} 칸 이름`} defaultValue={asset.shelfSlot || ''} placeholder="어느 칸? (예: 2번째 서랍)" maxLength={30}
+                                                    onBlur={(e) => nameShelf(asset, e.target.value.trim())} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                                                    className="basis-full px-2 py-1 border border-slate-200 rounded-lg text-xs bg-white" />
+                                                : asset.shelfSlot && <span className="basis-full text-xs font-semibold text-orange-700">{asset.shelfSlot}</span>}
                                         </li>
                                     ))}
                                     {assetsOn(selected.furnitureId).length === 0 && <li className="text-xs text-slate-400">이 자리에 등록된 비품이 없습니다.</li>}

@@ -31,7 +31,7 @@ export interface AssetItem {
     operationalStatus: string;
     team?: string | null;
     roomName?: string | null;
-    location?: { roomId?: string | null } | null;
+    location?: { roomId?: string | null; furnitureId?: string | null; shelfSlot?: string | null } | null;
     acquisitionDate?: string | null;
     acquisitionCost?: number | null;
     notes?: string | null;

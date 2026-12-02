@@ -941,7 +941,7 @@ export function createAssetRouter(deps = {}) {
             })),
             assets: locations.filter((l) => assetById.has(l.assetId)).map((l) => {
                 const asset = assetById.get(l.assetId);
-                return { id: asset.id, name: asset.name, assetNumber: asset.assetNumber, furnitureId: l.furnitureId || null };
+                return { id: asset.id, name: asset.name, assetNumber: asset.assetNumber, furnitureId: l.furnitureId || null, shelfSlot: l.shelfSlot || null };
             }),
             people: objects.map((o) => (furnitureById.get(o.furnitureId) || {}).seatUserId).filter(Boolean).flatMap((userId) => {
                 const user = activeUsers().find((u) => String(u.id) === userId);
@@ -1387,6 +1387,105 @@ export function createAssetRouter(deps = {}) {
 
     const isValidQr = (q) => q.status === 'ACTIVE' || q.status === 'DAMAGED_REPORTED';
 
+    function newQrRow(owner, takenTokens, req, issuedAt) {
+        let token = generateQrToken();
+        while (takenTokens.has(token)) token = generateQrToken();
+        takenTokens.add(token);
+        return {
+            id: crypto.randomUUID(), assetId: null, tokenVersion: 1, ...owner, publicToken: token,
+            status: 'ACTIVE', issuedBy: req.auth ? req.auth.id : null, issuedAt,
+            revokedBy: null, revokedAt: null, revokeReason: null, replacedByQrId: null,
+        };
+    }
+
+    function placeOf(location, spaces) {
+        const spaceOf = (id, kind) => (id ? spaces.find((s) => s.id === id && s.kind === kind) || null : null);
+        const room = spaceOf(location && location.roomId, 'room');
+        const furniture = spaceOf(location && location.furnitureId, 'furniture');
+        return {
+            roomId: room ? room.id : null, roomName: room ? room.name : null,
+            furnitureId: furniture ? furniture.id : null, furnitureName: furniture ? furniture.name : null,
+            shelfSlot: (location && location.shelfSlot) || null,
+        };
+    }
+
+    function furnitureHoldingAssets(req) {
+        const visible = new Map(load(ASSETS_FILE).filter((a) => a.isActive && inTeamScope(req, a)).map((a) => [a.id, a]));
+        const held = load(LOCATIONS_FILE).filter((l) => l.furnitureId && visible.has(l.assetId));
+        return load(SPACES_FILE).filter((s) => s.kind === 'furniture' && s.isActive).flatMap((furniture) => {
+            const items = held.filter((l) => l.furnitureId === furniture.id).map((l) => {
+                const asset = visible.get(l.assetId);
+                return { id: asset.id, name: asset.name, assetNumber: asset.assetNumber, shelfSlot: l.shelfSlot || null };
+            });
+            return items.length ? [{ furniture, items }] : [];
+        });
+    }
+
+    const awaitsCheck = (target, checks) => {
+        const check = checks.find((c) => c.targetId === target.id);
+        return !check || check.processStatus === 'RECHECK_REQUESTED';
+    };
+
+    const surveysInProgress = () => load(INVENTORY_PLANS_FILE).filter((plan) => plan.isActive && plan.status === 'IN_PROGRESS');
+
+    const canSubmitInventory = (req) => isAdmin(req) || isManager(req) || hasAuditFlag(req);
+
+    router.get('/place-qr', (req, res) => {
+        const spaces = load(SPACES_FILE);
+        const qrs = load(QR_CODES_FILE).filter(isValidQr);
+        const data = furnitureHoldingAssets(req).map(({ furniture, items }) => {
+            const place = placeOf({ roomId: furniture.parentId, furnitureId: furniture.id }, spaces);
+            const qr = qrs.find((q) => q.furnitureId === furniture.id);
+            return { furnitureId: furniture.id, name: furniture.name, roomId: place.roomId, roomName: place.roomName, assetCount: items.length, publicToken: qr ? qr.publicToken : null };
+        });
+        return res.json({ success: true, data, total: data.length });
+    });
+
+    router.post('/place-qr/issue-missing', requireAdmin, async (req, res) => {
+        try {
+            const qrs = load(QR_CODES_FILE);
+            const covered = new Set(qrs.filter(isValidQr).map((q) => q.furnitureId).filter(Boolean));
+            const tokens = new Set(qrs.map((q) => q.publicToken));
+            const now = nowIso();
+            const issued = furnitureHoldingAssets(req).filter(({ furniture }) => !covered.has(furniture.id))
+                .map(({ furniture }) => newQrRow({ furnitureId: furniture.id }, tokens, req, now));
+            if (issued.length) {
+                await persistData(QR_CODES_FILE, [...qrs, ...issued]);
+                await appendAudit({ action: 'PLACE_QR_ISSUED', entityType: 'QrCode', entityId: null, req, detail: { issuedCount: issued.length } });
+            }
+            return res.json({ success: true, issuedCount: issued.length });
+        } catch (err) {
+            console.error('[PLACE_QR_ISSUE_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '보관함 QR 발급 중 오류가 발생했습니다.' });
+        }
+    });
+
+    function scannedPlace(qr, req) {
+        const spaces = load(SPACES_FILE);
+        const furniture = spaces.find((s) => s.id === qr.furnitureId && s.kind === 'furniture' && s.isActive);
+        if (!furniture) return null;
+        const held = furnitureHoldingAssets(req).find((entry) => entry.furniture.id === furniture.id);
+        const items = held ? held.items : [];
+        const heldIds = new Set(items.map((item) => item.id));
+        const targets = load(INVENTORY_TARGETS_FILE);
+        const checks = load(INVENTORY_CHECKS_FILE);
+        const surveys = surveysInProgress().flatMap((plan) => {
+            const heldTargets = targets.filter((t) => t.planId === plan.id && heldIds.has(t.assetId));
+            if (!heldTargets.length) return [];
+            const waiting = heldTargets.filter((t) => awaitsCheck(t, checks));
+            return [{
+                planId: plan.id, planName: plan.name,
+                waitingAssetIds: waiting.map((t) => t.assetId),
+                results: Object.fromEntries(heldTargets.filter((t) => !waiting.includes(t)).map((t) => [t.assetId, checks.find((c) => c.targetId === t.id).resultStatus])),
+            }];
+        });
+        return {
+            kind: 'place',
+            place: placeOf({ roomId: furniture.parentId, furnitureId: furniture.id }, spaces),
+            items, surveys, canSubmit: canSubmitInventory(req),
+        };
+    }
+
     router.get('/qr-codes/active', (req, res) => {
         const visibleAssetIds = new Set(load(ASSETS_FILE).filter((a) => a.isActive && inTeamScope(req, a)).map((a) => a.id));
         const qrs = load(QR_CODES_FILE).filter((q) => isValidQr(q) && visibleAssetIds.has(q.assetId));
@@ -1399,17 +1498,10 @@ export function createAssetRouter(deps = {}) {
             const covered = new Set(qrs.filter(isValidQr).map((q) => q.assetId));
             const tokens = new Set(qrs.map((q) => q.publicToken));
             const now = nowIso();
-            const issued = load(ASSETS_FILE).filter((a) => a.isActive && !covered.has(a.id)).map((asset) => {
-                let token = generateQrToken();
-                while (tokens.has(token)) token = generateQrToken();
-                tokens.add(token);
-                return {
-                    id: crypto.randomUUID(), assetId: asset.id, publicToken: token,
-                    tokenVersion: qrs.filter((q) => q.assetId === asset.id).reduce((m, q) => Math.max(m, q.tokenVersion || 0), 0) + 1,
-                    status: 'ACTIVE', issuedBy: req.auth ? req.auth.id : null, issuedAt: now,
-                    revokedBy: null, revokedAt: null, revokeReason: null, replacedByQrId: null,
-                };
-            });
+            const issued = load(ASSETS_FILE).filter((a) => a.isActive && !covered.has(a.id)).map((asset) => newQrRow({
+                assetId: asset.id,
+                tokenVersion: qrs.filter((q) => q.assetId === asset.id).reduce((m, q) => Math.max(m, q.tokenVersion || 0), 0) + 1,
+            }, tokens, req, now));
             if (issued.length) {
                 await persistData(QR_CODES_FILE, [...qrs, ...issued]);
                 await appendAudit({ action: 'QR_BULK_ISSUED', entityType: 'QrCode', entityId: null, req, detail: { issuedCount: issued.length } });
@@ -1427,28 +1519,42 @@ export function createAssetRouter(deps = {}) {
         if (!isValidQr(qr)) {
             return res.status(410).json({ success: false, error: '새 라벨로 바뀐 예전 QR입니다. 새 라벨로 다시 붙여 주세요.', code: 'QR_REVOKED' });
         }
+        if (qr.furnitureId) {
+            const place = scannedPlace(qr, req);
+            if (!place) return res.status(404).json({ success: false, error: '배치에서 빠진 가구의 QR입니다.' });
+            return res.json({ success: true, data: place });
+        }
         const asset = load(ASSETS_FILE).find((a) => a.id === qr.assetId && a.isActive);
         if (!asset) return res.status(404).json({ success: false, error: '삭제된 비품의 QR입니다.' });
         if (!inTeamScope(req, asset)) return res.status(403).json({ success: false, error: '다른 팀 비품입니다.' });
         const targets = load(INVENTORY_TARGETS_FILE);
         const checks = load(INVENTORY_CHECKS_FILE);
-        const surveys = load(INVENTORY_PLANS_FILE)
-            .filter((plan) => plan.isActive && plan.status === 'IN_PROGRESS')
-            .flatMap((plan) => {
-                const planTargets = targets.filter((t) => t.planId === plan.id);
-                const target = planTargets.find((t) => t.assetId === asset.id);
-                if (!target) return [];
-                return [{
-                    planId: plan.id,
-                    planName: plan.name,
-                    status: target.status,
-                    check: checks.find((c) => c.targetId === target.id) || null,
-                    remaining: { unchecked: planTargets.filter((t) => t.status === 'UNCHECKED').length, total: planTargets.length },
-                }];
-            });
+        const spaces = load(SPACES_FILE);
+        const locations = load(LOCATIONS_FILE);
+        const place = placeOf(locations.find((l) => l.assetId === asset.id), spaces);
+        const visible = new Map(load(ASSETS_FILE).filter((a) => a.isActive && inTeamScope(req, a)).map((a) => [a.id, a]));
+        const surveys = surveysInProgress().flatMap((plan) => {
+            const planTargets = targets.filter((t) => t.planId === plan.id);
+            const target = planTargets.find((t) => t.assetId === asset.id);
+            if (!target) return [];
+            return [{
+                planId: plan.id,
+                planName: plan.name,
+                status: target.status,
+                check: checks.find((c) => c.targetId === target.id) || null,
+                remaining: { unchecked: planTargets.filter((t) => t.status === 'UNCHECKED').length, total: planTargets.length },
+                nearby: planTargets.filter((t) => t.assetId !== asset.id && visible.has(t.assetId) && awaitsCheck(t, checks)).flatMap((t) => {
+                    const location = locations.find((l) => l.assetId === t.assetId);
+                    if (!place.roomId || !location || location.roomId !== place.roomId) return [];
+                    const spot = placeOf(location, spaces);
+                    const other = visible.get(t.assetId);
+                    return [{ assetId: other.id, name: other.name, assetNumber: other.assetNumber, furnitureId: spot.furnitureId, furnitureName: spot.furnitureName, shelfSlot: spot.shelfSlot }];
+                }),
+            }];
+        });
         return res.json({
             success: true,
-            data: { asset: serializeAsset(asset, req), surveys, canSubmit: isAdmin(req) || isManager(req) || hasAuditFlag(req) },
+            data: { kind: 'asset', asset: serializeAsset(asset, req), place, surveys, canSubmit: canSubmitInventory(req) },
         });
     });
 
@@ -1474,7 +1580,7 @@ export function createAssetRouter(deps = {}) {
     // M-4 전용 가드: 조사 제출만 허용한다. 이 가드를 통과했다고 해서
     // 자산·배치도·QR·승인 쓰기가 허용되는 것은 아니다 (그 라우트들은 requireAdmin/requireAssetWrite가 별도로 막는다).
     const requireInventorySubmit = (req, res, next) => {
-        if (isAdmin(req) || isManager(req) || hasAuditFlag(req)) return next();
+        if (canSubmitInventory(req)) return next();
         return res.status(403).json({ success: false, error: '재물조사 제출 권한이 없습니다.' });
     };
 
@@ -1725,6 +1831,66 @@ export function createAssetRouter(deps = {}) {
         return res.json({ success: true, data: check });
     });
 
+    function submissionOf(req, { isLocationMatched, resultStatus, isQrScanned, actualRoomId = null, actualZoneId = null, actualFurnitureId = null, memo = null }) {
+        const autoApproved = isLocationMatched && resultStatus === 'NORMAL';
+        return {
+            isLocationMatched, resultStatus, isQrScanned, actualRoomId, actualZoneId, actualFurnitureId, memo,
+            approvalStatus: autoApproved ? 'APPROVED' : 'PENDING', autoApproved, followUpAction: null, processStatus: autoApproved ? 'APPROVED' : 'SUBMITTED',
+            submittedBy: req.auth ? req.auth.id : null, submittedAt: nowIso(),
+            reviewedBy: null, reviewedAt: null, reviewMemo: null,
+        };
+    }
+
+    router.post('/inventory-checks/place', requireInventorySubmit, async (req, res) => {
+        try {
+            const body = req.body || {};
+            const plan = load(INVENTORY_PLANS_FILE).find((p) => p.id === asString(body.planId) && p.isActive);
+            if (!plan) return res.status(404).json({ success: false, error: '조사 계획을 찾을 수 없습니다.' });
+            if (plan.status !== 'IN_PROGRESS') {
+                return res.status(409).json({ success: false, error: '진행 중인 조사에서만 할 수 있습니다.', code: 'PLAN_NOT_IN_PROGRESS' });
+            }
+            const furnitureId = asString(body.furnitureId);
+            if (!load(SPACES_FILE).some((s) => s.id === furnitureId && s.kind === 'furniture' && s.isActive)) {
+                return res.status(404).json({ success: false, error: '가구를 찾을 수 없습니다.' });
+            }
+            if (body.missingAssetIds !== undefined && !Array.isArray(body.missingAssetIds)) {
+                return res.status(400).json({ success: false, error: '없는 비품 목록이 올바르지 않습니다.' });
+            }
+            const missing = new Set((body.missingAssetIds || []).map(asString));
+            const held = furnitureHoldingAssets(req).find((entry) => entry.furniture.id === furnitureId);
+            const heldIds = new Set(held ? held.items.map((item) => item.id) : []);
+            const targets = load(INVENTORY_TARGETS_FILE);
+            const checks = load(INVENTORY_CHECKS_FILE);
+            const settled = new Map();
+            const confirmedAssetIds = new Set();
+            for (const target of targets.filter((t) => t.planId === plan.id && heldIds.has(t.assetId) && awaitsCheck(t, checks))) {
+                const isMissing = missing.has(target.assetId);
+                const submission = submissionOf(req, {
+                    isLocationMatched: true, isQrScanned: false,
+                    resultStatus: isMissing ? 'LOST_SUSPECTED' : 'NORMAL',
+                    memo: isMissing ? '보관함을 확인했을 때 보이지 않음' : null,
+                });
+                const existing = checks.find((c) => c.targetId === target.id);
+                if (existing) Object.assign(existing, submission);
+                else checks.push({ id: crypto.randomUUID(), planId: plan.id, targetId: target.id, assetId: target.assetId, ...submission });
+                settled.set(target.id, submission.processStatus);
+                if (!isMissing) confirmedAssetIds.add(target.assetId);
+            }
+            const counts = { confirmedCount: confirmedAssetIds.size, missingCount: settled.size - confirmedAssetIds.size };
+            if (settled.size) {
+                await persistData(INVENTORY_CHECKS_FILE, checks);
+                await persistData(INVENTORY_TARGETS_FILE, targets.map((t) => (settled.has(t.id) ? { ...t, status: settled.get(t.id) } : t)));
+                const verifiedAt = nowIso();
+                await persistData(LOCATIONS_FILE, load(LOCATIONS_FILE).map((l) => (confirmedAssetIds.has(l.assetId) ? { ...l, lastVerifiedAt: verifiedAt } : l)));
+                await appendAudit({ action: 'INVENTORY_PLACE_CHECKED', entityType: 'InventoryPlan', entityId: plan.id, req, detail: { furnitureId, ...counts } });
+            }
+            return res.json({ success: true, ...counts });
+        } catch (err) {
+            console.error('[INVENTORY_PLACE_CHECK_ERROR]:', err.message);
+            return res.status(500).json({ success: false, error: '보관함 확인을 기록하는 중 오류가 발생했습니다.' });
+        }
+    });
+
     // 조사 제출 — 공식 위치(사무실·구역·가구)를 바꾸지 않는다. 실제 위치는 체크 행의 actual* 필드에만 저장한다.
     // 위치가 맞고 결과가 정상인 제출은 검토할 내용이 없으므로 바로 승인 처리하고 위치 확인 시각만 찍는다.
     router.post('/inventory-checks', requireInventorySubmit, async (req, res) => {
@@ -1781,20 +1947,14 @@ export function createAssetRouter(deps = {}) {
             if (existing && existing.processStatus !== 'RECHECK_REQUESTED') {
                 return res.status(409).json({ success: false, error: '이미 제출된 조사 기록입니다. 재조사 요청(RECHECK_REQUESTED) 상태일 때만 다시 제출할 수 있습니다.', code: 'CHECK_ALREADY_SUBMITTED' });
             }
-            const autoApproved = isLocationMatched && resultStatus === 'NORMAL';
-            const settledStatus = autoApproved ? 'APPROVED' : 'SUBMITTED';
-            const submission = {
-                isLocationMatched, resultStatus, isQrScanned, actualRoomId, actualZoneId, actualFurnitureId, memo,
-                approvalStatus: autoApproved ? 'APPROVED' : 'PENDING', autoApproved, followUpAction: null, processStatus: settledStatus,
-                submittedBy: req.auth ? req.auth.id : null, submittedAt: nowIso(),
-                reviewedBy: null, reviewedAt: null, reviewMemo: null,
-            };
+            const submission = submissionOf(req, { isLocationMatched, resultStatus, isQrScanned, actualRoomId, actualZoneId, actualFurnitureId, memo });
+            const { autoApproved } = submission;
             const check = existing
                 ? Object.assign(existing, submission)
                 : { id: crypto.randomUUID(), planId, targetId: target.id, assetId, ...submission };
             if (!existing) checks.push(check);
             await persistData(INVENTORY_CHECKS_FILE, checks);
-            const targets = load(INVENTORY_TARGETS_FILE).map((t) => (t.id === target.id ? { ...t, status: settledStatus } : t));
+            const targets = load(INVENTORY_TARGETS_FILE).map((t) => (t.id === target.id ? { ...t, status: submission.processStatus } : t));
             await persistData(INVENTORY_TARGETS_FILE, targets);
             if (autoApproved) await stampLocationVerified(assetId);
             await appendAudit({ action: existing ? 'INVENTORY_CHECK_RESUBMITTED' : 'INVENTORY_CHECK_SUBMITTED', entityType: 'InventoryCheck', entityId: check.id, req, detail: { planId, assetId, resultStatus, isLocationMatched, autoApproved } });

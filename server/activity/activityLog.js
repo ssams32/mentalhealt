@@ -84,6 +84,8 @@ const ROUTE_ACTIONS = [
     ['POST', /^\/api\/assets-v2\/inventory-checks$/, '자산관리', '재물조사 제출'],
     ['POST', /^\/api\/assets-v2\/inventory-plans\/[^/]+\/mark-unfound$/, '자산관리', '재물조사 못 찾은 비품 기록'],
     ['POST', /^\/api\/assets-v2\/qr-codes\/issue-missing$/, '자산관리', 'QR 일괄 발급'],
+    ['POST', /^\/api\/assets-v2\/place-qr\/issue-missing$/, '자산관리', '보관함 QR 발급'],
+    ['POST', /^\/api\/assets-v2\/inventory-checks\/place$/, '자산관리', '재물조사 보관함 확인'],
     ['PUT', /^\/api\/assets-v2\/rooms\/[^/]+\/layout$/, '자산관리', '사무실 배치 저장'],
     ['PUT', /^\/api\/assets-v2\/avatars\/me$/, '자산관리', '내 캐릭터 저장'],
     ['POST', /^\/api\/assets-v2\/rooms$/, '자산관리', '사무실 추가', req => req.body?.name],

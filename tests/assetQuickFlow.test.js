@@ -483,3 +483,102 @@ describe('characters and seats', () => {
         assert.equal((await save(api, 'room-a', [{ ...desk, userId: null }])).status, 200);
     }));
 });
+
+describe('places: where things are, and checking a whole cabinet at once', () => {
+    const cabinet = { id: 'o-cab', kind: 'cabinet', label: '서류 캐비닛', x: 5, y: 0, width: 1, depth: 1, rotation: 0 };
+    const desk = { id: 'o-desk', kind: 'desk-dual', label: '1번 자리', x: 1, y: 1, width: 2, depth: 1, rotation: 0 };
+    const emptyShelf = { id: 'o-shelf', kind: 'bookshelf', label: '빈 책장', x: 7, y: 3, width: 2, depth: 1, rotation: 0 };
+    const furnish = async (api) => {
+        await api.call('admin', 'PUT', '/rooms/room-a/layout', { gridWidth: 10, gridDepth: 8, objects: [cabinet, desk, emptyShelf] });
+        const objects = (await api.call('staff', 'GET', '/rooms/room-a/layout')).json.data.objects;
+        const idOf = label => objects.find(o => o.label === label).furnitureId;
+        const put = (name, furnitureId, shelfSlot) => api.register({ name, location: { roomId: 'room-a', furnitureId, shelfSlot } });
+        return {
+            cabinetId: idOf('서류 캐비닛'), deskId: idOf('1번 자리'),
+            laptop: await put('노트북', idOf('서류 캐비닛'), '2번째 칸'),
+            camera: await put('카메라', idOf('서류 캐비닛')),
+            beam: await put('빔프로젝터', idOf('서류 캐비닛')),
+            monitor: await put('모니터', idOf('1번 자리')),
+            chair: await api.register({ name: '의자', location: { roomId: 'room-a' } }),
+            elsewhere: await api.register({ name: '소파', location: { roomId: 'room-b' } }),
+        };
+    };
+    const issueAssetQr = async (api, asset) => (await api.call('admin', 'POST', `/assets/${asset.id}/qr-codes`, {})).json.data.publicToken;
+    const placeTokens = async (api) => { await api.call('admin', 'POST', '/place-qr/issue-missing', {}); return (await api.call('staff', 'GET', '/place-qr')).json.data; };
+
+    it('tells which piece of furniture and which shelf an asset is on when its QR is scanned', withApi(async (api) => {
+        const things = await furnish(api);
+        const scan = (await api.call('auditor', 'GET', `/qr/${await issueAssetQr(api, things.laptop)}`)).json.data;
+        assert.equal(scan.kind, 'asset');
+        assert.deepEqual(scan.place, { roomId: 'room-a', roomName: '1층 사무실', furnitureId: things.cabinetId, furnitureName: '서류 캐비닛', shelfSlot: '2번째 칸' });
+        const loose = (await api.call('auditor', 'GET', `/qr/${await issueAssetQr(api, things.chair)}`)).json.data;
+        assert.deepEqual(loose.place, { roomId: 'room-a', roomName: '1층 사무실', furnitureId: null, furnitureName: null, shelfSlot: null });
+    }));
+
+    it('lists what is still to be found in the same room during a survey', withApi(async (api) => {
+        const things = await furnish(api);
+        const plan = await api.startPlan();
+        await api.call('auditor', 'POST', '/inventory-checks', { planId: plan.id, assetId: things.camera.id });
+        const scan = (await api.call('auditor', 'GET', `/qr/${await issueAssetQr(api, things.laptop)}`)).json.data;
+        assert.deepEqual(scan.surveys[0].nearby.map(item => [item.name, item.furnitureName]).sort(), [['모니터', '1번 자리'], ['빔프로젝터', '서류 캐비닛'], ['의자', null]]);
+    }));
+
+    it('includes the shelf of each asset in the room layout', withApi(async (api) => {
+        const things = await furnish(api);
+        const assets = (await api.call('staff', 'GET', '/rooms/room-a/layout')).json.data.assets;
+        assert.equal(assets.find(a => a.id === things.laptop.id).shelfSlot, '2번째 칸');
+        assert.equal(assets.find(a => a.id === things.camera.id).shelfSlot, null);
+    }));
+
+    it('gives a QR code to every piece of furniture that holds assets, once', withApi(async (api) => {
+        const things = await furnish(api);
+        const first = await api.call('admin', 'POST', '/place-qr/issue-missing', {});
+        assert.deepEqual([first.status, first.json.issuedCount], [200, 2]);
+        assert.equal((await api.call('admin', 'POST', '/place-qr/issue-missing', {})).json.issuedCount, 0);
+        const places = (await api.call('staff', 'GET', '/place-qr')).json.data;
+        assert.deepEqual(places.map(p => [p.name, p.roomName, p.assetCount, Boolean(p.publicToken)]).sort(), [['1번 자리', '1층 사무실', 1, true], ['서류 캐비닛', '1층 사무실', 3, true]]);
+        assert.equal((await api.call('lead', 'POST', '/place-qr/issue-missing', {})).status, 403);
+        assert.equal(things.cabinetId, places.find(p => p.name === '서류 캐비닛').furnitureId);
+    }));
+
+    it('shows everything kept in a cabinet when the cabinet QR is scanned', withApi(async (api) => {
+        const things = await furnish(api);
+        const token = (await placeTokens(api)).find(p => p.name === '서류 캐비닛').publicToken;
+        const plan = await api.startPlan();
+        await api.call('auditor', 'POST', '/inventory-checks', { planId: plan.id, assetId: things.camera.id });
+        const scan = (await api.call('auditor', 'GET', `/qr/${token}`)).json.data;
+        assert.equal(scan.kind, 'place');
+        assert.deepEqual(scan.place, { roomId: 'room-a', roomName: '1층 사무실', furnitureId: things.cabinetId, furnitureName: '서류 캐비닛', shelfSlot: null });
+        assert.deepEqual(scan.items.map(item => [item.name, item.shelfSlot]).sort(), [['노트북', '2번째 칸'], ['빔프로젝터', null], ['카메라', null]]);
+        assert.deepEqual(scan.surveys.map(s => [s.planId, s.waitingAssetIds.slice().sort(), s.results]), [[plan.id, [things.laptop.id, things.beam.id].sort(), { [things.camera.id]: 'NORMAL' }]]);
+        assert.equal(scan.canSubmit, true);
+    }));
+
+    it('confirms a whole cabinet in one go and reports only what is missing', withApi(async (api) => {
+        const things = await furnish(api);
+        const plan = await api.startPlan();
+        const res = await api.call('auditor', 'POST', '/inventory-checks/place', { planId: plan.id, furnitureId: things.cabinetId, missingAssetIds: [things.beam.id] });
+        assert.equal(res.status, 200);
+        assert.deepEqual([res.json.confirmedCount, res.json.missingCount], [2, 1]);
+        const checkOf = asset => api.tables.Asset_InventoryChecks.find(c => c.assetId === asset.id);
+        assert.deepEqual([checkOf(things.laptop).resultStatus, checkOf(things.laptop).approvalStatus], ['NORMAL', 'APPROVED']);
+        assert.deepEqual([checkOf(things.beam).resultStatus, checkOf(things.beam).approvalStatus], ['LOST_SUSPECTED', 'PENDING']);
+        assert.equal(checkOf(things.monitor), undefined);
+        assert.ok(api.tables.Asset_Locations.find(l => l.assetId === things.laptop.id).lastVerifiedAt);
+        assert.equal(api.tables.Asset_Locations.find(l => l.assetId === things.beam.id).lastVerifiedAt, null);
+        const rescan = (await api.call('auditor', 'GET', `/qr/${(await placeTokens(api)).find(p => p.name === '서류 캐비닛').publicToken}`)).json.data;
+        assert.deepEqual(rescan.surveys[0].results, { [things.laptop.id]: 'NORMAL', [things.camera.id]: 'NORMAL', [things.beam.id]: 'LOST_SUSPECTED' });
+        const again = await api.call('auditor', 'POST', '/inventory-checks/place', { planId: plan.id, furnitureId: things.cabinetId, missingAssetIds: [] });
+        assert.deepEqual([again.json.confirmedCount, again.json.missingCount], [0, 0]);
+    }));
+
+    it('needs survey permission and a survey in progress', withApi(async (api) => {
+        const things = await furnish(api);
+        const plan = await api.startPlan();
+        const body = { planId: plan.id, furnitureId: things.cabinetId, missingAssetIds: [] };
+        assert.equal((await api.call('staff', 'POST', '/inventory-checks/place', body)).status, 403);
+        assert.equal((await api.call('auditor', 'POST', '/inventory-checks/place', { ...body, furnitureId: 'nope' })).status, 404);
+        await api.call('admin', 'POST', `/inventory-plans/${plan.id}/cancel`, {});
+        assert.equal((await api.call('auditor', 'POST', '/inventory-checks/place', body)).status, 409);
+    }));
+});
