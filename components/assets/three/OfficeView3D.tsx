@@ -51,27 +51,28 @@ function floorTexture(width: number, depth: number): THREE.CanvasTexture {
 function buildRoom(width: number, depth: number): THREE.Group {
     const room = new THREE.Group();
     const plain = (color: string, options: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, ...options });
-    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number, receive: boolean = true) => {
+    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number, wall?: 'back' | 'side') => {
         const mesh = new THREE.Mesh(geometry, material);
         mesh.position.set(x, y, z);
-        mesh.receiveShadow = receive;
+        mesh.receiveShadow = !wall;
+        mesh.userData.wall = wall;
         room.add(mesh);
         return mesh;
     };
     const floor = add(new THREE.PlaneGeometry(width, depth), new THREE.MeshStandardMaterial({ map: floorTexture(width, depth), roughness: 0.95 }), width / 2, 0, depth / 2);
     floor.rotation.x = -Math.PI / 2;
     add(new THREE.BoxGeometry(width + WALL_THICKNESS, 0.2, depth + WALL_THICKNESS), plain('#c9b99c'), width / 2 - WALL_THICKNESS / 2, -0.101, depth / 2 - WALL_THICKNESS / 2);
-    add(new THREE.BoxGeometry(width + WALL_THICKNESS, WALL, WALL_THICKNESS), plain('#eef3fb'), width / 2 - WALL_THICKNESS / 2, WALL / 2, -WALL_THICKNESS / 2, false);
-    add(new THREE.BoxGeometry(WALL_THICKNESS, WALL, depth), plain('#e3eaf6'), -WALL_THICKNESS / 2, WALL / 2, depth / 2, false);
-    add(new THREE.BoxGeometry(width, 0.18, 0.03), plain('#b9c6dc'), width / 2, 0.09, 0.015, false);
-    add(new THREE.BoxGeometry(0.03, 0.18, depth), plain('#b9c6dc'), 0.015, 0.09, depth / 2, false);
+    add(new THREE.BoxGeometry(width + WALL_THICKNESS, WALL, WALL_THICKNESS), plain('#eef3fb'), width / 2 - WALL_THICKNESS / 2, WALL / 2, -WALL_THICKNESS / 2, 'back');
+    add(new THREE.BoxGeometry(WALL_THICKNESS, WALL, depth), plain('#e3eaf6'), -WALL_THICKNESS / 2, WALL / 2, depth / 2, 'side');
+    add(new THREE.BoxGeometry(width, 0.18, 0.03), plain('#b9c6dc'), width / 2, 0.09, 0.015, 'back');
+    add(new THREE.BoxGeometry(0.03, 0.18, depth), plain('#b9c6dc'), 0.015, 0.09, depth / 2, 'side');
     const windowFrom = Math.max(0.5, width / 2 - 1.2);
-    add(new THREE.BoxGeometry(2.5, 1.45, 0.04), plain('#ffffff'), windowFrom + 1.2, 1.75, 0.02, false);
-    add(new THREE.BoxGeometry(1.1, 1.25, 0.05), plain('#bfe3fb', { emissive: '#8fd0f5', emissiveIntensity: 0.35 }), windowFrom + 0.62, 1.75, 0.025, false);
-    add(new THREE.BoxGeometry(1.1, 1.25, 0.05), plain('#bfe3fb', { emissive: '#8fd0f5', emissiveIntensity: 0.35 }), windowFrom + 1.78, 1.75, 0.025, false);
+    add(new THREE.BoxGeometry(2.5, 1.45, 0.04), plain('#ffffff'), windowFrom + 1.2, 1.75, 0.02, 'back');
+    add(new THREE.BoxGeometry(1.1, 1.25, 0.05), plain('#bfe3fb', { emissive: '#8fd0f5', emissiveIntensity: 0.35 }), windowFrom + 0.62, 1.75, 0.025, 'back');
+    add(new THREE.BoxGeometry(1.1, 1.25, 0.05), plain('#bfe3fb', { emissive: '#8fd0f5', emissiveIntensity: 0.35 }), windowFrom + 1.78, 1.75, 0.025, 'back');
     const doorFrom = Math.max(0.3, depth - 2.4);
-    add(new THREE.BoxGeometry(0.05, 2.3, 1.4), plain('#b98a5a'), 0.025, 1.15, doorFrom + 0.7, false);
-    add(new THREE.SphereGeometry(0.06, 12, 8), plain('#f5d48a', { metalness: 0.4 }), 0.08, 1.1, doorFrom + 0.25, false);
+    add(new THREE.BoxGeometry(0.05, 2.3, 1.4), plain('#b98a5a'), 0.025, 1.15, doorFrom + 0.7, 'side');
+    add(new THREE.SphereGeometry(0.06, 12, 8), plain('#f5d48a', { metalness: 0.4 }), 0.08, 1.1, doorFrom + 0.25, 'side');
     return room;
 }
 
@@ -200,6 +201,9 @@ const OfficeView3D: React.FC<OfficeView3DProps> = (props) => {
                 if (mark.userData.pulse) ((mark as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.35 + Math.abs(Math.sin(time * 3)) * 0.45;
             });
             controls.update();
+            room.children[0]?.children.forEach(part => {
+                if (part.userData.wall) part.visible = part.userData.wall === 'back' ? camera.position.z > 0 : camera.position.x > 0;
+            });
             renderer.render(scene, camera);
             labelRenderer.render(scene, camera);
         };
