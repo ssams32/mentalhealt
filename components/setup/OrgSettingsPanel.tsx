@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { apiClient } from '../../services/apiClient';
 import { getOrgConfig, refreshOrgConfig, OrgTeam } from '../../services/orgConfig';
+import { REPORT_GROUPS, BY_AGE, ReportGroup } from '../../utils/caseMeetingReport';
 
 interface OrgSettingsPanelProps {
     showToast?: (message: string, type?: 'success' | 'error' | 'info') => void;
@@ -11,8 +12,26 @@ const labelCls = "block text-xs font-bold text-slate-400 mb-1 ml-1";
 
 type NamedRow = { name: string; was?: string };
 type TeamRow = OrgTeam & NamedRow;
+type SubTeamRow = NamedRow & { report: ReportGroup };
 const teamRowsOf = (teams: OrgTeam[]): TeamRow[] => teams.map(t => ({ ...t, was: t.name }));
-const subTeamRowsOf = (subTeams: string[]): NamedRow[] => subTeams.map(name => ({ name, was: name }));
+const subTeamRowsOf = (subTeams: string[], reports: Record<string, ReportGroup> = {}): SubTeamRow[] =>
+    subTeams.map(name => ({ name, was: name, report: reports[name] ?? '' }));
+
+const REPORT_GROUP_LABELS: Record<ReportGroup, string> = {
+    회복: '회복',
+    청년: '청년',
+    '아동/청소년': '아동/청소년',
+    자살: '자살',
+    [BY_AGE]: '나이로 나눔',
+    '': '보고서에 안 넣음',
+};
+
+const ReportGroupSelect: React.FC<{ label: string; value: ReportGroup; disabled?: boolean; onChange: (group: ReportGroup) => void }> = ({ label, value, disabled, onChange }) => (
+    <select className={inputCls + " max-w-[200px]"} aria-label={label} title="사례회의 보고서 구분" value={value} disabled={disabled}
+        onChange={e => onChange(e.target.value as ReportGroup)}>
+        {REPORT_GROUPS.map(group => <option key={group} value={group}>{REPORT_GROUP_LABELS[group]}</option>)}
+    </select>
+);
 const renamedOf = (rows: NamedRow[]) => rows.filter(row => row.was && row.name.trim() && row.name.trim() !== row.was).map(row => `${row.was} → ${row.name.trim()}`);
 
 /**
@@ -119,7 +138,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
     const [region, setRegion] = useState('');
     const [teams, setTeams] = useState<TeamRow[]>([]);
     const [subTeamParent, setSubTeamParent] = useState('');
-    const [subTeams, setSubTeams] = useState<NamedRow[]>([]);
+    const [subTeams, setSubTeams] = useState<SubTeamRow[]>([]);
     const [regionsText, setRegionsText] = useState('');
     const [pathsText, setPathsText] = useState('');
     const [surveyPublicUrl, setSurveyPublicUrl] = useState('');
@@ -132,7 +151,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             setRegion(s.region || '');
             setTeams(teamRowsOf(s.teams || []));
             setSubTeamParent(s.subTeamParent || '');
-            setSubTeams(subTeamRowsOf(s.subTeams || []));
+            setSubTeams(subTeamRowsOf(s.subTeams || [], s.subTeamReports));
             setRegionsText((s.regions || []).join('\n'));
             setPathsText((s.referralPaths || []).join('\n'));
             setSurveyPublicUrl(s.surveyPublicUrl || '');
@@ -141,7 +160,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             const c = getOrgConfig();
             setOrgName(c.orgName); setOrgShortName(c.orgShortName); setRegion(c.region);
             setTeams(teamRowsOf(c.teams)); setSubTeamParent(c.subTeamParent);
-            setSubTeams(subTeamRowsOf(c.subTeams));
+            setSubTeams(subTeamRowsOf(c.subTeams, c.subTeamReports));
             setRegionsText(c.regions.join('\n')); setPathsText(c.referralPaths.join('\n'));
             setSurveyPublicUrl(c.surveyPublicUrl);
             setSavedSurveyUrl(c.surveyPublicUrl);
@@ -172,16 +191,17 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
                 orgName: orgName.trim(),
                 orgShortName: orgShortName.trim() || orgName.trim(),
                 region: region.trim(),
-                teams: teams.map(t => ({ name: t.name.trim(), code: t.code.trim().toUpperCase(), was: t.was })),
+                teams: teams.map(t => ({ name: t.name.trim(), code: t.code.trim().toUpperCase(), report: t.report ?? '', was: t.was })),
                 subTeamParent,
                 subTeams: subTeamParent ? subTeams.filter(row => row.name.trim()).map(row => ({ name: row.name.trim(), was: row.was })) : [],
+                subTeamReports: Object.fromEntries(subTeams.filter(row => row.name.trim()).map(row => [row.name.trim(), row.report])),
                 regions: regionsText.split('\n').map(s => s.trim()).filter(Boolean),
                 referralPaths: pathsText.split('\n').map(s => s.trim()).filter(Boolean),
                 surveyPublicUrl: surveyPublicUrl.trim(),
             });
             setSavedSurveyUrl(surveyPublicUrl.trim());
             setTeams(teamRowsOf(saved.settings.teams));
-            setSubTeams(subTeamRowsOf(saved.settings.subTeams));
+            setSubTeams(subTeamRowsOf(saved.settings.subTeams, saved.settings.subTeamReports));
             await refreshOrgConfig();
             const moved = Object.values(saved.renamed || {}).reduce((sum: number, count) => sum + Number(count), 0);
             showToast?.(moved ? `저장했습니다. 기존 기록 ${moved}건의 팀 이름도 새 이름으로 바꿨습니다. 새로고침 후 전체 화면에 반영됩니다.` : '저장되었습니다. 새로고침 후 전체 화면에 반영됩니다.', 'success');
@@ -207,12 +227,15 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
 
             <div>
                 <label className={labelCls}>팀 / 부서 (의뢰번호 코드 포함)</label>
-                <p className="text-xs font-bold text-slate-400 mb-2 ml-1">팀 이름을 고치고 저장하면, 그 팀의 기존 의뢰·직원·자산 기록도 새 이름으로 함께 바뀝니다.</p>
+                <p className="text-xs font-bold text-slate-400 mb-2 ml-1">팀 이름을 고치고 저장하면, 그 팀의 기존 의뢰·직원·자산 기록도 새 이름으로 함께 바뀝니다. 오른쪽 칸은 사례회의 보고서에서 그 팀 의뢰를 어느 구분(회복·청년·아동/청소년·자살)으로 셀지 정합니다. "나이로 나눔"은 18세 이하를 아동/청소년, 그 외를 청년으로 셉니다.</p>
                 <div className="space-y-2">
                     {teams.map((t, i) => (
                         <div key={i} className="flex gap-2">
                             <input className={inputCls} value={t.name} onChange={e => updateTeam(i, 'name', e.target.value)} placeholder="팀 이름" />
                             <input className={inputCls + " max-w-[110px] uppercase"} value={t.code} onChange={e => updateTeam(i, 'code', e.target.value)} placeholder="코드" maxLength={4} />
+                            {subTeamParent && subTeamParent === t.name.trim()
+                                ? <div className={inputCls + " max-w-[200px] text-slate-400"}>세부팀별로 셈</div>
+                                : <ReportGroupSelect label={`${t.name || '새'} 팀 보고서 구분`} value={t.report ?? ''} onChange={group => updateTeam(i, 'report', group)} />}
                             <button onClick={() => removeTeam(i)} disabled={teams.length <= 1} aria-label={`${t.name || '이'} 팀 빼기`}
                                 className="shrink-0 w-11 rounded-xl bg-red-50 text-red-400 hover:bg-red-100 font-bold disabled:opacity-30">×</button>
                         </div>
@@ -234,12 +257,14 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
                             <div key={i} className="flex gap-2">
                                 <input className={inputCls} aria-label={`세부팀 ${i + 1}`} value={row.name} disabled={!subTeamParent} placeholder="세부팀 이름"
                                     onChange={e => setSubTeams(prev => prev.map((r, idx) => (idx === i ? { ...r, name: e.target.value } : r)))} />
+                                <ReportGroupSelect label={`${row.name || '새'} 세부팀 보고서 구분`} value={row.report} disabled={!subTeamParent}
+                                    onChange={group => setSubTeams(prev => prev.map((r, idx) => (idx === i ? { ...r, report: group } : r)))} />
                                 <button onClick={() => setSubTeams(prev => prev.filter((_, idx) => idx !== i))} disabled={!subTeamParent} aria-label={`${row.name || '이'} 세부팀 빼기`}
                                     className="shrink-0 w-11 rounded-xl bg-red-50 text-red-400 hover:bg-red-100 font-bold disabled:opacity-30">×</button>
                             </div>
                         ))}
                     </div>
-                    <button onClick={() => setSubTeams(prev => [...prev, { name: '' }])} disabled={!subTeamParent}
+                    <button onClick={() => setSubTeams(prev => [...prev, { name: '', report: '' }])} disabled={!subTeamParent}
                         className="mt-2 w-full py-2 border-2 border-dashed border-slate-200 rounded-xl text-slate-400 text-sm font-bold hover:border-blue-300 hover:text-blue-500 disabled:opacity-40">+ 세부팀 추가</button>
                 </div>
             </div>

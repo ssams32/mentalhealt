@@ -9,9 +9,16 @@ export type Program = typeof PROGRAMS[number];
 export const CHILD_ADOLESCENT_MAX_AGE = 18;
 export const AGE_BANDS = ['10대', '20대', '30대', '40대', '50세~64세', '노인(65세 이상)'];
 
-const TEAM_PROGRAMS: Record<string, Program> = { 회복팀: '회복', 자살예방센터: '자살' };
-const BRANCH_PROGRAMS: Record<string, Program> = { 회복: '회복', 청년: '청년', 아청: '아동/청소년', 자살: '자살' };
-const PROMOTION_TEAM = '증진팀';
+export const BY_AGE = '나이';
+export const REPORT_GROUPS = [...PROGRAMS, BY_AGE, ''] as const;
+export type ReportGroup = typeof REPORT_GROUPS[number];
+
+/** Which report group each team, and each sub-team of the team that has them, is counted under. */
+export interface ReportGrouping {
+    teams: { name: string; report?: ReportGroup }[];
+    subTeamParent: string;
+    subTeamReports: Record<string, ReportGroup>;
+}
 
 type MonthCells<T> = (T | null)[];
 
@@ -42,16 +49,18 @@ export interface CaseMeetingReport {
 }
 
 /**
- * Programme a referral is counted under in the case-meeting report: 회복팀 → 회복, 자살예방센터 → 자살,
- * 증진팀 → 아동/청소년 up to CHILD_ADOLESCENT_MAX_AGE and 청년 otherwise, the branch with sub-teams (branchTeam) → by sub-team.
+ * Programme a referral is counted under in the case-meeting report: the report group of its team, or of its
+ * sub-team when the team is the one with sub-teams; BY_AGE splits at CHILD_ADOLESCENT_MAX_AGE into 아동/청소년 and 청년.
  */
-export function programOf(referral: Pick<Referral, 'team' | 'subTeam' | 'age'>, branchTeam: string): Program | null {
-    if (referral.team === PROMOTION_TEAM) {
+export function programOf(referral: Pick<Referral, 'team' | 'subTeam' | 'age'>, grouping: ReportGrouping): Program | null {
+    const group = grouping.subTeamParent && referral.team === grouping.subTeamParent
+        ? grouping.subTeamReports[referral.subTeam || '']
+        : grouping.teams.find(team => team.name === referral.team)?.report;
+    if (group === BY_AGE) {
         const age = Number(referral.age);
         return age > 0 && age <= CHILD_ADOLESCENT_MAX_AGE ? '아동/청소년' : '청년';
     }
-    if (branchTeam && referral.team === branchTeam) return BRANCH_PROGRAMS[referral.subTeam || ''] ?? null;
-    return TEAM_PROGRAMS[referral.team] ?? null;
+    return group || null;
 }
 
 export function maskName(name: string): string {
@@ -233,13 +242,13 @@ function monthCells<T>(reportMonthIndex: number, valueOf: (monthIndex: number) =
  * the emergency records kept from the analysed Excel files.
  * Yearly tables run from January to the report month; later months are null (left blank).
  */
-export function buildCaseMeetingReport({ referrals, suicideAttempters, registrations, excelEmergencies, month, branchTeam }: {
+export function buildCaseMeetingReport({ referrals, suicideAttempters, registrations, excelEmergencies, month, grouping }: {
     referrals: Referral[];
     suicideAttempters: SuicideAttempterReferral[];
     registrations: RegistrationEntry[];
     excelEmergencies: ExcelEmergency[];
     month: string;
-    branchTeam: string;
+    grouping: ReportGrouping;
 }): CaseMeetingReport {
     const year = month.slice(0, 4);
     const reportMonthIndex = Number(month.slice(5, 7)) - 1;
@@ -267,7 +276,7 @@ export function buildCaseMeetingReport({ referrals, suicideAttempters, registrat
     for (const r of referrals) {
         const monthIndex = r ? monthIndexInYear(r.requestDate) : -1;
         if (monthIndex < 0 || monthIndex > reportMonthIndex) continue;
-        const program = programOf(r, branchTeam);
+        const program = programOf(r, grouping);
         if (program) byProgram.get(program)![monthIndex] += 1;
         else unclassifiedReferrals += 1;
     }

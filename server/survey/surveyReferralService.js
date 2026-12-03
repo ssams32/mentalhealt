@@ -10,21 +10,6 @@ import path from 'path';
 import crypto from 'crypto';
 import { SurveyReportGenerator } from './surveyReportGenerator.js';
 
-const TEAM_CODES = {
-    '정신건강증진팀': 'HB',
-    '증진팀': 'HB',
-    '예방관리팀': 'YP',
-    '중독관리팀': 'JD',
-    '회복팀': 'JD',
-    '지역복지팀': 'ET',
-    '기획홍보팀': 'GH',
-    '아동청소년팀': 'AD',
-    '아동청소년': 'AD',
-    '위기관리팀': 'WG',
-    '자살예방센터': 'WG',
-    '남부분소': 'NB'
-};
-
 export class SurveyReferralService {
     /**
      * @param {Object} deps
@@ -33,16 +18,20 @@ export class SurveyReferralService {
      * @param {string} deps.attachmentsDir
      * @param {SurveyReportGenerator} [deps.reportGenerator]
      * @param {Function} [deps.getUsers]
+     * @param {(teamName: string) => string} deps.teamCodeOf refNo prefix of a team, from the centre settings
+     * @param {() => string} deps.defaultTeam team that receives a submission nobody was assigned to
      */
     constructor(deps = {}) {
-        if (!deps.getData || !deps.persistData || !deps.attachmentsDir) {
-            throw new Error('SurveyReferralService requires getData, persistData, and attachmentsDir');
+        if (!deps.getData || !deps.persistData || !deps.attachmentsDir || !deps.teamCodeOf || !deps.defaultTeam) {
+            throw new Error('SurveyReferralService requires getData, persistData, attachmentsDir, teamCodeOf, and defaultTeam');
         }
         this.getData = deps.getData;
         this.persistData = deps.persistData;
         this.attachmentsDir = deps.attachmentsDir;
         this.reportGenerator = deps.reportGenerator || new SurveyReportGenerator();
         this.getUsers = deps.getUsers || (() => []);
+        this.teamCodeOf = deps.teamCodeOf;
+        this.defaultTeam = deps.defaultTeam;
         this.sourceEnvironment = deps.sourceEnvironment || 'mock';
         this.mutateReferrals = deps.mutateReferrals || null;
     }
@@ -181,7 +170,7 @@ export class SurveyReferralService {
         // 2. Determine target team and assignee
         // Default assignment policy: UNASSIGNED, PENDING_STAFF_REVIEW.
         // Institutional policy does NOT permit automated admin assignment upon import.
-        let targetTeam = assignedDepartmentId || '증진팀';
+        let targetTeam = assignedDepartmentId || this.defaultTeam();
         let assigneeName = '';
 
         if (assignedUserId && assignedUserId !== 'admin' && assignedUserId !== 'system') {
@@ -198,7 +187,7 @@ export class SurveyReferralService {
         }
 
         // 3. Server-side Atomic Referral Number Generation
-        const teamCode = TEAM_CODES[targetTeam] || 'ET';
+        const teamCode = this.teamCodeOf(targetTeam);
         const now = new Date();
         const yearYY = now.getFullYear().toString().slice(-2);
         const prefix = `${teamCode}-${yearYY}-`;
@@ -359,7 +348,7 @@ export class SurveyReferralService {
         if (refIndex === -1) return null;
 
         const referral = referrals[refIndex];
-        let targetTeam = assignedDepartmentId || referral.team || '증진팀';
+        let targetTeam = assignedDepartmentId || referral.team || this.defaultTeam();
         let assigneeName = referral.assignee || '';
 
         if (assignedUserId) {

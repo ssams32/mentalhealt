@@ -16,10 +16,12 @@ import {
     ICHEON_REGIONS,
     REFERRAL_PATH_OPTIONS,
 } from '../constants';
+import type { ReportGroup } from '../utils/caseMeetingReport';
 
 export interface OrgTeam {
     name: string;
     code: string;
+    report?: ReportGroup;
 }
 
 export interface OrgSettings {
@@ -30,6 +32,7 @@ export interface OrgSettings {
     teams: OrgTeam[];
     subTeams: string[];
     subTeamParent: string;
+    subTeamReports: Record<string, ReportGroup>;
     regions: string[];
     referralPaths: string[];
     surveyPublicUrl: string;
@@ -48,6 +51,7 @@ const DEFAULT_SETTINGS: OrgSettings = {
     })),
     subTeams: [...NAMBU_SUB_TEAMS],
     subTeamParent: '남부분소',
+    subTeamReports: {},
     regions: [...ICHEON_REGIONS],
     referralPaths: [...REFERRAL_PATH_OPTIONS],
     surveyPublicUrl: '',
@@ -65,7 +69,7 @@ function sanitize(raw: any): OrgSettings | null {
     const pubShort = typeof raw.orgShortName === 'string' && raw.orgShortName.trim()
         ? raw.orgShortName.trim() : DEFAULT_SETTINGS.orgShortName;
     const teams = Array.isArray(raw.teams) && raw.teams.length > 0
-        ? raw.teams.filter((t: any) => t && t.name).map((t: any) => ({ name: String(t.name), code: String(t.code || 'ET') }))
+        ? raw.teams.filter((t: any) => t && t.name).map((t: any) => ({ name: String(t.name), code: String(t.code || 'ET'), report: (t.report ?? '') as ReportGroup }))
         : null;
     if (!teams) {
         // teams 없는 최소 응답: setupCompleted가 명시적 false일 때만 마법사 표시.
@@ -89,6 +93,7 @@ function sanitize(raw: any): OrgSettings | null {
         teams,
         subTeams: Array.isArray(raw.subTeams) ? raw.subTeams.map(String) : [...DEFAULT_SETTINGS.subTeams],
         subTeamParent: typeof raw.subTeamParent === 'string' && raw.subTeamParent ? raw.subTeamParent : DEFAULT_SETTINGS.subTeamParent,
+        subTeamReports: raw.subTeamReports && typeof raw.subTeamReports === 'object' ? raw.subTeamReports : {},
         regions: Array.isArray(raw.regions) && raw.regions.length > 0 ? raw.regions.map(String) : [...DEFAULT_SETTINGS.regions],
         referralPaths: Array.isArray(raw.referralPaths) && raw.referralPaths.length > 0 ? raw.referralPaths.map(String) : [...DEFAULT_SETTINGS.referralPaths],
         surveyPublicUrl: typeof raw.surveyPublicUrl === 'string' ? raw.surveyPublicUrl.trim() : '',

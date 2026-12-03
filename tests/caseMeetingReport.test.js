@@ -17,7 +17,17 @@ const {
     caseGroupOf, parseMemberSheet, addContact, buildCaseManagementAuto, emergencyCandidatesOf, selectedEmergencyKeys,
 } = await import(pathToFileURL(tmpFile).href);
 fs.rmSync(tmpDir, { recursive: true, force: true });
-const BRANCH = '남부분소';
+const ICHEON = {
+    teams: [
+        { name: '증진팀', report: '나이' },
+        { name: '회복팀', report: '회복' },
+        { name: '자살예방센터', report: '자살' },
+        { name: '아동청소년', report: '' },
+        { name: '남부분소', report: '' },
+    ],
+    subTeamParent: '남부분소',
+    subTeamReports: { 회복: '회복', 아청: '아동/청소년', 자살: '자살', 청년: '청년' },
+};
 
 let seq = 0;
 const referral = (fields) => {
@@ -26,36 +36,44 @@ const referral = (fields) => {
 };
 
 describe('programOf', () => {
-    it('maps the main teams', () => {
-        assert.equal(programOf({ team: '회복팀', age: 40 }, BRANCH), '회복');
-        assert.equal(programOf({ team: '자살예방센터', age: 40 }, BRANCH), '자살');
+    it('counts a team under the report group chosen for it', () => {
+        assert.equal(programOf({ team: '회복팀', age: 40 }, ICHEON), '회복');
+        assert.equal(programOf({ team: '자살예방센터', age: 40 }, ICHEON), '자살');
     });
 
-    it('splits the promotion team by age: 18 and under is child/adolescent, otherwise youth', () => {
-        assert.equal(programOf({ team: '증진팀', age: 12 }, BRANCH), '아동/청소년');
-        assert.equal(programOf({ team: '증진팀', age: 18 }, BRANCH), '아동/청소년');
-        assert.equal(programOf({ team: '증진팀', age: 19 }, BRANCH), '청년');
-        assert.equal(programOf({ team: '증진팀', age: 33 }, BRANCH), '청년');
-        assert.equal(programOf({ team: '증진팀', age: 0 }, BRANCH), '청년');
+    it('splits a team grouped by age: 18 and under is child/adolescent, otherwise youth', () => {
+        assert.equal(programOf({ team: '증진팀', age: 12 }, ICHEON), '아동/청소년');
+        assert.equal(programOf({ team: '증진팀', age: 18 }, ICHEON), '아동/청소년');
+        assert.equal(programOf({ team: '증진팀', age: 19 }, ICHEON), '청년');
+        assert.equal(programOf({ team: '증진팀', age: 33 }, ICHEON), '청년');
+        assert.equal(programOf({ team: '증진팀', age: 0 }, ICHEON), '청년');
     });
 
-    it('counts the southern branch by its sub-team', () => {
-        assert.equal(programOf({ team: '남부분소', subTeam: '회복' }, BRANCH), '회복');
-        assert.equal(programOf({ team: '남부분소', subTeam: '청년' }, BRANCH), '청년');
-        assert.equal(programOf({ team: '남부분소', subTeam: '아청' }, BRANCH), '아동/청소년');
-        assert.equal(programOf({ team: '남부분소', subTeam: '자살' }, BRANCH), '자살');
+    it('counts the team with sub-teams by the report group chosen for each sub-team', () => {
+        assert.equal(programOf({ team: '남부분소', subTeam: '회복' }, ICHEON), '회복');
+        assert.equal(programOf({ team: '남부분소', subTeam: '청년' }, ICHEON), '청년');
+        assert.equal(programOf({ team: '남부분소', subTeam: '아청' }, ICHEON), '아동/청소년');
+        assert.equal(programOf({ team: '남부분소', subTeam: '자살' }, ICHEON), '자살');
     });
 
-    it('counts the branch with sub-teams by its sub-team whatever the centre named it', () => {
-        assert.equal(programOf({ team: '북부분소', subTeam: '청년' }, '북부분소'), '청년');
-        assert.equal(programOf({ team: '북부분소', subTeam: '자살' }, '북부분소'), '자살');
-        assert.equal(programOf({ team: '남부분소', subTeam: '청년' }, '북부분소'), null);
-        assert.equal(programOf({ team: '북부분소', subTeam: '청년' }, ''), null);
+    it('follows whatever another centre named its teams and sub-teams', () => {
+        const other = {
+            teams: [{ name: '성인팀', report: '회복' }, { name: '생명존중팀', report: '자살' }, { name: '북부분소', report: '' }],
+            subTeamParent: '북부분소',
+            subTeamReports: { 청소년: '아동/청소년', 성인: '나이' },
+        };
+        assert.equal(programOf({ team: '성인팀', age: 40 }, other), '회복');
+        assert.equal(programOf({ team: '생명존중팀', age: 40 }, other), '자살');
+        assert.equal(programOf({ team: '북부분소', subTeam: '청소년' }, other), '아동/청소년');
+        assert.equal(programOf({ team: '북부분소', subTeam: '성인', age: 25 }, other), '청년');
+        assert.equal(programOf({ team: '회복팀', age: 40 }, other), null);
     });
 
-    it('leaves anything else unclassified', () => {
-        assert.equal(programOf({ team: '남부분소', subTeam: '' }, BRANCH), null);
-        assert.equal(programOf({ team: '없는팀' }, BRANCH), null);
+    it('leaves teams and sub-teams without a report group unclassified', () => {
+        assert.equal(programOf({ team: '아동청소년', age: 10 }, ICHEON), null);
+        assert.equal(programOf({ team: '남부분소', subTeam: '' }, ICHEON), null);
+        assert.equal(programOf({ team: '없는팀' }, ICHEON), null);
+        assert.equal(programOf({ team: '남부분소', subTeam: '청년' }, { ...ICHEON, subTeamParent: '' }), null);
     });
 });
 
@@ -125,7 +143,7 @@ describe('buildCaseMeetingReport', () => {
         { assignee: '이혜민', name: '팔0월', gender: '남성', program: '자살예방', birthDate: '1990-01-01', registeredDate: '2026-08-31', diagnosis: '' },
         { assignee: '이혜민', name: '생0없', gender: '남성', program: '청년', birthDate: '', registeredDate: '2026-09-30', diagnosis: '' },
     ];
-    const report = buildCaseMeetingReport({ referrals, suicideAttempters, registrations, excelEmergencies: [], month: '2026-09', branchTeam: BRANCH });
+    const report = buildCaseMeetingReport({ referrals, suicideAttempters, registrations, excelEmergencies: [], month: '2026-09', grouping: ICHEON });
 
     it('lists the month\'s registrations from the ledger in date order, with age on the registration date', () => {
         assert.deepEqual(report.registrants, [

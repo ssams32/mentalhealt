@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Printer, RefreshCw, Save, X } from 'lucide-react';
 import { CaseMeetingOverview, CaseMeetingReportInput, CaseMeetingSource, Referral, RegistrationEntry, SuicideAttempterReferral } from '../../types';
 import { apiClient } from '../../services/apiClient';
-import { getOrgName, getSubTeamParent } from '../../services/orgConfig';
+import { getOrgConfig, getOrgName } from '../../services/orgConfig';
 import { todayKST } from '../../utils/date';
 import {
     CASE_GROUPS, EmergencyCandidate,
@@ -84,7 +84,7 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
             registrations: analysis?.registrations || [],
             excelEmergencies: analysis?.source?.emergencies || [],
             month,
-            branchTeam: getSubTeamParent(),
+            grouping: getOrgConfig(),
         }),
         [referrals, suicideAttempters, analysis, month],
     );
@@ -148,7 +148,7 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
                     </div>
                     <ul className="text-[11px] font-bold text-slate-500 bg-slate-50 rounded-xl p-3 mb-3 space-y-0.5" aria-label="자료 안내">
                         <li>· 노란 칸은 고칠 수 있습니다. "저장"을 누르면 이 달 보고서로 저장되고, 저장한 뒤에는 저장한 값이 그대로 열립니다.</li>
-                        <li>· 1번은 등퇴록대장, 2번은 의뢰대장(의뢰일), 3번은 자살시도자 대장(접수일)에서 자동 집계됩니다. {computed.unclassifiedReferrals > 0 && <span className="text-amber-600">구분을 정할 수 없는 의뢰 {computed.unclassifiedReferrals}건은 2번 표에서 빠졌습니다(남부분소 세부분류 없음 등).</span>}</li>
+                        <li>· 1번은 등퇴록대장, 2번은 의뢰대장(의뢰일), 3번은 자살시도자 대장(접수일)에서 자동 집계됩니다. {computed.unclassifiedReferrals > 0 && <span className="text-amber-600">구분을 정할 수 없는 의뢰 {computed.unclassifiedReferrals}건은 2번 표에서 빠졌습니다(보고서 구분이 정해지지 않은 팀이거나 세부팀이 비어 있는 의뢰). 팀별 구분은 관리자 페이지 → 기관 설정에서 정합니다.</span>}</li>
                         {auto
                             ? <li>· 4·5·6번은 사례분석시스템에 올린 엑셀에서 채웁니다. 집계 기간 {auto.period.from} ~ {auto.period.to}(해당 월 한 달). 건수는 개별상담·자원조정의 상담형태, 실인원과 등록·퇴록은 등퇴록대장 기준입니다. 치료비 지원은 직접 입력합니다.</li>
                             : analysis && <li className="text-amber-600">· 4·5·6번을 채울 엑셀 자료가 없습니다. 사례분석시스템에서 엑셀을 다시 분석하면 자동으로 채워집니다.</li>}

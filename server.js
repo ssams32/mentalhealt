@@ -79,6 +79,7 @@ import { createMhisRouter } from './server/mhis/mhisRouter.js';
 import { inTeam } from './server/referrals/teamFilter.js';
 import { setBranchTeamSource } from './server/permissions/canonicalDepartment.js';
 import { TEAM_NAME_FIELDS, renameTeamsIn, teamRenamesOf } from './server/settings/teamRename.js';
+import { withReportGroups, reportGroupsError } from './server/settings/reportGroups.js';
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -938,6 +939,8 @@ const surveyReferralService = new SurveyReferralService({
     attachmentsDir: ATTACHMENTS_DIR,
     reportGenerator: surveyReportGenerator,
     getUsers: () => getData('Users', []),
+    teamCodeOf: teamName => getTeamCodeForRefNo(teamName),
+    defaultTeam: () => getOrgSettings().teams[0].name,
     sourceEnvironment: surveyTrackAMode,
     mutateReferrals
 });
@@ -1212,13 +1215,13 @@ const hasExistingOrgData = () => {
 
 const getOrgSettings = () => {
     const existing = getData('Settings', null);
-    if (existing && typeof existing === 'object' && !Array.isArray(existing)) return existing;
+    if (existing && typeof existing === 'object' && !Array.isArray(existing)) return withReportGroups(existing);
     // 깊은 복사로 기본값 공유 참조 방지. 값은 constants.ts와 100% 동일해야 함.
     const copy = JSON.parse(JSON.stringify(DEFAULT_ORG_SETTINGS));
     copy.setupCompleted = hasExistingOrgData();
     saveData('Settings', copy);
     console.log(`🏢 [SETTINGS] 기본 기관 설정 시드 완료 (setupCompleted=${copy.setupCompleted})`);
-    return copy;
+    return withReportGroups(copy);
 };
 
 setBranchTeamSource(() => getOrgSettings().subTeamParent);
@@ -1290,20 +1293,22 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
         if (body.subTeams !== undefined && !Array.isArray(body.subTeams)) {
             return res.status(400).json({ success: false, error: '세부팀 목록 형식이 올바르지 않습니다.' });
         }
+        const groupsError = reportGroupsError(body);
+        if (groupsError) return res.status(400).json({ success: false, error: groupsError });
         let renames;
         try {
             renames = teamRenamesOf(current, { teams: body.teams || [], subTeams: (body.subTeams || []).filter(row => row && typeof row === 'object') });
         } catch (renameError) {
             return res.status(400).json({ success: false, error: renameError.message });
         }
-        if (body.teams !== undefined) body.teams = body.teams.map(t => ({ name: t.name.trim(), code: t.code.trim() }));
+        if (body.teams !== undefined) body.teams = body.teams.map(t => ({ name: t.name.trim(), code: t.code.trim(), ...(t.report !== undefined && { report: t.report }) }));
         if (body.subTeams !== undefined) body.subTeams = body.subTeams.map(row => String((row && typeof row === 'object' ? row.name : row) || '').trim()).filter(Boolean);
         const merged = { ...current, ...body, setupCompleted: true };
         const tables = Object.fromEntries(Object.keys(TEAM_NAME_FIELDS).map(table => [table, getData(table, [])]));
         const { changed, counts } = renameTeamsIn(tables, renames, merged.subTeamParent);
         for (const [table, rows] of Object.entries(changed)) await persistData(table, rows);
         await persistData('Settings', merged);
-        res.json({ success: true, settings: merged, renamed: counts });
+        res.json({ success: true, settings: withReportGroups(merged), renamed: counts });
     } catch (e) {
         console.error('PUT /api/settings error:', e);
         res.status(500).json({ success: false, error: e.message });
