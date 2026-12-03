@@ -10,8 +10,7 @@ export const CHILD_ADOLESCENT_MAX_AGE = 18;
 export const AGE_BANDS = ['10대', '20대', '30대', '40대', '50세~64세', '노인(65세 이상)'];
 
 const TEAM_PROGRAMS: Record<string, Program> = { 회복팀: '회복', 자살예방센터: '자살' };
-const SOUTH_BRANCH = '남부분소';
-const SOUTH_BRANCH_PROGRAMS: Record<string, Program> = { 회복: '회복', 청년: '청년', 아청: '아동/청소년', 자살: '자살' };
+const BRANCH_PROGRAMS: Record<string, Program> = { 회복: '회복', 청년: '청년', 아청: '아동/청소년', 자살: '자살' };
 const PROMOTION_TEAM = '증진팀';
 
 type MonthCells<T> = (T | null)[];
@@ -44,14 +43,14 @@ export interface CaseMeetingReport {
 
 /**
  * Programme a referral is counted under in the case-meeting report: 회복팀 → 회복, 자살예방센터 → 자살,
- * 증진팀 → 아동/청소년 up to CHILD_ADOLESCENT_MAX_AGE and 청년 otherwise, 남부분소 → by sub-team.
+ * 증진팀 → 아동/청소년 up to CHILD_ADOLESCENT_MAX_AGE and 청년 otherwise, the branch with sub-teams (branchTeam) → by sub-team.
  */
-export function programOf(referral: Pick<Referral, 'team' | 'subTeam' | 'age'>): Program | null {
+export function programOf(referral: Pick<Referral, 'team' | 'subTeam' | 'age'>, branchTeam: string): Program | null {
     if (referral.team === PROMOTION_TEAM) {
         const age = Number(referral.age);
         return age > 0 && age <= CHILD_ADOLESCENT_MAX_AGE ? '아동/청소년' : '청년';
     }
-    if (referral.team === SOUTH_BRANCH) return SOUTH_BRANCH_PROGRAMS[referral.subTeam || ''] ?? null;
+    if (branchTeam && referral.team === branchTeam) return BRANCH_PROGRAMS[referral.subTeam || ''] ?? null;
     return TEAM_PROGRAMS[referral.team] ?? null;
 }
 
@@ -234,12 +233,13 @@ function monthCells<T>(reportMonthIndex: number, valueOf: (monthIndex: number) =
  * the emergency records kept from the analysed Excel files.
  * Yearly tables run from January to the report month; later months are null (left blank).
  */
-export function buildCaseMeetingReport({ referrals, suicideAttempters, registrations, excelEmergencies, month }: {
+export function buildCaseMeetingReport({ referrals, suicideAttempters, registrations, excelEmergencies, month, branchTeam }: {
     referrals: Referral[];
     suicideAttempters: SuicideAttempterReferral[];
     registrations: RegistrationEntry[];
     excelEmergencies: ExcelEmergency[];
     month: string;
+    branchTeam: string;
 }): CaseMeetingReport {
     const year = month.slice(0, 4);
     const reportMonthIndex = Number(month.slice(5, 7)) - 1;
@@ -267,7 +267,7 @@ export function buildCaseMeetingReport({ referrals, suicideAttempters, registrat
     for (const r of referrals) {
         const monthIndex = r ? monthIndexInYear(r.requestDate) : -1;
         if (monthIndex < 0 || monthIndex > reportMonthIndex) continue;
-        const program = programOf(r);
+        const program = programOf(r, branchTeam);
         if (program) byProgram.get(program)![monthIndex] += 1;
         else unclassifiedReferrals += 1;
     }

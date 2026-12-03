@@ -17,13 +17,15 @@ import { matchesStatusFilter } from './referralStatusFilter';
 import { isDesktopViewport } from './referralViewport';
 
 // --- UI Helpers ---
+const BRANCH_COLOR = 'bg-indigo-50 text-indigo-700 border-indigo-200';
+
 const getTeamColor = (team: string) => {
+    if (team && team === getSubTeamParent()) return BRANCH_COLOR;
     switch (team) {
         case '증진팀': return 'bg-blue-50 text-blue-700 border-blue-200';
         case '회복팀': return 'bg-emerald-50 text-emerald-700 border-emerald-200';
         case '자살예방센터': return 'bg-rose-50 text-rose-700 border-rose-200';
         case '아동청소년': return 'bg-amber-50 text-amber-700 border-amber-200';
-        case '남부분소': return 'bg-indigo-50 text-indigo-700 border-indigo-200';
         default: return 'bg-slate-100 text-slate-600 border-slate-200';
     }
 };

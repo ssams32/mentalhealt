@@ -84,8 +84,16 @@ export function validateCanonicalDepartmentMappings() {
  * @param {string|null|undefined} raw
  * @returns {string|null} Canonical Department ID or null if unrecognized
  */
+let branchTeamName = () => '';
+
+/** Tells the department lookup where to read the name the centre gave its branch with sub-teams. */
+export function setBranchTeamSource(read) {
+    branchTeamName = read;
+}
+
 export function resolveCanonicalDepartmentId(raw) {
     if (!raw || typeof raw !== 'string') return null;
     const trimmed = raw.trim();
-    return DEPARTMENT_CANONICAL_MAP[trimmed] || null;
+    const branch = String(branchTeamName() || '').trim();
+    return DEPARTMENT_CANONICAL_MAP[trimmed] || (branch && trimmed === branch ? CANONICAL_DEPARTMENTS.NAMBU : null);
 }

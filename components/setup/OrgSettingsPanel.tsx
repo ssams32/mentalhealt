@@ -9,6 +9,12 @@ interface OrgSettingsPanelProps {
 const inputCls = "w-full px-4 py-3 bg-slate-50 rounded-xl font-bold text-slate-800 focus:ring-2 focus:ring-blue-500/20 outline-none text-sm";
 const labelCls = "block text-xs font-bold text-slate-400 mb-1 ml-1";
 
+type NamedRow = { name: string; was?: string };
+type TeamRow = OrgTeam & NamedRow;
+const teamRowsOf = (teams: OrgTeam[]): TeamRow[] => teams.map(t => ({ ...t, was: t.name }));
+const subTeamRowsOf = (subTeams: string[]): NamedRow[] => subTeams.map(name => ({ name, was: name }));
+const renamedOf = (rows: NamedRow[]) => rows.filter(row => row.was && row.name.trim() && row.name.trim() !== row.was).map(row => `${row.was} → ${row.name.trim()}`);
+
 /**
  * 기관 설정 패널 (관리자 전용)
  * - 저장 후 새로고침 시 전체 화면에 반영 (orgConfig 캐시)
@@ -111,9 +117,9 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
     const [orgName, setOrgName] = useState('');
     const [orgShortName, setOrgShortName] = useState('');
     const [region, setRegion] = useState('');
-    const [teams, setTeams] = useState<OrgTeam[]>([]);
+    const [teams, setTeams] = useState<TeamRow[]>([]);
     const [subTeamParent, setSubTeamParent] = useState('');
-    const [subTeamsText, setSubTeamsText] = useState('');
+    const [subTeams, setSubTeams] = useState<NamedRow[]>([]);
     const [regionsText, setRegionsText] = useState('');
     const [pathsText, setPathsText] = useState('');
     const [surveyPublicUrl, setSurveyPublicUrl] = useState('');
@@ -124,9 +130,9 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             setOrgName(s.orgName || '');
             setOrgShortName(s.orgShortName || '');
             setRegion(s.region || '');
-            setTeams(s.teams || []);
+            setTeams(teamRowsOf(s.teams || []));
             setSubTeamParent(s.subTeamParent || '');
-            setSubTeamsText((s.subTeams || []).join(', '));
+            setSubTeams(subTeamRowsOf(s.subTeams || []));
             setRegionsText((s.regions || []).join('\n'));
             setPathsText((s.referralPaths || []).join('\n'));
             setSurveyPublicUrl(s.surveyPublicUrl || '');
@@ -134,8 +140,8 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
         }).catch(() => {
             const c = getOrgConfig();
             setOrgName(c.orgName); setOrgShortName(c.orgShortName); setRegion(c.region);
-            setTeams(c.teams); setSubTeamParent(c.subTeamParent);
-            setSubTeamsText(c.subTeams.join(', '));
+            setTeams(teamRowsOf(c.teams)); setSubTeamParent(c.subTeamParent);
+            setSubTeams(subTeamRowsOf(c.subTeams));
             setRegionsText(c.regions.join('\n')); setPathsText(c.referralPaths.join('\n'));
             setSurveyPublicUrl(c.surveyPublicUrl);
             setSavedSurveyUrl(c.surveyPublicUrl);
@@ -143,7 +149,14 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
     }, []);
 
     const updateTeam = (i: number, key: keyof OrgTeam, val: string) => {
+        if (key === 'name' && subTeamParent && subTeamParent === teams[i].name.trim()) setSubTeamParent(val.trim());
         setTeams(prev => prev.map((t, idx) => idx === i ? { ...t, [key]: val } : t));
+    };
+    const removeTeam = (i: number) => {
+        const team = teams[i];
+        if (team.was && !window.confirm(`"${team.was}" 팀을 목록에서 뺍니다. 이 팀의 기존 기록은 지워지지 않고 팀 이름도 그대로 남습니다. 계속할까요?`)) return;
+        if (subTeamParent === team.name.trim()) setSubTeamParent('');
+        setTeams(prev => prev.filter((_, idx) => idx !== i));
     };
 
     const handleSave = async () => {
@@ -151,22 +164,27 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             showToast?.('팀 이름과 코드를 모두 입력해 주세요.', 'error');
             return;
         }
+        const renamed = [...renamedOf(teams), ...(subTeamParent ? renamedOf(subTeams) : [])];
+        if (renamed.length && !window.confirm(`이름을 바꾼 팀·세부팀의 기존 기록(의뢰·직원·자산 등)도 새 이름으로 함께 바꿉니다.\n\n${renamed.join('\n')}\n\n계속할까요?`)) return;
         setSaving(true);
         try {
-            await apiClient.updateSettings({
+            const saved: any = await apiClient.updateSettings({
                 orgName: orgName.trim(),
                 orgShortName: orgShortName.trim() || orgName.trim(),
                 region: region.trim(),
-                teams: teams.map(t => ({ name: t.name.trim(), code: t.code.trim().toUpperCase() })),
+                teams: teams.map(t => ({ name: t.name.trim(), code: t.code.trim().toUpperCase(), was: t.was })),
                 subTeamParent,
-                subTeams: subTeamsText.split(',').map(s => s.trim()).filter(Boolean),
+                subTeams: subTeamParent ? subTeams.filter(row => row.name.trim()).map(row => ({ name: row.name.trim(), was: row.was })) : [],
                 regions: regionsText.split('\n').map(s => s.trim()).filter(Boolean),
                 referralPaths: pathsText.split('\n').map(s => s.trim()).filter(Boolean),
                 surveyPublicUrl: surveyPublicUrl.trim(),
             });
             setSavedSurveyUrl(surveyPublicUrl.trim());
+            setTeams(teamRowsOf(saved.settings.teams));
+            setSubTeams(subTeamRowsOf(saved.settings.subTeams));
             await refreshOrgConfig();
-            showToast?.('저장되었습니다. 새로고침 후 전체 화면에 반영됩니다.', 'success');
+            const moved = Object.values(saved.renamed || {}).reduce((sum: number, count) => sum + Number(count), 0);
+            showToast?.(moved ? `저장했습니다. 기존 기록 ${moved}건의 팀 이름도 새 이름으로 바꿨습니다. 새로고침 후 전체 화면에 반영됩니다.` : '저장되었습니다. 새로고침 후 전체 화면에 반영됩니다.', 'success');
         } catch (e: any) {
             showToast?.(e.message || '저장 중 오류가 발생했습니다.', 'error');
         } finally {
@@ -189,12 +207,13 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
 
             <div>
                 <label className={labelCls}>팀 / 부서 (의뢰번호 코드 포함)</label>
+                <p className="text-xs font-bold text-slate-400 mb-2 ml-1">팀 이름을 고치고 저장하면, 그 팀의 기존 의뢰·직원·자산 기록도 새 이름으로 함께 바뀝니다.</p>
                 <div className="space-y-2">
                     {teams.map((t, i) => (
                         <div key={i} className="flex gap-2">
                             <input className={inputCls} value={t.name} onChange={e => updateTeam(i, 'name', e.target.value)} placeholder="팀 이름" />
                             <input className={inputCls + " max-w-[110px] uppercase"} value={t.code} onChange={e => updateTeam(i, 'code', e.target.value)} placeholder="코드" maxLength={4} />
-                            <button onClick={() => setTeams(prev => prev.filter((_, idx) => idx !== i))} disabled={teams.length <= 1}
+                            <button onClick={() => removeTeam(i)} disabled={teams.length <= 1} aria-label={`${t.name || '이'} 팀 빼기`}
                                 className="shrink-0 w-11 rounded-xl bg-red-50 text-red-400 hover:bg-red-100 font-bold disabled:opacity-30">×</button>
                         </div>
                     ))}
@@ -209,8 +228,20 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
                         <option value="">사용 안 함</option>
                         {teams.filter(t => t.name.trim()).map(t => <option key={t.name} value={t.name.trim()}>{t.name.trim()}</option>)}
                     </select></div>
-                <div><label className={labelCls}>세부팀 목록 (쉼표 구분)</label>
-                    <input className={inputCls} value={subTeamsText} onChange={e => setSubTeamsText(e.target.value)} disabled={!subTeamParent} placeholder="예: 회복, 아청, 자살, 청년" /></div>
+                <div><label className={labelCls}>세부팀 목록</label>
+                    <div className="space-y-2">
+                        {subTeams.map((row, i) => (
+                            <div key={i} className="flex gap-2">
+                                <input className={inputCls} aria-label={`세부팀 ${i + 1}`} value={row.name} disabled={!subTeamParent} placeholder="세부팀 이름"
+                                    onChange={e => setSubTeams(prev => prev.map((r, idx) => (idx === i ? { ...r, name: e.target.value } : r)))} />
+                                <button onClick={() => setSubTeams(prev => prev.filter((_, idx) => idx !== i))} disabled={!subTeamParent} aria-label={`${row.name || '이'} 세부팀 빼기`}
+                                    className="shrink-0 w-11 rounded-xl bg-red-50 text-red-400 hover:bg-red-100 font-bold disabled:opacity-30">×</button>
+                            </div>
+                        ))}
+                    </div>
+                    <button onClick={() => setSubTeams(prev => [...prev, { name: '' }])} disabled={!subTeamParent}
+                        className="mt-2 w-full py-2 border-2 border-dashed border-slate-200 rounded-xl text-slate-400 text-sm font-bold hover:border-blue-300 hover:text-blue-500 disabled:opacity-40">+ 세부팀 추가</button>
+                </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -239,7 +270,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
                     {saving ? '저장 중...' : '기관 설정 저장'}
                 </button>
             </div>
-            <p className="text-[11px] text-slate-400 font-bold">※ 저장 후 브라우저를 새로고침하면 전체 화면에 반영됩니다. 기존 의뢰 데이터는 변경되지 않습니다.</p>
+            <p className="text-[11px] text-slate-400 font-bold">※ 저장 후 브라우저를 새로고침하면 전체 화면에 반영됩니다. 팀·세부팀 이름을 바꾸면 기존 기록의 팀 이름도 함께 바뀝니다.</p>
         </div>
     );
 };

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Referral, SuicideAttempterReferral, Team, User } from '../../types';
 import { DIAGNOSIS_OPTIONS } from '../../constants';
 import { getSubTeamParent } from '../../services/orgConfig';
+import { branchWordOf, mentionsBranch } from '../../utils/branchName';
 import { normalizeAge } from '../../utils/clientIdentity';
 import {
     PieChart, Pie, Cell, Tooltip, Legend,
@@ -84,7 +85,7 @@ function getAssigneeTeam(record: any, userTeamMap: Map<string, string>): string 
 }
 
 // --- Referral Segment Classifier ---
-function isSouthReferral(record: any): boolean {
+function isSouthReferral(record: any, branchTeam: string): boolean {
   const text = [
     record?.team,
     record?.subTeam,
@@ -97,7 +98,7 @@ function isSouthReferral(record: any): boolean {
     record?.지역
   ].map(normalizeReportText).join(' ');
 
-  return text.includes('남부') || text.includes('남부분소');
+  return mentionsBranch(text, branchTeam);
 }
 
 function isRecoveryReferral(record: any): boolean {
@@ -165,7 +166,7 @@ function isChildYouthReferral(record: any): boolean {
 }
 
 // --- Suicide Attempter Segment Classifier ---
-function isSouthSuicideAttempter(record: any, userTeamMap: Map<string, string>): boolean {
+function isSouthSuicideAttempter(record: any, userTeamMap: Map<string, string>, branchTeam: string): boolean {
   const team = normalizeReportText(getAssigneeTeam(record, userTeamMap));
 
   const text = [
@@ -176,7 +177,7 @@ function isSouthSuicideAttempter(record: any, userTeamMap: Map<string, string>):
     record?.지역
   ].map(normalizeReportText).join(' ');
 
-  return text.includes('남부') || text.includes('남부분소');
+  return mentionsBranch(text, branchTeam);
 }
 
 function isRecoverySuicideAttempter(record: any, userTeamMap: Map<string, string>): boolean {
@@ -213,9 +214,9 @@ function isChildYouthSuicideAttempter(record: any, userTeamMap: Map<string, stri
 }
 
 // --- Summary Builders ---
-function buildReferralSegmentSummary(records: any[]) {
+function buildReferralSegmentSummary(records: any[], branchTeam: string) {
   const safeRecords = Array.isArray(records) ? records : [];
-  const southRecords = safeRecords.filter(isSouthReferral);
+  const southRecords = safeRecords.filter((record) => isSouthReferral(record, branchTeam));
 
   return {
     total: southRecords.length,
@@ -229,11 +230,12 @@ function buildReferralSegmentSummary(records: any[]) {
 
 function buildSuicideSegmentSummary(
   records: any[],
-  userTeamMap: Map<string, string>
+  userTeamMap: Map<string, string>,
+  branchTeam: string
 ) {
   const safeRecords = Array.isArray(records) ? records : [];
   const southRecords = safeRecords.filter((record) =>
-    isSouthSuicideAttempter(record, userTeamMap)
+    isSouthSuicideAttempter(record, userTeamMap, branchTeam)
   );
 
   return {
@@ -484,21 +486,23 @@ interface SegmentSummary {
 const SegmentSummaryPanel = React.memo(({
   referralSummary,
   suicideSummary,
-  hasUsersMap
+  hasUsersMap,
+  branch
 }: {
   referralSummary: SegmentSummary;
   suicideSummary: SegmentSummary;
   hasUsersMap: boolean;
+  branch: string;
 }) => {
   return (
     <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm mb-[34px] animate-load no-print" style={{ animationDelay: '0.35s' }}>
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
         <div>
-          <h3 className="text-xl font-black text-slate-800 tracking-tight">남부 의뢰 대상자 세부분류 통계</h3>
-          <p className="text-xs font-bold text-slate-400 mt-1">남부 의뢰 대상자 중 회복·자살·청년·아청 해당 건수입니다.</p>
+          <h3 className="text-xl font-black text-slate-800 tracking-tight">{branch} 의뢰 대상자 세부분류 통계</h3>
+          <p className="text-xs font-bold text-slate-400 mt-1">{branch} 의뢰 대상자 중 회복·자살·청년·아청 해당 건수입니다.</p>
         </div>
         <div className="text-[10px] text-slate-400 bg-slate-50 px-3 py-1.5 rounded-xl font-bold leading-relaxed max-w-md">
-          * 각 항목은 중복 포함 기준입니다. 예: 남부 청년 대상자는 남부 전체와 청년 항목에 함께 포함될 수 있습니다.
+          * 각 항목은 중복 포함 기준입니다. 예: {branch} 청년 대상자는 {branch} 전체와 청년 항목에 함께 포함될 수 있습니다.
         </div>
       </div>
 
@@ -507,7 +511,7 @@ const SegmentSummaryPanel = React.memo(({
           <thead>
             <tr className="bg-slate-50 text-slate-500 font-black border-b border-slate-100">
               <th className="py-3 px-4 text-left font-bold border-r border-slate-100">구분</th>
-              <th className="py-3 px-4 font-bold border-r border-slate-100 bg-slate-100/50">남부 전체</th>
+              <th className="py-3 px-4 font-bold border-r border-slate-100 bg-slate-100/50">{branch} 전체</th>
               <th className="py-3 px-4 font-bold border-r border-slate-100 text-emerald-600 bg-emerald-50/20">회복</th>
               <th className="py-3 px-4 font-bold border-r border-slate-100 text-rose-600 bg-rose-50/20">자살</th>
               <th className="py-3 px-4 font-bold border-r border-slate-100 text-amber-600 bg-amber-50/20">청년 (만19~34세)</th>
@@ -536,8 +540,8 @@ const SegmentSummaryPanel = React.memo(({
       </div>
       <p className="text-[10px] text-slate-400 font-bold mt-3 text-right">
         {hasUsersMap
-          ? "* 자살시도자의 남부/회복 분류는 담당자 소속팀 기준으로 집계됩니다."
-          : "* 자살시도자의 남부/회복 분류는 담당자 팀 정보 연동 시 더 정확해질 수 있습니다."}
+          ? `* 자살시도자의 ${branch}/회복 분류는 담당자 소속팀 기준으로 집계됩니다.`
+          : `* 자살시도자의 ${branch}/회복 분류는 담당자 팀 정보 연동 시 더 정확해질 수 있습니다.`}
       </p>
     </div>
   );
@@ -807,7 +811,7 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
 
     const filteredSaReferrals = useMemo(() => {
         if (activeTab !== 'suicide' && activeTab !== 'all' && activeTab !== 'nambu') return [];
-        if (activeTab === 'nambu') return periodSaReferrals.filter(r => (r.region || '').includes('남부'));
+        if (activeTab === 'nambu') return periodSaReferrals.filter(r => mentionsBranch(r.region || '', getSubTeamParent()));
         return periodSaReferrals;
     }, [periodSaReferrals, activeTab]);
 
@@ -815,9 +819,10 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         return buildUserTeamMap(users || []);
     }, [users]);
 
-    const referralSegmentSummary = useMemo(() => buildReferralSegmentSummary(periodReferrals), [periodReferrals]);
+    const branchTeam = getSubTeamParent();
+    const referralSegmentSummary = useMemo(() => buildReferralSegmentSummary(periodReferrals, branchTeam), [periodReferrals, branchTeam]);
 
-    const suicideSegmentSummary = useMemo(() => buildSuicideSegmentSummary(periodSaReferrals, userTeamMap), [periodSaReferrals, userTeamMap]);
+    const suicideSegmentSummary = useMemo(() => buildSuicideSegmentSummary(periodSaReferrals, userTeamMap, branchTeam), [periodSaReferrals, userTeamMap, branchTeam]);
 
     // 12. 진단명 현황 (실제 데이터 집계 + 정규화)
     const diagnosisData = useMemo(() => {
@@ -1427,11 +1432,14 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                 </div>
             </div>
 
-            <SegmentSummaryPanel
-                referralSummary={referralSegmentSummary}
-                suicideSummary={suicideSegmentSummary}
-                hasUsersMap={!!users && users.length > 0}
-            />
+            {branchTeam && (
+                <SegmentSummaryPanel
+                    referralSummary={referralSegmentSummary}
+                    suicideSummary={suicideSegmentSummary}
+                    hasUsersMap={!!users && users.length > 0}
+                    branch={branchWordOf(branchTeam)}
+                />
+            )}
 
             {/* Navigation Tabs */}
             <div className="flex items-center gap-2 bg-slate-200/50 backdrop-blur-md p-1.5 rounded-[2rem] border-2 border-white/50 w-fit mb-[34px] animate-load no-print" style={{ animationDelay: '0.3s' }}>

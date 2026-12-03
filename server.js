@@ -76,6 +76,9 @@ import { createBackupService, createBackupRouter, getBackupTargetsFromEnv } from
 import { createAssetRouter, createPhotoStore } from './server/assets/index.js';
 import { createSoftwareRouter } from './server/software/softwareRouter.js';
 import { createMhisRouter } from './server/mhis/mhisRouter.js';
+import { inTeam } from './server/referrals/teamFilter.js';
+import { setBranchTeamSource } from './server/permissions/canonicalDepartment.js';
+import { TEAM_NAME_FIELDS, renameTeamsIn, teamRenamesOf } from './server/settings/teamRename.js';
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1218,6 +1221,8 @@ const getOrgSettings = () => {
     return copy;
 };
 
+setBranchTeamSource(() => getOrgSettings().subTeamParent);
+
 // refNo용 팀 코드 조회: 설정 → 레거시 TEAM_CODES 맵 → 'ET'
 // (시드된 설정의 팀/코드가 기존 TEAM_CODES와 동일하므로 기존 동작과 100% 동일)
 const getTeamCodeForRefNo = (teamName) => {
@@ -1282,9 +1287,23 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
         if (body.homeWorkQueueVisible !== undefined && typeof body.homeWorkQueueVisible !== 'boolean') {
             return res.status(400).json({ success: false, error: '홈 화면 "오늘 할 일" 표시 설정은 켜기 또는 끄기여야 합니다.' });
         }
+        if (body.subTeams !== undefined && !Array.isArray(body.subTeams)) {
+            return res.status(400).json({ success: false, error: '세부팀 목록 형식이 올바르지 않습니다.' });
+        }
+        let renames;
+        try {
+            renames = teamRenamesOf(current, { teams: body.teams || [], subTeams: (body.subTeams || []).filter(row => row && typeof row === 'object') });
+        } catch (renameError) {
+            return res.status(400).json({ success: false, error: renameError.message });
+        }
+        if (body.teams !== undefined) body.teams = body.teams.map(t => ({ name: t.name.trim(), code: t.code.trim() }));
+        if (body.subTeams !== undefined) body.subTeams = body.subTeams.map(row => String((row && typeof row === 'object' ? row.name : row) || '').trim()).filter(Boolean);
         const merged = { ...current, ...body, setupCompleted: true };
+        const tables = Object.fromEntries(Object.keys(TEAM_NAME_FIELDS).map(table => [table, getData(table, [])]));
+        const { changed, counts } = renameTeamsIn(tables, renames, merged.subTeamParent);
+        for (const [table, rows] of Object.entries(changed)) await persistData(table, rows);
         await persistData('Settings', merged);
-        res.json({ success: true, settings: merged });
+        res.json({ success: true, settings: merged, renamed: counts });
     } catch (e) {
         console.error('PUT /api/settings error:', e);
         res.status(500).json({ success: false, error: e.message });
@@ -1709,12 +1728,8 @@ app.get('/api/referrals', requireAuth, (req, res) => {
         let effectiveTeam = team;
 
         if (effectiveTeam && effectiveTeam !== 'all') {
-            referrals = referrals.filter(r => {
-                if (effectiveTeam === '남부분소') {
-                    return r.team === '남부분소';
-                }
-                return r.team === effectiveTeam || (r.team === '남부분소' && r.subTeam === effectiveTeam);
-            });
+            const branchTeam = getOrgSettings().subTeamParent;
+            referrals = referrals.filter(r => inTeam(r, effectiveTeam, branchTeam));
         }
 
         if (closureStatus && closureStatus !== 'all') {

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Printer, RefreshCw, Save, X } from 'lucide-react';
 import { CaseMeetingOverview, CaseMeetingReportInput, CaseMeetingSource, Referral, RegistrationEntry, SuicideAttempterReferral } from '../../types';
 import { apiClient } from '../../services/apiClient';
-import { getOrgName } from '../../services/orgConfig';
+import { getOrgName, getSubTeamParent } from '../../services/orgConfig';
 import { todayKST } from '../../utils/date';
 import {
     CASE_GROUPS, EmergencyCandidate,
@@ -84,6 +84,7 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
             registrations: analysis?.registrations || [],
             excelEmergencies: analysis?.source?.emergencies || [],
             month,
+            branchTeam: getSubTeamParent(),
         }),
         [referrals, suicideAttempters, analysis, month],
     );
