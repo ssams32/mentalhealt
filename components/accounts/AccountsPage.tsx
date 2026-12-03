@@ -10,6 +10,7 @@ import ActivityLogPanel from './ActivityLogPanel';
 import MailIntakePanel from './MailIntakePanel';
 import IntakeAssignmentSettingsPanel from './IntakeAssignmentSettingsPanel';
 import HomeScreenSettingsPanel from './HomeScreenSettingsPanel';
+import MhisTemplatesPanel from '../mhis/MhisTemplatesPanel';
 import { VOICE_CALLS_VISIBLE } from '../../constants';
 import { apiClient } from '../../services/apiClient';
 import * as XLSX from 'xlsx';
@@ -919,6 +920,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
                     <HomeScreenSettingsPanel showToast={showToast} />
                     <IntakeAssignmentSettingsPanel users={users} showToast={showToast} />
                     <OrgSettingsPanel showToast={showToast} />
+                    <MhisTemplatesPanel showToast={showToast} />
                 </>
             ) : activeTab === 'mail' ? (
                 <MailIntakePanel showToast={showToast} />

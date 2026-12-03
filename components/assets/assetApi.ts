@@ -12,3 +12,4 @@ const apiAt = (base: string) => async function call<T = any>(path: string, metho
 
 export const assetApi = apiAt('/api/assets-v2');
 export const softwareApi = apiAt('/api/software');
+export const mhisApi = apiAt('/api/mhis');

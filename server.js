@@ -75,6 +75,7 @@ import { createBackupService, createBackupRouter, getBackupTargetsFromEnv } from
 // --- Stage 1: JSON 자산관리 (server/assets) ---
 import { createAssetRouter, createPhotoStore } from './server/assets/index.js';
 import { createSoftwareRouter } from './server/software/softwareRouter.js';
+import { createMhisRouter } from './server/mhis/mhisRouter.js';
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1020,6 +1021,7 @@ app.use('/api/backup', createBackupRouter({ backupService, requireAdmin }));
 const assetRouter = createAssetRouter({ requireAuth, requireAdmin, getData, persistData, photoStore: createPhotoStore(path.join(ATTACHMENTS_DIR, 'asset-photos')) });
 app.use('/api/assets-v2', assetRouter);
 app.use('/api/software', createSoftwareRouter({ requireAuth, getData, persistData }));
+app.use('/api/mhis', createMhisRouter({ requireAuth, requireAdmin, getData, persistData }));
 backupService.startAutoBackupTimer();
 
 // Start autonomous background survey synchronization (60s initial delay, 5m cycle)

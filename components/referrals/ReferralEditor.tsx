@@ -19,6 +19,7 @@ import ToggleSwitch from '../common/ToggleSwitch';
 import FilePreviewModal from '../common/FilePreviewModal';
 import { apiClient } from '../../services/apiClient';
 import { todayKST } from '../../utils/date';
+import MhisFillButton from '../mhis/MhisFillButton';
 
 declare var _: any;
 
@@ -880,6 +881,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 <span>기록 삭제</span>
                             </button>
                         )}
+                        {isEditing && (formData.referralId || formData.refNo) && <MhisFillButton referralId={(formData.referralId || formData.refNo) as string} />}
                         {onCancel && (
                             <button
                                 type="button"
