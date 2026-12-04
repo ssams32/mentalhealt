@@ -9,9 +9,12 @@ const ERROR_MESSAGES: Record<string, string> = {
     MAILBOX_NOT_FOUND: '라벨(폴더)을 찾지 못했습니다. 메일함에 보이는 이름과 똑같이 입력하세요.',
     NETWORK: 'NAS에서 메일 서버에 연결하지 못했습니다. 인터넷·방화벽을 확인하세요.',
     MAIL_ERROR: '메일 서버에서 알 수 없는 오류가 났습니다.',
-    MAIL_ACCOUNT_NOT_CONFIGURED: 'NAS 설정이 없어 켤 수 없습니다.',
+    MAIL_ACCOUNT_NOT_CONFIGURED: '계정이 설정되지 않아 켤 수 없습니다.',
     INVALID_FOLDER: '라벨(폴더) 이름을 100자 이내로 입력하세요.',
     MAIL_INTAKE_DISABLED: '켜진 계정이 없습니다. 계정을 켜고 저장한 뒤 다시 시도하세요.',
+    INVALID_GMAIL_USER: '올바른 Gmail 주소를 입력하세요.',
+    INVALID_GMAIL_APP_PASSWORD: '앱 비밀번호는 띄어쓰기 없이 16자로 입력하세요.',
+    MAIL_CREDENTIALS_MANAGED_BY_ENV: '환경변수로 설정된 계정은 화면에서 삭제할 수 없습니다.',
 };
 const describe = (code?: string | null) => (code ? ERROR_MESSAGES[code] || code : '');
 
@@ -21,7 +24,7 @@ const SETUP_GUIDES: Record<MailProviderId, { folderLabel: string; steps: string[
         steps: [
             'Google 계정에서 2단계 인증을 켜고 "앱 비밀번호"를 만듭니다.',
             'Gmail 필터로 의뢰 메일에 라벨(예: 의뢰서)이 붙게 합니다.',
-            'NAS docker-compose.yml 환경변수에 아래 값을 넣고 컨테이너를 다시 띄웁니다.',
+            '아래에 계정을 입력하고 저장하세요.',
         ],
     },
     outlook: {
@@ -61,6 +64,12 @@ const ProviderCard: React.FC<ProviderCardProps> = ({ provider, onSaved, showToas
     const [saving, setSaving] = useState(false);
     const [testing, setTesting] = useState(false);
     const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+    const [gmailUser, setGmailUser] = useState('');
+    const [gmailAppPassword, setGmailAppPassword] = useState('');
+    const [editingCreds, setEditingCreds] = useState(false);
+    const [savingCreds, setSavingCreds] = useState(false);
+    const [deletingCreds, setDeletingCreds] = useState(false);
+    const isGmail = provider.id === 'gmail';
     const guide = SETUP_GUIDES[provider.id];
     const dirty = enabled !== provider.enabled || folder.trim() !== provider.folder;
 
@@ -68,6 +77,12 @@ const ProviderCard: React.FC<ProviderCardProps> = ({ provider, onSaved, showToas
         setEnabled(provider.enabled);
         setFolder(provider.folder);
     }, [provider.enabled, provider.folder]);
+
+    useEffect(() => {
+        if (!provider.configured || provider.source === 'env') {
+            setEditingCreds(false);
+        }
+    }, [provider.configured, provider.source]);
 
     const save = async () => {
         setSaving(true);
@@ -79,6 +94,47 @@ const ProviderCard: React.FC<ProviderCardProps> = ({ provider, onSaved, showToas
             showToast?.(describe(err?.message) || '저장하지 못했습니다.');
         } finally {
             setSaving(false);
+        }
+    };
+
+    const saveCredentials = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setSavingCreds(true);
+        setTestResult(null);
+        try {
+            const saved = await apiClient.saveGmailCredentials({ user: gmailUser, appPassword: gmailAppPassword });
+            onSaved({
+                ...provider,
+                configured: saved.configured,
+                missing: [],
+                account: saved.account,
+                source: saved.source,
+            });
+            setGmailUser('');
+            setGmailAppPassword('');
+            setEditingCreds(false);
+            showToast?.('Gmail 계정을 저장했습니다.');
+        } catch (err: any) {
+            showToast?.(describe(err?.message) || 'Gmail 계정을 저장하지 못했습니다.');
+        } finally {
+            setSavingCreds(false);
+        }
+    };
+
+    const deleteCredentials = async () => {
+        setDeletingCreds(true);
+        setTestResult(null);
+        try {
+            const updated = await apiClient.deleteGmailCredentials();
+            onSaved(updated);
+            setGmailUser('');
+            setGmailAppPassword('');
+            setEditingCreds(false);
+            showToast?.('저장된 Gmail 계정을 삭제했습니다.');
+        } catch (err: any) {
+            showToast?.(describe(err?.message) || 'Gmail 계정을 삭제하지 못했습니다.');
+        } finally {
+            setDeletingCreds(false);
         }
     };
 
@@ -98,12 +154,14 @@ const ProviderCard: React.FC<ProviderCardProps> = ({ provider, onSaved, showToas
     };
 
     const chip = !provider.configured
-        ? { text: 'NAS 설정 필요', cls: 'bg-slate-100 text-slate-500' }
+        ? { text: isGmail ? '계정 설정 필요' : 'NAS 설정 필요', cls: 'bg-slate-100 text-slate-500' }
         : provider.lastError
             ? { text: '오류', cls: 'bg-red-50 text-red-600' }
             : provider.enabled
                 ? { text: '켜짐', cls: 'bg-green-50 text-green-600' }
                 : { text: '꺼짐', cls: 'bg-slate-100 text-slate-500' };
+
+    const showGmailForm = isGmail && (!provider.configured || (provider.source === 'ui' && editingCreds));
 
     return (
         <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6 space-y-4" aria-label={`${provider.label} 연동`}>
@@ -118,12 +176,103 @@ const ProviderCard: React.FC<ProviderCardProps> = ({ provider, onSaved, showToas
 
             {provider.lastError && <p className="text-xs font-bold text-red-600 bg-red-50 rounded-xl p-3">마지막 확인 실패: {describe(provider.lastError)}</p>}
 
-            {!provider.configured && (
+            {!provider.configured && !isGmail && (
                 <div className="bg-amber-50 rounded-2xl p-4 text-xs font-bold text-amber-900 space-y-2">
                     <p className="font-black">처음 한 번 NAS에서 설정해야 합니다. 비밀값은 이 화면에 입력하지 않습니다.</p>
                     <ol className="list-decimal ml-4 space-y-1">{guide.steps.map(step => <li key={step}>{step}</li>)}</ol>
                     <p>빠진 설정: {provider.missing.map(name => <code key={name} className="mx-0.5 px-1.5 py-0.5 bg-white rounded">{name}</code>)}</p>
                 </div>
+            )}
+
+            {isGmail && !provider.configured && (
+                <div className="bg-amber-50 rounded-2xl p-4 text-xs font-bold text-amber-900 space-y-2">
+                    <p className="font-black">Gmail 계정 연동 안내</p>
+                    <ol className="list-decimal ml-4 space-y-1">{guide.steps.map(step => <li key={step}>{step}</li>)}</ol>
+                </div>
+            )}
+
+            {isGmail && provider.configured && provider.source === 'env' && (
+                <div className="bg-slate-50 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+                    <span className="px-2 py-0.5 bg-white text-slate-600 rounded-full font-black border border-slate-200">환경변수에서 설정됨</span>
+                    <span className="text-slate-700">{provider.account}</span>
+                </div>
+            )}
+
+            {isGmail && provider.configured && provider.source === 'ui' && !editingCreds && (
+                <div className="bg-indigo-50/70 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+                    <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 bg-white text-indigo-700 rounded-full font-black">화면에서 설정됨</span>
+                        <span className="text-slate-800">{provider.account}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setEditingCreds(true)}
+                            disabled={deletingCreds}
+                            className="px-3 py-1.5 bg-white text-slate-700 border border-slate-200 rounded-xl text-xs font-black disabled:opacity-40"
+                        >
+                            변경
+                        </button>
+                        <button
+                            type="button"
+                            onClick={deleteCredentials}
+                            disabled={deletingCreds}
+                            className="px-3 py-1.5 bg-white text-red-600 border border-red-200 rounded-xl text-xs font-black disabled:opacity-40"
+                        >
+                            {deletingCreds ? '삭제 중...' : '삭제'}
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {showGmailForm && (
+                <form onSubmit={saveCredentials} className="bg-slate-50 rounded-2xl p-4 space-y-3" aria-label="Gmail 계정 입력">
+                    <div className="grid gap-3 md:grid-cols-2">
+                        <label className="block">
+                            <span className="block text-xs font-bold text-slate-500 mb-1 ml-1">Gmail 주소</span>
+                            <input
+                                type="email"
+                                value={gmailUser}
+                                onChange={(e) => setGmailUser(e.target.value)}
+                                placeholder="example@gmail.com"
+                                autoComplete="username"
+                                required
+                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500/20"
+                            />
+                        </label>
+                        <label className="block">
+                            <span className="block text-xs font-bold text-slate-500 mb-1 ml-1">앱 비밀번호</span>
+                            <input
+                                type="password"
+                                value={gmailAppPassword}
+                                onChange={(e) => setGmailAppPassword(e.target.value)}
+                                placeholder="앱 비밀번호 16자, 띄어쓰기 없이"
+                                autoComplete="new-password"
+                                required
+                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500/20"
+                            />
+                        </label>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <button
+                            type="submit"
+                            disabled={savingCreds || !gmailUser.trim() || !gmailAppPassword.trim()}
+                            className="px-4 py-2 bg-indigo-600 text-white rounded-xl text-sm font-black disabled:opacity-40"
+                        >
+                            {savingCreds ? '저장 중...' : '계정 저장'}
+                        </button>
+                        {editingCreds && (
+                            <button
+                                type="button"
+                                onClick={() => { setEditingCreds(false); setGmailUser(''); setGmailAppPassword(''); }}
+                                disabled={savingCreds}
+                                className="px-4 py-2 bg-white text-slate-600 border border-slate-200 rounded-xl text-sm font-black disabled:opacity-40"
+                            >
+                                취소
+                            </button>
+                        )}
+                    </div>
+                </form>
             )}
 
             <div className="grid gap-3 md:grid-cols-[1fr_auto] items-end">

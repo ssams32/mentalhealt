@@ -1012,6 +1012,14 @@ class ApiClient {
         return this.request<MailProviderStatus>(`/mail-intake/providers/${id}`, { method: 'PUT', body: JSON.stringify(settings) });
     }
 
+    async saveGmailCredentials(credentials: { user: string; appPassword: string }): Promise<{ configured: boolean; account: string; source: 'ui' }> {
+        return this.request(`/mail-intake/providers/gmail/credentials`, { method: 'PUT', body: JSON.stringify(credentials) });
+    }
+
+    async deleteGmailCredentials(): Promise<MailProviderStatus> {
+        return this.request<MailProviderStatus>(`/mail-intake/providers/gmail/credentials`, { method: 'DELETE' });
+    }
+
     async testMailProvider(id: MailProviderId): Promise<{ ok: boolean; messages?: number; error?: string }> {
         return this.request(`/mail-intake/providers/${id}/test`, { method: 'POST' }, 0, 60000);
     }

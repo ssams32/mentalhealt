@@ -1287,6 +1287,7 @@ export interface ExternalApiSyncJob {
 }
 
 export type MailProviderId = 'gmail' | 'outlook';
+export type MailCredentialSource = 'env' | 'ui' | null;
 
 export interface MailProviderStatus {
     id: MailProviderId;
@@ -1294,6 +1295,7 @@ export interface MailProviderStatus {
     configured: boolean;
     missing: string[];
     account: string;
+    source?: MailCredentialSource;
     enabled: boolean;
     folder: string;
     lastError: string | null;

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import express from 'express';
 import { CYCLE_INTERVAL_MS, DEFAULT_FOLDER, PROVIDERS, PROVIDER_IDS, loadProviderCredentials } from './config.js';
+import { createCredentialsStore, validateGmailCredentials } from './credentialsStore.js';
 import { createMailStore } from './mailStore.js';
 import { createImapMailSource, describeMailError } from './mailSource.js';
 import { createOutlookTokenProvider } from './outlookToken.js';
@@ -11,18 +12,29 @@ import { parseDocument } from './documentParser.js';
 const FIRST_RUN_DELAY_MS = 60 * 1000;
 const MAX_FOLDER_LENGTH = 100;
 
-function defaultSourceFactory(credentials, fetchImpl) {
-    const gmail = credentials.gmail.values;
-    const outlook = credentials.outlook.values;
-    const outlookTokens = createOutlookTokenProvider({
-        tenantId: outlook.OUTLOOK_TENANT_ID,
-        clientId: outlook.OUTLOOK_CLIENT_ID,
-        clientSecret: outlook.OUTLOOK_CLIENT_SECRET,
-        fetch: fetchImpl,
-    });
+function defaultSourceFactory(getCredentials, fetchImpl) {
+    let outlookTokens = null;
+    const getOutlookTokens = () => {
+        if (!outlookTokens) {
+            const outlook = getCredentials().outlook.values;
+            outlookTokens = createOutlookTokenProvider({
+                tenantId: outlook.OUTLOOK_TENANT_ID,
+                clientId: outlook.OUTLOOK_CLIENT_ID,
+                clientSecret: outlook.OUTLOOK_CLIENT_SECRET,
+                fetch: fetchImpl,
+            });
+        }
+        return outlookTokens;
+    };
     const auth = {
-        gmail: async () => ({ user: gmail.GMAIL_IMAP_USER, pass: gmail.GMAIL_APP_PASSWORD }),
-        outlook: async () => ({ user: outlook.OUTLOOK_MAILBOX, accessToken: await outlookTokens.getToken() }),
+        gmail: async () => {
+            const gmail = getCredentials().gmail.values;
+            return { user: gmail.GMAIL_IMAP_USER, pass: gmail.GMAIL_APP_PASSWORD };
+        },
+        outlook: async () => ({
+            user: getCredentials().outlook.values.OUTLOOK_MAILBOX,
+            accessToken: await getOutlookTokens().getToken(),
+        }),
     };
     return (id, folder) => createImapMailSource({ id, host: PROVIDERS[id].host, port: PROVIDERS[id].port, mailbox: folder, getAuth: auth[id] });
 }
@@ -34,9 +46,8 @@ function parseFolder(value) {
 
 /**
  * Wires mail intake into the server. Admin routes: GET /status, PUT /providers/:id
- * ({ enabled, folder }), POST /providers/:id/test, POST /run. Account secrets come only from the
- * environment; the admin page switches accounts on and picks the folder. Every five minutes the
- * accounts that are switched on and configured are read.
+ * ({ enabled, folder }), PUT/DELETE /providers/gmail/credentials, POST /providers/:id/test,
+ * POST /run. Every five minutes the accounts that are switched on and configured are read.
  */
 export function createMailIntake({
     dataDir,
@@ -50,24 +61,33 @@ export function createMailIntake({
     createSource,
     parse = parseDocument,
 }) {
-    const credentials = loadProviderCredentials(env);
-    const sourceFor = createSource ?? defaultSourceFactory(credentials, fetchImpl);
-    const store = createMailStore({ dir: path.join(dataDir, 'mail-intake'), getData, persistData });
+    const mailDir = path.join(dataDir, 'mail-intake');
+    const credentialsStore = createCredentialsStore({ dir: mailDir, env });
+    const getCredentials = () => loadProviderCredentials(env, { credentialsStore });
+    const sourceFor = createSource ?? defaultSourceFactory(getCredentials, fetchImpl);
+    const store = createMailStore({ dir: mailDir, getData, persistData });
     const queue = createReferralQueue({ getData, persistData, attachmentsDir, store });
     let running = null;
     let lastRun = null;
 
     const settingsOf = (id) => ({ enabled: false, folder: DEFAULT_FOLDER, ...store.settings()[id] });
-    const activeIds = () => PROVIDER_IDS.filter(id => credentials[id].configured && settingsOf(id).enabled);
-    const providerView = (id) => ({
-        id,
-        label: PROVIDERS[id].label,
-        configured: credentials[id].configured,
-        missing: credentials[id].missing,
-        account: credentials[id].account,
-        ...settingsOf(id),
-        lastError: lastRun?.summary?.sourceErrors?.[id] ?? null,
-    });
+    const activeIds = () => {
+        const credentials = getCredentials();
+        return PROVIDER_IDS.filter(id => credentials[id].configured && settingsOf(id).enabled);
+    };
+    const providerView = (id) => {
+        const cred = getCredentials()[id];
+        return {
+            id,
+            label: PROVIDERS[id].label,
+            configured: cred.configured,
+            missing: cred.missing,
+            account: cred.account,
+            source: cred.source,
+            ...settingsOf(id),
+            lastError: lastRun?.summary?.sourceErrors?.[id] ?? null,
+        };
+    };
 
     async function runOnce() {
         if (running) return running;
@@ -94,13 +114,33 @@ export function createMailIntake({
         res.json({ providers: PROVIDER_IDS.map(providerView), intervalMinutes: CYCLE_INTERVAL_MS / 60000, running: Boolean(running), lastRun, counts });
     });
 
+    router.put('/providers/gmail/credentials', (req, res) => {
+        const validation = validateGmailCredentials(req.body);
+        if (!validation.ok) return res.status(400).json({ error: validation.error });
+        const saved = credentialsStore.save({ user: validation.user, appPassword: validation.appPassword });
+        res.json(saved);
+    });
+
+    router.delete('/providers/gmail/credentials', async (req, res) => {
+        if (getCredentials().gmail.source === 'env') {
+            return res.status(409).json({ error: 'MAIL_CREDENTIALS_MANAGED_BY_ENV' });
+        }
+        credentialsStore.remove();
+        const currentSettings = settingsOf('gmail');
+        if (currentSettings.enabled) {
+            await store.saveSettings('gmail', { ...currentSettings, enabled: false });
+        }
+        res.json(providerView('gmail'));
+    });
+
     router.put('/providers/:provider', async (req, res) => {
         const id = req.params.provider;
         const folder = parseFolder(req.body?.folder);
         if (!folder) return res.status(400).json({ error: 'INVALID_FOLDER' });
         const enabled = req.body?.enabled === true;
-        if (enabled && !credentials[id].configured) {
-            return res.status(409).json({ error: 'MAIL_ACCOUNT_NOT_CONFIGURED', missing: credentials[id].missing });
+        const cred = getCredentials()[id];
+        if (enabled && !cred.configured) {
+            return res.status(409).json({ error: 'MAIL_ACCOUNT_NOT_CONFIGURED', missing: cred.missing });
         }
         await store.saveSettings(id, { enabled, folder });
         res.json(providerView(id));
@@ -108,8 +148,9 @@ export function createMailIntake({
 
     router.post('/providers/:provider/test', async (req, res) => {
         const id = req.params.provider;
-        if (!credentials[id].configured) {
-            return res.status(409).json({ error: 'MAIL_ACCOUNT_NOT_CONFIGURED', missing: credentials[id].missing });
+        const cred = getCredentials()[id];
+        if (!cred.configured) {
+            return res.status(409).json({ error: 'MAIL_ACCOUNT_NOT_CONFIGURED', missing: cred.missing });
         }
         try {
             const { messages } = await sourceFor(id, settingsOf(id).folder).testConnection();
