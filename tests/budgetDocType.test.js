@@ -154,16 +154,21 @@ describe('budgetDocType labels and sample upload rows', () => {
     });
 
     it('includes all required columns in sample rows for both proposal and resolution', () => {
-        for (const docType of ['proposal', 'resolution']) {
-            const rows = budgetImport.buildBudgetUploadSampleRows(2026, docType);
-            assert.ok(rows.length >= 2);
-            const headers = rows[0];
-            assert.notEqual(headers.indexOf('품의번호'), -1);
-            assert.notEqual(headers.indexOf('품의금액'), -1);
-            assert.notEqual(headers.indexOf('예산과목'), -1);
-            const typeIdx = headers.indexOf('품의유형');
-            assert.equal(rows[1][typeIdx], docType === 'resolution' ? '지출결의' : '지출품의');
-        }
+        const proposalRows = budgetImport.buildBudgetUploadSampleRows(2026, 'proposal');
+        assert.ok(proposalRows.length >= 2);
+        const proposalHeaders = proposalRows[0];
+        assert.notEqual(proposalHeaders.indexOf('품의번호'), -1);
+        assert.notEqual(proposalHeaders.indexOf('품의금액'), -1);
+        assert.notEqual(proposalHeaders.indexOf('예산과목'), -1);
+        assert.equal(proposalRows[1][proposalHeaders.indexOf('품의유형')], '지출품의');
+
+        const resolutionRows = budgetImport.buildBudgetUploadSampleRows(2026, 'resolution');
+        assert.ok(resolutionRows.length >= 2);
+        const resolutionHeaders = resolutionRows[0];
+        assert.notEqual(resolutionHeaders.indexOf('결의번호'), -1);
+        assert.notEqual(resolutionHeaders.indexOf('지출금액'), -1);
+        assert.notEqual(resolutionHeaders.indexOf('예산과목'), -1);
+        assert.equal(resolutionRows[1][resolutionHeaders.indexOf('결의유형')], '지출결의');
     });
 });
 

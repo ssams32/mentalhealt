@@ -27,7 +27,7 @@ export function getBudgetDocLabels(docType: BudgetDocType): BudgetDocLabels {
         sumColumn: `${docShortName} 합계`,
         sampleSheetName: `${docShortName}업로드샘플`,
         sampleFileName: `예산_${docShortName}_업로드_샘플양식.xlsx`,
-        sampleButtonTitle: `${docShortName} 업로드용 엑셀 샘플 양식 내려받기 (필수 열: 품의번호, 품의금액, 예산과목)`,
+        sampleButtonTitle: `${docShortName} 업로드용 엑셀 샘플 양식 내려받기 (필수 열: ${isResolution ? '결의번호, 지출금액, 예산과목' : '품의번호, 품의금액, 예산과목'})`,
         sampleDownloadToast: `예산 ${docShortName} 업로드 샘플 양식을 내려받았습니다.`,
         emptyUploadToast: isResolution
             ? '업로드를 멈췄습니다. 읽을 수 있는 결의서가 0건입니다. 기존 데이터는 그대로입니다.'

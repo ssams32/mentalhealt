@@ -18,11 +18,11 @@ import type { ReconcilePlan } from './reconcile';
 import BudgetReconcileTab from './BudgetReconcileTab';
 import {
     parseAmount,
-    parseApprovalDate,
     mergeTransactionsByYear,
     firstFilledEntry,
     pasteIntoGrid,
-    buildBudgetUploadSampleRows
+    buildBudgetUploadSampleRows,
+    parseBudgetUploadRows
 } from './budgetImport';
 import type { GridField } from './budgetImport';
 import {
@@ -1871,104 +1871,23 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             const workbook = XLSX.read(data);
             const sheetName = workbook.SheetNames[0];
             const sheet = workbook.Sheets[sheetName];
-            const jsonData = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+            const jsonData = XLSX.utils.sheet_to_json(sheet, { header: 1 }) as unknown[][];
+            const parsed = parseBudgetUploadRows(
+                jsonData,
+                budgetDocType,
+                (projectName, budgetItem) => inferDepartmentFromText(projectName, budgetItem, configuredTeams)
+            );
 
-            if (jsonData.length < 2) {
-                showToast('데이터가 없습니다.');
+            if (!('transactions' in parsed)) {
+                if (parsed.reason === 'no_data') {
+                    showToast('데이터가 없습니다.');
+                } else {
+                    showToast(`업로드를 멈췄습니다. 필수 열(${parsed.missingColumns.join(', ')})을 찾지 못했습니다. 기존 데이터는 그대로입니다.`);
+                }
                 return;
             }
 
-            const headers = jsonData[0] as string[];
-            const headerMap: Record<string, number> = {};
-            headers.forEach((h, i) => {
-                if (typeof h === 'string') headerMap[h.trim()] = i;
-            });
-
-            const getColIndex = (keywords: string[]) => {
-                for (const k of keywords) {
-                    if (headerMap[k] !== undefined) return headerMap[k];
-                }
-                return -1;
-            };
-
-            const idx = {
-                approvalNo: getColIndex(['품의번호']),
-                type: getColIndex(['품의유형']),
-                description: getColIndex(['적요', '적요(거래처)']),
-                amount: getColIndex(['품의금액', '금액']),
-                balance: getColIndex(['품의잔액', '잔액']),
-                resolutionLink: getColIndex(['결의연계']),
-                projectCode: getColIndex(['사업코드']),
-                projectName: getColIndex(['사업명']),
-                fundingSource: getColIndex(['자금원천']),
-                budgetItem: getColIndex(['예산과목']),
-                approvalStatus: getColIndex(['승인', '결재', '승인(결재)']),
-                writer: getColIndex(['작성자']),
-                department: getColIndex(['부서', '부서명'])
-            };
-
-            const missingColumns = Object.entries({ '품의번호': idx.approvalNo, '품의금액': idx.amount, '예산과목': idx.budgetItem })
-                .filter(([, columnIndex]) => columnIndex === -1)
-                .map(([label]) => label);
-            if (missingColumns.length > 0) {
-                showToast(`업로드를 멈췄습니다. 필수 열(${missingColumns.join(', ')})을 찾지 못했습니다. 기존 데이터는 그대로입니다.`);
-                return;
-            }
-
-            const newTransactions: BudgetTransaction[] = [];
-
-            for (let i = 1; i < jsonData.length; i++) {
-                const row = jsonData[i] as any[];
-                if (!row || row.length === 0) continue;
-
-                const approvalNo = String(row[idx.approvalNo] || '').trim();
-                if (!approvalNo) continue;
-
-                const dateStr = parseApprovalDate(approvalNo);
-                const dateObj = dateStr ? new Date(dateStr) : new Date();
-                const year = dateObj.getFullYear();
-                const month = dateObj.getMonth() + 1;
-                const quarter = Math.ceil(month / 3);
-
-                const desc = String(row[idx.description] || '');
-                let vendor = desc;
-                const match = desc.match(/\(([^)]+)\)/);
-                if (match) vendor = match[1];
-                else {
-                    const split = desc.split('-');
-                    if (split.length > 1) vendor = split[0];
-                }
-                vendor = vendor.replace('(주)', '').trim();
-
-                let dept = String(row[idx.department] || '').trim();
-                if (!dept) {
-                    const pName = String(row[idx.projectName] || '');
-                    const bItem = String(row[idx.budgetItem] || '');
-                    dept = inferDepartmentFromText(pName, bItem, configuredTeams);
-                }
-
-                newTransactions.push({
-                    id: `trans_${approvalNo}_${i}`,
-                    approvalNo,
-                    type: String(row[idx.type] || ''),
-                    description: desc,
-                    amount: parseAmount(row[idx.amount]),
-                    balance: parseAmount(row[idx.balance]),
-                    resolutionLink: String(row[idx.resolutionLink] || ''),
-                    projectCode: String(row[idx.projectCode] || ''),
-                    projectName: String(row[idx.projectName] || ''),
-                    fundingSource: String(row[idx.fundingSource] || ''),
-                    budgetItem: String(row[idx.budgetItem] || ''),
-                    approvalStatus: String(row[idx.approvalStatus] || ''),
-                    writer: String(row[idx.writer] || ''),
-                    date: dateStr,
-                    year,
-                    month,
-                    quarter,
-                    vendor,
-                    department: dept
-                });
-            }
+            const newTransactions = parsed.transactions;
 
             if (newTransactions.length === 0) {
                 showToast(docLabels.emptyUploadToast);
