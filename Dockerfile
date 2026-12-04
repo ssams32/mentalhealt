@@ -27,7 +27,11 @@ RUN apk add --no-cache \
     harfbuzz \
     ca-certificates \
     ttf-freefont \
-    udev
+    udev \
+    libc++ \
+    llvm-libunwind
+# [mail-intake] LiteParse musl native module needs libc++ (libc++.so.1, libc++abi.so.1) and llvm-libunwind (libunwind.so.1).
+# Without them PDF parsing fails silently (PDF_PARSER_UNAVAILABLE) and mail items arrive empty.
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
 # Copy package files for production deps only

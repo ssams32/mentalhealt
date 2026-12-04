@@ -31,6 +31,23 @@ describe('readHwp (HWP 5.0)', () => {
         assert.deepEqual(readHwp(load('distribution.hwp')), { sections: [], locked: true, reason: 'HWP_DISTRIBUTION_DOCUMENT' });
     });
 
+    it('decrypts a password-protected HWP with the first matching candidate', () => {
+        const doc = readHwp(load('referral-form-encrypted.hwp'), {
+            passwords: [{ value: '0000', source: 'subject' }, { value: '1234', source: 'body' }],
+        });
+        assert.equal(doc.locked, false);
+        assert.equal(doc.passwordSource, 'body');
+        assert.match(doc.sections[0], /홍길동/);
+        assert.equal(JSON.stringify(doc).includes('1234'), false);
+    });
+
+    it('reports a password-protected HWP as locked when no candidate matches', () => {
+        const doc = readHwp(load('referral-form-encrypted.hwp'), {
+            passwords: [{ value: '0000', source: 'subject' }],
+        });
+        assert.deepEqual(doc, { sections: [], locked: true, reason: 'HWP_PASSWORD_PROTECTED' });
+    });
+
     it('throws on a file that is not HWP', () => {
         assert.throws(() => readHwp(Buffer.from('not an hwp file')));
     });
@@ -55,5 +72,22 @@ describe('readHwpx', () => {
 
     it('reports an encrypted HWPX as locked', () => {
         assert.deepEqual(readHwpx(load('locked.hwpx')), { sections: [], locked: true, reason: 'HWPX_ENCRYPTED' });
+    });
+
+    it('decrypts an encrypted HWPX with the first matching candidate', () => {
+        const doc = readHwpx(load('referral-form-encrypted.hwpx'), {
+            passwords: [{ value: '0000', source: 'subject' }, { value: '1234', source: 'filename' }],
+        });
+        assert.equal(doc.locked, false);
+        assert.equal(doc.passwordSource, 'filename');
+        assert.match(doc.sections[0], /홍길동/);
+        assert.equal(JSON.stringify(doc).includes('1234'), false);
+    });
+
+    it('reports an encrypted HWPX as locked when no candidate matches', () => {
+        const doc = readHwpx(load('referral-form-encrypted.hwpx'), {
+            passwords: [{ value: '0000', source: 'subject' }],
+        });
+        assert.deepEqual(doc, { sections: [], locked: true, reason: 'HWPX_ENCRYPTED' });
     });
 });

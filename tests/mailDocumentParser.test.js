@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDocument, buildParserConfig, pagesNeedManualReview } from '../server/mail-intake/documentParser.js';
+import { extractReferral } from '../server/mail-intake/referralExtractor.js';
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'mail-intake');
 const fixture = (name) => path.join(fixtures, name);
@@ -140,6 +141,40 @@ describe('parseDocument: Hangul documents', () => {
         assert.equal(doc.needsManualReview, true);
         assert.equal(doc.error, 'HWP_PASSWORD_PROTECTED');
     });
+
+    for (const [fileName, format, expectedError] of [
+        ['referral-form-encrypted.hwp', 'hwp', 'HWP_PASSWORD_PROTECTED'],
+        ['referral-form-encrypted.hwpx', 'hwpx', 'HWPX_ENCRYPTED'],
+    ]) {
+        it(`decrypts ${fileName} with a matching candidate and feeds referral extraction`, async () => {
+            const doc = await parseDocument(fixture(fileName), {
+                passwords: [{ value: '0000', source: 'subject' }, { value: '1234', source: 'body' }],
+            });
+            assert.equal(doc.format, format);
+            assert.equal(doc.locked, false);
+            assert.equal(doc.error, undefined);
+            assert.equal(doc.passwordSource, 'body');
+            assert.equal(doc.needsManualReview, false);
+            assert.match(doc.markdown, /홍길동/);
+            assert.equal(JSON.stringify(doc).includes('1234'), false);
+
+            const extracted = extractReferral({ documents: [{ source: fileName, text: doc.markdown }] });
+            assert.equal(extracted.fields.name, '홍길동');
+        });
+
+        it(`keeps ${fileName} locked when no candidate opens it`, async () => {
+            const doc = await parseDocument(fixture(fileName), {
+                passwords: [{ value: '0000', source: 'subject' }],
+            });
+            assert.equal(doc.format, format);
+            assert.equal(doc.locked, true);
+            assert.equal(doc.needsManualReview, true);
+            assert.equal(doc.passwordSource, null);
+            assert.equal(doc.error, expectedError);
+            assert.equal(doc.markdown, '');
+            assert.equal(JSON.stringify(doc).includes('0000'), false);
+        });
+    }
 });
 
 describe('parseDocument: encrypted PDF', () => {

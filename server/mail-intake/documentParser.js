@@ -66,16 +66,16 @@ async function parsePdf(filePath, { maxPages, ocrSetting, passwords }) {
     return { pages, pageCount: opened.result.totalPages, usedOcr: config.ocrEnabled, passwordSource: opened.passwordSource };
 }
 
-function parseHangul(filePath, format, { maxPages }) {
-    const doc = (format === 'hwp' ? readHwp : readHwpx)(fs.readFileSync(filePath));
+function parseHangul(filePath, format, { maxPages, passwords }) {
+    const doc = (format === 'hwp' ? readHwp : readHwpx)(fs.readFileSync(filePath), { passwords });
     if (doc.locked) return { locked: true, error: doc.reason };
     const pages = doc.sections.slice(0, maxPages).map((markdown, index) => ({ pageNum: index + 1, markdown }));
-    return { pages, pageCount: doc.sections.length };
+    return { pages, pageCount: doc.sections.length, passwordSource: doc.passwordSource ?? null };
 }
 
 /**
  * Converts a local PDF, HWP or HWPX file to text inside this process; the format is read from the
- * file's first bytes, not its name. An encrypted PDF is tried with each of `passwords`
+ * file's first bytes, not its name. An encrypted PDF, HWP or HWPX is tried with each of `passwords`
  * ({ value, source }) in order; only the winning source is returned, never the value.
  * Never throws: an unreadable or locked file comes back with `error` set and empty text.
  * `needsManualReview` is set when the file is locked, no page came back, or a page has almost no text.
@@ -88,7 +88,7 @@ export async function parseDocument(filePath, { maxPages = DEFAULT_MAX_PAGES, oc
         format = detectFormat(filePath);
         outcome = format === 'pdf'
             ? await parsePdf(filePath, { maxPages, ocrSetting, passwords })
-            : parseHangul(filePath, format, { maxPages });
+            : parseHangul(filePath, format, { maxPages, passwords });
     } catch (err) {
         outcome = { error: err.message };
     }
