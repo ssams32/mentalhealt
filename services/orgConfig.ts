@@ -22,6 +22,12 @@ export interface OrgTeam {
     report?: ReportGroup;
 }
 
+export type BudgetDocType = 'proposal' | 'resolution';
+
+export function normalizeBudgetDocType(value: unknown): BudgetDocType {
+    return value === 'resolution' ? 'resolution' : 'proposal';
+}
+
 export interface OrgSettings {
     orgName: string;
     orgShortName: string;
@@ -35,6 +41,7 @@ export interface OrgSettings {
     referralPaths: string[];
     surveyPublicUrl: string;
     homeWorkQueueVisible: boolean;
+    budgetDocType: BudgetDocType;
 }
 
 const DEFAULT_TEAMS: OrgTeam[] = [
@@ -57,12 +64,13 @@ const DEFAULT_SETTINGS: OrgSettings = {
     referralPaths: [...REFERRAL_PATH_OPTIONS],
     surveyPublicUrl: '',
     homeWorkQueueVisible: true,
+    budgetDocType: 'proposal',
 };
 
 let cache: OrgSettings | null = null;
 let initPromise: Promise<OrgSettings> | null = null;
 
-function sanitize(raw: any): OrgSettings | null {
+export function sanitizeOrgSettings(raw: any): OrgSettings | null {
     if (!raw || typeof raw !== 'object') return null;
     // 공개 기관명 (미인증 응답에도 포함됨 — 로그인 화면 표시용)
     const pubName = typeof raw.orgName === 'string' && raw.orgName.trim()
@@ -84,6 +92,7 @@ function sanitize(raw: any): OrgSettings | null {
             regions: [...DEFAULT_SETTINGS.regions],
             referralPaths: [...DEFAULT_SETTINGS.referralPaths],
             setupCompleted: raw.setupCompleted !== false,
+            budgetDocType: normalizeBudgetDocType(raw.budgetDocType),
         };
     }
     return {
@@ -99,6 +108,7 @@ function sanitize(raw: any): OrgSettings | null {
         referralPaths: Array.isArray(raw.referralPaths) && raw.referralPaths.length > 0 ? raw.referralPaths.map(String) : [...DEFAULT_SETTINGS.referralPaths],
         surveyPublicUrl: typeof raw.surveyPublicUrl === 'string' ? raw.surveyPublicUrl.trim() : '',
         homeWorkQueueVisible: raw.homeWorkQueueVisible !== false,
+        budgetDocType: normalizeBudgetDocType(raw.budgetDocType),
     };
 }
 
@@ -124,7 +134,7 @@ export function initOrgConfig(): Promise<OrgSettings> {
             const res = await fetch(`${base}/settings`, { headers: getAuthHeaders() });
             if (res.ok) {
                 const data = await res.json();
-                const clean = sanitize(data);
+                const clean = sanitizeOrgSettings(data);
                 if (clean) {
                     cache = clean;
                     return clean;
@@ -245,6 +255,10 @@ export function getReferralPaths(): string[] {
         _pathsFor = cfg;
     }
     return _paths;
+}
+
+export function getBudgetDocType(): BudgetDocType {
+    return getOrgConfig().budgetDocType;
 }
 
 /** 초기 설정 완료 여부 */

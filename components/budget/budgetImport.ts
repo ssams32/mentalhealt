@@ -85,6 +85,8 @@ export function pasteIntoGrid<T extends GridEntry>(
     return result;
 }
 
+import type { BudgetDocType } from '../../services/orgConfig';
+
 export const BUDGET_UPLOAD_SAMPLE_HEADERS = [
     '품의번호',
     '품의유형',
@@ -101,10 +103,14 @@ export const BUDGET_UPLOAD_SAMPLE_HEADERS = [
     '부서',
 ] as const;
 
-export function buildBudgetUploadSampleRows(year: number = new Date().getFullYear()): (string | number)[][] {
+export function buildBudgetUploadSampleRows(
+    year: number = new Date().getFullYear(),
+    docType: BudgetDocType = 'proposal'
+): (string | number)[][] {
+    const sampleType = docType === 'resolution' ? '지출결의' : '지출품의';
     return [
         [...BUDGET_UPLOAD_SAMPLE_HEADERS],
-        [`${year}0315-001`, '지출품의', '사무용품 구입 (예시문구)', 150000, 0, '결의완료', 'P001', '정신건강증진사업', '시비', '사무관리비', '완료', '홍길동', '증진'],
-        [`${year}0402-002`, '지출품의', '프로그램 다과 구입 (예시마트)', 85000, 0, '결의완료', 'P002', '중증정신질환관리사업', '도비', '프로그램운영비', '완료', '김담당', '회복'],
+        [`${year}0315-001`, sampleType, '사무용품 구입 (예시문구)', 150000, 0, '결의완료', 'P001', '정신건강증진사업', '시비', '사무관리비', '완료', '홍길동', '증진'],
+        [`${year}0402-002`, sampleType, '프로그램 다과 구입 (예시마트)', 85000, 0, '결의완료', 'P002', '중증정신질환관리사업', '도비', '프로그램운영비', '완료', '김담당', '회복'],
     ];
 }

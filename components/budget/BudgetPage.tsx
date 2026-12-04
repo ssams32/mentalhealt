@@ -6,7 +6,8 @@ import {
     CreditCard, PieChart, TrendingUp, DollarSign, Settings
 } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
-import { getOrgShortName, getTeams, getSubTeamParent } from '../../services/orgConfig';
+import { getOrgShortName, getTeams, getSubTeamParent, getBudgetDocType } from '../../services/orgConfig';
+import { getBudgetDocLabels, isResolutionDocType, resolveItemExecution } from './budgetDocType';
 import { safeLocalStorage } from '../../utils/safeLocalStorage';
 import sampleBudgetHierarchy from './sampleBudgetHierarchy.json';
 import { matchManualEntriesToProposals, buildManualEntryFromProposal, isProposalEntered } from './proposalMatch';
@@ -872,6 +873,15 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const canEditBudget = currentUser.role === 'admin' || currentUser.role === 'manager' || Boolean(currentUser.budgetEditor);
     const configuredTeams = getTeams();
     const budgetTeams = buildBudgetTeams(configuredTeams, getSubTeamParent());
+    const budgetDocType = getBudgetDocType();
+    const isResolution = isResolutionDocType(budgetDocType);
+    const docLabels = getBudgetDocLabels(budgetDocType);
+
+    useEffect(() => {
+        if (isResolution && (activeTab === 'manual' || activeTab === 'reconcile')) {
+            setActiveTab('status');
+        }
+    }, [isResolution, activeTab]);
     const [undoStack, setUndoStack] = useState<{ action: string; data: BudgetItem[]; timestamp: number }[]>([]);
     const [redoStack, setRedoStack] = useState<{ action: string; data: BudgetItem[]; timestamp: number }[]>([]);
 
@@ -1961,7 +1971,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             }
 
             if (newTransactions.length === 0) {
-                showToast('업로드를 멈췄습니다. 읽을 수 있는 품의가 0건입니다. 기존 데이터는 그대로입니다.');
+                showToast(docLabels.emptyUploadToast);
                 return;
             }
 
@@ -2165,7 +2175,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             const pumiQ3 = itemTransactions.filter(t => t.quarter === 3).reduce((sum, t) => sum + t.amount, 0);
             const pumiQ4 = itemTransactions.filter(t => t.quarter === 4).reduce((sum, t) => sum + t.amount, 0);
 
-            let execution = manualExec;
+            let execution = resolveItemExecution(budgetDocType, manualExec, pumiExec);
             let q1 = pumiQ1;
             let q2 = pumiQ2;
             let q3 = pumiQ3;
@@ -2281,7 +2291,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         });
 
         return flatList;
-    }, [hierarchyData, transactions, filter.department, budgetPlans, expandedRowKeys, customGroupNames, selectedYear]);
+    }, [hierarchyData, transactions, filter.department, budgetPlans, expandedRowKeys, customGroupNames, selectedYear, budgetDocType]);
 
     // Selection Logic
     const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2465,7 +2475,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             <button
                                 type="button"
                                 onClick={() => {
-                                    const rows = buildBudgetUploadSampleRows(selectedYear);
+                                    const rows = buildBudgetUploadSampleRows(selectedYear, budgetDocType);
                                     const worksheet = XLSX.utils.aoa_to_sheet(rows);
                                     worksheet['!cols'] = [
                                         { wch: 16 }, { wch: 10 }, { wch: 28 }, { wch: 12 }, { wch: 12 },
@@ -2473,12 +2483,12 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                         { wch: 8 }, { wch: 10 }, { wch: 10 },
                                     ];
                                     const workbook = XLSX.utils.book_new();
-                                    XLSX.utils.book_append_sheet(workbook, worksheet, '품의업로드샘플');
-                                    XLSX.writeFile(workbook, '예산_품의_업로드_샘플양식.xlsx');
-                                    showToast('예산 업로드 샘플 양식을 내려받았습니다.');
+                                    XLSX.utils.book_append_sheet(workbook, worksheet, docLabels.sampleSheetName);
+                                    XLSX.writeFile(workbook, docLabels.sampleFileName);
+                                    showToast(docLabels.sampleDownloadToast);
                                 }}
                                 className="px-3 py-2 md:px-4 md:py-3 bg-white border border-gray-200 text-gray-700 font-bold text-xs md:text-sm rounded-lg hover:bg-gray-50 transition-all flex items-center gap-1.5 whitespace-nowrap"
-                                title="품의 업로드용 엑셀 샘플 양식 내려받기 (필수 열: 품의번호, 품의금액, 예산과목)"
+                                title={docLabels.sampleButtonTitle}
                             >
                                 <Download size={16} />
                                 <span>샘플 양식 다운로드</span>
@@ -2529,22 +2539,26 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             }}
                             className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'history' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
                         >
-                            품의 내역 <span className="ml-1 opacity-50 text-[10px]">({yearTransactions.length.toLocaleString()})</span>
+                            {docLabels.historyTab} <span className="ml-1 opacity-50 text-[10px]">({yearTransactions.length.toLocaleString()})</span>
                         </button>
-                        <button
-                            onClick={() => {
-                                setActiveTab('manual');
-                            }}
-                            className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'manual' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
-                        >
-                            수기 내역 <span className="ml-1 opacity-50 text-[10px]">({selectedYearPlans.reduce((sum, p) => sum + (p.manualEntries?.length || 0), 0)})</span>
-                        </button>
-                        <button
-                            onClick={() => setActiveTab('reconcile')}
-                            className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'reconcile' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
-                        >
-                            품의 검수 {reconcileIssueCount > 0 && <span className="ml-1 px-1.5 rounded-full bg-rose-500 text-white text-[10px]">{reconcileIssueCount.toLocaleString()}</span>}
-                        </button>
+                        {!isResolution && (
+                            <>
+                                <button
+                                    onClick={() => {
+                                        setActiveTab('manual');
+                                    }}
+                                    className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'manual' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
+                                >
+                                    수기 내역 <span className="ml-1 opacity-50 text-[10px]">({selectedYearPlans.reduce((sum, p) => sum + (p.manualEntries?.length || 0), 0)})</span>
+                                </button>
+                                <button
+                                    onClick={() => setActiveTab('reconcile')}
+                                    className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'reconcile' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
+                                >
+                                    품의 검수 {reconcileIssueCount > 0 && <span className="ml-1 px-1.5 rounded-full bg-rose-500 text-white text-[10px]">{reconcileIssueCount.toLocaleString()}</span>}
+                                </button>
+                            </>
+                        )}
                     </div>
 
                     <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto pb-1 md:pb-0 no-scrollbar">
@@ -2598,7 +2612,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
                 {/* Content */}
                 <div className="flex-1 flex overflow-hidden p-[21px] gap-[21px] relative">
-                    {activeTab === 'reconcile' &&
+                    {!isResolution && activeTab === 'reconcile' &&
                         <BudgetReconcileTab
                             year={selectedYear}
                             result={reconcileResult}
@@ -2614,7 +2628,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 flex items-center justify-between z-20">
                                 <div className="flex items-center gap-3">
                                     {!canEditBudget && (
-                                        <span className="text-xs font-bold text-gray-500">예산 금액·항목 수정은 예산 담당자만 할 수 있습니다. 수기 내역은 입력할 수 있습니다.</span>
+                                        <span className="text-xs font-bold text-gray-500">{docLabels.readOnlyNotice}</span>
                                     )}
                                     <div className={`${canEditBudget ? 'flex' : 'hidden'} items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200`}>
                                         <div className={`w-2 h-2 rounded-full ${isHierarchyEditMode ? 'bg-green-500 animate-pulse' : 'bg-gray-300'}`} />
@@ -2646,7 +2660,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                     isOpen: true, 
                                                     department: filter.department?.[0] || '공통' 
                                                 })} 
-                                                title="품의 내역에서 항목 가져오기"
+                                                title={docLabels.importFromHistoryTitle}
                                             >
                                                 <Settings size={14} />
                                             </HButton>
@@ -2687,7 +2701,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     <p className="text-sm font-bold text-gray-500">
                                         {copySourceYear != null
                                             ? `${copySourceYear}년 과목 구조를 복사해서 ${selectedYear}년을 시작할 수 있습니다. 금액은 0원부터 시작합니다.`
-                                            : '품의 내역이 올라오면 해당 연도에 표시됩니다.'}
+                                            : docLabels.emptyYearHint}
                                     </p>
                                     {copySourceYear != null && canEditBudget && (
                                         <button
@@ -2770,12 +2784,12 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                     <th className="px-4 py-3 text-right font-bold text-gray-500 whitespace-nowrap w-[12%]">지출액</th>
                                                     <th className="px-4 py-3 text-right font-bold text-gray-500 whitespace-nowrap w-[12%]">잔액</th>
                                                     <th className="px-4 py-3 text-center font-bold text-gray-500 whitespace-nowrap w-[8%]">집행률</th>
-                                                    <th className="px-4 py-3 text-center font-bold text-gray-500 whitespace-nowrap w-[6%]">관리</th>
+                                                    {!isResolution && <th className="px-4 py-3 text-center font-bold text-gray-500 whitespace-nowrap w-[6%]">관리</th>}
                                                     <th className="px-4 py-3 text-right font-bold text-gray-400 text-xs w-[6%]">1Q</th>
                                                     <th className="px-4 py-3 text-right font-bold text-gray-400 text-xs w-[6%]">2Q</th>
                                                     <th className="px-4 py-3 text-right font-bold text-gray-400 text-xs w-[6%]">3Q</th>
                                                     <th className="px-4 py-3 text-right font-bold text-gray-400 text-xs w-[6%]">4Q</th>
-                                                    <th className="px-4 py-3 text-right font-bold text-gray-500 whitespace-nowrap w-[7%]">품의 합계</th>
+                                                    <th className="px-4 py-3 text-right font-bold text-gray-500 whitespace-nowrap w-[7%]">{docLabels.sumColumn}</th>
                                                 </tr>
                                             </thead>
                                             <tbody className="divide-y divide-gray-100">
@@ -2788,7 +2802,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                             <td className="px-4 py-4"><div className="h-4 bg-gray-50 rounded w-full" /></td>
                                                             <td className="px-4 py-4"><div className="h-4 bg-gray-50 rounded w-full" /></td>
                                                             <td className="px-4 py-4 text-center"><div className="h-4 bg-gray-50 rounded w-8 mx-auto" /></td>
-                                                            <td className="px-4 py-4 text-center"><div className="h-6 bg-gray-50 rounded w-6 mx-auto" /></td>
+                                                            {!isResolution && <td className="px-4 py-4 text-center"><div className="h-6 bg-gray-50 rounded w-6 mx-auto" /></td>}
                                                             <td className="px-4 py-4"><div className="h-4 bg-gray-50 rounded w-full opacity-50" /></td>
                                                             <td className="px-4 py-4"><div className="h-4 bg-gray-50 rounded w-full opacity-50" /></td>
                                                             <td className="px-4 py-4"><div className="h-4 bg-gray-50 rounded w-full opacity-50" /></td>
@@ -2899,17 +2913,19 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                     {(row.ratio || 0).toFixed(1)}%
                                                                 </span>
                                                             </td>
-                                                            <td className="px-4 py-3 text-center">
-                                                                {!isGroup && !isHierarchyEditMode && (
-                                                                    <button 
-                                                                        onClick={() => setModalState({ isOpen: true, department: row.dept, budgetItem: row.originalName, seedAmount: row.ownAmount })}
-                                                                        className="p-1.5 rounded-md text-red-500 hover:bg-red-50 active:scale-95 transition-all shadow-sm border border-red-100 bg-white mx-auto flex items-center justify-center"
-                                                                        title="품의내역 작성/수정"
-                                                                    >
-                                                                        <Edit2 size={14} />
-                                                                    </button>
-                                                                )}
-                                                            </td>
+                                                            {!isResolution && (
+                                                                <td className="px-4 py-3 text-center">
+                                                                    {!isGroup && !isHierarchyEditMode && (
+                                                                        <button 
+                                                                            onClick={() => setModalState({ isOpen: true, department: row.dept, budgetItem: row.originalName, seedAmount: row.ownAmount })}
+                                                                            className="p-1.5 rounded-md text-red-500 hover:bg-red-50 active:scale-95 transition-all shadow-sm border border-red-100 bg-white mx-auto flex items-center justify-center"
+                                                                            title="품의내역 작성/수정"
+                                                                        >
+                                                                            <Edit2 size={14} />
+                                                                        </button>
+                                                                    )}
+                                                                </td>
+                                                            )}
                                                             <td className="px-4 py-3 text-right font-mono text-gray-400 text-xs">{(row.q1 || 0).toLocaleString()}</td>
                                                             <td className="px-4 py-3 text-right font-mono text-gray-400 text-xs">{(row.q2 || 0).toLocaleString()}</td>
                                                             <td className="px-4 py-3 text-right font-mono text-gray-400 text-xs">{(row.q3 || 0).toLocaleString()}</td>
@@ -2922,7 +2938,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                 })
                                             ) : (
                                                     <tr>
-                                                        <td colSpan={11} className="py-24 text-center">
+                                                        <td colSpan={isResolution ? 10 : 11} className="py-24 text-center">
                                                             <div className="flex flex-col items-center justify-center text-gray-400">
                                                                 <Calculator size={48} className="mb-4 opacity-20" />
                                                                 <p className="text-xl font-black text-gray-800">조회된 예산 항목이 없습니다.</p>
@@ -2950,7 +2966,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         </div>
                     )}
 
-                    {(activeTab === 'history' || activeTab === 'manual') &&
+                    {(activeTab === 'history' || (!isResolution && activeTab === 'manual')) &&
                         // History or Manual Tab
                         <div className="flex-1 flex flex-col gap-4 overflow-hidden min-h-0">
 
@@ -3015,20 +3031,24 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                             </div>
 
                                             {/* Mobile Add Button (Visible here only on mobile to sit on same row) */}
-                                            <div className="md:hidden">
-                                                <HButton onClick={() => setTransactionModalOpen(true)} variant="primary" className="px-4 py-2 rounded-lg text-sm shadow-md">
-                                                    <Plus size={16} /> 추가
-                                                </HButton>
-                                            </div>
+                                            {!isResolution && (
+                                                <div className="md:hidden">
+                                                    <HButton onClick={() => setTransactionModalOpen(true)} variant="primary" className="px-4 py-2 rounded-lg text-sm shadow-md">
+                                                        <Plus size={16} /> 추가
+                                                    </HButton>
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
 
                                     {/* Desktop Add Button (Hidden on Mobile) */}
-                                    <div className="hidden md:flex w-full md:w-auto justify-end">
-                                        <HButton onClick={() => setTransactionModalOpen(true)} variant="primary" className="w-full md:w-auto justify-center">
-                                            <Plus size={16} /> 추가
-                                        </HButton>
-                                    </div>
+                                    {!isResolution && (
+                                        <div className="hidden md:flex w-full md:w-auto justify-end">
+                                            <HButton onClick={() => setTransactionModalOpen(true)} variant="primary" className="w-full md:w-auto justify-center">
+                                                <Plus size={16} /> 추가
+                                            </HButton>
+                                        </div>
+                                    )}
                                 </div>
 
                                 {/* Desktop Table */}
@@ -3041,7 +3061,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                         { key: 'writer', label: '작성자', width: 'w-24', sortable: true },
                                                         { key: 'description', label: '적요 (내용)', width: 'w-auto', sortable: true },
                                                         { key: 'amount', label: '금액', width: 'w-32 text-right', sortable: true },
-                                                        { key: 'manualEntry', label: '수기 입력', width: 'w-28 text-center', sortable: false },
+                                                        ...(!isResolution ? [{ key: 'manualEntry', label: '수기 입력', width: 'w-28 text-center', sortable: false }] : []),
                                                     ].map(col => (
                                                         <th
                                                             key={col.key}
@@ -3082,14 +3102,16 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                         <td className="px-4 py-3 text-right font-mono font-bold text-black group-hover:text-blue-600">
                                                             {t.amount.toLocaleString()}
                                                         </td>
-                                                        <td className="px-4 py-3 text-center">
-                                                            {renderOneClickEntryButton(t)}
-                                                        </td>
+                                                        {!isResolution && (
+                                                            <td className="px-4 py-3 text-center">
+                                                                {renderOneClickEntryButton(t)}
+                                                            </td>
+                                                        )}
                                                     </tr>
                                                 ))}
                                                 {filteredData.length === 0 && (
                                                     <tr>
-                                                        <td colSpan={5} className="p-12 text-center">
+                                                        <td colSpan={isResolution ? 4 : 5} className="p-12 text-center">
                                                             <div className="flex flex-col items-center justify-center text-gray-300">
                                                                 <Search size={48} className="mb-4 opacity-50" />
                                                                 <p className="text-lg font-bold">검색 결과가 없습니다.</p>
@@ -3137,9 +3159,11 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                 <span className="text-xs font-bold text-gray-500">집행금액</span>
                                                 <span className="font-mono font-bold text-lg text-black">{t.amount.toLocaleString()}</span>
                                             </div>
-                                            <div className="mt-1">
-                                                {renderOneClickEntryButton(t, true)}
-                                            </div>
+                                            {!isResolution && (
+                                                <div className="mt-1">
+                                                    {renderOneClickEntryButton(t, true)}
+                                                </div>
+                                            )}
                                         </div>
                                     ))}
                                     {filteredData.length === 0 && (

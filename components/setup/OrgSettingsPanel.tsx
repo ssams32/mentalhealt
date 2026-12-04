@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiClient } from '../../services/apiClient';
-import { getOrgConfig, refreshOrgConfig, OrgTeam } from '../../services/orgConfig';
+import { getOrgConfig, refreshOrgConfig, OrgTeam, BudgetDocType, normalizeBudgetDocType } from '../../services/orgConfig';
 import { REPORT_GROUPS, BY_AGE, ReportGroup } from '../../utils/caseMeetingReport';
 
 interface OrgSettingsPanelProps {
@@ -143,6 +143,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
     const [pathsText, setPathsText] = useState('');
     const [surveyPublicUrl, setSurveyPublicUrl] = useState('');
     const [savedSurveyUrl, setSavedSurveyUrl] = useState('');
+    const [budgetDocType, setBudgetDocType] = useState<BudgetDocType>('proposal');
 
     useEffect(() => {
         apiClient.getSettings().then((s: any) => {
@@ -156,6 +157,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             setPathsText((s.referralPaths || []).join('\n'));
             setSurveyPublicUrl(s.surveyPublicUrl || '');
             setSavedSurveyUrl(s.surveyPublicUrl || '');
+            setBudgetDocType(normalizeBudgetDocType(s.budgetDocType));
         }).catch(() => {
             const c = getOrgConfig();
             setOrgName(c.orgName); setOrgShortName(c.orgShortName); setRegion(c.region);
@@ -164,6 +166,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             setRegionsText(c.regions.join('\n')); setPathsText(c.referralPaths.join('\n'));
             setSurveyPublicUrl(c.surveyPublicUrl);
             setSavedSurveyUrl(c.surveyPublicUrl);
+            setBudgetDocType(normalizeBudgetDocType(c.budgetDocType));
         }).finally(() => setLoading(false));
     }, []);
 
@@ -198,8 +201,10 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
                 regions: regionsText.split('\n').map(s => s.trim()).filter(Boolean),
                 referralPaths: pathsText.split('\n').map(s => s.trim()).filter(Boolean),
                 surveyPublicUrl: surveyPublicUrl.trim(),
+                budgetDocType,
             });
             setSavedSurveyUrl(surveyPublicUrl.trim());
+            setBudgetDocType(normalizeBudgetDocType(saved.settings?.budgetDocType ?? budgetDocType));
             setTeams(teamRowsOf(saved.settings.teams));
             setSubTeams(subTeamRowsOf(saved.settings.subTeams, saved.settings.subTeamReports));
             await refreshOrgConfig();
@@ -274,6 +279,40 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
                     <textarea className={inputCls + " h-40 resize-none"} value={regionsText} onChange={e => setRegionsText(e.target.value)} /></div>
                 <div><label className={labelCls}>의뢰경로 목록 (줄바꿈 구분)</label>
                     <textarea className={inputCls + " h-40 resize-none"} value={pathsText} onChange={e => setPathsText(e.target.value)} /></div>
+            </div>
+
+            <div>
+                <label className={labelCls}>예산에 올릴 문서</label>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3" role="radiogroup" aria-label="예산에 올릴 문서">
+                    <label className={`flex items-start gap-3 p-4 rounded-xl border-2 cursor-pointer transition ${budgetDocType === 'proposal' ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 bg-slate-50 hover:border-slate-300'}`}>
+                        <input
+                            type="radio"
+                            name="budgetDocType"
+                            value="proposal"
+                            checked={budgetDocType === 'proposal'}
+                            onChange={() => setBudgetDocType('proposal')}
+                            className="mt-1 accent-blue-600"
+                        />
+                        <div>
+                            <div className="text-sm font-black text-slate-800">품의서 기준 (기본값)</div>
+                            <p className="text-xs text-slate-500 mt-0.5">품의서 엑셀을 올려 수기 지출 내역과 대조·검수합니다.</p>
+                        </div>
+                    </label>
+                    <label className={`flex items-start gap-3 p-4 rounded-xl border-2 cursor-pointer transition ${budgetDocType === 'resolution' ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 bg-slate-50 hover:border-slate-300'}`}>
+                        <input
+                            type="radio"
+                            name="budgetDocType"
+                            value="resolution"
+                            checked={budgetDocType === 'resolution'}
+                            onChange={() => setBudgetDocType('resolution')}
+                            className="mt-1 accent-blue-600"
+                        />
+                        <div>
+                            <div className="text-sm font-black text-slate-800">결의서 기준</div>
+                            <p className="text-xs text-slate-500 mt-0.5">결의서 엑셀만 올려 과목별 지출액·잔액·집행률을 자동으로 계산합니다.</p>
+                        </div>
+                    </label>
+                </div>
             </div>
 
             <div>

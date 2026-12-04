@@ -1196,6 +1196,7 @@ const DEFAULT_ORG_SETTINGS = {
     subTeamParent: '',
     regions: ["장호원읍", "부발읍", "신둔면", "백사면", "호법면", "마장면", "대월면", "모가면", "설성면", "율면", "창전동", "증포동", "중리동", "관고동", "기타"],
     referralPaths: ['가족', '경찰서', '소방', '의료기관', '기타', '본인', '읍면동 행정복지센터', '의뢰기관', '이천시청', '정신보건기관', '보건소', '지역사회복지관', '지인', '게이트키퍼'],
+    budgetDocType: 'proposal',
 };
 
 // 신규 설치 vs 기존 운영 판단: 데이터 파일이 하나라도 있으면 기존 운영으로 간주
@@ -1214,7 +1215,13 @@ const hasExistingOrgData = () => {
 
 const getOrgSettings = () => {
     const existing = getData('Settings', null);
-    if (existing && typeof existing === 'object' && !Array.isArray(existing)) return withReportGroups(existing);
+    if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
+        const normalized = withReportGroups(existing);
+        return {
+            ...normalized,
+            budgetDocType: normalized.budgetDocType === 'resolution' ? 'resolution' : 'proposal',
+        };
+    }
     // 깊은 복사로 기본값 공유 참조 방지. 값은 constants.ts와 100% 동일해야 함.
     const copy = JSON.parse(JSON.stringify(DEFAULT_ORG_SETTINGS));
     copy.setupCompleted = hasExistingOrgData();
@@ -1288,6 +1295,9 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
         }
         if (body.homeWorkQueueVisible !== undefined && typeof body.homeWorkQueueVisible !== 'boolean') {
             return res.status(400).json({ success: false, error: '홈 화면 "오늘 할 일" 표시 설정은 켜기 또는 끄기여야 합니다.' });
+        }
+        if (body.budgetDocType !== undefined && body.budgetDocType !== 'proposal' && body.budgetDocType !== 'resolution') {
+            return res.status(400).json({ success: false, error: '예산에 올릴 문서는 품의서(proposal) 또는 결의서(resolution)여야 합니다.' });
         }
         if (body.subTeams !== undefined && !Array.isArray(body.subTeams)) {
             return res.status(400).json({ success: false, error: '세부팀 목록 형식이 올바르지 않습니다.' });
