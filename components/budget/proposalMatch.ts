@@ -35,15 +35,26 @@ export function normalizeBudgetItem(name?: string): string {
     return name.trim().replace(/[\s\u00A0]*외[\s\u00A0]*\d+[\s\u00A0]*건.*$/, '').trim();
 }
 
-function normalizeDepartmentName(name?: string): string {
+const OFFICE_ENDING = /(분소|지소|센터|지원팀|팀)$/;
+
+function shortTeamLabel(teamName?: string): string {
+    const name = (teamName || '').trim();
+    return name.replace(OFFICE_ENDING, '').trim() || name;
+}
+
+function normalizeDepartmentName(name?: string, configuredTeams: string[] = []): string {
     const text = (name || '').trim();
     if (!text) return '';
     if (text.includes('증진')) return '증진';
     if (text.includes('회복')) return '회복';
     if (text.includes('자살')) return '자살';
-    if (text.includes('남부')) return '남부';
     if (text.includes('아동')) return '아동청소년';
-    return text.replace(/팀$/, '').trim();
+    for (const team of configuredTeams) {
+        const trimmedTeam = (team || '').trim();
+        const label = shortTeamLabel(trimmedTeam);
+        if (label && (text === trimmedTeam || text.includes(label))) return label;
+    }
+    return shortTeamLabel(text);
 }
 
 /**
@@ -78,7 +89,8 @@ export function matchManualEntryToProposal(
     transactions: BudgetTransaction[] = [],
     budgetItem?: string,
     department?: string,
-    usedProposals?: Set<BudgetTransaction>
+    usedProposals?: Set<BudgetTransaction>,
+    configuredTeams: string[] = []
 ): ProposalMatchResult {
     if (!entry) {
         return {
@@ -105,9 +117,9 @@ export function matchManualEntryToProposal(
     }
 
     const entryDate = typeof entry.date === 'string' ? entry.date.trim() : '';
-    const entryDepartment = normalizeDepartmentName(department);
+    const entryDepartment = normalizeDepartmentName(department, configuredTeams);
     const safeTransactions = (Array.isArray(transactions) ? transactions : [])
-        .filter(t => !entryDepartment || normalizeDepartmentName(t.department) === entryDepartment);
+        .filter(t => !entryDepartment || normalizeDepartmentName(t.department, configuredTeams) === entryDepartment);
 
     // 2. 정확 일치 (날짜 + 금액 동시 일치)
     const exactMatches = safeTransactions.filter(t => {
@@ -301,7 +313,8 @@ export function matchManualEntriesToProposals(
     entries: ManualEntryLike[],
     transactions: BudgetTransaction[],
     budgetItem?: string,
-    department?: string
+    department?: string,
+    configuredTeams: string[] = []
 ): ProposalMatchResult[] {
     const usedProposals = new Set<BudgetTransaction>();
     const results: ProposalMatchResult[] = [];
@@ -309,7 +322,7 @@ export function matchManualEntriesToProposals(
         .map((entry, index) => ({ entry, index }))
         .sort((a, b) => a.entry.date.localeCompare(b.entry.date) || a.index - b.index)
         .forEach(({ entry, index }) => {
-            const result = matchManualEntryToProposal(entry, transactions, budgetItem, department, usedProposals);
+            const result = matchManualEntryToProposal(entry, transactions, budgetItem, department, usedProposals, configuredTeams);
             if (result.status === 'matched' && result.matchedProposal) usedProposals.add(result.matchedProposal);
             results[index] = result;
         });

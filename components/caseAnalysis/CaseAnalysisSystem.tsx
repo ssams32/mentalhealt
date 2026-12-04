@@ -15,9 +15,6 @@ interface CaseAnalysisSystemProps {
 
 const TEAM_TO_DEPT_MAP: Record<string, string[]> = {
     '자살예방센터': ['자살팀', '자살예방센터'],
-    '증진팀': ['증진팀'],
-    '회복팀': ['회복팀'],
-    '남부분소': ['남부분소'],
     '아동청소년': ['아동청소년', '아청팀']
 };
 

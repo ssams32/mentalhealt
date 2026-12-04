@@ -9,10 +9,8 @@
  * ⚠️ 기존 데이터 무손실 원칙: 이 모듈은 읽기 전용. 기존 데이터 행을 절대 수정하지 않음.
  */
 import {
-    MAIN_TEAMS,
     TEAM_CODES,
     TEAMS_CONFIG,
-    NAMBU_SUB_TEAMS,
     ICHEON_REGIONS,
     REFERRAL_PATH_OPTIONS,
 } from '../constants';
@@ -39,18 +37,21 @@ export interface OrgSettings {
     homeWorkQueueVisible: boolean;
 }
 
-// 폴백 기본값: constants.ts의 현재 값과 100% 동일 (서버 시드와 일치)
+const DEFAULT_TEAMS: OrgTeam[] = [
+    { name: '증진팀', code: 'JJ' },
+    { name: '회복팀', code: 'HB' },
+    { name: '자살예방센터', code: 'JY' },
+    { name: '아동청소년', code: 'AC' },
+];
+
 const DEFAULT_SETTINGS: OrgSettings = {
     orgName: '이천시정신건강복지센터',
     orgShortName: '이천센터',
     region: '이천',
     setupCompleted: true,
-    teams: (MAIN_TEAMS as string[]).map((name) => ({
-        name,
-        code: (TEAM_CODES as Record<string, string>)[name] || 'ET',
-    })),
-    subTeams: [...NAMBU_SUB_TEAMS],
-    subTeamParent: '남부분소',
+    teams: DEFAULT_TEAMS.map((t) => ({ ...t })),
+    subTeams: [],
+    subTeamParent: '',
     subTeamReports: {},
     regions: [...ICHEON_REGIONS],
     referralPaths: [...REFERRAL_PATH_OPTIONS],
@@ -92,7 +93,7 @@ function sanitize(raw: any): OrgSettings | null {
         setupCompleted: raw.setupCompleted !== false,
         teams,
         subTeams: Array.isArray(raw.subTeams) ? raw.subTeams.map(String) : [...DEFAULT_SETTINGS.subTeams],
-        subTeamParent: typeof raw.subTeamParent === 'string' && raw.subTeamParent ? raw.subTeamParent : DEFAULT_SETTINGS.subTeamParent,
+        subTeamParent: typeof raw.subTeamParent === 'string' ? raw.subTeamParent.trim() : DEFAULT_SETTINGS.subTeamParent,
         subTeamReports: raw.subTeamReports && typeof raw.subTeamReports === 'object' ? raw.subTeamReports : {},
         regions: Array.isArray(raw.regions) && raw.regions.length > 0 ? raw.regions.map(String) : [...DEFAULT_SETTINGS.regions],
         referralPaths: Array.isArray(raw.referralPaths) && raw.referralPaths.length > 0 ? raw.referralPaths.map(String) : [...DEFAULT_SETTINGS.referralPaths],

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import type { BudgetTransaction } from '../../types';
 import { sanitizeExcelRows } from '../../utils/excelSanitize';
+import { getTeams } from '../../services/orgConfig';
 import { normalizeBudgetItem, normalizeDepartmentName } from './budgetYear';
 import type { ProposalRow, ProposalStatus, ReconcilePlan, ReconcileResult, SpendingRow, UnlinkedSpendingRow } from './reconcile';
 
@@ -62,10 +63,11 @@ export default function BudgetReconcileTab({
     const [chosenProposal, setChosenProposal] = useState<Record<string, string>>({});
     const [linkingEntryId, setLinkingEntryId] = useState<string | null>(null);
 
-    const departmentFilter = (departments || []).map(normalizeDepartmentName);
+    const configuredTeams = getTeams();
+    const departmentFilter = (departments || []).map(d => normalizeDepartmentName(d, configuredTeams));
     const keyword = search.trim().toLowerCase();
     const passes = (department: string, date: string, texts: (string | undefined)[]) =>
-        (departmentFilter.length === 0 || departmentFilter.includes(normalizeDepartmentName(department))) &&
+        (departmentFilter.length === 0 || departmentFilter.includes(normalizeDepartmentName(department, configuredTeams))) &&
         (!month || monthOf(date) === month) &&
         (!keyword || texts.some(t => (t || '').toLowerCase().includes(keyword)));
 
@@ -108,7 +110,7 @@ export default function BudgetReconcileTab({
         const suggested = new Set(row.suggestions);
         const sameDepartment = result.proposals
             .map(r => r.proposal)
-            .filter(p => !suggested.has(p) && normalizeDepartmentName(p.department) === normalizeDepartmentName(row.plan.department))
+            .filter(p => !suggested.has(p) && normalizeDepartmentName(p.department, configuredTeams) === normalizeDepartmentName(row.plan.department, configuredTeams))
             .sort((a, b) => a.date.localeCompare(b.date));
         return { suggested: row.suggestions, others: sameDepartment };
     };

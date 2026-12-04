@@ -4,6 +4,7 @@ import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { Referral, User, Team, Attachment } from '../../types';
 import { CRI_LEVELS } from '../../constants';
 import { getTeams, getTeamCode, getSubTeamParent } from '../../services/orgConfig';
+import { branchWordOf } from '../../utils/branchName';
 import * as XLSX from 'xlsx-js-style';
 import { Phone, MapPin, Building2, Calendar, Search, Star, MessageSquare, Clock, Paperclip, CheckCircle2, AlertCircle, PhoneCall, ChevronDown, Filter, LayoutGrid, List, User as UserIcon, Plus, FileUp, Save, FileText, Pencil, MoreHorizontal, X, Sparkles, Eye, Download, Trash2, ArrowRightCircle, RotateCcw, Monitor, UserCheck, Check, ChevronLeft, Printer } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
@@ -102,7 +103,9 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
     const canSelectTeam = true;
 
     // [New] South Branch Filter Toggle
-    const [showNambu, setShowNambu] = useState(true);
+    const [showBranch, setShowBranch] = useState(true);
+    const branchTeam = getSubTeamParent();
+    const branchLabel = branchWordOf(branchTeam);
 
     const handleToggleHideClosed = () => {
         const next = statusFilter === 'ongoing' ? 'all' : 'ongoing';
@@ -202,14 +205,13 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
     const filteredReferrals = useMemo(() => {
         return activeDataset
             .filter(r => {
-                // Team Filter
-                const isNambu = r.team === getSubTeamParent();
+                const isBranch = Boolean(branchTeam) && r.team === branchTeam;
                 let teamMatch = true;
 
                 if (selectedTeam !== 'all') {
                     if (getTeams().includes(selectedTeam)) {
-                        if (showNambu) {
-                            teamMatch = r.team === selectedTeam || (isNambu && r.subTeam === selectedTeam);
+                        if (showBranch) {
+                            teamMatch = r.team === selectedTeam || (isBranch && r.subTeam === selectedTeam);
                         } else {
                             teamMatch = r.team === selectedTeam;
                         }
@@ -241,7 +243,7 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                 return teamMatch && searchMatch && assigneeMatch && criMatch && statusMatch && dateMatch && pathMatch && duplicateMatch;
             })
             .sort(compareReferralsByRequestDate);
-    }, [activeDataset, selectedTeam, searchTerm, assigneeSearch, criFilter, statusFilter, startDate, endDate, referralPathFilter, showNambu, showDuplicatesOnly, suspectedDuplicates]);
+    }, [activeDataset, selectedTeam, searchTerm, assigneeSearch, criFilter, statusFilter, startDate, endDate, referralPathFilter, showBranch, branchTeam, showDuplicatesOnly, suspectedDuplicates]);
 
     const activeReferral = useMemo(() => {
         if (!selectedReferralKey) return null;
@@ -692,13 +694,15 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                         {Object.entries(CRI_LEVELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                     </select>
 
-                    <button
-                        onClick={() => setShowNambu(!showNambu)}
-                        className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[length:var(--font-base)] font-bold transition-all whitespace-nowrap ${showNambu ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-slate-200 text-slate-500'}`}
-                    >
-                        {showNambu ? <CheckCircle2 size={12} /> : <div className="w-3 h-3 rounded-full border border-slate-300" />}
-                        남부
-                    </button>
+                    {branchLabel && (
+                        <button
+                            onClick={() => setShowBranch(!showBranch)}
+                            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[length:var(--font-base)] font-bold transition-all whitespace-nowrap ${showBranch ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-slate-200 text-slate-500'}`}
+                        >
+                            {showBranch ? <CheckCircle2 size={12} /> : <div className="w-3 h-3 rounded-full border border-slate-300" />}
+                            {branchLabel}
+                        </button>
+                    )}
 
                     <button
                         type="button"

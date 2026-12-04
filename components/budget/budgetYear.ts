@@ -59,19 +59,67 @@ export function normalizeBudgetItemBeforeSuffixOnlyRule(name: string): string {
     return normalized;
 }
 
-/**
- * 부서명 정규화 (팀 이름에 들어간 키워드로 표준 부서명을 뽑는다).
- * BudgetPage.tsx의 기존 규칙과 동일하다.
- */
-export function normalizeDepartmentName(name?: string): string {
+const OFFICE_ENDING = /(분소|지소|센터|지원팀|팀)$/;
+const STANDARD_TEAM_KEYWORDS = ['증진', '회복', '자살', '아동'];
+
+export const BASE_BUDGET_TEAMS = ['공통', '회복', '증진', '자살'] as const;
+
+export function shortTeamLabel(teamName?: string): string {
+    const name = (teamName || '').trim();
+    return name.replace(OFFICE_ENDING, '').trim() || name;
+}
+
+export function buildBudgetTeams(configuredTeams: string[] = [], subTeamParent: string = ''): string[] {
+    const result: string[] = [...BASE_BUDGET_TEAMS];
+    const appendIfCustom = (teamName: string) => {
+        const trimmed = (teamName || '').trim();
+        if (!trimmed) return;
+        const label = shortTeamLabel(trimmed);
+        if (label && !result.includes(label)) result.push(label);
+    };
+
+    for (const team of configuredTeams) {
+        const trimmed = (team || '').trim();
+        if (!trimmed) continue;
+        if (STANDARD_TEAM_KEYWORDS.some((kw) => trimmed.includes(kw))) continue;
+        appendIfCustom(trimmed);
+    }
+    if (subTeamParent) {
+        appendIfCustom(subTeamParent);
+    }
+    return result;
+}
+
+export function normalizeDepartmentName(name?: string, configuredTeams: string[] = []): string {
     const text = (name || '').trim();
     if (!text) return '';
     if (text.includes('증진')) return '증진';
     if (text.includes('회복')) return '회복';
     if (text.includes('자살')) return '자살';
-    if (text.includes('남부')) return '남부';
     if (text.includes('아동')) return '아동청소년';
-    return text.replace(/팀$/, '').trim();
+    for (const team of configuredTeams) {
+        const trimmedTeam = (team || '').trim();
+        const label = shortTeamLabel(trimmedTeam);
+        if (label && (text === trimmedTeam || text.includes(label))) return label;
+    }
+    return shortTeamLabel(text);
+}
+
+export function inferDepartmentFromText(
+    projectName?: string,
+    budgetItem?: string,
+    configuredTeams: string[] = []
+): string {
+    const combined = `${projectName || ''} ${budgetItem || ''}`;
+    if (combined.includes('회복')) return '회복';
+    if (combined.includes('증진')) return '증진';
+    if (combined.includes('자살')) return '자살';
+    if (combined.includes('아동')) return '아동청소년';
+    for (const team of configuredTeams) {
+        const label = shortTeamLabel(team);
+        if (label && combined.includes(label)) return label;
+    }
+    return '공통';
 }
 
 /**

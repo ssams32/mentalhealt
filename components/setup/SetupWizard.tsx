@@ -12,7 +12,6 @@ const DEFAULT_TEAMS: OrgTeam[] = [
     { name: '회복팀', code: 'HB' },
     { name: '자살예방센터', code: 'JY' },
     { name: '아동청소년', code: 'AC' },
-    { name: '남부분소', code: 'NB' },
 ];
 
 const DEFAULT_REGIONS = ["장호원읍", "부발읍", "신둔면", "백사면", "호법면", "마장면", "대월면", "모가면", "설성면", "율면", "창전동", "증포동", "중리동", "관고동", "기타"];

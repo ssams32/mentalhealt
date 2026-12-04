@@ -84,3 +84,27 @@ export function pasteIntoGrid<T extends GridEntry>(
 
     return result;
 }
+
+export const BUDGET_UPLOAD_SAMPLE_HEADERS = [
+    '품의번호',
+    '품의유형',
+    '적요',
+    '품의금액',
+    '품의잔액',
+    '결의연계',
+    '사업코드',
+    '사업명',
+    '자금원천',
+    '예산과목',
+    '승인',
+    '작성자',
+    '부서',
+] as const;
+
+export function buildBudgetUploadSampleRows(year: number = new Date().getFullYear()): (string | number)[][] {
+    return [
+        [...BUDGET_UPLOAD_SAMPLE_HEADERS],
+        [`${year}0315-001`, '지출품의', '사무용품 구입 (예시문구)', 150000, 0, '결의완료', 'P001', '정신건강증진사업', '시비', '사무관리비', '완료', '홍길동', '증진'],
+        [`${year}0402-002`, '지출품의', '프로그램 다과 구입 (예시마트)', 85000, 0, '결의완료', 'P002', '중증정신질환관리사업', '도비', '프로그램운영비', '완료', '김담당', '회복'],
+    ];
+}

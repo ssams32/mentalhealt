@@ -1,12 +1,12 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { User, BudgetTransaction, BudgetFilter, BudgetPreset } from '../../types';
 import {
-    Upload, Calculator, Filter, Save, RotateCcw, RotateCw,
+    Upload, Download, Calculator, Filter, Save, RotateCcw, RotateCw,
     Search, X, Edit2, Check, ChevronDown, ChevronRight, Plus, Trash2, ArrowUpDown, ArrowUp, ArrowDown,
     CreditCard, PieChart, TrendingUp, DollarSign, Settings
 } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
-import { getOrgShortName } from '../../services/orgConfig';
+import { getOrgShortName, getTeams, getSubTeamParent } from '../../services/orgConfig';
 import { safeLocalStorage } from '../../utils/safeLocalStorage';
 import sampleBudgetHierarchy from './sampleBudgetHierarchy.json';
 import { matchManualEntriesToProposals, buildManualEntryFromProposal, isProposalEntered } from './proposalMatch';
@@ -20,12 +20,15 @@ import {
     parseApprovalDate,
     mergeTransactionsByYear,
     firstFilledEntry,
-    pasteIntoGrid
+    pasteIntoGrid,
+    buildBudgetUploadSampleRows
 } from './budgetImport';
 import type { GridField } from './budgetImport';
 import {
     normalizeBudgetItem,
     normalizeDepartmentName,
+    buildBudgetTeams,
+    inferDepartmentFromText,
     toBudgetKey,
     toBudgetKeyNoYear,
     parseBudgetKey,
@@ -53,8 +56,6 @@ interface BudgetPageProps {
 }
 
 const INITIAL_FILTER: BudgetFilter = {};
-// 기본 팀 목록 (공통 반드시 포함)
-const TEAMS = ['공통', '회복', '증진', '자살', '남부'];
 
 export interface BudgetItem {
     id: string;
@@ -600,7 +601,7 @@ function ManualEntryModal({
     }, [localEntries, startDate, endDate, searchTerm]);
 
     const proposalMatchByEntryId = useMemo(() => {
-        const results = matchManualEntriesToProposals(localEntries, transactions, budgetItem, department);
+        const results = matchManualEntriesToProposals(localEntries, transactions, budgetItem, department, getTeams());
         return new Map(localEntries.map((entry, i) => [entry.id, results[i]]));
     }, [localEntries, transactions, budgetItem, department]);
 
@@ -869,6 +870,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
     const [isHierarchyEditMode, setIsHierarchyEditMode] = useState(false);
     const canEditBudget = currentUser.role === 'admin' || currentUser.role === 'manager' || Boolean(currentUser.budgetEditor);
+    const configuredTeams = getTeams();
+    const budgetTeams = buildBudgetTeams(configuredTeams, getSubTeamParent());
     const [undoStack, setUndoStack] = useState<{ action: string; data: BudgetItem[]; timestamp: number }[]>([]);
     const [redoStack, setRedoStack] = useState<{ action: string; data: BudgetItem[]; timestamp: number }[]>([]);
 
@@ -1070,9 +1073,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 const dept = plan.department;
                 const itemName = plan.budgetItem;
                 const normalizedItemName = normalizeBudgetItem(itemName);
-                const targetDeptNorm = normalizeDepartmentName(dept);
+                const targetDeptNorm = normalizeDepartmentName(dept, configuredTeams);
 
-                let root = next.find((r: any) => normalizeDepartmentName(r.name) === targetDeptNorm);
+                let root = next.find((r: any) => normalizeDepartmentName(r.name, configuredTeams) === targetDeptNorm);
                 if (!root) {
                     root = {
                         id: `root-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
@@ -1299,7 +1302,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             return;
         }
 
-        const targetDepts = filter.department && filter.department.length > 0 ? filter.department : TEAMS;
+        const targetDepts = filter.department && filter.department.length > 0 ? filter.department : budgetTeams;
         const newPlans = { ...budgetPlans };
         let count = 0;
         const newHiddenItems = [...hiddenItems];
@@ -1393,7 +1396,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         const deptName = filter.department?.[0] || '공통';
         setHierarchyData(prev => {
             const next = JSON.parse(JSON.stringify(prev));
-            let root = next.find((r: any) => normalizeDepartmentName(r.name) === normalizeDepartmentName(deptName));
+            let root = next.find((r: any) => normalizeDepartmentName(r.name, configuredTeams) === normalizeDepartmentName(deptName, configuredTeams));
             
             if (!root) {
                 root = {
@@ -1931,12 +1934,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 if (!dept) {
                     const pName = String(row[idx.projectName] || '');
                     const bItem = String(row[idx.budgetItem] || '');
-                    if (pName.includes('회복') || bItem.includes('회복')) dept = '회복';
-                    else if (pName.includes('증진') || bItem.includes('증진')) dept = '증진';
-                    else if (pName.includes('자살') || bItem.includes('자살')) dept = '자살';
-                    else if (pName.includes('남부') || bItem.includes('남부')) dept = '남부';
-                    else if (pName.includes('아동') || bItem.includes('아동')) dept = '아동청소년';
-                    else dept = '공통';
+                    dept = inferDepartmentFromText(pName, bItem, configuredTeams);
                 }
 
                 newTransactions.push({
@@ -2129,7 +2127,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         // Filter hierarchyData based on selected team
         const filteredHierarchy = filter.department && filter.department.length > 0
             ? hierarchyData.filter(root =>
-                filter.department!.some(team => normalizeDepartmentName(root.name) === normalizeDepartmentName(team))
+                filter.department!.some(team => normalizeDepartmentName(root.name, configuredTeams) === normalizeDepartmentName(team, configuredTeams))
             )
             : hierarchyData;
 
@@ -2137,13 +2135,13 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
         const processItem = (item: BudgetItem, dept: string, hang: string, level: number): any => {
             const normName = normalizeBudgetItem(item.name);
-            const normalizedDept = normalizeDepartmentName(dept);
+            const normalizedDept = normalizeDepartmentName(dept, configuredTeams);
 
             // Filter transactions by both item name AND department (선택 연도만)
             const itemTransactions = transactions.filter(t =>
                 getTransactionYear(t) === selectedYear &&
                 normalizeBudgetItem(t.budgetItem) === normName &&
-                normalizeDepartmentName(t.department) === normalizedDept
+                normalizeDepartmentName(t.department, configuredTeams) === normalizedDept
             );
 
             const originalItemName = item.originalName || item.name;
@@ -2463,6 +2461,30 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             </button>
                         )}
 
+                        {canEditBudget && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const rows = buildBudgetUploadSampleRows(selectedYear);
+                                    const worksheet = XLSX.utils.aoa_to_sheet(rows);
+                                    worksheet['!cols'] = [
+                                        { wch: 16 }, { wch: 10 }, { wch: 28 }, { wch: 12 }, { wch: 12 },
+                                        { wch: 10 }, { wch: 10 }, { wch: 22 }, { wch: 10 }, { wch: 16 },
+                                        { wch: 8 }, { wch: 10 }, { wch: 10 },
+                                    ];
+                                    const workbook = XLSX.utils.book_new();
+                                    XLSX.utils.book_append_sheet(workbook, worksheet, '품의업로드샘플');
+                                    XLSX.writeFile(workbook, '예산_품의_업로드_샘플양식.xlsx');
+                                    showToast('예산 업로드 샘플 양식을 내려받았습니다.');
+                                }}
+                                className="px-3 py-2 md:px-4 md:py-3 bg-white border border-gray-200 text-gray-700 font-bold text-xs md:text-sm rounded-lg hover:bg-gray-50 transition-all flex items-center gap-1.5 whitespace-nowrap"
+                                title="품의 업로드용 엑셀 샘플 양식 내려받기 (필수 열: 품의번호, 품의금액, 예산과목)"
+                            >
+                                <Download size={16} />
+                                <span>샘플 양식 다운로드</span>
+                            </button>
+                        )}
+
                         {canEditBudget && <label className="group relative overflow-hidden rounded-lg bg-black px-4 py-2 md:px-6 md:py-3 text-white font-bold text-xs md:text-sm transition-all hover:bg-gray-800 hover:shadow-lg cursor-pointer flex items-center gap-2">
                             <Upload size={16} className="md:w-[18px] md:h-[18px]" />
                             <span>UPLOAD</span>
@@ -2533,7 +2555,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             >
                                 ALL
                             </button>
-                            {TEAMS.map(team => (
+                            {budgetTeams.map(team => (
                                 <button
                                     key={team}
                                     onClick={() => setFilter({ ...filter, department: [team] })}

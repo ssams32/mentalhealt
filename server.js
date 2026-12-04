@@ -1185,16 +1185,15 @@ const DEFAULT_ORG_SETTINGS = {
     orgName: '이천시정신건강복지센터',
     orgShortName: '이천센터',
     region: '이천',
-    setupCompleted: true, // 시드 시점에 데이터 존재 여부로 재결정됨
+    setupCompleted: true,
     teams: [
         { name: '증진팀', code: 'JJ' },
         { name: '회복팀', code: 'HB' },
         { name: '자살예방센터', code: 'JY' },
         { name: '아동청소년', code: 'AC' },
-        { name: '남부분소', code: 'NB' },
     ],
-    subTeams: ['회복', '아청', '자살', '청년'],
-    subTeamParent: '남부분소', // 세부팀을 사용하는 팀 (해당 팀 선택 시 세부 분류 드롭다운 표시)
+    subTeams: [],
+    subTeamParent: '',
     regions: ["장호원읍", "부발읍", "신둔면", "백사면", "호법면", "마장면", "대월면", "모가면", "설성면", "율면", "창전동", "증포동", "중리동", "관고동", "기타"],
     referralPaths: ['가족', '경찰서', '소방', '의료기관', '기타', '본인', '읍면동 행정복지센터', '의뢰기관', '이천시청', '정신보건기관', '보건소', '지역사회복지관', '지인', '게이트키퍼'],
 };
