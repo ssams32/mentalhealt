@@ -339,7 +339,7 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                                         </span>
                                     </div>
                                     <p className="text-xs text-amber-800/80 mt-0.5 font-medium">
-                                        홈페이지(imhc.co.kr)를 통해 접수된 의뢰 대상자 목록입니다.
+                                        접수된 신규 의뢰 목록입니다.
                                     </p>
                                 </div>
                             </div>

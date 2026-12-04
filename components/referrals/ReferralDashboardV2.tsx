@@ -4,7 +4,6 @@ import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { Referral, User, Team, Attachment } from '../../types';
 import { CRI_LEVELS } from '../../constants';
 import { getTeams, getTeamCode, getSubTeamParent } from '../../services/orgConfig';
-import { branchWordOf } from '../../utils/branchName';
 import * as XLSX from 'xlsx-js-style';
 import { Phone, MapPin, Building2, Calendar, Search, Star, MessageSquare, Clock, Paperclip, CheckCircle2, AlertCircle, PhoneCall, ChevronDown, Filter, LayoutGrid, List, User as UserIcon, Plus, FileUp, Save, FileText, Pencil, MoreHorizontal, X, Sparkles, Eye, Download, Trash2, ArrowRightCircle, RotateCcw, Monitor, UserCheck, Check, ChevronLeft, Printer } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
@@ -105,7 +104,6 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
     // [New] South Branch Filter Toggle
     const [showBranch, setShowBranch] = useState(true);
     const branchTeam = getSubTeamParent();
-    const branchLabel = branchWordOf(branchTeam);
 
     const handleToggleHideClosed = () => {
         const next = statusFilter === 'ongoing' ? 'all' : 'ongoing';
@@ -693,16 +691,6 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                         <option value="all">위험도 전체</option>
                         {Object.entries(CRI_LEVELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                     </select>
-
-                    {branchLabel && (
-                        <button
-                            onClick={() => setShowBranch(!showBranch)}
-                            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[length:var(--font-base)] font-bold transition-all whitespace-nowrap ${showBranch ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-slate-200 text-slate-500'}`}
-                        >
-                            {showBranch ? <CheckCircle2 size={12} /> : <div className="w-3 h-3 rounded-full border border-slate-300" />}
-                            {branchLabel}
-                        </button>
-                    )}
 
                     <button
                         type="button"
