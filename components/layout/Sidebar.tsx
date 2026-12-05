@@ -3,6 +3,7 @@ import React from 'react';
 import { User, Page } from '../../types';
 import { PAGES_CONFIG, VOICE_CALLS_VISIBLE } from '../../constants';
 import { getOrgShortName } from '../../services/orgConfig';
+import { APP_VERSION } from '../../utils/releaseNotes';
 import {
     Users,
     HeartPulse,
@@ -255,7 +256,7 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
                         </div>
                         {!isCollapsed && (
                             <div className="text-center mt-2">
-                                <span className="text-[10px] text-slate-300 font-mono">v3.1.0 Pro</span>
+                                <span className="text-[10px] text-slate-300 font-mono">v{APP_VERSION} Pro</span>
                             </div>
                         )}
                     </div>

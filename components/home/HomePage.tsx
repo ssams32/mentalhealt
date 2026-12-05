@@ -13,6 +13,7 @@ import ReferralInbox from './ReferralInbox';
 import WorkQueuePanel from './WorkQueuePanel';
 import KeyStatsPanel from './KeyStatsPanel';
 import SeptemberWebsiteReferralBanner from './SeptemberWebsiteReferralBanner';
+import ReleaseNotesCard from './ReleaseNotesCard';
 
 interface HomePageProps {
     referrals: Referral[];
@@ -162,7 +163,7 @@ const HomePage: React.FC<HomePageProps> = ({
     );
 
     return (
-        <div className="h-full overflow-y-auto bg-transparent p-[var(--content-padding-desktop)] animate-entrance">
+        <div className="h-full overflow-y-auto bg-transparent p-[var(--content-padding-desktop)] pb-24 md:pb-[var(--content-padding-desktop)] animate-entrance">
             {/* Header */}
             <div className="mb-[var(--space-7)] pl-1">
                 <div className="flex items-center gap-3 mb-6">
@@ -279,6 +280,8 @@ const HomePage: React.FC<HomePageProps> = ({
                     onClick={() => onNavigate('referrals')}
                 />
             </div>
+
+            <ReleaseNotesCard />
 
             {/* Trash (Subtle) */}
             {stats.trashCount > 0 && (
