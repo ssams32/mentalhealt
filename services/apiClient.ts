@@ -1003,9 +1003,18 @@ class ApiClient {
         return this.request(`/case-meeting-reports/${month}`, { method: 'PUT', body: JSON.stringify(input) });
     }
 
+    // Mail Intake
+    async getMailIntakeEnabled(): Promise<{ enabled: boolean }> {
+        return this.request<{ enabled: boolean }>('/mail-intake/enabled');
+    }
+
     // Mail Intake Admin
     async getMailIntakeStatus(): Promise<MailIntakeStatus> {
         return this.request<MailIntakeStatus>('/mail-intake/status');
+    }
+
+    async saveMailIntakeEnabled(enabled: boolean): Promise<{ enabled: boolean }> {
+        return this.request<{ enabled: boolean }>('/mail-intake/settings', { method: 'PUT', body: JSON.stringify({ enabled }) });
     }
 
     async saveMailProvider(id: MailProviderId, settings: { enabled: boolean; folder: string }): Promise<MailProviderStatus> {

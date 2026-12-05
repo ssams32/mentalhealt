@@ -14,6 +14,7 @@ import WorkQueuePanel from './WorkQueuePanel';
 import KeyStatsPanel from './KeyStatsPanel';
 import SeptemberWebsiteReferralBanner from './SeptemberWebsiteReferralBanner';
 import ReleaseNotesCard from './ReleaseNotesCard';
+import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from '../../utils/homeReferralVisibility';
 
 interface HomePageProps {
     referrals: Referral[];
@@ -63,9 +64,26 @@ const HomePage: React.FC<HomePageProps> = ({
     const updateWebsiteItems = setWebsiteReferralItems || setPendingReferrals || (() => {});
 
     const [assignment, setAssignment] = useState<IntakeAssignmentInfo | null>(null);
+    const [mailIntakeEnabled, setMailIntakeEnabled] = useState(true);
     useEffect(() => {
         apiClient.getIntakeAssignment().then(setAssignment).catch(() => setAssignment(null));
     }, []);
+    useEffect(() => {
+        let active = true;
+        apiClient.getMailIntakeEnabled()
+            .then(status => {
+                if (active) setMailIntakeEnabled(resolveMailIntakeEnabled(status));
+            })
+            .catch(() => {
+                if (active) setMailIntakeEnabled(true);
+            });
+        return () => { active = false; };
+    }, []);
+
+    const visibleWebsiteItems = useMemo(
+        () => filterHomeWebsiteItems(activeWebsiteItems, mailIntakeEnabled),
+        [activeWebsiteItems, mailIntakeEnabled],
+    );
 
     const handleDismissReferral = async (id: string) => {
         if (!window.confirm('이 신규 의뢰를 목록에서 제외하시겠습니까?\n(홈 화면 아래 "제외한 신규 의뢰"에서 다시 되살릴 수 있습니다.)')) return;
@@ -189,7 +207,7 @@ const HomePage: React.FC<HomePageProps> = ({
             <div className="mb-[var(--space-7)]">
                 {/* 1. 2026년 9월 홈페이지 의뢰 요약 배너 */}
                 <SeptemberWebsiteReferralBanner
-                    websiteReferralItems={activeWebsiteItems}
+                    websiteReferralItems={visibleWebsiteItems}
                     onImportReferral={handleImportReferral}
                     onNavigate={onNavigate}
                     onSyncComplete={async () => {
@@ -219,9 +237,9 @@ const HomePage: React.FC<HomePageProps> = ({
                 <DismissedWebsiteReferrals onRestored={(item) => updateWebsiteItems(prev => [item, ...prev.filter(p => p.id !== item.id)])} showToast={showToast} />
 
                 {/* 2. 신규/대기 홈페이지 의뢰 상세 목록 (의뢰 있을 때만 1회 표시, 중복 빈 카드 방지) */}
-                {activeWebsiteItems.length > 0 && (
+                {visibleWebsiteItems.length > 0 && (
                     <ReferralInbox
-                        pendingReferrals={activeWebsiteItems}
+                        pendingReferrals={visibleWebsiteItems}
                         onDismiss={handleDismissReferral}
                         onImport={handleImportReferral}
                         currentUser={currentUser}

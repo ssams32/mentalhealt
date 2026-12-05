@@ -83,13 +83,14 @@ function memoryData() {
     return { getData: (name, fallback = []) => tables[name] ?? fallback, persistData: async (name, value) => { tables[name] = value; }, tables };
 }
 
-async function serve({ env = {}, requireAdmin = (req, res, next) => next(), createSource } = {}) {
+async function serve({ env = {}, requireAuth = (req, res, next) => next(), requireAdmin = (req, res, next) => next(), createSource } = {}) {
     const data = memoryData();
     const intake = createMailIntake({
         dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'mail-acc-')),
         attachmentsDir: fs.mkdtempSync(path.join(os.tmpdir(), 'mail-acc-att-')),
         getData: data.getData,
         persistData: data.persistData,
+        requireAuth,
         requireAdmin,
         env,
         logger: { info() {}, warn() {}, error() {} },
@@ -105,7 +106,7 @@ async function serve({ env = {}, requireAdmin = (req, res, next) => next(), crea
         const text = await res.text();
         return { status: res.status, text, json: text ? JSON.parse(text) : null };
     };
-    return { call, data, close: () => server.close() };
+    return { call, data, intake, close: () => server.close() };
 }
 
 const emptySource = (id) => ({ id, async fetchNew() { return { messages: [], cursor: { mailbox: '의뢰서', uidValidity: '1', lastUid: 0 } }; }, async testConnection() { return { messages: 3 }; } });
@@ -165,13 +166,108 @@ describe('mail intake admin API', () => {
         } finally { api.close(); }
     });
 
+    it('exposes only { enabled } on GET /enabled to authenticated non-admins and blocks unauthenticated callers', async () => {
+        const staffApi = await serve({
+            env: { ...GMAIL_ENV, ...OUTLOOK_ENV },
+            requireAuth: (req, res, next) => next(),
+            requireAdmin: (req, res) => res.status(403).json({ error: 'forbidden' }),
+        });
+        try {
+            const onRes = await staffApi.call('GET', '/enabled');
+            assert.equal(onRes.status, 200);
+            assert.deepEqual(onRes.json, { enabled: true });
+            assert.deepEqual(Object.keys(onRes.json), ['enabled']);
+            for (const leak of ['center@gmail.com', 'referral@center.kr', '의뢰서', 'gmail-secret-pw', 'outlook-secret', 'providers', 'counts']) {
+                assert.equal(onRes.text.includes(leak), false, leak);
+            }
+
+            await staffApi.data.persistData('MailIntakeSettings', { mailIntakeEnabled: false, gmail: { enabled: true, folder: '기관 의뢰서' } });
+            const offRes = await staffApi.call('GET', '/enabled');
+            assert.equal(offRes.status, 200);
+            assert.deepEqual(offRes.json, { enabled: false });
+            assert.deepEqual(Object.keys(offRes.json), ['enabled']);
+
+            assert.equal((await staffApi.call('GET', '/status')).status, 403);
+        } finally { staffApi.close(); }
+
+        const unauthApi = await serve({
+            requireAuth: (req, res) => res.status(401).json({ error: { code: 'UNAUTHENTICATED' } }),
+            requireAdmin: (req, res) => res.status(401).json({ error: { code: 'UNAUTHENTICATED' } }),
+        });
+        try {
+            assert.equal((await unauthApi.call('GET', '/enabled')).status, 401);
+        } finally { unauthApi.close(); }
+    });
+
     it('is closed to non-admins', async () => {
         const api = await serve({ requireAdmin: (req, res) => res.status(403).json({ error: 'forbidden' }) });
         try {
             assert.equal((await api.call('GET', '/status')).status, 403);
+            assert.equal((await api.call('PUT', '/settings', { enabled: false })).status, 403);
             assert.equal((await api.call('PUT', '/providers/gmail', { enabled: true, folder: 'x' })).status, 403);
             assert.equal((await api.call('POST', '/providers/gmail/test')).status, 403);
             assert.equal((await api.call('POST', '/run')).status, 403);
+        } finally { api.close(); }
+    });
+
+    it('defaults master switch to enabled, skips cycles and rejects /run when off, preserves provider settings and existing referrals, and resumes when re-enabled', async () => {
+        const fetchedBy = [];
+        const createSource = (id, folder) => {
+            fetchedBy.push({ id, folder });
+            return emptySource(id);
+        };
+        const api = await serve({ env: { ...GMAIL_ENV, ...OUTLOOK_ENV }, createSource });
+        try {
+            const initial = await api.call('GET', '/status');
+            assert.equal(initial.status, 200);
+            assert.equal(initial.json.enabled, true);
+
+            await api.call('PUT', '/providers/gmail', { enabled: true, folder: '기관 의뢰서' });
+            await api.data.persistData('PendingReferrals', [
+                { id: 'mail_existing_1', source: 'mail', name: '홍길동', status: 'pending' },
+            ]);
+            await api.data.persistData('MailIntake', [
+                { mailKey: 'existing_1', status: 'parsed', subject: '의뢰서' },
+            ]);
+
+            const bad = await api.call('PUT', '/settings', { enabled: 'no' });
+            assert.equal(bad.status, 400);
+            assert.equal(bad.json.error, 'INVALID_MAIL_INTAKE_SETTING');
+
+            const turnedOff = await api.call('PUT', '/settings', { enabled: false });
+            assert.equal(turnedOff.status, 200);
+            assert.equal(turnedOff.json.enabled, false);
+            assert.equal(api.data.tables.MailIntakeSettings.mailIntakeEnabled, false);
+
+            const statusOff = await api.call('GET', '/status');
+            assert.equal(statusOff.json.enabled, false);
+            const gmailWhileOff = statusOff.json.providers.find(p => p.id === 'gmail');
+            assert.equal(gmailWhileOff.enabled, true);
+            assert.equal(gmailWhileOff.folder, '기관 의뢰서');
+
+            const runOff = await api.call('POST', '/run');
+            assert.equal(runOff.status, 409);
+            assert.equal(runOff.json.error, 'MAIL_INTAKE_OFF');
+
+            const tickOff = api.intake.tick();
+            assert.equal(tickOff, null);
+            assert.deepEqual(fetchedBy, []);
+
+            assert.equal(api.data.tables.PendingReferrals.length, 1);
+            assert.equal(api.data.tables.PendingReferrals[0].id, 'mail_existing_1');
+            assert.equal(api.data.tables.MailIntake.length, 1);
+
+            const turnedOn = await api.call('PUT', '/settings', { enabled: true });
+            assert.equal(turnedOn.status, 200);
+            assert.equal(turnedOn.json.enabled, true);
+
+            await api.intake.tick();
+            assert.deepEqual(fetchedBy, [{ id: 'gmail', folder: '기관 의뢰서' }]);
+
+            const runOn = await api.call('POST', '/run');
+            assert.equal(runOn.status, 200);
+            assert.equal(fetchedBy.length, 2);
+            assert.deepEqual(fetchedBy[1], { id: 'gmail', folder: '기관 의뢰서' });
         } finally { api.close(); }
     });
 });

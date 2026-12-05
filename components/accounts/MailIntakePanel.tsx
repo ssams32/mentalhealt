@@ -11,7 +11,9 @@ const ERROR_MESSAGES: Record<string, string> = {
     MAIL_ERROR: '메일 서버에서 알 수 없는 오류가 났습니다.',
     MAIL_ACCOUNT_NOT_CONFIGURED: '계정이 설정되지 않아 켤 수 없습니다.',
     INVALID_FOLDER: '라벨(폴더) 이름을 100자 이내로 입력하세요.',
+    MAIL_INTAKE_OFF: '메일 연동이 꺼져 있습니다. 먼저 메일 연동을 켜세요.',
     MAIL_INTAKE_DISABLED: '켜진 계정이 없습니다. 계정을 켜고 저장한 뒤 다시 시도하세요.',
+    INVALID_MAIL_INTAKE_SETTING: '메일 연동 설정 값이 올바르지 않습니다.',
     INVALID_GMAIL_USER: '올바른 Gmail 주소를 입력하세요.',
     INVALID_GMAIL_APP_PASSWORD: '앱 비밀번호는 띄어쓰기 없이 16자로 입력하세요.',
     MAIL_CREDENTIALS_MANAGED_BY_ENV: '환경변수로 설정된 계정은 화면에서 삭제할 수 없습니다.',
@@ -54,11 +56,12 @@ const STATUS_LABELS: Record<string, string> = { parsed: '분석 완료', needs_r
 
 interface ProviderCardProps {
     provider: MailProviderStatus;
+    disabled?: boolean;
     onSaved: (provider: MailProviderStatus) => void;
     showToast?: (message: string) => void;
 }
 
-const ProviderCard: React.FC<ProviderCardProps> = ({ provider, onSaved, showToast }) => {
+const ProviderCard: React.FC<ProviderCardProps> = ({ provider, disabled = false, onSaved, showToast }) => {
     const [enabled, setEnabled] = useState(provider.enabled);
     const [folder, setFolder] = useState(provider.folder);
     const [saving, setSaving] = useState(false);
@@ -164,7 +167,12 @@ const ProviderCard: React.FC<ProviderCardProps> = ({ provider, onSaved, showToas
     const showGmailForm = isGmail && (!provider.configured || (provider.source === 'ui' && editingCreds));
 
     return (
-        <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6 space-y-4" aria-label={`${provider.label} 연동`}>
+        <section
+            className={`bg-white rounded-3xl border border-slate-100 shadow-sm p-6 transition-opacity ${disabled ? 'opacity-50 pointer-events-none select-none' : ''}`}
+            aria-label={`${provider.label} 연동`}
+            aria-disabled={disabled || undefined}
+        >
+            <fieldset disabled={disabled} className="space-y-4 min-w-0">
             <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                     <MailIcon className="w-5 h-5 text-indigo-500" />
@@ -300,6 +308,7 @@ const ProviderCard: React.FC<ProviderCardProps> = ({ provider, onSaved, showToas
                 {dirty && <span className="text-xs font-bold text-slate-400">저장한 뒤 연결 시험을 할 수 있습니다.</span>}
                 {testResult && <span className={`text-xs font-bold ${testResult.ok ? 'text-green-600' : 'text-red-600'}`}>{testResult.text}</span>}
             </div>
+            </fieldset>
         </section>
     );
 };
@@ -308,6 +317,7 @@ const MailIntakePanel: React.FC<{ showToast?: (message: string) => void }> = ({ 
     const [status, setStatus] = useState<MailIntakeStatus | null>(null);
     const [error, setError] = useState('');
     const [running, setRunning] = useState(false);
+    const [togglingMaster, setTogglingMaster] = useState(false);
 
     const load = useCallback(async () => {
         try {
@@ -319,6 +329,21 @@ const MailIntakePanel: React.FC<{ showToast?: (message: string) => void }> = ({ 
     }, []);
 
     useEffect(() => { load(); }, [load]);
+
+    const toggleMaster = async () => {
+        if (!status || togglingMaster) return;
+        const nextEnabled = status.enabled === false;
+        setTogglingMaster(true);
+        try {
+            const saved = await apiClient.saveMailIntakeEnabled(nextEnabled);
+            setStatus(prev => (prev ? { ...prev, enabled: saved.enabled } : prev));
+            showToast?.(saved.enabled ? '메일 연동을 켰습니다.' : '메일 연동을 껐습니다.');
+        } catch (err: any) {
+            showToast?.(describe(err?.message) || '메일 연동 설정을 저장하지 못했습니다.');
+        } finally {
+            setTogglingMaster(false);
+        }
+    };
 
     const runNow = async () => {
         setRunning(true);
@@ -337,7 +362,8 @@ const MailIntakePanel: React.FC<{ showToast?: (message: string) => void }> = ({ 
     if (error) return <p className="text-sm font-bold text-red-600 bg-red-50 rounded-2xl p-4">{error}</p>;
     if (!status) return <p className="text-sm font-bold text-slate-400 p-4">불러오는 중...</p>;
 
-    const anyActive = status.providers.some(p => p.configured && p.enabled);
+    const masterEnabled = status.enabled !== false;
+    const anyActive = masterEnabled && status.providers.some(p => p.configured && p.enabled);
     const summary = status.lastRun?.summary;
     const counts = Object.entries(status.counts);
 
@@ -345,16 +371,50 @@ const MailIntakePanel: React.FC<{ showToast?: (message: string) => void }> = ({ 
         <div className="space-y-4">
             <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                        <h3 className="text-lg font-black text-slate-900">메일 연동</h3>
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                            <h3 className="text-lg font-black text-slate-900">메일 연동</h3>
+                            {!masterEnabled && (
+                                <span className="text-xs font-black px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">꺼짐</span>
+                            )}
+                        </div>
                         <p className="text-xs font-bold text-slate-400 mt-1">
                             켜진 계정의 라벨(폴더)을 {status.intervalMinutes}분마다 확인합니다. 새 의뢰는 홈 화면 "신규 의뢰"에 메일 배지로 올라옵니다.
                         </p>
                     </div>
-                    <button onClick={runNow} disabled={!anyActive || running || status.running} className="px-4 py-2 bg-indigo-600 text-white rounded-xl text-sm font-black disabled:opacity-40 flex items-center gap-1">
+                    <button onClick={runNow} disabled={!anyActive || running || status.running} className="px-4 py-2 bg-indigo-600 text-white rounded-xl text-sm font-black disabled:opacity-40 flex items-center gap-1 shrink-0">
                         {running ? <Loader2Icon className="w-4 h-4 animate-spin" /> : <RefreshCwIcon className="w-4 h-4" />}지금 확인
                     </button>
                 </div>
+
+                <div className="mt-4 bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                        <div id="mail-intake-master-label" className="text-sm font-black text-slate-900">메일 연동 사용</div>
+                        <p className="text-xs font-bold text-slate-500 mt-0.5">
+                            끄면 메일을 가져오지 않습니다. 이미 받은 의뢰는 그대로 둡니다.
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        role="switch"
+                        aria-checked={masterEnabled}
+                        aria-labelledby="mail-intake-master-label"
+                        disabled={togglingMaster}
+                        onClick={toggleMaster}
+                        className={`relative inline-flex items-center h-7 w-12 shrink-0 rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:opacity-50 ${masterEnabled ? 'bg-indigo-600' : 'bg-slate-300'}`}
+                    >
+                        <span
+                            className={`inline-block w-5 h-5 transform bg-white rounded-full shadow transition-transform duration-200 ${masterEnabled ? 'translate-x-6' : 'translate-x-1'}`}
+                        />
+                    </button>
+                </div>
+
+                {!masterEnabled && (
+                    <div role="status" className="mt-3 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 text-sm font-black text-amber-900">
+                        메일 연동이 꺼져 있습니다
+                    </div>
+                )}
+
                 <dl className="mt-4 grid gap-2 sm:grid-cols-3 text-xs font-bold">
                     <div className="bg-slate-50 rounded-xl p-3"><dt className="text-slate-400">마지막 확인</dt><dd className="text-slate-800 mt-1">{formatAt(status.lastRun?.finishedAt)}</dd></div>
                     <div className="bg-slate-50 rounded-xl p-3"><dt className="text-slate-400">마지막 결과</dt><dd className="text-slate-800 mt-1">{summary ? describeRun(summary) : (status.lastRun?.error ? describe(status.lastRun.error) : '-')}</dd></div>
@@ -365,6 +425,7 @@ const MailIntakePanel: React.FC<{ showToast?: (message: string) => void }> = ({ 
                 <ProviderCard
                     key={provider.id}
                     provider={provider}
+                    disabled={!masterEnabled}
                     showToast={showToast}
                     onSaved={(saved) => setStatus(prev => prev && { ...prev, providers: prev.providers.map(p => (p.id === saved.id ? saved : p)) })}
                 />

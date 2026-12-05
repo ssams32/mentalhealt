@@ -45,15 +45,18 @@ function parseFolder(value) {
 }
 
 /**
- * Wires mail intake into the server. Admin routes: GET /status, PUT /providers/:id
- * ({ enabled, folder }), PUT/DELETE /providers/gmail/credentials, POST /providers/:id/test,
- * POST /run. Every five minutes the accounts that are switched on and configured are read.
+ * Wires mail intake into the server. Authenticated route: GET /enabled ({ enabled }).
+ * Admin routes: GET /status, PUT /settings ({ enabled }),
+ * PUT /providers/:id ({ enabled, folder }), PUT/DELETE /providers/gmail/credentials,
+ * POST /providers/:id/test, POST /run. Every five minutes the accounts that are switched on
+ * and configured are read while mail intake is enabled.
  */
 export function createMailIntake({
     dataDir,
     attachmentsDir,
     getData,
     persistData,
+    requireAuth,
     requireAdmin,
     env = process.env,
     logger = console,
@@ -70,8 +73,10 @@ export function createMailIntake({
     let running = null;
     let lastRun = null;
 
+    const isMasterEnabled = () => store.settings().mailIntakeEnabled !== false;
     const settingsOf = (id) => ({ enabled: false, folder: DEFAULT_FOLDER, ...store.settings()[id] });
     const activeIds = () => {
+        if (!isMasterEnabled()) return [];
         const credentials = getCredentials();
         return PROVIDER_IDS.filter(id => credentials[id].configured && settingsOf(id).enabled);
     };
@@ -90,6 +95,7 @@ export function createMailIntake({
     };
 
     async function runOnce() {
+        if (!isMasterEnabled()) return null;
         if (running) return running;
         const startedAt = new Date().toISOString();
         const sources = activeIds().map(id => sourceFor(id, settingsOf(id).folder));
@@ -105,13 +111,25 @@ export function createMailIntake({
     }
 
     const router = express.Router();
+    router.get('/enabled', requireAuth ?? requireAdmin, (req, res) => {
+        res.json({ enabled: isMasterEnabled() });
+    });
+
     router.use(requireAdmin);
     router.param('provider', (req, res, next, id) => (PROVIDERS[id] ? next() : res.status(404).json({ error: 'UNKNOWN_MAIL_PROVIDER' })));
 
     router.get('/status', (req, res) => {
         const counts = {};
         for (const record of store.list()) counts[record.status] = (counts[record.status] || 0) + 1;
-        res.json({ providers: PROVIDER_IDS.map(providerView), intervalMinutes: CYCLE_INTERVAL_MS / 60000, running: Boolean(running), lastRun, counts });
+        res.json({ enabled: isMasterEnabled(), providers: PROVIDER_IDS.map(providerView), intervalMinutes: CYCLE_INTERVAL_MS / 60000, running: Boolean(running), lastRun, counts });
+    });
+
+    router.put('/settings', async (req, res) => {
+        if (typeof req.body?.enabled !== 'boolean') {
+            return res.status(400).json({ error: 'INVALID_MAIL_INTAKE_SETTING' });
+        }
+        await store.saveSettings('mailIntakeEnabled', req.body.enabled);
+        res.json({ enabled: isMasterEnabled() });
     });
 
     router.put('/providers/gmail/credentials', (req, res) => {
@@ -161,18 +179,23 @@ export function createMailIntake({
     });
 
     router.post('/run', async (req, res) => {
+        if (!isMasterEnabled()) return res.status(409).json({ error: 'MAIL_INTAKE_OFF' });
         if (activeIds().length === 0) return res.status(409).json({ error: 'MAIL_INTAKE_DISABLED' });
         res.json(await runOnce());
     });
 
+    const tick = () => {
+        if (!isMasterEnabled()) return null;
+        return activeIds().length > 0 ? runOnce() : null;
+    };
+
     function start() {
         setTimeout(() => {
-            const tick = () => { if (activeIds().length > 0) runOnce(); };
             tick();
             setInterval(tick, CYCLE_INTERVAL_MS).unref();
         }, FIRST_RUN_DELAY_MS).unref();
         logger.info(`[mail-intake] accounts switched on in the admin page are checked every ${CYCLE_INTERVAL_MS / 60000} minutes`);
     }
 
-    return { router, start };
+    return { router, start, tick };
 }

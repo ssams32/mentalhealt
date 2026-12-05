@@ -24,6 +24,7 @@ import { confirmLeaveWithUnsavedChanges } from './utils/unsavedChanges';
 import { mergeReferralEdits } from './utils/referralMerge';
 import { lazyPage } from './utils/lazyPage';
 import { qrTokenFromSearch } from './utils/assetLabels';
+import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from './utils/homeReferralVisibility';
 
 const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
 const DataManagementPage = lazyPage(() => import('./components/data/DataManagementPage'));
@@ -125,6 +126,7 @@ function App() {
 
     // [State Separation] Website referrals, voice AI calls, online surveys
     const [websiteReferralItems, setWebsiteReferralItems] = useState<any[]>([]);
+    const [mailIntakeEnabled, setMailIntakeEnabled] = useState<boolean>(true);
     const [voicePendingCount, setVoicePendingCount] = useState<number>(0);
     const [surveyPendingCount, setSurveyPendingCount] = useState<number>(0);
     // 🏢 기관 설정 (다센터 지원): 부팅 시 /api/settings 로드, 실패 시 constants 폴백
@@ -320,7 +322,11 @@ function App() {
 
         const fetchPending = async () => {
             try {
-                const rawData = await apiClient.getPendingReferrals();
+                const [rawData, mailStatus] = await Promise.all([
+                    apiClient.getPendingReferrals(),
+                    apiClient.getMailIntakeEnabled().catch(() => null),
+                ]);
+                setMailIntakeEnabled(resolveMailIntakeEnabled(mailStatus));
                 if (!Array.isArray(rawData)) {
                     setWebsiteReferralItems([]);
                     return;
@@ -433,20 +439,34 @@ function App() {
         return () => clearInterval(sInterval);
     }, [currentUser, fetchSurveyStats]);
 
+    useEffect(() => {
+        if (!currentUser || activePage !== 'home') return;
+        let active = true;
+        apiClient.getMailIntakeEnabled()
+            .then(status => { if (active) setMailIntakeEnabled(resolveMailIntakeEnabled(status)); })
+            .catch(() => { if (active) setMailIntakeEnabled(true); });
+        return () => { active = false; };
+    }, [currentUser, activePage]);
+
+    const visibleWebsiteReferralItems = useMemo(
+        () => filterHomeWebsiteItems(websiteReferralItems, mailIntakeEnabled),
+        [websiteReferralItems, mailIntakeEnabled],
+    );
+
     // Notification effect when new website referrals arrive
     useEffect(() => {
         const itemId = (item: any) => String(item.id || item.externalIdx || '');
-        const currentIds = websiteReferralItems.map(itemId).filter(Boolean);
+        const currentIds = visibleWebsiteReferralItems.map(itemId).filter(Boolean);
         let seenIds: string[] = [];
         try { seenIds = JSON.parse(safeSessionStorage.getItem('seenPendingReferralIds') || '[]'); } catch { seenIds = []; }
-        const newItems = websiteReferralItems.filter((item: any) => itemId(item) && !seenIds.includes(itemId(item)));
+        const newItems = visibleWebsiteReferralItems.filter((item: any) => itemId(item) && !seenIds.includes(itemId(item)));
         if (newItems.length > 0) {
             const mailCount = newItems.filter((item: any) => item.source === 'mail').length;
             const channels = [newItems.length - mailCount > 0 ? `홈페이지 ${newItems.length - mailCount}건` : '', mailCount > 0 ? `메일 ${mailCount}건` : ''].filter(Boolean).join(', ');
             setToastMessage(`📢 신규 의뢰가 접수되었습니다 (${channels}).`);
         }
         safeSessionStorage.setItem('seenPendingReferralIds', JSON.stringify(currentIds));
-    }, [websiteReferralItems]);
+    }, [visibleWebsiteReferralItems]);
 
     useEffect(() => { removeLedgerCacheLeftByOlderVersions(); }, []);
 
@@ -903,7 +923,7 @@ function App() {
                         setPendingTransfer(prefill);
                         setActivePage('referrals');
                     }}
-                    websiteReferralItems={websiteReferralItems}
+                    websiteReferralItems={visibleWebsiteReferralItems}
                     setWebsiteReferralItems={setWebsiteReferralItems}
                     selectedTeam={selectedTeam}
                     setSelectedTeam={setSelectedTeam}
@@ -1078,7 +1098,7 @@ function App() {
                         setPendingTransfer(prefill);
                         setActivePage('referrals');
                     }}
-                    websiteReferralItems={websiteReferralItems}
+                    websiteReferralItems={visibleWebsiteReferralItems}
                     setWebsiteReferralItems={setWebsiteReferralItems}
                     selectedTeam={selectedTeam}
                     setSelectedTeam={setSelectedTeam}
@@ -1101,7 +1121,7 @@ function App() {
                     }}
                     onLogout={handleLogout}
                     onToggleAgent={() => setIsAgentOpen(prev => !prev)}
-                    pendingCount={websiteReferralItems.length}
+                    pendingCount={visibleWebsiteReferralItems.length}
                     voicePendingCount={voicePendingCount}
                     surveyPendingCount={surveyPendingCount}
                 />

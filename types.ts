@@ -1302,6 +1302,7 @@ export interface MailProviderStatus {
 }
 
 export interface MailIntakeStatus {
+    enabled: boolean;
     providers: MailProviderStatus[];
     intervalMinutes: number;
     running: boolean;

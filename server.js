@@ -1006,7 +1006,7 @@ const notificationRouter = createNotificationRouter({
 
 app.use('/api/surveys', surveyImportRouter);
 app.use('/api/external-api', externalApiEngine.engineRouter);
-const mailIntake = createMailIntake({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, getData, persistData, requireAdmin });
+const mailIntake = createMailIntake({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, getData, persistData, requireAuth, requireAdmin });
 app.use('/api/mail-intake', mailIntake.router);
 app.use('/api/intake-assignment', createIntakeAssignment({
     getData,
