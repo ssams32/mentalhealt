@@ -92,13 +92,13 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
             if (onSyncComplete) onSyncComplete();
             if (showToast) {
                 showToast(res.scraperDisabled
-                    ? `🔄 신규 의뢰 목록을 새로 불러왔습니다 (홈페이지 ${res.total}건, 미확인 ${res.unseen}건)`
-                    : `🌐 홈페이지 동기화 완료: 의뢰 ${res.total}건 (미확인 ${res.unseen}건)`);
+                    ? `🔄 신규 의뢰 목록을 새로 불러왔습니다 (전체 ${res.total}건, 미확인 ${res.unseen}건)`
+                    : `🌐 신규 의뢰 동기화 완료: 의뢰 ${res.total}건 (미확인 ${res.unseen}건)`);
             }
         } catch (err: any) {
             console.error('[SeptemberWebsiteReferralBanner] Sync error:', err);
             if (showToast) {
-                showToast(`⚠️ 홈페이지 동기화 실패: ${err?.message || '네트워크 오류'}`);
+                showToast(`⚠️ 신규 의뢰 동기화 실패: ${err?.message || '네트워크 오류'}`);
             }
             await loadSummary();
         } finally {
@@ -251,7 +251,7 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                                             </span>
                                         </>
                                     ) : (
-                                        '접수된 홈페이지 외부 의뢰가 없습니다.'
+                                        '접수된 신규 의뢰가 없습니다.'
                                     )}
                                 </span>
                             </p>
@@ -284,7 +284,7 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                                     ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
                                     : 'bg-white hover:bg-amber-50/50 text-slate-700 border-amber-200 hover:border-amber-300 active:scale-95'
                                 }`}
-                            title="홈페이지(imhc.co.kr)에서 최신 의뢰를 즉시 가져옵니다"
+                            title="최신 신규 의뢰를 즉시 가져옵니다"
                         >
                             <RefreshCw size={16} className={`${isSyncing ? 'animate-spin text-amber-600' : 'text-slate-500'}`} />
                             <span>{isSyncing ? '동기화 중...' : '신규 의뢰 새로고침'}</span>

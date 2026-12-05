@@ -64,8 +64,9 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onDismi
 
     const arrivalSummary = useMemo(() => {
         const mailCount = cleanReferrals.filter(p => p.source === 'mail').length;
-        const webCount = cleanReferrals.length - mailCount;
-        return [webCount > 0 ? `홈페이지 ${webCount}건` : '', mailCount > 0 ? `메일 ${mailCount}건` : ''].filter(Boolean).join(', ');
+        const otherCount = cleanReferrals.length - mailCount;
+        if (mailCount === 0) return `${cleanReferrals.length}건`;
+        return [otherCount > 0 ? `신규 ${otherCount}건` : '', `메일 ${mailCount}건`].filter(Boolean).join(', ');
     }, [cleanReferrals]);
 
     const shownReferrals = useMemo(() => cleanReferrals.filter(p => (

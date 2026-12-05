@@ -59,10 +59,7 @@ export function normalizeBudgetItemBeforeSuffixOnlyRule(name: string): string {
     return normalized;
 }
 
-const OFFICE_ENDING = /(분소|지소|센터|지원팀|팀)$/;
-const STANDARD_TEAM_KEYWORDS = ['증진', '회복', '자살', '아동'];
-
-export const BASE_BUDGET_TEAMS = ['공통', '회복', '증진', '자살'] as const;
+const OFFICE_ENDING = /(예방센터|분소|지소|센터|지원팀|팀)$/;
 
 export function shortTeamLabel(teamName?: string): string {
     const name = (teamName || '').trim();
@@ -70,8 +67,8 @@ export function shortTeamLabel(teamName?: string): string {
 }
 
 export function buildBudgetTeams(configuredTeams: string[] = [], subTeamParent: string = ''): string[] {
-    const result: string[] = [...BASE_BUDGET_TEAMS];
-    const appendIfCustom = (teamName: string) => {
+    const result: string[] = ['공통'];
+    const appendTeam = (teamName: string) => {
         const trimmed = (teamName || '').trim();
         if (!trimmed) return;
         const label = shortTeamLabel(trimmed);
@@ -79,13 +76,10 @@ export function buildBudgetTeams(configuredTeams: string[] = [], subTeamParent: 
     };
 
     for (const team of configuredTeams) {
-        const trimmed = (team || '').trim();
-        if (!trimmed) continue;
-        if (STANDARD_TEAM_KEYWORDS.some((kw) => trimmed.includes(kw))) continue;
-        appendIfCustom(trimmed);
+        appendTeam(team);
     }
     if (subTeamParent) {
-        appendIfCustom(subTeamParent);
+        appendTeam(subTeamParent);
     }
     return result;
 }
@@ -93,15 +87,15 @@ export function buildBudgetTeams(configuredTeams: string[] = [], subTeamParent: 
 export function normalizeDepartmentName(name?: string, configuredTeams: string[] = []): string {
     const text = (name || '').trim();
     if (!text) return '';
-    if (text.includes('증진')) return '증진';
-    if (text.includes('회복')) return '회복';
-    if (text.includes('자살')) return '자살';
-    if (text.includes('아동')) return '아동청소년';
     for (const team of configuredTeams) {
         const trimmedTeam = (team || '').trim();
         const label = shortTeamLabel(trimmedTeam);
         if (label && (text === trimmedTeam || text.includes(label))) return label;
     }
+    if (text.includes('증진')) return '증진';
+    if (text.includes('회복')) return '회복';
+    if (text.includes('자살')) return '자살';
+    if (text.includes('아동')) return '아동청소년';
     return shortTeamLabel(text);
 }
 
@@ -111,14 +105,14 @@ export function inferDepartmentFromText(
     configuredTeams: string[] = []
 ): string {
     const combined = `${projectName || ''} ${budgetItem || ''}`;
-    if (combined.includes('회복')) return '회복';
-    if (combined.includes('증진')) return '증진';
-    if (combined.includes('자살')) return '자살';
-    if (combined.includes('아동')) return '아동청소년';
     for (const team of configuredTeams) {
         const label = shortTeamLabel(team);
         if (label && combined.includes(label)) return label;
     }
+    if (combined.includes('회복')) return '회복';
+    if (combined.includes('증진')) return '증진';
+    if (combined.includes('자살')) return '자살';
+    if (combined.includes('아동')) return '아동청소년';
     return '공통';
 }
 

@@ -28,29 +28,48 @@ const budgetImport = await loadTsModule('../components/budget/budgetImport.ts');
 describe('budget team chips from orgConfig', () => {
     const neutralTeams = ['증진팀', '회복팀', '자살예방센터', '아동청소년'];
 
-    it('omits branch chips on a fresh install with no branch configured', () => {
+    it('omits branch chips on a fresh install with no branch configured and keeps all configured teams in order', () => {
         assert.deepEqual(
             budgetYear.buildBudgetTeams(neutralTeams, ''),
-            ['공통', '회복', '증진', '자살']
+            ['공통', '증진', '회복', '자살', '아동청소년']
         );
     });
 
-    it('keeps 남부 when the centre has 남부분소 configured', () => {
+    it('keeps 남부 when the centre has 남부분소 configured (Icheon-style config)', () => {
+        const icheonTeams = ['증진팀', '회복지원팀', '자살예방센터', '아동청소년', '남부분소'];
         assert.deepEqual(
-            budgetYear.buildBudgetTeams([...neutralTeams, '남부분소'], '남부분소'),
-            ['공통', '회복', '증진', '자살', '남부']
+            budgetYear.buildBudgetTeams(icheonTeams, '남부분소'),
+            ['공통', '증진', '회복', '자살', '아동청소년', '남부']
+        );
+    });
+
+    it('uses only configured teams without hardcoded Icheon defaults (Sasang-style config)', () => {
+        const sasangTeams = ['아동청소년팀', '동광재활팀', '기타'];
+        assert.deepEqual(
+            budgetYear.buildBudgetTeams(sasangTeams, ''),
+            ['공통', '아동청소년', '동광재활', '기타']
         );
     });
 
     it('follows a renamed branch such as 북부분소 or 여주지소', () => {
         assert.deepEqual(
             budgetYear.buildBudgetTeams([...neutralTeams, '북부분소'], '북부분소'),
-            ['공통', '회복', '증진', '자살', '북부']
+            ['공통', '증진', '회복', '자살', '아동청소년', '북부']
         );
         assert.deepEqual(
             budgetYear.buildBudgetTeams([...neutralTeams, '여주지소'], ''),
-            ['공통', '회복', '증진', '자살', '여주']
+            ['공통', '증진', '회복', '자살', '아동청소년', '여주']
         );
+    });
+
+    it('normalizes uploaded departments against Sasang-style and Icheon-style configured teams', () => {
+        const sasangTeams = ['아동청소년팀', '동광재활팀', '기타'];
+        assert.equal(budgetYear.normalizeDepartmentName('아동청소년팀', sasangTeams), '아동청소년');
+        assert.equal(budgetYear.normalizeDepartmentName('동광재활팀', sasangTeams), '동광재활');
+        assert.equal(budgetYear.normalizeDepartmentName('기타', sasangTeams), '기타');
+        const icheonTeams = ['증진팀', '회복지원팀', '자살예방센터', '아동청소년', '남부분소'];
+        assert.equal(budgetYear.normalizeDepartmentName('회복지원팀', icheonTeams), '회복');
+        assert.equal(budgetYear.normalizeDepartmentName('자살예방센터', icheonTeams), '자살');
     });
 });
 

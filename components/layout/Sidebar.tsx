@@ -155,7 +155,7 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
                                         <span className="ml-3 text-sm truncate">{pageTitle}</span>
                                     )}
 
-                                    {page === 'home' && pendingCount && pendingCount > 0 && (
+                                    {page === 'home' && pendingCount !== undefined && pendingCount > 0 && (
                                         <span className={`absolute ${isCollapsed ? 'top-1 right-1' : 'top-3 right-3'} w-5 h-5 bg-rose-500 text-white text-[10px] font-black rounded-full flex items-center justify-center shadow-md animate-pulse`}>
                                             {pendingCount > 9 ? '9+' : pendingCount}
                                         </span>

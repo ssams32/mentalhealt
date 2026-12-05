@@ -19,6 +19,7 @@ import ToggleSwitch from '../common/ToggleSwitch';
 import FilePreviewModal from '../common/FilePreviewModal';
 import { apiClient } from '../../services/apiClient';
 import { todayKST } from '../../utils/date';
+import { filterStaffByTeam, resolveAssigneeForTeam } from '../../utils/teamStaffFilter';
 import MhisFillButton from '../mhis/MhisFillButton';
 
 declare var _: any;
@@ -227,8 +228,15 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 referralData.reason ? `\n[의뢰이유]\n${referralData.reason}` : ''
             ].filter(Boolean).join('\n');
 
-            const isExternal = !!(referralData.externalIdx || referralData.isWebsiteReferral);
-            const initialNotes: ReferralNote[] = (referralData.reason || isExternal) && summaryParts ? [{
+            const isExternalSource = !!(
+                referralData.externalIdx ||
+                referralData.source === 'website' ||
+                referralData.source === 'homepage' ||
+                referralData.source === 'web' ||
+                referralData.source === 'mail'
+            );
+            const isMarkedNew = !!(referralData.externalIdx || referralData.isWebsiteReferral);
+            const initialNotes: ReferralNote[] = (referralData.reason || isExternalSource) && summaryParts ? [{
                 id: `note_${Date.now()}`,
                 content: summaryParts,
                 createdAt: new Date().toISOString(),
@@ -242,16 +250,19 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                     ? parseInt(String(referralData.age), 10)
                     : '';
 
+            const configuredTeams = getTeams();
+            const defaultTeam = (currentUser?.team && configuredTeams.includes(currentUser.team) ? currentUser.team : configuredTeams[0]) as Team;
+
             setFormData({
                 requestDate: referralData.requestDate || (referralData.externalReceivedAt ? String(referralData.externalReceivedAt).split('T')[0].split(' ')[0] : todayKST()),
-                team: (currentUser?.team || getTeams()[0]) as Team,
+                team: defaultTeam,
                 closureStatus: '미종결',
                 diagnosisProtectionRequest: false,
                 writtenRequest: false,
                 phoneRequest: false,
                 policeIntervention: false,
                 reply: false,
-                isWebsiteReferral: isExternal,
+                isWebsiteReferral: isMarkedNew,
                 criLevel: 'c',
                 attachments: [],
                 ...referralData, // spread incoming data
@@ -266,16 +277,16 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
 
             setPreviewFile(null);
 
-            // [NEW] Trigger PNG Summary Generation for new external imports
-            // Only trigger if it's a NEW import (not editing) and doesn't already have the summary
             const hasExistingSummary = referralData.attachments?.some((a: any) => a.name && a.name.startsWith('[홈페이지의뢰요약]'));
             if (referralData.externalIdx && referralData.source !== 'mail' && !hasExistingSummary && (!isEditing || !referralData.refNo)) {
                 setTimeout(() => setIsGeneratingImage(true), 1000);
             }
         } else if (!isEditing) {
+            const configuredTeams = getTeams();
+            const defaultTeam = (currentUser?.team && configuredTeams.includes(currentUser.team) ? currentUser.team : configuredTeams[0]) as Team;
             setFormData({
                 requestDate: todayKST(),
-                team: (currentUser?.team || getTeams()[0]) as Team,
+                team: defaultTeam,
                 region: getRegions()[0],
                 closureStatus: '미종결',
                 diagnosisProtectionRequest: false,
@@ -438,8 +449,12 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         if (onCancel) onCancel();
     };
 
-    // Generate staff list from registered users
     const staffList = users.map(u => ({ name: u.name, team: u.team }));
+    const configuredTeams = getTeams();
+    const effectiveTeam = (formData.team && configuredTeams.includes(formData.team))
+        ? formData.team
+        : (configuredTeams[0] || formData.team || '');
+    const filteredStaffList = filterStaffByTeam(staffList, effectiveTeam);
 
     // Official Document Attachment Handlers
     const officialDocInputRef = useRef<HTMLInputElement>(null);
@@ -561,9 +576,11 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 updated.requestAgency = value;
             }
 
-            // [NEW] Clear subTeam if team is changed away from the sub-team parent team
-            if (name === 'team' && getSubTeamsFor(value).length === 0) {
-                updated.subTeam = '';
+            if (name === 'team') {
+                if (getSubTeamsFor(value).length === 0) {
+                    updated.subTeam = '';
+                }
+                updated.assignee = resolveAssigneeForTeam(prev.assignee, value, staffList);
             }
 
             // Auto-save logic
@@ -1039,7 +1056,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 <ToggleSwitch checked={!!formData.policeIntervention} onChange={(val) => handleToggleChange('policeIntervention', val)} />
                             </div>
                             <div className="flex items-center justify-between py-1">
-                                <span className="text-[11px] font-black text-indigo-700">홈페이지 의뢰</span>
+                                <span className="text-[11px] font-black text-indigo-700">신규 의뢰로 표시</span>
                                 <ToggleSwitch checked={!!formData.isWebsiteReferral} onChange={(val) => handleToggleChange('isWebsiteReferral', val)} />
                             </div>
                         </div>
@@ -1056,16 +1073,16 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                         <div className="grid grid-cols-2 gap-3">
                             <div>
                                 <label className={labelClass}>담당팀 <span className="text-red-500">*</span></label>
-                                <select name="team" value={formData.team || getTeams()[0]} onChange={handleInputChange} className={inputClass}>
-                                    {getTeams().map(t => <option key={t} value={t}>{t}</option>)}
+                                <select name="team" value={effectiveTeam} onChange={handleInputChange} className={inputClass}>
+                                    {configuredTeams.map(t => <option key={t} value={t}>{t}</option>)}
                                 </select>
                             </div>
-                            {getSubTeamsFor(formData.team).length > 0 && (
+                            {getSubTeamsFor(effectiveTeam).length > 0 && (
                                 <div className="animate-in slide-in-from-top-1 duration-300">
-                                    <label className={labelClass}>{formData.team} 세부 분류 <span className="text-red-500">*</span></label>
+                                    <label className={labelClass}>{effectiveTeam} 세부 분류 <span className="text-red-500">*</span></label>
                                     <select name="subTeam" value={formData.subTeam || ''} onChange={handleInputChange} className={`${inputClass} border-indigo-200 bg-indigo-50/30`}>
                                         <option value="">분류 선택</option>
-                                        {getSubTeamsFor(formData.team).map(st => <option key={st} value={st}>{st}</option>)}
+                                        {getSubTeamsFor(effectiveTeam).map(st => <option key={st} value={st}>{st}</option>)}
                                     </select>
                                 </div>
                             )}
@@ -1073,7 +1090,10 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 <label className={labelClass}>담당자 <span className="text-red-500">*</span></label>
                                 <select name="assignee" value={formData.assignee || ''} onChange={handleInputChange} className={inputClass} required>
                                     <option value="">담당자 선택</option>
-                                    {staffList.map(s => <option key={s.name} value={s.name}>{s.name}</option>)}
+                                    {filteredStaffList.map(s => <option key={s.name} value={s.name}>{s.name}</option>)}
+                                    {formData.assignee && !filteredStaffList.some(s => s.name === formData.assignee) && (
+                                        <option value={formData.assignee}>{formData.assignee}</option>
+                                    )}
                                 </select>
                             </div>
                             <div>

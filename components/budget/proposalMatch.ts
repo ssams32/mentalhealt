@@ -35,7 +35,7 @@ export function normalizeBudgetItem(name?: string): string {
     return name.trim().replace(/[\s\u00A0]*외[\s\u00A0]*\d+[\s\u00A0]*건.*$/, '').trim();
 }
 
-const OFFICE_ENDING = /(분소|지소|센터|지원팀|팀)$/;
+const OFFICE_ENDING = /(예방센터|분소|지소|센터|지원팀|팀)$/;
 
 function shortTeamLabel(teamName?: string): string {
     const name = (teamName || '').trim();
@@ -45,15 +45,15 @@ function shortTeamLabel(teamName?: string): string {
 function normalizeDepartmentName(name?: string, configuredTeams: string[] = []): string {
     const text = (name || '').trim();
     if (!text) return '';
-    if (text.includes('증진')) return '증진';
-    if (text.includes('회복')) return '회복';
-    if (text.includes('자살')) return '자살';
-    if (text.includes('아동')) return '아동청소년';
     for (const team of configuredTeams) {
         const trimmedTeam = (team || '').trim();
         const label = shortTeamLabel(trimmedTeam);
         if (label && (text === trimmedTeam || text.includes(label))) return label;
     }
+    if (text.includes('증진')) return '증진';
+    if (text.includes('회복')) return '회복';
+    if (text.includes('자살')) return '자살';
+    if (text.includes('아동')) return '아동청소년';
     return shortTeamLabel(text);
 }
 
