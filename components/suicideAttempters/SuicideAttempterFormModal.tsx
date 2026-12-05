@@ -294,24 +294,24 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
         <>
             <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-[var(--modal-padding)] transition-opacity duration-300">
                 <div className="bg-white rounded-3xl shadow-2xl w-full max-w-[var(--modal-w-2xl)] max-h-[var(--modal-max-h)] overflow-hidden flex flex-col transform transition-all duration-300 scale-100">
-                    <div className="p-[var(--modal-padding)] border-b border-slate-100 flex justify-between items-center bg-white sticky top-0 z-10">
-                        <div>
-                            <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+                    <div className="p-[var(--modal-padding)] border-b border-slate-100 flex flex-col gap-3 md:flex-row md:justify-between md:items-center bg-white sticky top-0 z-10">
+                        <div className="w-full md:w-auto min-w-0">
+                            <h2 className="text-2xl font-black text-slate-900 tracking-tight break-keep">
                                 {isEditing ? '자살시도자 정보 수정' : '자살시도자 신규 등록'}
                             </h2>
-                            <p className="text-sm text-slate-500 mt-1 font-medium">
+                            <p className="text-sm text-slate-500 mt-1 font-medium break-keep">
                                 {isEditing ? '등록된 정보를 수정하고 관리합니다.' : '새로운 자살시도자 정보를 등록합니다.'}
                             </p>
                         </div>
-                        <div className="flex items-center gap-3">
-                            <div className="flex items-center gap-2 bg-slate-50 p-1 rounded-2xl border border-slate-200/50 shadow-sm mr-2">
+                        <div className="flex items-center justify-between md:justify-end gap-2 md:gap-3 w-full md:w-auto">
+                            <div className="flex flex-wrap items-center gap-1.5 md:gap-2 bg-slate-50 p-1 rounded-2xl border border-slate-200/50 shadow-sm md:mr-2">
                                 {/* Action Buttons Anchored to Header - V15.1 */}
                                 <button
                                     type="button"
                                     onClick={() => setIsAttachmentModalOpen(true)}
-                                    className="flex items-center gap-2 px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-xl font-bold text-xs transition-all border border-indigo-100"
+                                    className="flex items-center gap-2 px-3 md:px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-xl font-bold text-xs transition-all border border-indigo-100 shrink-0 whitespace-nowrap"
                                 >
-                                    <PaperclipIcon className="inline-block w-[1em] h-[1em]" />
+                                    <PaperclipIcon className="inline-block w-[1em] h-[1em] shrink-0" />
                                     첨부파일 관리
                                     {formData.attachments && formData.attachments.length > 0 && (
                                         <span className="bg-indigo-600 text-white text-[10px] w-5 h-5 flex items-center justify-center rounded-full border-2 border-white font-black">
@@ -320,14 +320,14 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                     )}
                                 </button>
 
-                                <div className="h-6 w-px bg-slate-200 mx-1"></div>
+                                <div className="hidden md:block h-6 w-px bg-slate-200 mx-1"></div>
 
                                 {isEditing && currentUser.role === 'admin' && (
-                                    <button type="button" onClick={handleDelete} disabled={isDeleting} className="px-4 py-2 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-xl font-black transition-all text-xs border border-rose-100 disabled:opacity-50">
+                                    <button type="button" onClick={handleDelete} disabled={isDeleting} className="px-3 md:px-4 py-2 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-xl font-black transition-all text-xs border border-rose-100 disabled:opacity-50 shrink-0 whitespace-nowrap">
                                         {isDeleting ? '삭제 중...' : '삭제'}
                                     </button>
                                 )}
-                                <button type="button" onClick={handleModalClose} disabled={isSubmitting} className="px-4 py-2 bg-slate-200 text-slate-600 hover:bg-slate-300 rounded-xl font-black transition-all text-xs border border-slate-300/50 disabled:opacity-50">
+                                <button type="button" onClick={handleModalClose} disabled={isSubmitting} className="px-3 md:px-4 py-2 bg-slate-200 text-slate-600 hover:bg-slate-300 rounded-xl font-black transition-all text-xs border border-slate-300/50 disabled:opacity-50 shrink-0 whitespace-nowrap">
                                     취소
                                 </button>
                                 <button
@@ -337,14 +337,14 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                         if (form) form.requestSubmit();
                                     }}
                                     disabled={isSubmitting}
-                                    className="px-6 py-2 bg-slate-900 text-white hover:bg-slate-800 rounded-xl font-black shadow-lg shadow-slate-900/10 transition-all text-xs border border-slate-900 disabled:bg-slate-500 disabled:border-slate-500 flex items-center gap-2"
+                                    className="px-4 md:px-6 py-2 bg-slate-900 text-white hover:bg-slate-800 rounded-xl font-black shadow-lg shadow-slate-900/10 transition-all text-xs border border-slate-900 disabled:bg-slate-500 disabled:border-slate-500 flex items-center gap-2 shrink-0 whitespace-nowrap"
                                 >
                                     {isSubmitting && <Loader2Icon className="inline-block w-[1em] h-[1em] animate-spin" />}
                                     {isSubmitting ? '저장 중...' : '저장하기'}
                                 </button>
                             </div>
 
-                            <button onClick={handleModalClose} className="p-2 hover:bg-slate-100 rounded-full transition-colors">
+                            <button onClick={handleModalClose} className="p-2 hover:bg-slate-100 rounded-full transition-colors shrink-0">
                                 <XIcon className="inline-block w-[1em] h-[1em] text-slate-400 text-xl" />
                             </button>
                         </div>

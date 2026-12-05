@@ -858,13 +858,13 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         <form onSubmit={handleSubmit} className={`relative flex flex-col flex-1 h-full bg-white ${mode === 'workspace' ? '' : 'rounded-[2.5rem] overflow-hidden'}`}>
             {/* Header / Command Bar - Unified for Workspace or Modal */}
             <div className={`relative z-30 ${theme.bg} border-b ${theme.border} shadow-sm flex flex-col px-6 py-4 shrink-0 transition-all duration-500`}>
-                <div className={`flex items-center justify-between mb-3 border-b ${theme.divider} pb-3`}>
-                    <div className="flex items-center gap-3">
-                        <div className={`w-1.5 h-5 ${theme.accent} rounded-full shadow-sm`}></div>
-                        <h2 className="text-xl font-black text-slate-800 leading-none">
+                <div className={`flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-3 border-b ${theme.divider} pb-3`}>
+                    <div className={`flex items-center gap-3 w-full md:w-auto min-w-0 ${mode === 'modal' ? 'pr-10 md:pr-0' : ''}`}>
+                        <div className={`w-1.5 h-5 ${theme.accent} rounded-full shadow-sm shrink-0`}></div>
+                        <h2 className="text-xl font-black text-slate-800 leading-tight md:leading-none break-keep">
                             {isEditing ? (formData.name || '대상자 정보') : '신규 의뢰 등록'}
                             {isEditing && (
-                                <div className="inline-flex items-center gap-1.5 ml-3 align-middle">
+                                <div className="inline-flex flex-wrap items-center gap-1.5 ml-3 align-middle">
                                     <span className={`px-2 py-0.5 ${theme.badge} text-[10px] font-bold rounded-md shadow-sm border ${theme.badgeBorder}`}>
                                         의뢰번호: {formData.refNo || 'NO ID'}
                                     </span>
@@ -882,8 +882,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                             )}
                         </h2>
                     </div>
-                    <div className="flex items-start gap-2 pt-1 h-[56px]">
-                        <div className="flex flex-col items-end justify-center mr-2 h-[38px]">
+                    <div className={`flex flex-wrap items-center justify-end md:items-start gap-2 md:pt-1 md:h-[56px] w-full md:w-auto ${mode === 'modal' ? 'md:pr-12' : ''}`}>
+                        <div className="hidden md:flex flex-col items-end justify-center mr-2 h-[38px]">
                             {/* Status moved below manual save button */}
                         </div>
 
@@ -892,9 +892,9 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                             <button
                                 type="button"
                                 onClick={handleDelete}
-                                className={`flex items-center gap-1.5 px-3 py-1.5 h-9 ${theme.text} hover:bg-white/50 rounded-lg font-black text-xs transition-all`}
+                                className={`flex items-center gap-1.5 px-3 py-1.5 h-9 ${theme.text} hover:bg-white/50 rounded-lg font-black text-xs transition-all shrink-0 whitespace-nowrap`}
                             >
-                                <Trash2 size={14} />
+                                <Trash2 size={14} className="shrink-0" />
                                 <span>기록 삭제</span>
                             </button>
                         )}
@@ -903,12 +903,12 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                             <button
                                 type="button"
                                 onClick={handleCancelWithSave}
-                                className="px-4 py-1.5 h-9 text-slate-500 hover:bg-slate-100/50 rounded-lg font-black text-xs transition-all"
+                                className="px-4 py-1.5 h-9 text-slate-500 hover:bg-slate-100/50 rounded-lg font-black text-xs transition-all shrink-0 whitespace-nowrap"
                             >
                                 취소
                             </button>
                         )}
-                        <div className="relative flex flex-col items-center justify-start ml-2 w-[130px] shrink-0">
+                        <div className="relative flex flex-col items-center justify-start md:ml-2 w-[130px] shrink-0">
                             <button
                                 type="submit"
                                 disabled={isSubmitting}
