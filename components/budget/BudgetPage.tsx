@@ -2429,8 +2429,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     </div>
                 </div>
 
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-3">
-                    <div className="flex bg-gray-100 p-1 rounded-xl w-full md:w-auto" role="group" aria-label="연도 선택">
+                <div className="flex flex-col md:flex-row md:flex-wrap justify-between items-start md:items-end gap-3">
+                    <div className="flex bg-gray-100 p-1 rounded-xl w-full md:w-auto shrink-0" role="group" aria-label="연도 선택">
                         {yearOptions.map(y => (
                             <button
                                 key={y}
@@ -2441,7 +2441,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             </button>
                         ))}
                     </div>
-                    <div className="flex bg-gray-100 p-1 rounded-xl w-full md:w-auto">
+                    <div className="flex bg-gray-100 p-1 rounded-xl w-full md:w-auto shrink-0 max-w-full overflow-x-auto no-scrollbar">
                         <button
                             onClick={() => setActiveTab('status')}
                             className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'status' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
@@ -2480,7 +2480,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         )}
                     </div>
 
-                    <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto pb-1 md:pb-0 no-scrollbar">
+                    <div className="flex items-center gap-2 w-full md:w-auto min-w-0 overflow-x-auto pb-1 md:pb-0 no-scrollbar">
                         <div className="flex gap-1">
                             <button
                                 onClick={() => setFilter({ ...filter, department: undefined })}
