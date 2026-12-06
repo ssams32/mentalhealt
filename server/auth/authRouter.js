@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { createAsyncRouter } from '../http/asyncRouter.js';
 import { parseSessionCookie } from './authMiddleware.js';
 import { verifyStateChangingOrigin } from './csrfProtection.js';
 import { isPasswordChangeRecommended } from './passwordPolicy.js';
@@ -10,7 +10,7 @@ import { createLoginThrottle, normalizeLoginThrottleKey } from './loginThrottle.
  */
 
 export function createAuthRouter(authService, requireAuthMiddleware, options = {}) {
-    const router = Router();
+    const router = createAsyncRouter();
     // [P0-D2] 최초 관리자 bootstrap 콜백 (server.js에서 주입). Users가 비어있을 때만 동작.
     const { ensureInitialAdmin, recordAccess = async () => {} } = options;
     const loginThrottle = createLoginThrottle();

@@ -193,14 +193,19 @@ export function requireDepartmentScope(getResourceTeamFn, getResourceAssigneeFn)
 
         const role = String(req.auth.role || 'user').toLowerCase();
         if (role === 'admin') {
-            return next(); // Full scope
+            return next();
         }
 
-        const resourceTeam = typeof getResourceTeamFn === 'function' ? getResourceTeamFn(req) : null;
-        const resourceAssignee = typeof getResourceAssigneeFn === 'function' ? getResourceAssigneeFn(req) : null;
+        const rawResourceTeam = typeof getResourceTeamFn === 'function' ? getResourceTeamFn(req) : null;
+        const resourceTeam = typeof rawResourceTeam === 'string' ? rawResourceTeam.trim() : '';
+        const rawResourceAssignee = typeof getResourceAssigneeFn === 'function' ? getResourceAssigneeFn(req) : null;
+        const resourceAssignee = rawResourceAssignee !== null && rawResourceAssignee !== undefined
+            ? String(rawResourceAssignee).trim()
+            : '';
 
         if (role === 'manager') {
-            if (resourceTeam && resourceTeam !== req.auth.team) {
+            const managerTeam = typeof req.auth.team === 'string' ? req.auth.team.trim() : '';
+            if (!resourceTeam || !managerTeam || resourceTeam !== managerTeam) {
                 return res.status(403).json({
                     error: {
                         code: 'FORBIDDEN',
@@ -211,8 +216,25 @@ export function requireDepartmentScope(getResourceTeamFn, getResourceAssigneeFn)
             return next();
         }
 
-        // Regular user: must be assigned
-        if (resourceAssignee && String(resourceAssignee) !== String(req.auth.userId) && String(resourceAssignee) !== String(req.auth.name)) {
+        if (!resourceTeam) {
+            return res.status(403).json({
+                error: {
+                    code: 'FORBIDDEN',
+                    message: '소속 부서가 지정되지 않은 리소스에는 접근할 수 없습니다.'
+                }
+            });
+        }
+
+        const actorId = req.auth.id !== undefined && req.auth.id !== null ? String(req.auth.id).trim() : '';
+        const actorName = typeof req.auth.name === 'string' ? req.auth.name.trim() : '';
+        const isAssigned = Boolean(
+            resourceAssignee && (
+                (actorId && resourceAssignee === actorId) ||
+                (actorName && resourceAssignee === actorName)
+            )
+        );
+
+        if (!isAssigned) {
             return res.status(403).json({
                 error: {
                     code: 'FORBIDDEN',

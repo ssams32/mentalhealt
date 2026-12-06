@@ -4,6 +4,7 @@ import { CheckCircle2, ClipboardCheck, Printer, RefreshCw } from 'lucide-react';
 import { User } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import { todayKST } from '../../utils/date';
+import { isPermissionFlagGranted } from '../../utils/permissionFlags';
 import { getOrgName } from '../../services/orgConfig';
 import { inventoryReportOf, roomProgressOf } from '../../utils/inventoryReport';
 import { assetApi } from './assetApi';
@@ -56,7 +57,10 @@ const REPORT_COLUMN_WIDTHS = ['6%', '17%', '18%', '14%', '12%', '19%', '14%'];
 const hasAuditFlag = (user: User) => {
     const permissions = user.permissions as unknown;
     if (Array.isArray(permissions)) return permissions.includes(AUDIT_FLAG);
-    return Boolean(permissions && (permissions as Record<string, unknown>)[AUDIT_FLAG]);
+    if (permissions && typeof permissions === 'object') {
+        return isPermissionFlagGranted((permissions as Record<string, unknown>)[AUDIT_FLAG]);
+    }
+    return false;
 };
 const isWaiting = (target: Target) => target.status === 'UNCHECKED' || target.status === 'RECHECK_REQUESTED';
 const needsReview = (target: Target) => target.check?.approvalStatus === 'PENDING';

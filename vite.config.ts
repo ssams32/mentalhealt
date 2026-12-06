@@ -51,7 +51,6 @@ export default defineConfig(({ mode }) => {
         'lucide-react',
         'recharts',
         'lodash',
-        'uuid',
       ],
     },
   };

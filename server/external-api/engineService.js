@@ -10,6 +10,7 @@ import {
   HomepageIntegrationError,
   ENGINE_ERROR_CODES,
 } from "./engineErrors.js";
+import { mutatePendingReferrals } from "../referrals/pendingReferralsMutex.js";
 
 const SOURCE_CHANNEL = "homepage-api";
 
@@ -423,13 +424,25 @@ export class HomepageEngineService {
   }
 
   async _appendAndPersist(name, newItems, idKey) {
-    const current = this.getData(name, []);
-    const existing = Array.isArray(current) ? current : [];
     const newIds = new Set(
       newItems
         .map((item) => item && item[idKey])
         .filter((id) => id !== undefined && id !== null && id !== ""),
     );
+    if (name === "PendingReferrals") {
+      await mutatePendingReferrals(
+        { getData: this.getData, persistData: this.persistData },
+        (existing) => {
+          const kept = existing.filter(
+            (item) => !(item && newIds.has(item[idKey])),
+          );
+          return [...kept, ...newItems];
+        },
+      );
+      return;
+    }
+    const current = this.getData(name, []);
+    const existing = Array.isArray(current) ? current : [];
     const kept = existing.filter(
       (item) => !(item && newIds.has(item[idKey])),
     );

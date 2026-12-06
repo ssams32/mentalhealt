@@ -6,6 +6,52 @@ import { getRegions } from '../../services/orgConfig';
 import DocumentAttachmentModal from '../common/document-modal/DocumentAttachmentModal';
 import { todayKST } from '../../utils/date';
 
+export function nextSuicideAttempterUid(
+    allReferrals: readonly { uid?: string | null }[],
+    preferredYear?: number | string,
+): string {
+    const year = String(preferredYear ?? todayKST().slice(0, 4));
+    const taken = new Set(allReferrals.map(r => String(r?.uid ?? '').trim()).filter(Boolean));
+    let maxSeq = 0;
+    for (const id of taken) {
+        if (!id.startsWith(`${year}-`)) continue;
+        const seq = parseInt(id.slice(year.length + 1), 10);
+        if (!Number.isNaN(seq) && seq > maxSeq) maxSeq = seq;
+    }
+    let nextSeq = maxSeq + 1;
+    let candidate = `${year}-${String(nextSeq).padStart(3, '0')}`;
+    while (taken.has(candidate)) {
+        nextSeq += 1;
+        candidate = `${year}-${String(nextSeq).padStart(3, '0')}`;
+    }
+    return candidate;
+}
+
+export function parseEightDigitBirthDate(
+    rawValue: unknown,
+    currentYear = Number(todayKST().slice(0, 4)),
+): { valid: boolean; age?: number; formatted?: string } {
+    const text = String(rawValue ?? '').trim();
+    if (!text) return { valid: true };
+    const digits = text.replace(/[^0-9]/g, '');
+    if (digits.length !== 8) return { valid: false };
+    const year = parseInt(digits.slice(0, 4), 10);
+    const month = parseInt(digits.slice(4, 6), 10);
+    const day = parseInt(digits.slice(6, 8), 10);
+    if (year < 1900 || year > currentYear || month < 1 || month > 12) {
+        return { valid: false };
+    }
+    const maxDays = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    if (day < 1 || day > maxDays) return { valid: false };
+    const age = currentYear - year;
+    if (age < 0 || age > 130) return { valid: false };
+    return {
+        valid: true,
+        age,
+        formatted: `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}`,
+    };
+}
+
 
 interface SuicideAttempterFormModalProps {
     isOpen: boolean;
@@ -68,30 +114,26 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                     setIsRequestAgencyCustom(true);
                 }
             } else {
-                // Try to recover from sessionStorage first for new records
                 const saved = sessionStorage.getItem('pending_sa_registration');
+                let recovered: Partial<SuicideAttempterReferral> | null = null;
                 if (saved) {
                     try {
                         const parsed = JSON.parse(saved);
-                        // If it's a different year or something, we might want to refresh the ID, 
-                        // but usually, we want to keep it.
-                        setFormData(parsed);
+                        if (parsed && typeof parsed === 'object') {
+                            recovered = parsed;
+                        }
                     } catch (e) {
                         console.error('Failed to recover form data', e);
                     }
+                }
+                if (recovered) {
+                    const uidConflict = !recovered.uid || allReferrals.some(r => r.uid === recovered!.uid);
+                    const safeUid = uidConflict
+                        ? nextSuicideAttempterUid(allReferrals, (/^(\d{4})-/.exec(String(recovered.uid || '')) || [])[1])
+                        : recovered.uid;
+                    setFormData({ ...recovered, uid: safeUid });
                 } else {
-                    // Auto-generate Case ID for new records
-                    const year = new Date().getFullYear();
-                    const existingIds = allReferrals
-                        .map(r => r.uid)
-                        .filter(id => id && id.startsWith(`${year}-`));
-
-                    let nextSequence = 1;
-                    if (existingIds.length > 0) {
-                        const maxSeq = Math.max(...existingIds.map(id => parseInt(id.split('-')[1] || '0', 10)));
-                        nextSequence = maxSeq + 1;
-                    }
-                    const newCaseId = `${year}-${String(nextSequence).padStart(3, '0')}`;
+                    const newCaseId = nextSuicideAttempterUid(allReferrals);
 
                     setFormData({
                         uid: newCaseId,
@@ -149,17 +191,11 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                 setFormData(prev => ({ ...prev, requestAgency: value }));
             }
         } else if (name === 'birthDate') {
-            // Auto-calculate Age
-            const cleaned = value.replace(/[^0-9]/g, '');
-            let calculatedAge = formData.age;
-            if (cleaned.length >= 4) {
-                const year = parseInt(cleaned.substring(0, 4), 10);
-                const currentYear = new Date().getFullYear();
-                if (!isNaN(year)) {
-                    calculatedAge = currentYear - year;
-                }
-            }
-            setFormData(prev => ({ ...prev, [name]: value, age: calculatedAge }));
+            const parsedBirth = parseEightDigitBirthDate(value);
+            const nextAge = value.trim() && parsedBirth.valid && parsedBirth.age !== undefined
+                ? parsedBirth.age
+                : formData.age;
+            setFormData(prev => ({ ...prev, [name]: value, age: nextAge }));
         } else if (name === 'processingStatus') {
             // [v5.0 Automation] Service Agreement -> Auto-set Path
             let updates: any = { processingStatus: value };
@@ -200,15 +236,30 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
             }
         }
 
-        const isDuplicate = allReferrals.some(
-            r => r.uid === formData.uid && r.uid !== referralData?.uid
-        );
-        if (isDuplicate) {
-            setError('이미 사용 중인 의뢰번호입니다.');
-            return;
+        if (formData.birthDate && String(formData.birthDate).trim()) {
+            const birthCheck = parseEightDigitBirthDate(formData.birthDate);
+            if (!birthCheck.valid) {
+                setError('생년월일은 8자리 연월일(예: 1990-01-01 또는 19900101)로 입력해 주세요.');
+                return;
+            }
         }
 
-        const finalFormData = { ...formData };
+        let resolvedUid = formData.uid;
+        const isDuplicate = allReferrals.some(
+            r => r.uid === resolvedUid && r.uid !== referralData?.uid
+        );
+        if (isDuplicate) {
+            if (!isEditing) {
+                const preferredYear = (/^(\d{4})-/.exec(String(resolvedUid || '')) || [])[1];
+                resolvedUid = nextSuicideAttempterUid(allReferrals, preferredYear);
+                setFormData(prev => ({ ...prev, uid: resolvedUid }));
+            } else {
+                setError('이미 사용 중인 의뢰번호입니다.');
+                return;
+            }
+        }
+
+        const finalFormData = { ...formData, uid: resolvedUid };
         if (currentNote.trim()) {
             const newNote: ReferralNote = {
                 id: `note_${Date.now()}`,
@@ -380,7 +431,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                             </div>
                             <div className="col-span-12 md:col-span-2">
                                 <label className={labelClass}>나이 <span className="text-red-500">*</span></label>
-                                <input type="number" name="age" value={formData.age || ''} onChange={handleInputChange} className={`${inputClass} !text-[16px] !bg-indigo-50 !border-indigo-200 focus:!bg-white focus:!border-indigo-500`} required />
+                                <input type="number" name="age" min={0} max={130} value={formData.age ?? ''} onChange={handleInputChange} className={`${inputClass} !text-[16px] !bg-indigo-50 !border-indigo-200 focus:!bg-white focus:!border-indigo-500`} required />
                             </div>
                             <div className="col-span-12 md:col-span-2">
                                 <label className={labelClass}>성별</label>

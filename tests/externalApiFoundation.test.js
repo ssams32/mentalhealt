@@ -714,10 +714,14 @@ describe("payloadValidator", () => {
   });
 });
 
-// Summary test count
-describe("Test Suite Summary", () => {
-  test("All test groups defined", () => {
-    // This test just confirms the test file structure
-    assert.ok(true);
+describe("Foundation public module exports", () => {
+  test("exports complete error, URL, config, client, and validator contracts", () => {
+    assert.equal(typeof engineErrors.HomepageIntegrationError, "function");
+    assert.equal(typeof engineErrors.maskForLog, "function");
+    assert.equal(typeof urlValidator.validateHomepageBaseUrl, "function");
+    assert.equal(typeof engineConfig.loadEnvConfig, "function");
+    assert.equal(typeof engineConfig.validateConfig, "function");
+    assert.equal(typeof homepageClient.HomepageClient, "function");
+    assert.equal(typeof payloadValidator.HomepagePayloadValidator, "function");
   });
 });

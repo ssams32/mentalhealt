@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { IspPlan, BriefingMember, BriefingSession, BriefingComment } from '../types';
 import { formatLocalDateKey, parseExcelDateKey } from './date';
+import { sanitizeExcelAoa, sanitizeWorksheetStrings } from './excelSanitize';
 
 /**
  * 상태평가 16개 영역 고정 라벨표 (설계서 §2 표기 기준)
@@ -855,9 +856,10 @@ export const exportBriefingToExcel = (params: {
         return [anonName, goals, counselor, commentText];
     });
 
-    const aoa = [headers, ...rows];
+    const aoa = sanitizeExcelAoa([headers, ...rows]);
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet(aoa);
+    sanitizeWorksheetStrings(ws as any);
 
     // 열 너비 지정
     ws['!cols'] = [

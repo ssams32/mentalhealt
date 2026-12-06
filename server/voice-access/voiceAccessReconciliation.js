@@ -134,32 +134,27 @@ export class VoiceAccessReconciliation {
                 }
             }
 
-            // Active grant checks
             if (grant.status === GRANT_STATUS.ACTIVE) {
                 totalActiveGrants++;
+                const isExpired = Boolean(grant.expiresAt && now > new Date(grant.expiresAt));
 
-                // Duplicate active grant check
-                if (activeUsers.has(grant.userId)) {
-                    issues.push({
-                        code: VOICE_ACCESS_CHECK_CODES.VOICE_ACCESS_DUPLICATE_ACTIVE_GRANT,
-                        severity: 'ERROR',
-                        message: `Multiple active grants detected for userId [${grant.userId}]`,
-                        grantId: grant.id
-                    });
-                }
-                activeUsers.add(grant.userId);
-
-                // Expired active check
-                if (grant.expiresAt) {
-                    const exp = new Date(grant.expiresAt);
-                    if (now > exp) {
+                if (!isExpired) {
+                    if (activeUsers.has(grant.userId)) {
                         issues.push({
-                            code: VOICE_ACCESS_CHECK_CODES.VOICE_ACCESS_GRANT_EXPIRED_ACTIVE,
-                            severity: 'WARNING',
-                            message: `Grant [${grant.id}] is expired but still marked active`,
+                            code: VOICE_ACCESS_CHECK_CODES.VOICE_ACCESS_DUPLICATE_ACTIVE_GRANT,
+                            severity: 'ERROR',
+                            message: `Multiple active grants detected for userId [${grant.userId}]`,
                             grantId: grant.id
                         });
                     }
+                    activeUsers.add(grant.userId);
+                } else {
+                    issues.push({
+                        code: VOICE_ACCESS_CHECK_CODES.VOICE_ACCESS_GRANT_EXPIRED_ACTIVE,
+                        severity: 'WARNING',
+                        message: `Grant [${grant.id}] is expired but still marked active`,
+                        grantId: grant.id
+                    });
                 }
             }
 

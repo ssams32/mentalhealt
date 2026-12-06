@@ -616,11 +616,11 @@ describe('Bundle D: Live server.js end-to-end verification (H-04, H-07, H-23)', 
             const createStaffRes = await fetch(`${baseUrl}/api/users`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Origin: baseUrl, Cookie: adminCookie },
-                body: JSON.stringify({ id: 'legacy_staff', name: '정직원', password: 'pw1234', role: 'staff', team: '증진팀' }),
+                body: JSON.stringify({ id: 'legacy_staff', name: '정직원', password: 'pw123456', role: 'staff', team: '증진팀' }),
             });
             assert.equal(createStaffRes.status, 200);
 
-            const staffCookie = await loginAs('legacy_staff', 'pw1234');
+            const staffCookie = await loginAs('legacy_staff', 'pw123456');
             const meRes = await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: staffCookie } });
             const meJson = await meRes.json();
             assert.equal(meJson.user.role, 'user');
@@ -649,7 +649,7 @@ describe('Bundle D: Live server.js end-to-end verification (H-04, H-07, H-23)', 
             assert.equal(roleChangeRes.status, 200);
             assert.equal((await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: staffCookie } })).status, 401);
 
-            const freshStaffCookie = await loginAs('legacy_staff', 'pw1234');
+            const freshStaffCookie = await loginAs('legacy_staff', 'pw123456');
             assert.equal((await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: freshStaffCookie } })).status, 200);
             const delRes = await fetch(`${baseUrl}/api/users/legacy_staff`, {
                 method: 'DELETE',

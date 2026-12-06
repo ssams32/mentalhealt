@@ -58,10 +58,39 @@ const criRank = (level?: string) => {
  * - unanswered: agency referrals without a reply REPLY_DUE_DAYS after receipt (newest first)
  * `today` is a YYYY-MM-DD date in Korean time.
  */
-export function buildWorkQueue({ referrals, suicideAttempters, today }: {
+function buildAssigneeTeamMap(
+    users?: readonly { name?: string; team?: string; status?: string }[],
+    assigneeTeams?: ReadonlyMap<string, string> | Record<string, string>,
+): Map<string, string> {
+    const map = new Map<string, string>();
+    if (Array.isArray(users)) {
+        for (const u of users) {
+            const name = String(u?.name ?? '').trim();
+            const team = String(u?.team ?? '').trim();
+            if (!name || !team) continue;
+            if (!map.has(name) || u?.status === 'active') {
+                map.set(name, team);
+            }
+        }
+    }
+    if (assigneeTeams instanceof Map) {
+        for (const [k, v] of assigneeTeams.entries()) {
+            if (k && v) map.set(String(k).trim(), String(v).trim());
+        }
+    } else if (assigneeTeams && typeof assigneeTeams === 'object') {
+        for (const [k, v] of Object.entries(assigneeTeams)) {
+            if (k && v) map.set(String(k).trim(), String(v).trim());
+        }
+    }
+    return map;
+}
+
+export function buildWorkQueue({ referrals, suicideAttempters, today, users, assigneeTeams }: {
     referrals: Referral[];
     suicideAttempters: SuicideAttempterReferral[];
     today: string;
+    users?: readonly { name?: string; team?: string; status?: string }[];
+    assigneeTeams?: ReadonlyMap<string, string> | Record<string, string>;
 }): WorkQueue {
     const followUps: WorkQueueItem[] = [];
     const neglected: WorkQueueItem[] = [];
@@ -93,9 +122,18 @@ export function buildWorkQueue({ referrals, suicideAttempters, today }: {
         }
     }
 
+    const teamByAssignee = buildAssigneeTeamMap(users, assigneeTeams);
     for (const sa of suicideAttempters) {
         if (!sa || sa.processingStatus !== '처리중') continue;
-        const base = { kind: 'suicideAttempter' as const, key: sa.uid, name: sa.name, assignee: sa.assignee || '' };
+        const assignee = sa.assignee || '';
+        const resolvedTeam = (sa as { team?: string }).team || teamByAssignee.get(assignee.trim());
+        const base = {
+            kind: 'suicideAttempter' as const,
+            key: sa.uid,
+            name: sa.name,
+            assignee,
+            ...(resolvedTeam ? { team: resolvedTeam } : {}),
+        };
         classifyOpenCase(base, sa, toDateKey(sa.receiptDate), ATTEMPTER_NEGLECT_DAYS);
     }
 

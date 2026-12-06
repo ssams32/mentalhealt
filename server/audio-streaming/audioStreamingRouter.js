@@ -3,7 +3,7 @@
  * Express Router Factory for Mind-ERP OS Authenticated Audio Streaming.
  */
 
-import express from 'express';
+import { createAsyncRouter } from '../http/asyncRouter.js';
 import { AudioStreamingController } from './audioStreamingController.js';
 
 /**
@@ -42,7 +42,7 @@ export function createAudioStreamingRouter(deps = {}) {
         voiceAccessAuthorizer
     });
 
-    const router = express.Router();
+    const router = createAsyncRouter();
 
     // 1. Audio Attachment Download (explicit path segment takes priority)
     router.get('/:id/audio/download', requireAuth, controller.downloadAudio);

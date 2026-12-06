@@ -234,8 +234,27 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
         const avatar = userId === String(currentUser.id) && myAvatar ? myAvatar : known?.avatar ? normalizeAvatar(known.avatar) : avatarFromSeed(userId);
         return { userId, name, avatar };
     };
+    const assetCountByFurnitureId = useMemo(() => {
+        const counts = new Map<string, number>();
+        for (const asset of layout?.assets || []) {
+            if (asset.furnitureId) {
+                counts.set(asset.furnitureId, (counts.get(asset.furnitureId) || 0) + 1);
+            }
+        }
+        return counts;
+    }, [layout?.assets]);
     const people = useMemo(() => objects.filter(object => object.userId).map(object => ({ objectId: object.id, ...personOf(object.userId as string) })), [objects, layout, staff, myAvatar]);
-    const named = objects.filter(object => showAllNames || hasOwnName(object) || object.id === selectedId || object.id === foundObject?.id || assetsOn(object.furnitureId).length > 0);
+    const named = useMemo(
+        () => objects.filter(object => showAllNames || hasOwnName(object) || object.id === selectedId || object.id === foundObject?.id || (object.furnitureId ? (assetCountByFurnitureId.get(object.furnitureId) || 0) > 0 : false)),
+        [objects, showAllNames, selectedId, foundObject?.id, assetCountByFurnitureId],
+    );
+    const officeLabels = useMemo(
+        () => named.map(object => {
+            const count = object.furnitureId ? (assetCountByFurnitureId.get(object.furnitureId) || 0) : 0;
+            return { objectId: object.id, text: `${object.label}${count ? ` (${count})` : ''}` };
+        }),
+        [named, assetCountByFurnitureId],
+    );
 
     return (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
@@ -334,7 +353,7 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                         <Suspense fallback={<p className="text-sm font-bold text-slate-400 p-6">3D 화면을 불러오는 중...</p>}>
                             <div>
                                 <OfficeView3D grid={grid} objects={objects} people={people} selectedId={selectedId} foundId={foundObject?.id || null} editing={editing}
-                                    labels={named.map(object => ({ objectId: object.id, text: `${object.label}${assetsOn(object.furnitureId).length ? ` (${assetsOn(object.furnitureId).length})` : ''}` }))}
+                                    labels={officeLabels}
                                     onSelect={setSelectedId} onMove={moveTo} onUnsupported={() => { setView('2d'); setMessage('이 컴퓨터에서는 3D를 쓸 수 없어 2.5D로 보여 드립니다.'); }} />
                                 <p className="text-[11px] font-bold text-slate-400 mt-1">마우스로 끌면 돌려 볼 수 있고, 휠로 확대·축소합니다. 오른쪽 버튼으로 끌면 옆으로 움직입니다.</p>
                             </div>

@@ -8,7 +8,7 @@ WORKDIR /app
 # 환경변수 증가로 메모리 부족 방지
 ENV NODE_OPTIONS="--max-old-space-size=4096"
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 COPY . .
 # .agents 와 skills 폴더 및 로컬 데이터 폴더 삭제 (데이터 오염 방지)
 RUN rm -rf .agents skills app/data
@@ -36,7 +36,7 @@ ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
 # Copy package files for production deps only
 COPY package*.json ./
-RUN npm install --omit=dev
+RUN npm ci --omit=dev
 
 # 빌드된 프론트엔드 복사
 COPY --from=builder /app/dist-local ./dist

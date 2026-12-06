@@ -5,7 +5,7 @@
  * createSurveyImportRouter 패턴 그대로, 의존성 주입 방식.
  */
 
-import express from "express";
+import { createAsyncRouter } from "../http/asyncRouter.js";
 import {
   HomepageIntegrationError,
   ENGINE_ERROR_CODES,
@@ -115,7 +115,7 @@ export function createExternalApiRouter(deps) {
     auditLogger,
   } = deps;
 
-  const router = express.Router();
+  const router = createAsyncRouter();
 
   // 라우터 레벨에서 관리자 권한 강제 (assetRouter 패턴)
   router.use(requireAuth);

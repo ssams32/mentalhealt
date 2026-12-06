@@ -11,8 +11,16 @@ export function normalizeName(name: unknown): string {
 }
 
 export function normalizeAge(age: unknown): number | null {
-    const n = Number(String(age ?? '').replace(/[^0-9]/g, ''));
-    return Number.isFinite(n) && n > 0 ? n : null;
+    if (age === null || age === undefined) return null;
+    if (typeof age === 'number') {
+        return Number.isFinite(age) && age >= 0 && age <= 130 ? Math.trunc(age) : null;
+    }
+    const text = String(age).trim();
+    if (!text) return null;
+    const match = text.match(/-?\d+/);
+    if (!match) return null;
+    const n = Number(match[0]);
+    return Number.isFinite(n) && n >= 0 && n <= 130 ? n : null;
 }
 
 export function normalizePhone(phone: unknown): string {
@@ -40,14 +48,37 @@ export interface ReferralMatchResult<T> {
     match?: T;
 }
 
+export type ReferralCompositeIndex<T extends ClientLike> = Map<string, T[]>;
+
+export function buildReferralCompositeIndex<T extends ClientLike>(
+    existing: T[] | null | undefined,
+): ReferralCompositeIndex<T> {
+    const index: ReferralCompositeIndex<T> = new Map();
+    if (!Array.isArray(existing)) return index;
+    for (const record of existing) {
+        if (!record) continue;
+        const key = getClientCompositeKey(record);
+        if (!key) continue;
+        const bucket = index.get(key);
+        if (bucket) {
+            bucket.push(record);
+        } else {
+            index.set(key, [record]);
+        }
+    }
+    return index;
+}
+
 export function classifyIncomingReferral<T extends ClientLike>(
     incoming: ClientLike,
-    existing: T[],
+    existingOrIndex: T[] | ReferralCompositeIndex<T>,
 ): ReferralMatchResult<T> {
     const key = getClientCompositeKey(incoming);
     if (!key) return { kind: 'new' };
 
-    const sameClient = existing.filter(r => r && getClientCompositeKey(r) === key);
+    const sameClient = existingOrIndex instanceof Map
+        ? (existingOrIndex.get(key) || [])
+        : existingOrIndex.filter(r => r && getClientCompositeKey(r) === key);
     if (sameClient.length === 0) return { kind: 'new' };
 
     const incomingDate = normalizeDate(incoming.requestDate || incoming.registrationDate);

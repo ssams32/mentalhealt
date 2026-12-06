@@ -1,36 +1,44 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { extractReferral } from './referralExtractor.js';
+import { toKstDateString } from '../../shared/referralDomain.js';
+import { mutatePendingReferrals } from '../referrals/pendingReferralsMutex.js';
 
 const PENDING = 'PendingReferrals';
 const BODY_SOURCE = '메일 본문';
 
 const safeFileName = (name) => name.replace(/[^a-z0-9가-힣._\-]/gi, '_');
-const kstDate = (iso) => new Date(new Date(iso).getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
-/**
- * Puts an analysed mail into the home-screen review list (PendingReferrals) as a website-style
- * pending referral with source "mail". Its attachments, body and original .eml are copied to
- * <attachmentsDir>/mail-<mailKey>/ so staff can open them before and after registration.
- * Each mail is queued once; an item staff already excluded is left as it is.
- */
+export function maskSensitiveMailText(rawText) {
+    if (typeof rawText !== 'string' || rawText.length === 0) return '';
+    return rawText
+        .replace(/(\d{6})\s*-\s*([1-8])\d{6}/g, '$1-*******')
+        .replace(/((?:비밀번호|비번|암호|패스워드|password|pw)\s*[:：=]\s*)([^\s\r\n,;/]+)/gi, '$1[마스킹됨]');
+}
+
 export function createReferralQueue({ getData, persistData, attachmentsDir, store }) {
     function copyFiles(record) {
         const folder = `mail-${record.mailKey}`;
         fs.mkdirSync(path.join(attachmentsDir, folder), { recursive: true });
         const sources = [
             ...(record.attachments || []).map((att, index) => ({
-                name: att.fileName, from: att.storedName, to: `${index + 1}_${safeFileName(att.fileName)}`, type: att.contentType || 'application/octet-stream',
+                name: att.fileName, from: att.storedName, to: `${index + 1}_${safeFileName(att.fileName)}`, type: att.contentType || 'application/octet-stream', maskText: false,
             })),
-            ...(record.bodyFile ? [{ name: '[메일 본문].txt', from: record.bodyFile, to: 'mail-body.txt', type: 'text/plain' }] : []),
-            { name: '[메일 원본].eml', from: 'message.eml', to: 'mail-original.eml', type: 'message/rfc822' },
+            ...(record.bodyFile ? [{ name: '[메일 본문].txt', from: record.bodyFile, to: 'mail-body.txt', type: 'text/plain', maskText: true }] : []),
+            { name: '[메일 원본].eml', from: 'message.eml', to: 'mail-original.eml', type: 'message/rfc822', maskText: true },
         ];
         const uploadedAt = new Date().toISOString();
         return sources
             .filter(source => fs.existsSync(store.filePath(record.mailKey, source.from)))
             .map(source => {
+                const srcPath = store.filePath(record.mailKey, source.from);
                 const target = path.join(attachmentsDir, folder, source.to);
-                fs.copyFileSync(store.filePath(record.mailKey, source.from), target);
+                if (source.maskText) {
+                    const masked = maskSensitiveMailText(fs.readFileSync(srcPath, 'utf8'));
+                    fs.writeFileSync(target, masked, { encoding: 'utf8', mode: 0o600 });
+                } else {
+                    fs.copyFileSync(srcPath, target);
+                }
                 return {
                     id: `${folder}/${source.to}`,
                     name: source.name,
@@ -64,7 +72,7 @@ export function createReferralQueue({ getData, persistData, attachmentsDir, stor
             referralStatus: 'PENDING_STAFF_REVIEW',
             status: 'pending',
             ...fields,
-            registrationDate: kstDate(record.receivedAt),
+            registrationDate: toKstDateString(record.receivedAt),
             externalReceivedAt: record.receivedAt,
             createdAt: now,
             attachments: copyFiles(record),
@@ -86,8 +94,12 @@ export function createReferralQueue({ getData, persistData, attachmentsDir, stor
                 })),
             },
         };
-        await persistData(PENDING, [...getData(PENDING, []), pending]);
-        return { pendingId, created: true };
+        return mutatePendingReferrals({ getData, persistData }, (list) => {
+            if (list.some(item => item && item.id === pendingId)) {
+                return { persist: false, nextList: list, result: { pendingId, created: false } };
+            }
+            return { persist: true, nextList: [...list, pending], result: { pendingId, created: true } };
+        });
     }
 
     return { enqueue };

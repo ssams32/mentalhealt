@@ -1,4 +1,5 @@
-import express from 'express';
+import { createAsyncRouter } from '../http/asyncRouter.js';
+import { toKstDateOnly } from '../survey/kstUtils.js';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -39,7 +40,7 @@ export function createVoiceCallRouter(deps = {}) {
         throw new Error('createVoiceCallRouter requires voiceCallRepository dependency');
     }
 
-    const router = express.Router();
+    const router = createAsyncRouter();
 
     const recordAudit = (entry) => {
         if (typeof auditLogger === 'function') {
@@ -290,7 +291,10 @@ export function createVoiceCallRouter(deps = {}) {
                 records = records.filter(r => (r.receivedAt || r.createdAt) >= startDate);
             }
             if (endDate) {
-                const nextDay = new Date(new Date(endDate).getTime() + 86400000).toISOString().split('T')[0];
+                const parsedEnd = new Date(endDate);
+                const nextDay = Number.isNaN(parsedEnd.getTime())
+                    ? String(endDate)
+                    : toKstDateOnly(new Date(parsedEnd.getTime() + 86400000));
                 records = records.filter(r => (r.receivedAt || r.createdAt) < nextDay);
             }
 

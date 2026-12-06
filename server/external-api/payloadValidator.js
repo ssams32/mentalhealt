@@ -6,6 +6,7 @@
  */
 
 import { HomepageIntegrationError } from "./engineErrors.js";
+import { normalizeReferralPath } from "../../shared/referralDomain.js";
 
 /**
  * 스팸/프로브 패턴 (스크레이퍼와 동일)
@@ -212,20 +213,10 @@ function validateReferralItem(raw, normalized) {
     // 경고는 이력에 별도 기록 (여기선 정규화만)
   }
 
-  // referralPath 값 정규화 (알 수 없는 값은 null로)
-  // 명세가 오면 유효 값 목록으로 교체
-  const validReferralPaths = [
-    "health-center",
-    "medical-institution",
-    "icheon-city-hall",
-    "referral-agency",
-    "other",
-  ];
-  if (
-    normalized.referralPath &&
-    !validReferralPaths.includes(normalized.referralPath)
-  ) {
-    normalized.referralPath = null;
+  if (normalized.referralPath) {
+    normalized.referralPath = normalizeReferralPath(normalized.referralPath, {
+      allowWebsiteLabel: true,
+    });
   }
 
   // 스팸 패턴 검사

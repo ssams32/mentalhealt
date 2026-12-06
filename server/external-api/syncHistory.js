@@ -7,6 +7,7 @@
 
 import fs from "fs";
 import path from "path";
+import { writeFileAtomicSync } from "../storage/atomicWriteSync.js";
 
 /**
  * 파일 경로들
@@ -44,7 +45,7 @@ function loadJson(filePath, defaultValue) {
  * @param {any} data
  */
 function saveJson(filePath, data) {
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
+  writeFileAtomicSync(filePath, JSON.stringify(data, null, 2), "utf8");
 }
 
 /**

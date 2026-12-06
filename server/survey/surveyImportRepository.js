@@ -18,6 +18,7 @@ import {
     SURVEY_ERROR_CODES
 } from './surveyConstants.js';
 import { getCampaignMetadataForPayload } from './surveyPayloadValidator.js';
+import { mutatePendingReferrals } from '../referrals/pendingReferralsMutex.js';
 
 export class SurveyImportRepository {
     /**
@@ -1367,9 +1368,7 @@ export class SurveyImportRepository {
         // 3. Register into PendingReferrals candidate pool ONLY for CONSULTATION_REQUEST (not SCREENING_ONLY, not quarantined)
         let pendingReferralId = null;
         if (!isScreeningOnly && !isSbqrQuarantined && payload.contact && (payload.contact.clientName || payload.contact.phone)) {
-            const pendingList = this.getData('PendingReferrals', []);
             pendingReferralId = `pref_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-            
             const pendingEntry = {
                 id: pendingReferralId,
                 name: payload.contact.clientName || '온라인 설문 접수자',
@@ -1385,10 +1384,12 @@ export class SurveyImportRepository {
                 surveySubmissionId: internalSurveyId,
                 submissionId: submissionId,
                 createdAt: now,
-                autoMerged: false // Explicitly unmerged: requires manual staff review
+                autoMerged: false
             };
-            pendingList.push(pendingEntry);
-            await this.persistData('PendingReferrals', pendingList);
+            await mutatePendingReferrals(
+                { getData: this.getData, persistData: this.persistData },
+                (list) => [...list, pendingEntry],
+            );
         }
 
         // 4. Update Ledger Status to STORED / COMPLETED
@@ -1627,15 +1628,21 @@ export class SurveyImportRepository {
             )
         ) || null;
 
-        // 5. Remove connected PendingReferrals
-        const pendingList = this.getData('PendingReferrals', []);
-        const remainingPending = pendingList.filter(p =>
-            p && p.submissionId !== submissionId && p.surveySubmissionId !== sub?.internalSurveyId
+        const removedPendingCount = await mutatePendingReferrals(
+            { getData: this.getData, persistData: this.persistData },
+            (pendingList) => {
+                const remainingPending = pendingList.filter(p =>
+                    p && p.submissionId !== submissionId && p.surveySubmissionId !== sub?.internalSurveyId
+                );
+                const removed = pendingList.length - remainingPending.length;
+                return {
+                    persist: removed > 0,
+                    nextList: remainingPending,
+                    result: removed,
+                };
+            },
         );
-        if (remainingPending.length !== pendingList.length) {
-            deletedRecordCount += (pendingList.length - remainingPending.length);
-            await this.persistData('PendingReferrals', remainingPending);
-        }
+        deletedRecordCount += removedPendingCount;
 
         // 6. Remove SurveyWorkflowJournal entries
         const journals = this.getWorkflowJournal();
@@ -1667,43 +1674,45 @@ export class SurveyImportRepository {
                 result: 'SUCCESS'
             });
         } else {
-            // Orphan attachment: safely delete from disk
             if (this.attachmentsDir && fs.existsSync(this.attachmentsDir)) {
-                const foldersToCheck = new Set();
-                if (sub?.internalSurveyId) foldersToCheck.add(sub.internalSurveyId);
-                if (submissionId) foldersToCheck.add(submissionId);
+                const resolvedRoot = path.resolve(this.attachmentsDir);
+                const reservedSharedFolders = new Set(['legacy', 'default', 'unsorted', 'new-sa']);
+                const exactFileNames = new Set(
+                    [sub?.attachmentId, sub?.attachment?.id]
+                        .filter(v => typeof v === 'string' && v.trim())
+                        .map(v => path.basename(v.trim()))
+                        .filter(name => name && name !== '.' && name !== '..')
+                );
 
-                for (const folderName of foldersToCheck) {
-                    const safeFolder = folderName.replace(/[^a-z0-9가-힣_\-]/gi, '_').substring(0, 100);
-                    const targetDir = path.join(this.attachmentsDir, safeFolder);
-                    if (fs.existsSync(targetDir)) {
-                        try {
-                            const files = fs.readdirSync(targetDir);
-                            for (const f of files) {
-                                fs.unlinkSync(path.join(targetDir, f));
-                                deletedFileCount++;
-                            }
-                            fs.rmdirSync(targetDir);
-                        } catch (ignore) {}
-                    }
+                const candidateFolders = new Set();
+                for (const rawFolder of [sub?.internalSurveyId, submissionId]) {
+                    if (typeof rawFolder !== 'string' || !rawFolder.trim()) continue;
+                    const safeFolder = rawFolder.trim().replace(/[^a-z0-9가-힣_\-]/gi, '_').substring(0, 100);
+                    if (!safeFolder || safeFolder === '.' || safeFolder === '..') continue;
+                    if (reservedSharedFolders.has(safeFolder.toLowerCase()) || safeFolder.startsWith('mail-')) continue;
+                    candidateFolders.add(safeFolder);
                 }
 
-                if (sub?.attachmentId) {
+                for (const safeFolder of candidateFolders) {
+                    const targetDir = path.resolve(this.attachmentsDir, safeFolder);
+                    if (!targetDir.startsWith(resolvedRoot + path.sep)) continue;
+                    if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) continue;
+
                     try {
-                        const findAndDelete = (dir) => {
-                            if (!fs.existsSync(dir)) return;
-                            const items = fs.readdirSync(dir, { withFileTypes: true });
-                            for (const item of items) {
-                                const full = path.join(dir, item.name);
-                                if (item.isDirectory()) {
-                                    findAndDelete(full);
-                                } else if (item.name === sub.attachmentId || item.name.includes(submissionId)) {
-                                    fs.unlinkSync(full);
-                                    deletedFileCount++;
-                                }
+                        const entries = fs.readdirSync(targetDir, { withFileTypes: true });
+                        for (const entry of entries) {
+                            if (!entry.isFile()) continue;
+                            const shouldDelete = exactFileNames.size > 0
+                                ? exactFileNames.has(entry.name)
+                                : (safeFolder.startsWith('srv_') && /^survey-report_[A-Za-z0-9._-]+\.pdf$/.test(entry.name));
+                            if (shouldDelete) {
+                                fs.unlinkSync(path.join(targetDir, entry.name));
+                                deletedFileCount++;
                             }
-                        };
-                        findAndDelete(this.attachmentsDir);
+                        }
+                        if (fs.readdirSync(targetDir).length === 0) {
+                            fs.rmdirSync(targetDir);
+                        }
                     } catch (ignore) {}
                 }
             }

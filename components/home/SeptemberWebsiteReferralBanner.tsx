@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { WebsiteReferralSummary, WebsiteReferralItem } from '../../types';
 import { apiClient } from '../../services/apiClient';
+import { filterHomeWebsiteItems } from '../../utils/homeReferralVisibility';
+import { isWebsiteReferralItem } from '../../shared/referralDomain';
 import {
     Globe, RefreshCw, ExternalLink, CheckCircle2, Clock,
     AlertCircle, X, ChevronRight, User, Building2, Phone, Calendar,
@@ -9,6 +11,7 @@ import {
 
 interface SeptemberWebsiteReferralBannerProps {
     websiteReferralItems?: any[];
+    mailIntakeEnabled?: boolean;
     onImportReferral?: (item: any) => void;
     onNavigate?: (page: string) => void;
     onSyncComplete?: () => void;
@@ -35,6 +38,7 @@ const maskPhone = (phone?: string | null): string => {
 
 export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBannerProps> = ({
     websiteReferralItems,
+    mailIntakeEnabled = true,
     onImportReferral,
     onNavigate,
     onSyncComplete,
@@ -137,31 +141,24 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
         }
     };
 
-    // Unified & Strictly Isolated Website Referral Items
+    const filteredSummaryItems = useMemo(
+        () => filterHomeWebsiteItems(summary?.items, mailIntakeEnabled),
+        [summary?.items, mailIntakeEnabled],
+    );
+
     const cleanWebsiteItems = useMemo(() => {
-        const rawList = [
-            ...(websiteReferralItems || []),
-            ...(summary?.items || [])
-        ];
+        const rawList = filterHomeWebsiteItems(
+            [
+                ...(websiteReferralItems || []),
+                ...filteredSummaryItems,
+            ],
+            mailIntakeEnabled,
+        );
 
-        const validItems = rawList.filter(item => {
-            if (!item || typeof item !== 'object') return false;
-            // Strictly exclude online surveys
-            if (item.source === 'online_survey' || item.surveySubmissionId || item.submissionId || item.sourceSurveyId || item.sourceSubmissionId) return false;
-            if (item.referralPath === '온라인설문' || item.requestAgency === '온라인 자가검진') return false;
-            // Strictly exclude voice calls
-            if (item.source === 'voice_call' || item.voiceCallId || item.referralPath === '음성통화' || item.referralPath === '음성접수') return false;
-            // Exclude scanner probes or test spam
-            if (/sparrow|dast|<script|alert\(/i.test(`${item.name} ${item.phone} ${item.problem} ${item.reason}`)) return false;
-            // Explicit website channel requirement (fail-closed, externalIdx alone is not sufficient)
-            const isExplicitWeb = item.source === 'website' || item.source === 'homepage' || item.source === 'web' ||
-                item.source === 'pending' || item.source === 'registered' ||
-                item.referralPath === '홈페이지' || item.referralPath === '홈페이지 의뢰' || item.referralPath === '홈페이지 상담신청' ||
-                item.requestAgency === '홈페이지' || item.isWebsiteReferral === true;
-            return isExplicitWeb;
-        });
+        const validItems = rawList.filter(item =>
+            isWebsiteReferralItem(item, { allowSummarySource: true, rejectSpam: true })
+        );
 
-        // Deduplicate using canonical ID
         const uniqueMap = new Map<string, any>();
         validItems.forEach((item, index) => {
             const canonicalKey = item.id || item.externalIdx || item.refNo || item.referralId || `${item.name}_${item.phone || ''}_${index}`;
@@ -171,13 +168,21 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
         });
 
         return Array.from(uniqueMap.values());
-    }, [websiteReferralItems, summary?.items]);
+    }, [websiteReferralItems, filteredSummaryItems, mailIntakeEnabled]);
 
-    const totalCount = summary?.total !== undefined && summary.total > cleanWebsiteItems.length
-        ? summary.total
+    const excludedSummaryMailCount = mailIntakeEnabled
+        ? 0
+        : ((summary?.items?.length || 0) - filteredSummaryItems.length);
+    const adjustedSummaryTotal = summary?.total !== undefined
+        ? Math.max(0, summary.total - excludedSummaryMailCount)
+        : undefined;
+    const totalCount = adjustedSummaryTotal !== undefined && adjustedSummaryTotal > cleanWebsiteItems.length
+        ? adjustedSummaryTotal
         : cleanWebsiteItems.length;
     const hasReferrals = totalCount > 0;
-    const unseenCount = summary?.unseen ?? cleanWebsiteItems.filter(i => !i.isSeen).length;
+    const unseenCount = mailIntakeEnabled
+        ? (summary?.unseen ?? cleanWebsiteItems.filter(i => !i.isSeen).length)
+        : cleanWebsiteItems.filter(i => !i.isSeen).length;
     const isSyncFailed = summary?.lastSyncStatus === 'failed';
 
     const registeredCount = cleanWebsiteItems.filter(i => Boolean(i.source === 'registered' || i.refNo || i.referralId || i.status === 'completed')).length;

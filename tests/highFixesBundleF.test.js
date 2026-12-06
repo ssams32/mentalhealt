@@ -360,6 +360,7 @@ describe('Bundle F: H-06, H-17, H-18, H-20 client & analysis regression checks',
         const compiledExcel = compileTsGraph('services/excelAnalysisService.ts', [
             'types.ts',
             'utils/date.ts',
+            'utils/excelSanitize.ts',
             'utils/briefingUtils.ts',
             'utils/sessionColumns.ts',
             'utils/crossFileDuplicates.ts',

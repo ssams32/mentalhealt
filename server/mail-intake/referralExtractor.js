@@ -1,3 +1,7 @@
+import { classifyReferralPath, toKstDateString } from '../../shared/referralDomain.js';
+
+export { classifyReferralPath };
+
 const FIELD_LABELS = {
     requesterPhone: ['의뢰자연락처', '의뢰기관연락처', '담당자연락처', '기관연락처', '의뢰자전화', '기관전화번호', '기관전화'],
     phone: ['대상자연락처', '대상자휴대폰', '본인연락처', '연락처', '휴대폰', '휴대전화', '핸드폰', '전화번호'],
@@ -157,24 +161,6 @@ function ageOn(birthDate, onDate) {
     return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);
 }
 
-const kstDate = (iso) => new Date(new Date(iso).getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
-const PATH_RULES = [
-    [/경찰/, '경찰서'],
-    [/소방|119/, '소방'],
-    [/보건소/, '보건소'],
-    [/시청/, '이천시청'],
-    [/행정복지센터|주민센터|읍사무소|면사무소|동사무소/, '읍면동 행정복지센터'],
-    [/정신건강복지센터|정신보건|중독관리/, '정신보건기관'],
-    [/병원|의원|의료원|클리닉/, '의료기관'],
-    [/복지관/, '지역사회복지관'],
-];
-
-/** Maps an agency name to one of the ledger's referral paths (REFERRAL_PATH_OPTIONS). */
-export function classifyReferralPath(agency) {
-    if (!agency) return undefined;
-    return PATH_RULES.find(([pattern]) => pattern.test(agency))?.[1] ?? '의뢰기관';
-}
 
 /**
  * Rule-based extraction of referral fields from parsed attachments and the mail body.
@@ -205,11 +191,11 @@ export function extractReferral({ documents, receivedAt }) {
         }));
     }
     if (!fields.requestDate && receivedAt) {
-        fields.requestDate = kstDate(receivedAt);
+        fields.requestDate = toKstDateString(receivedAt);
         evidence.requestDate = { source: 'mail', text: '메일 받은 날짜' };
     }
     if (fields.age === undefined && fields.birthDate) {
-        fields.age = ageOn(fields.birthDate, fields.requestDate || kstDate(new Date().toISOString()));
+        fields.age = ageOn(fields.birthDate, fields.requestDate || toKstDateString(new Date()));
         evidence.age = evidence.birthDate;
     }
     const referralPath = classifyReferralPath(fields.agency);

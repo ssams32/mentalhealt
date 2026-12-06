@@ -20,6 +20,24 @@ import crypto from 'crypto';
 import { TRANSFER_STATUS, JOYCALL_SYNC_DEFAULTS } from './joyCallSyncConstants.js';
 import { JoyCallSyncError, JOYCALL_SYNC_ERROR_CODES } from './joyCallSyncErrors.js';
 
+export function sanitizeManifestFilename(rawName, sourceHash = '') {
+    const base = path.basename(String(rawName || 'unknown'));
+    const ext = path.extname(base);
+    const stem = ext ? base.slice(0, -ext.length) : base;
+    const redactedStem = stem
+        .replace(/(?:\+?82[-_.\s]?)?0\d{1,2}[-_.\s]?\d{3,4}[-_.\s]?\d{4}/g, 'redacted')
+        .replace(/\b\d{3,4}[-_.\s]\d{3,4}[-_.\s]\d{4}\b/g, 'redacted')
+        .replace(/\d{9,}/g, 'redacted');
+    const cleanedStem = redactedStem.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/_+/g, '_').trim();
+    if (!cleanedStem || cleanedStem === 'redacted') {
+        const hashPrefix = typeof sourceHash === 'string' && sourceHash.length >= 12
+            ? sourceHash.slice(0, 12)
+            : 'redacted';
+        return `joycall_${hashPrefix}${ext || '.bin'}`;
+    }
+    return `${cleanedStem}${ext}`;
+}
+
 export class JoyCallTransferManifest {
     constructor(manifestFilePath) {
         this.manifestFilePath = manifestFilePath || path.join(process.cwd(), JOYCALL_SYNC_DEFAULTS.MANIFEST_FILENAME);
@@ -104,7 +122,11 @@ export class JoyCallTransferManifest {
     hasCompletedHash(sha256) {
         if (!sha256 || this.isCorrupted) return false;
         const record = this.transfers.get(sha256);
-        return record?.status === TRANSFER_STATUS.COMPLETED || record?.status === TRANSFER_STATUS.RESUMED_AND_FINALIZED;
+        return (
+            record?.status === TRANSFER_STATUS.COMPLETED ||
+            record?.status === TRANSFER_STATUS.RESUMED_AND_FINALIZED ||
+            record?.status === TRANSFER_STATUS.SKIPPED_DUPLICATE
+        );
     }
 
     /**
@@ -126,7 +148,10 @@ export class JoyCallTransferManifest {
             transferId: existing?.transferId || `tx_${crypto.randomUUID()}`,
             sourceHash,
             sourceSize: record.sizeBytes || record.sourceSize,
-            destinationSafeName: path.basename(record.destinationFilename || record.destinationSafeName || record.filename),
+            destinationSafeName: sanitizeManifestFilename(
+                record.destinationFilename || record.destinationSafeName || record.filename,
+                sourceHash
+            ),
             status: record.status || TRANSFER_STATUS.COMPLETED,
             attemptCount: (existing?.attemptCount || 0) + (record.attempts || 1),
             firstSeenAt: existing?.firstSeenAt || nowIso,
@@ -155,7 +180,10 @@ export class JoyCallTransferManifest {
             transferId: existing?.transferId || `tx_${crypto.randomUUID()}`,
             sourceHash,
             sourceSize: record.sizeBytes || record.sourceSize,
-            destinationSafeName: path.basename(record.destinationFilename || record.destinationSafeName || record.filename || 'unknown'),
+            destinationSafeName: sanitizeManifestFilename(
+                record.destinationFilename || record.destinationSafeName || record.filename || 'unknown',
+                sourceHash
+            ),
             status: TRANSFER_STATUS.FAILED,
             attemptCount: (existing?.attemptCount || 0) + 1,
             firstSeenAt: existing?.firstSeenAt || nowIso,

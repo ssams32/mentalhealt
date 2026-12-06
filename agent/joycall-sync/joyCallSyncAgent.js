@@ -7,6 +7,7 @@
 
 import path from 'path';
 import fs from 'fs';
+import { fileURLToPath } from 'url';
 import { JoyCallFileDetector } from './joyCallFileDetector.js';
 import { JoyCallFileStability } from './joyCallFileStability.js';
 import { JoyCallTransferManifest } from './joyCallTransferManifest.js';
@@ -14,6 +15,7 @@ import { JoyCallNasTransfer } from './joyCallNasTransfer.js';
 import { JoyCallSyncMetrics } from './joyCallSyncMetrics.js';
 import { JoyCallSingleInstanceGuard } from './joyCallSingleInstanceGuard.js';
 import { JOYCALL_SYNC_DEFAULTS, TRANSFER_STATUS } from './joyCallSyncConstants.js';
+import { JoyCallSyncError, JOYCALL_SYNC_ERROR_CODES } from './joyCallSyncErrors.js';
 
 export class JoyCallSyncAgent {
     constructor(options = {}) {
@@ -194,5 +196,65 @@ export class JoyCallSyncAgent {
             this.pollTimer = null;
         }
         this.singleInstanceGuard.release();
+    }
+}
+
+export function runJoyCallSyncCli(options = {}) {
+    const env = options.env || process.env;
+    const sourceDir = options.sourceDir ?? env.JOYCALL_SOURCE_DIR;
+    const nasIncomingDir = options.nasIncomingDir ?? env.NAS_INCOMING_DIR;
+    const defaultStateDir = env.LOCALAPPDATA
+        ? path.join(env.LOCALAPPDATA, 'MindERP', 'joycall-agent', 'state')
+        : path.join(process.cwd(), '.agent_state');
+    const stateDir = options.stateDir ?? env.JOYCALL_SYNC_STATE_DIR ?? defaultStateDir;
+
+    if (!sourceDir || typeof sourceDir !== 'string' || sourceDir.trim() === '') {
+        throw new JoyCallSyncError(
+            JOYCALL_SYNC_ERROR_CODES.SOURCE_UNAVAILABLE,
+            'JOYCALL_SOURCE_DIR environment variable is required'
+        );
+    }
+
+    if (!nasIncomingDir || typeof nasIncomingDir !== 'string' || nasIncomingDir.trim() === '') {
+        throw new JoyCallSyncError(
+            JOYCALL_SYNC_ERROR_CODES.DESTINATION_UNAVAILABLE,
+            'NAS_INCOMING_DIR environment variable is required'
+        );
+    }
+
+    const pollIntervalMs = options.pollIntervalMs
+        ?? (env.JOYCALL_POLL_INTERVAL_MS ? Number(env.JOYCALL_POLL_INTERVAL_MS) : undefined);
+    const manifestFilePath = options.manifestFilePath
+        ?? path.join(stateDir, JOYCALL_SYNC_DEFAULTS.MANIFEST_FILENAME);
+
+    const agent = new JoyCallSyncAgent({
+        sourceDir,
+        nasIncomingDir,
+        stateDir,
+        manifestFilePath,
+        pollIntervalMs
+    });
+
+    agent.start();
+
+    if (options.registerSignals !== false) {
+        const shutdown = async () => {
+            await agent.stop();
+            process.exit(0);
+        };
+        process.once('SIGINT', shutdown);
+        process.once('SIGTERM', shutdown);
+    }
+
+    return agent;
+}
+
+const currentFilePath = fileURLToPath(import.meta.url);
+if (process.argv[1] && path.resolve(process.argv[1]) === currentFilePath) {
+    try {
+        runJoyCallSyncCli();
+    } catch (err) {
+        console.error(`[JoyCallSyncAgent] Startup failed (${err?.code || 'ERROR'}): ${err?.message || String(err)}`);
+        process.exit(1);
     }
 }

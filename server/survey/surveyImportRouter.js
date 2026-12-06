@@ -3,9 +3,9 @@
  * Express REST API Router for internal survey management & import operations.
  */
 
-import express from 'express';
+import { createAsyncRouter } from '../http/asyncRouter.js';
 import { SURVEY_ASSIGNMENT_PRIORITY, NOTIFICATION_TYPES, SURVEY_ERROR_CODES, CAMPAIGN_CODE_PATTERN } from './surveyConstants.js';
-import { hasOnlineSurveyAccess, hasSurveyAssignmentAccess } from '../permissions/voiceCapabilities.js';
+import { hasOnlineSurveyAccess, hasSurveyAssignmentAccess, isPermissionFlagGranted } from '../permissions/voiceCapabilities.js';
 import { getKstDateRangeUtcBoundaries, formatKstDateTime, canAccessReferralAttachment } from './kstUtils.js';
 import { readCape15 } from './capeScoring.js';
 
@@ -356,7 +356,7 @@ export function createSurveyImportRouter(deps = {}) {
         return String(submission.assignedUserId) === currentUserId;
     }
 
-    const router = express.Router();
+    const router = createAsyncRouter();
 
     // 1. GET /api/surveys/status - Safe aggregate counts, per-user assignment counts, and import semaphore state
     router.get('/status', requireAuth, requireSurveyImportPermission, (req, res) => {
@@ -940,10 +940,11 @@ export function createSurveyImportRouter(deps = {}) {
             }
 
             const role = (req.auth.role || 'user').toLowerCase();
-            const hasIdentifiablePerm = role === 'admin' || !!(
+            const hasIdentifiablePerm = role === 'admin' || Boolean(
                 req.auth.permissions && (
-                    req.auth.permissions.SURVEY_EXPORT_IDENTIFIABLE ||
-                    req.auth.permissions.surveyExportIdentifiable
+                    Array.isArray(req.auth.permissions)
+                        ? (req.auth.permissions.includes('SURVEY_EXPORT_IDENTIFIABLE') || req.auth.permissions.includes('surveyExportIdentifiable'))
+                        : (isPermissionFlagGranted(req.auth.permissions.SURVEY_EXPORT_IDENTIFIABLE) || isPermissionFlagGranted(req.auth.permissions.surveyExportIdentifiable))
                 )
             );
 
@@ -1095,7 +1096,7 @@ export function createSurveyImportRouter(deps = {}) {
 
                 const isPending = !hasReferral && PENDING_REVIEW_STATUSES.has(sub.processingStatus);
                 const isCompleted = COMPLETED_STATUSES.has(sub.processingStatus) ||
-                    (hasReferral && ref && (ref.closureStatus || ref.status === 'closed' || ref.referralStatus === 'COMPLETED'));
+                    (hasReferral && Boolean(ref) && (ref.closureStatus === '종결' || ref.status === 'closed' || ref.referralStatus === 'COMPLETED'));
 
                 const inc = (c) => {
                     c.receivedCount++;
@@ -1545,8 +1546,7 @@ export function createSurveyImportRouter(deps = {}) {
                 }
             }
 
-            // Append to assignment history
-            if (surveyAssignmentRepository) {
+            if (!surveyRepository.assignmentRepository && surveyAssignmentRepository) {
                 await surveyAssignmentRepository.recordAssignment({
                     submissionId: updated.submissionId,
                     internalSurveyId: updated.internalSurveyId,

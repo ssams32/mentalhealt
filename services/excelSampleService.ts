@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
+import { sanitizeWorksheetStrings } from '../utils/excelSanitize';
 
 /**
  * 사례분석시스템 샘플 양식 다운로드
@@ -21,6 +22,7 @@ const downloadWorkbook = (fileName: string, sheets: SheetSpec[]) => {
     const wb = XLSX.utils.book_new();
     sheets.forEach(([sheetName, rows]) => {
         const ws = XLSX.utils.aoa_to_sheet(rows);
+        sanitizeWorksheetStrings(ws as any);
         XLSX.utils.book_append_sheet(wb, ws, sheetName);
     });
     const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array', cellDates: true });

@@ -3,14 +3,14 @@
  * Express router for internal in-app notifications.
  */
 
-import express from 'express';
+import { createAsyncRouter } from '../http/asyncRouter.js';
 
 export function createNotificationRouter({ requireAuth, notificationRepository }) {
     if (!requireAuth || !notificationRepository) {
         throw new Error('createNotificationRouter requires requireAuth and notificationRepository');
     }
 
-    const router = express.Router();
+    const router = createAsyncRouter();
 
     // 1. GET /api/notifications - List notifications for logged-in user
     router.get('/', requireAuth, (req, res) => {

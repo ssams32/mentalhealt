@@ -1,4 +1,4 @@
-import express from 'express';
+import { createAsyncRouter } from '../http/asyncRouter.js';
 import crypto from 'crypto';
 import { mhisHelperBatch } from './mhisHelperFile.js';
 import { resolveVerifiedServerOrigin } from '../config/helperOrigin.js';
@@ -64,7 +64,7 @@ function stepsFrom(raw) {
  * Prepared values live in memory only and reach only the helper that its owner downloaded; nothing is saved in MHIS.
  */
 export function createMhisRouter({ requireAuth, requireAdmin, getData, persistData, now = Date.now }) {
-    const router = express.Router();
+    const router = createAsyncRouter();
     const codes = new Map();
     const sessions = new Map();
     const jobs = new Map();

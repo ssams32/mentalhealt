@@ -44,8 +44,8 @@ services:
     environment:
       - TZ=Asia/Seoul
       - WATCHTOWER_CLEANUP=true
-      - WATCHTOWER_SCHEDULE="0 0 0 * * *"
-      # GHCR 이미지가 공개(public)라 인증 없이 pull 가능 — REPO_USER/REPO_PASS 불필요 (2026-10-21 제거)
+      - WATCHTOWER_SCHEDULE=0 0 0 * * *
+    command: referral-system-v3
     restart: always
 
 networks:

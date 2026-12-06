@@ -1,5 +1,8 @@
 
 import { User, Referral, SuicideAttempterReferral, PageConfig, Team, Staff } from './types';
+import { REFERRAL_PATH_OPTIONS } from './shared/referralDomain';
+
+export { REFERRAL_PATH_OPTIONS };
 
 export const initialUsers: User[] = [];
 
@@ -27,11 +30,6 @@ export const REGISTRATION_STATUS_OPTIONS = ['등록', '미등록', '확인중', 
 export const INTERVENTION_STATUS_OPTIONS = ['일반상담(미등록)', '자살위기지원서비스(등록_미등록)', '퇴록(등록)', '연계(등록)'];
 export const ACTION_RESULT_OPTIONS = ['기타조치', '등록관리(기등록 포함)', '서비스연계', '정보제공', '종결', '지속상담', '처리중', '치료연계'];
 export const INFO_TARGET_OPTIONS = ['자살시도자', '자살시도자 가족', '자살유족'];
-
-export const REFERRAL_PATH_OPTIONS = [
-    '가족', '경찰서', '소방', '의료기관', '기타', '본인', '읍면동 행정복지센터', '의뢰기관',
-    '이천시청', '정신보건기관', '보건소', '지역사회복지관', '지인', '게이트키퍼'
-];
 
 export const AGE_BRACKETS = ['10대', '20대', '30대', '40대', '50대', '60대', '70대', '80대 이상', '미상'];
 export const MONTH_LABELS = ['1월', '2월', '3월', '4월', '5월', '6월', '7월', '8월', '9월', '10월', '11월', '12월'];
@@ -67,12 +65,6 @@ export const PAGES_CONFIG: Record<string, PageConfig> = {
         activeBg: 'bg-cyan-50',
         activeText: 'text-cyan-700'
     },
-    calendar: {
-        title: '일정 관리',
-        color: 'text-indigo-600',
-        activeBg: 'bg-indigo-50',
-        activeText: 'text-indigo-700'
-    },
     accounts: {
         title: '계정 관리',
         color: 'text-slate-600',
@@ -86,14 +78,6 @@ export const PAGES_CONFIG: Record<string, PageConfig> = {
         bg: 'bg-orange-50',
         activeBg: 'bg-orange-100',
         activeText: 'text-orange-700'
-    },
-    antiGravity: {
-        title: '안티그래비티',
-        icon: 'fa-solid fa-rocket',
-        color: 'text-indigo-600',
-        bg: 'bg-indigo-50',
-        activeBg: 'bg-indigo-600',
-        activeText: 'text-white'
     },
     genogram: {
         title: '가계도 보조도구',

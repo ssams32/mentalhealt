@@ -1,11 +1,12 @@
 import { CodeIcon, FileSpreadsheetIcon, FolderOpenIcon, HardDriveIcon } from 'lucide-react';
 import React, { useEffect, useState } from "react";
-import { Referral, SuicideAttempterReferral, Page } from "../../types";
+import { Referral, SuicideAttempterReferral, Page, User } from "../../types";
 import PageContainer from "../layout/PageContainer";
 import StatCard from "../common/StatCard";
 import { REFERRAL_EXCEL_HEADERS, SA_EXCEL_HEADERS } from "../../constants";
-import { sanitizeExcelRows, latestNoteContent } from "../../utils/excelSanitize";
+import { sanitizeExcelRows, sanitizeWorksheetStrings, latestNoteContent } from "../../utils/excelSanitize";
 import { toKSTDateString } from "../../utils/date";
+import { apiClient } from "../../services/apiClient";
 
 import * as XLSX from 'xlsx';
 
@@ -13,6 +14,7 @@ interface DataManagementPageProps {
   referrals: Referral[];
   suicideAttempterReferrals: SuicideAttempterReferral[];
   activePage: Page;
+  currentUser?: User | null;
 }
 
 interface BackupTargetInfo {
@@ -52,7 +54,9 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
   referrals,
   suicideAttempterReferrals,
   activePage,
+  currentUser,
 }) => {
+  const isAdmin = currentUser?.role === "admin";
   // 저장 경로 정보는 서버(/api/health/storage) 응답값을 그대로 표시한다. 경로를 프론트에 하드코딩하지 않는다.
   const [storagePaths, setStoragePaths] = useState<{
     dataDir: string;
@@ -288,7 +292,8 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadExcel = (isSA: boolean) => {
+  const handleDownloadExcel = async (isSA: boolean) => {
+    if (!isAdmin) return;
     const dataToExport = isSA ? suicideAttempterReferrals : referrals;
     const fileName = isSA ? "자살시도자_의뢰대장.xlsx" : "일반_의뢰대장.xlsx";
     const headers = isSA ? SA_EXCEL_HEADERS : REFERRAL_EXCEL_HEADERS;
@@ -332,6 +337,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
     });
 
     const worksheet = XLSX.utils.json_to_sheet(sanitizeExcelRows(processedData));
+    sanitizeWorksheetStrings(worksheet as any);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Data");
     const excelBuffer = XLSX.write(workbook, {
@@ -342,16 +348,53 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
       type: "application/vnd.openxmlformats-officedocument.spreadsheet.sheet;charset=UTF-8",
     });
     downloadFile(data, fileName);
+    try {
+      await apiClient.logActivity(
+        "데이터 관리",
+        isSA ? "자살시도자 전체 엑셀 다운로드" : "일반의뢰 전체 엑셀 다운로드",
+        `${fileName} (${dataToExport.length}건)`
+      );
+    } catch (err) {
+      console.warn("감사 로그 전송 실패:", err);
+    }
   };
 
-  const handleDownloadJson = (isSA: boolean) => {
+  const handleDownloadJson = async (isSA: boolean) => {
+    if (!isAdmin) return;
     const dataToExport = isSA ? suicideAttempterReferrals : referrals;
     const fileName = isSA ? "suicide_attempters.json" : "referrals.json";
     const data = new Blob([JSON.stringify(dataToExport, null, 2)], {
       type: "application/json",
     });
     downloadFile(data, fileName);
+    try {
+      await apiClient.logActivity(
+        "데이터 관리",
+        isSA ? "자살시도자 전체 JSON 백업" : "일반의뢰 전체 JSON 백업",
+        `${fileName} (${dataToExport.length}건)`
+      );
+    } catch (err) {
+      console.warn("감사 로그 전송 실패:", err);
+    }
   };
+
+  if (!isAdmin) {
+    return (
+      <PageContainer
+        title="데이터 관리"
+        subtitle="시스템 데이터 백업 및 엑셀 다운로드"
+      >
+        <div className="bg-white p-12 rounded-[24px] shadow-sm border border-slate-100 text-center">
+          <h3 className="text-lg font-extrabold text-slate-900 mb-2">
+            관리자 전용 화면입니다
+          </h3>
+          <p className="text-slate-500 text-sm">
+            전체 의뢰·자살시도자 일괄 데이터 반출 및 백업 관리는 관리자 계정만 수행할 수 있습니다.
+          </p>
+        </div>
+      </PageContainer>
+    );
+  }
 
   return (
     <PageContainer

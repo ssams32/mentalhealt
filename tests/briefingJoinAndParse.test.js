@@ -37,6 +37,7 @@ const compileTs = (relPath) => {
 
 compileTs('types.ts');
 const dateModPath = compileTs('utils/date.ts');
+compileTs('utils/excelSanitize.ts');
 const briefingModPath = compileTs('utils/briefingUtils.ts');
 compileTs('utils/sessionColumns.ts');
 compileTs('utils/crossFileDuplicates.ts');

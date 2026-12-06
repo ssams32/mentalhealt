@@ -8,6 +8,7 @@
 import fs from "fs";
 import path from "path";
 import { HomepageIntegrationError } from "./engineErrors.js";
+import { writeFileAtomicSync } from "../storage/atomicWriteSync.js";
 
 /**
  * 설정 파일 경로
@@ -44,9 +45,7 @@ function loadSeenIds(dataDir) {
  */
 function saveSeenIds(seenIds, dataDir) {
   const filePath = getSeenIdsPath(dataDir);
-  const tempPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tempPath, JSON.stringify(seenIds, null, 2), "utf8");
-  fs.renameSync(tempPath, filePath);
+  writeFileAtomicSync(filePath, JSON.stringify(seenIds, null, 2), "utf8");
 }
 
 /**

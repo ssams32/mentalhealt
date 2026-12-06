@@ -39,12 +39,53 @@ export class JoyCallIntakeCoordinator {
         });
     }
 
-    /**
-     * Ingest a specific file from NAS.
-     * @param {string} filename - relative or base name within nasIncomingDir
-     */
+    _resolveConfinedSourcePath(filename) {
+        if (!filename || typeof filename !== 'string') {
+            throw new JoyCallIntakeError(
+                JOYCALL_INTAKE_ERROR_CODES.INVALID_SOURCE,
+                '유효하지 않은 파일 이름입니다.'
+            );
+        }
+
+        if (
+            filename.includes('\0') ||
+            path.isAbsolute(filename) ||
+            /^[a-zA-Z]:/.test(filename) ||
+            filename.includes('..') ||
+            filename.includes('/') ||
+            filename.includes('\\') ||
+            path.basename(filename) !== filename
+        ) {
+            throw new JoyCallIntakeError(
+                JOYCALL_INTAKE_ERROR_CODES.INVALID_SOURCE,
+                '경로 이탈 또는 허용되지 않은 파일 경로 형식입니다.'
+            );
+        }
+
+        if (!this.nasIncomingDir || typeof this.nasIncomingDir !== 'string') {
+            throw new JoyCallIntakeError(
+                JOYCALL_INTAKE_ERROR_CODES.INVALID_SOURCE,
+                '수신 디렉터리가 설정되지 않았습니다.'
+            );
+        }
+
+        const nasRoot = path.resolve(this.nasIncomingDir);
+        const nasRootPrefix = nasRoot.endsWith(path.sep) ? nasRoot : `${nasRoot}${path.sep}`;
+        const candidatePath = path.resolve(nasRoot, filename);
+
+        if (!candidatePath.startsWith(nasRootPrefix)) {
+            throw new JoyCallIntakeError(
+                JOYCALL_INTAKE_ERROR_CODES.INVALID_SOURCE,
+                '파일 경로가 수신 디렉터리 경계를 벗어났습니다.'
+            );
+        }
+
+        return { nasRoot, sourcePath: candidatePath };
+    }
+
     async processFile(filename) {
-        // 1. Filename validation (ignore .uploading, check extension)
+        const { nasRoot, sourcePath } = this._resolveConfinedSourcePath(filename);
+
         const nameValidation = this.validator.validateFilename(filename);
         if (!nameValidation.valid) {
             return {
@@ -55,11 +96,36 @@ export class JoyCallIntakeCoordinator {
             };
         }
 
-        const sourcePath = path.isAbsolute(filename) ? filename : path.join(this.nasIncomingDir, filename);
-        if (!fs.existsSync(sourcePath)) {
+        let lstat;
+        try {
+            lstat = fs.lstatSync(sourcePath);
+        } catch (err) {
+            if (err && err.code === 'ENOENT') {
+                throw new JoyCallIntakeError(
+                    JOYCALL_INTAKE_ERROR_CODES.FILE_NOT_FOUND,
+                    '수신 대상 파일을 찾을 수 없습니다.'
+                );
+            }
             throw new JoyCallIntakeError(
-                JOYCALL_INTAKE_ERROR_CODES.FILE_NOT_FOUND,
-                '수신 대상 파일을 찾을 수 없습니다.'
+                JOYCALL_INTAKE_ERROR_CODES.INVALID_SOURCE,
+                '수신 대상 파일 상태를 확인할 수 없습니다.'
+            );
+        }
+
+        if (lstat.isSymbolicLink() || !lstat.isFile()) {
+            throw new JoyCallIntakeError(
+                JOYCALL_INTAKE_ERROR_CODES.INVALID_SOURCE,
+                '심볼릭 링크 또는 비일반 파일은 수신할 수 없습니다.'
+            );
+        }
+
+        const realNasRoot = fs.realpathSync(nasRoot);
+        const realNasPrefix = realNasRoot.endsWith(path.sep) ? realNasRoot : `${realNasRoot}${path.sep}`;
+        const realSourcePath = fs.realpathSync(sourcePath);
+        if (!realSourcePath.startsWith(realNasPrefix)) {
+            throw new JoyCallIntakeError(
+                JOYCALL_INTAKE_ERROR_CODES.INVALID_SOURCE,
+                '실제 파일 경로가 수신 디렉터리 경계를 벗어났습니다.'
             );
         }
 
@@ -91,25 +157,25 @@ export class JoyCallIntakeCoordinator {
             }
         }
 
-        // 5. Copy to Private Audio Storage (source file is PRESERVED)
+        const callId = `call_jc_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
         let storageKey = null;
         if (this.privateAudioStorage) {
             const targetFilename = `joycall_${Date.now()}_${path.basename(sourcePath)}`;
             const storeRes = await this.privateAudioStorage.storeAudioFile(sourcePath, {
+                callId,
                 targetFilename,
                 sha256,
                 mimeType: fileValidation.canonicalMime
             });
-            storageKey = storeRes.storageKey;
+            storageKey = storeRes.storageKey || storeRes.permanentStorageKey;
         } else {
-            // Standalone synthetic fallback: storage key simulated
             storageKey = `audio/synthetic/${sha256.substring(0, 16)}.wav`;
         }
 
-        // 6. Create VoiceCall record in unclassified, unlinked, pending state
         let voiceCall = null;
         if (this.repository) {
             voiceCall = await this.repository.createIntakeCall({
+                id: callId,
                 originalFileName: path.basename(sourcePath),
                 contentHash: sha256,
                 fileSize: fileValidation.size,

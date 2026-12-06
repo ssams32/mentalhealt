@@ -232,7 +232,8 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-tight shrink-0">SN:</span>
                                         <input
                                             type="text"
-                                            value={item.sn || item.uid}
+                                            value={item.sn ?? ''}
+                                            placeholder={item.uid}
                                             onChange={(e) => { e.stopPropagation(); handleFieldChange(item.uid, 'sn', e.target.value); }}
                                             className="w-20 h-5 bg-transparent border-none rounded text-[10px] font-bold text-slate-400 focus:ring-1 focus:ring-indigo-400 focus:bg-white transition-all uppercase px-1 -ml-1 cursor-text"
                                             onClick={(e) => e.stopPropagation()}

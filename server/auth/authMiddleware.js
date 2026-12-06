@@ -4,22 +4,17 @@
  * No external cookie-parser dependency needed (Option B minimal parser).
  */
 
+import { safeDecodeURIComponent } from '../http/asyncRouter.js';
+
 const COOKIE_NAME = 'mind_session';
 
-/**
- * Minimal, secure cookie parser specifically for the session cookie.
- */
 export function parseSessionCookie(cookieHeader) {
     if (!cookieHeader || typeof cookieHeader !== 'string') return null;
     const cookies = cookieHeader.split(';');
     for (let c of cookies) {
         const [key, ...valParts] = c.trim().split('=');
         if (key === COOKIE_NAME) {
-            try {
-                return decodeURIComponent(valParts.join('='));
-            } catch (ignore) {
-                return null;
-            }
+            return safeDecodeURIComponent(valParts.join('='), null);
         }
     }
     return null;

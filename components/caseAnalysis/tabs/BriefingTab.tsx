@@ -958,7 +958,7 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                                 </div>
                                             ) : (
                                                 currentMemberComments.map(c => {
-                                                    const isAuthor = currentUser && (c.author === currentUser.name || c.author === currentUser.username);
+                                                    const isAuthor = Boolean(currentUser && c.authorId && c.authorId === currentUser.id);
                                                     const isEditing = editingCommentId === c.id;
 
                                                     return (

@@ -41,10 +41,12 @@ export class AuditRepository {
         this.dataDir = deps.dataDir || '';
         this.isCorrupted = false;
 
-        // Compute normalized lock key
+        const storageFileName = AUDIT_STORAGE_FILE.endsWith('.json')
+            ? AUDIT_STORAGE_FILE
+            : `${AUDIT_STORAGE_FILE}.json`;
         const baseKey = this.dataDir
-            ? path.resolve(this.dataDir, AUDIT_STORAGE_FILE)
-            : AUDIT_STORAGE_FILE;
+            ? path.resolve(this.dataDir, storageFileName)
+            : storageFileName;
         this.lockKey = normalizeLockKey(baseKey);
     }
 

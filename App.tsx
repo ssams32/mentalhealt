@@ -24,13 +24,14 @@ import { mergeReferralEdits } from './utils/referralMerge';
 import { lazyPage } from './utils/lazyPage';
 import { qrTokenFromSearch } from './utils/assetLabels';
 import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from './utils/homeReferralVisibility';
+import { isWebsiteReferralItem, normalizeReferralPath, toKstDateString } from './shared/referralDomain';
+import { buildReferralCompositeIndex, normalizeAge } from './utils/clientIdentity';
 
 const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
 const DataManagementPage = lazyPage(() => import('./components/data/DataManagementPage'));
 const ReportsPage = lazyPage(() => import('./components/reports/ReportsPage'));
 const AccountsPage = lazyPage(() => import('./components/accounts/AccountsPage'));
 const BudgetPage = lazyPage(() => import('./components/budget/BudgetPage').then(m => ({ default: m.BudgetPage })));
-const AntiGravityDashboard = lazyPage(() => import('./components/antigravity/AntiGravityDashboard'));
 const CallAutomationPage = lazyPage(() => import('./components/calls/CallAutomationPage').then(m => ({ default: m.CallAutomationPage })));
 const SurveyManagementPage = lazyPage(() => import('./components/survey/SurveyManagementPage').then(m => ({ default: m.SurveyManagementPage })));
 const AssetListPage = lazyPage(() => import('./components/assets/AssetListPage'));
@@ -73,22 +74,12 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
     }
 }
 
-// 서버 판정(hasOnlineSurveyAccess)과 동일한 규칙: 명시적 true 표현만 권한 있음으로 인정
-const isPermissionFlagGranted = (value: any): boolean => {
-    if (value === true || value === 1) return true;
-    if (typeof value === 'string') {
-        const normalized = value.trim().toLowerCase();
-        return normalized === 'true' || normalized === '1';
-    }
-    return false;
-};
+import { isPermissionFlagGranted, hasOnlineSurveyPermissionFlag, hasActiveVoiceAiAccess } from './utils/permissionFlags';
 
 const hasOnlineSurveyAccess = (user: User | null): boolean =>
     Boolean(user && user.status === 'active' && (
         user.role === 'admin' ||
-        (Array.isArray(user.permissions)
-            ? user.permissions.includes('ONLINE_SURVEY_ACCESS')
-            : isPermissionFlagGranted((user.permissions as any)?.ONLINE_SURVEY_ACCESS))
+        hasOnlineSurveyPermissionFlag(user.permissions)
     ));
 
 function App() {
@@ -141,9 +132,11 @@ function App() {
         });
         return () => { cancelled = true; };
     }, []);
-    // ref로 referrals 최신값 유지 (폴링 의존성 배열에 referrals 포함 시 연쇄 재시작 방지)
     const referralsRef = useRef(referrals);
     useEffect(() => { referralsRef.current = referrals; }, [referrals]);
+    const referralCompositeIndex = useMemo(() => buildReferralCompositeIndex(referrals), [referrals]);
+    const referralCompositeIndexRef = useRef(referralCompositeIndex);
+    useEffect(() => { referralCompositeIndexRef.current = referralCompositeIndex; }, [referralCompositeIndex]);
 
     // Route guard for direct URL / hash navigation to voice features
     useEffect(() => {
@@ -152,12 +145,7 @@ function App() {
             const hash = window.location.hash.toLowerCase();
             const isVoiceRoute = VOICE_CALLS_VISIBLE && (path.includes('/voice') || path.includes('/recording') || path.includes('/ai-analysis') || hash.includes('voice') || hash.includes('recording'));
             if (isVoiceRoute) {
-                const canAccess = currentUser && currentUser.status === 'active' && (
-                    currentUser.role === 'admin' ||
-                    (Array.isArray(currentUser.permissions)
-                        ? (currentUser.permissions.includes('VOICE_RECORDING_AI_ACCESS') || currentUser.permissions.includes('voiceCalls'))
-                        : Boolean((currentUser.permissions as any)?.VOICE_RECORDING_AI_ACCESS || (currentUser.permissions as any)?.voiceCalls))
-                );
+                const canAccess = hasActiveVoiceAiAccess(currentUser);
                 if (canAccess) {
                     setActivePage('voiceCalls');
                 } else {
@@ -328,28 +316,11 @@ function App() {
                     return;
                 }
 
-                // Strictly filter to website referrals and exclude scanner probes/spam/surveys/voice
-                const data = rawData.filter(p => {
-                    if (!p || typeof p !== 'object') return false;
-                    // Strictly exclude online surveys
-                    if (p.source === 'online_survey' || p.surveySubmissionId || p.submissionId || p.sourceSurveyId) return false;
-                    if (p.referralPath === '온라인설문' || p.requestAgency === '온라인 자가검진') return false;
-                    // Strictly exclude voice calls
-                    if (p.source === 'voice_call' || p.voiceCallId || p.referralPath === '음성통화' || p.referralPath === '음성접수') return false;
-                    // Filter out scanner probes / spam
-                    if (/sparrow|dast|<script|alert\(/i.test(`${p.name} ${p.phone} ${p.problem} ${p.reason}`)) return false;
-                    // Explicit website channel requirement (fail-closed, externalIdx alone is not sufficient)
-                    const isExplicitWeb = p.source === 'website' || p.source === 'homepage' || p.source === 'web' ||
-                        p.referralPath === '홈페이지' || p.referralPath === '홈페이지 의뢰' || p.referralPath === '홈페이지 상담신청' ||
-                        p.requestAgency === '홈페이지' || p.isWebsiteReferral === true;
-                    return isExplicitWeb;
-                });
+                const data = rawData.filter(p => isWebsiteReferralItem(p, { rejectSpam: true }));
 
-                // Stage 2: Parallel sync using syncRequest
-                // referralsRef.current 사용 → referrals 변경 시 interval 재시작 없이 최신값 참조
                 const syncResults = await Promise.all(data.map(async (pending) => {
                     try {
-                        const syncResult = await apiClient.syncRequest(pending, referralsRef.current);
+                        const syncResult = await apiClient.syncRequest(pending, referralCompositeIndexRef.current);
                         return { pending, alert: syncResult.alert };
                     } catch (syncErr) {
                         return { pending, alert: true };
@@ -602,15 +573,15 @@ function App() {
             const savedReferral: Referral = res.data;
             showToast(`의뢰가 등록되었습니다. [${savedReferral.refNo}]`);
 
-            // Deletion logic for imported external referrals
-            const externalId = (newReferral as any).externalIdx || (newReferral as any).id;
-            if (externalId && String(externalId).startsWith('ext_')) {
-                try {
-                    await fetch(`/api/pending-referrals/${externalId}`, { method: 'DELETE' });
-                    setWebsiteReferralItems(prev => prev.filter(p => p.id !== externalId));
-                } catch (delErr) {
-                    console.error("Cleanup of pending referral failed:", delErr);
-                }
+            const pendingKeys = new Set(
+                [(newReferral as any).pendingReferralId, (newReferral as any).externalIdx, (newReferral as any).id]
+                    .filter(Boolean)
+                    .map(String)
+            );
+            if (pendingKeys.size > 0) {
+                setWebsiteReferralItems(prev =>
+                    prev.filter(p => !pendingKeys.has(String(p?.id || '')) && !pendingKeys.has(String(p?.externalIdx || '')))
+                );
             }
 
             // Survey referral link completion logic
@@ -744,27 +715,18 @@ function App() {
 
         const isMail = item.source === 'mail';
         const validGender = (item.gender === '남성' || item.gender === '여성' || item.gender === '기타') ? item.gender : undefined;
+        const parsedAge = normalizeAge(item.age);
+        const validAge = parsedAge !== null ? parsedAge : undefined;
 
-        let validAge: number | undefined = undefined;
-        if (typeof item.age === 'number' && !isNaN(item.age) && item.age > 0) {
-            validAge = item.age;
-        } else if (item.age) {
-            const parsed = parseInt(String(item.age).replace(/[^0-9]/g, ''), 10);
-            if (!isNaN(parsed) && parsed > 0 && parsed <= 130) {
-                validAge = parsed;
-            }
-        }
-
-        let receiptDate = '';
         const rawDate = (isMail && item.requestDate) || item.externalReceivedAt || item.registrationDate || item.createdAt || '';
-        if (rawDate) {
-            const dateMatch = String(rawDate).match(/^(\d{4}-\d{2}-\d{2})/);
-            if (dateMatch) {
-                receiptDate = dateMatch[1];
-            }
-        }
+        const receiptDate = toKstDateString(rawDate) || todayKST();
+        const resolvedReferralPath =
+            normalizeReferralPath(item.referralPath, { allowWebsiteLabel: true }) ||
+            cleanStr(item.referralPath) ||
+            (isMail ? '기타' : '홈페이지');
 
         return {
+            ...(item.id ? { pendingReferralId: cleanStr(item.id) } : {}),
             externalIdx: cleanStr(item.externalIdx || item.id),
             externalReferralId: cleanStr(item.externalReferralId || (item.externalIdx ? item.externalIdx.replace(/^ext_/, '') : (item.id ? String(item.id).replace(/^ext_/, '') : ''))),
             name: cleanStr(item.name),
@@ -782,7 +744,7 @@ function App() {
             problem: cleanStr(item.problem),
             reason: cleanStr(item.reason),
             requestDate: receiptDate,
-            referralPath: cleanStr(item.referralPath) || (isMail ? '' : '홈페이지'),
+            referralPath: resolvedReferralPath,
             isWebsiteReferral: !isMail,
             source: isMail ? 'mail' : 'website',
             ...(isMail && Array.isArray(item.attachments) ? { attachments: item.attachments } : {}),
@@ -983,10 +945,28 @@ function App() {
             case 'caseAnalysis':
                 return <CaseAnalysisSystem currentUser={currentUser} />;
             case 'data':
+                if (currentUser.role !== 'admin') {
+                    return (
+                        <div className="flex flex-col items-center justify-center h-full p-12 text-center bg-slate-50">
+                            <div className="w-16 h-16 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mb-4 text-2xl font-bold">
+                                403
+                            </div>
+                            <h2 className="text-xl font-bold text-slate-800 mb-2">접근 권한 제한</h2>
+                            <p className="text-slate-500 text-sm mb-6">데이터 관리 및 일괄 백업 화면은 관리자만 접근할 수 있습니다.</p>
+                            <button
+                                onClick={() => setActivePage('home')}
+                                className="px-5 py-2.5 bg-slate-800 text-white rounded-xl text-sm font-bold hover:bg-slate-700"
+                            >
+                                홈으로 돌아가기
+                            </button>
+                        </div>
+                    );
+                }
                 return <DataManagementPage
                     referrals={referrals}
                     suicideAttempterReferrals={suicideAttempterReferrals}
                     activePage={activePage}
+                    currentUser={currentUser}
                 />;
             case 'reports':
                 return <ReportsPage
@@ -994,17 +974,13 @@ function App() {
                     suicideAttempterReferrals={suicideAttempterReferrals}
                     sortedTeamTabs={sortedTeamTabs}
                     users={users}
+                    currentUser={currentUser}
                 />;
 
             case 'budget':
                 return <BudgetPage currentUser={currentUser} showToast={showToast} />;
             case 'voiceCalls': {
-                const isVoiceAiPermitted = currentUser && currentUser.status === 'active' && (
-                    currentUser.role === 'admin' ||
-                    (Array.isArray(currentUser.permissions)
-                        ? (currentUser.permissions.includes('VOICE_RECORDING_AI_ACCESS') || currentUser.permissions.includes('voiceCalls'))
-                        : Boolean((currentUser.permissions as any)?.VOICE_RECORDING_AI_ACCESS || (currentUser.permissions as any)?.voiceCalls))
-                );
+                const isVoiceAiPermitted = hasActiveVoiceAiAccess(currentUser);
 
                 if (!isVoiceAiPermitted) {
                     setTimeout(() => {
@@ -1086,8 +1062,6 @@ function App() {
                     autoOpenChangePassword={openChangePasswordOnAccounts}
                     onAutoOpenChangePasswordHandled={() => setOpenChangePasswordOnAccounts(false)}
                 />;
-            case 'antiGravity':
-                return <AntiGravityDashboard />;
             case 'genogram':
             case 'mseAssistant':
                 return null;

@@ -6,6 +6,7 @@ import { jsPDF } from 'jspdf';
 import { OCR_KEYWORDS, MASKING_RULES } from '../../../config/ocrKeywords';
 import { apiClient } from '../../../services/apiClient';
 import { sanitizePreviewHtml } from '../../../utils/htmlSanitize';
+import { safeDecodeURIComponent } from '../../../utils/previewUrlGuard';
 
 // Placeholder types - adjust based on your actual types
 import { Attachment, ReferralNote as Note } from '../../../types';
@@ -278,8 +279,8 @@ const DocumentAttachmentModal: React.FC<DocumentAttachmentModalProps> = ({
             const parts = file.url.split('/');
             if (parts.length >= 4) {
                 return {
-                    folder: decodeURIComponent(parts[2]),
-                    targetFileId: decodeURIComponent(parts[3].split('?')[0]),
+                    folder: safeDecodeURIComponent(parts[2]),
+                    targetFileId: safeDecodeURIComponent(parts[3].split('?')[0]),
                 };
             }
         }
@@ -287,7 +288,7 @@ const DocumentAttachmentModal: React.FC<DocumentAttachmentModalProps> = ({
         const safeFolder = rawFolder.replace(/[^a-z0-9가-힣._-]/gi, '_');
         return {
             folder: safeFolder,
-            targetFileId: decodeURIComponent(fallbackFileId),
+            targetFileId: safeDecodeURIComponent(fallbackFileId),
         };
     };
 

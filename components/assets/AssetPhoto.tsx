@@ -8,14 +8,18 @@ const JPEG_QUALITY = 0.8;
 
 export const photoUrlOf = (asset: Pick<AssetItem, 'id' | 'photoUpdatedAt'>) => (asset.photoUpdatedAt ? `/api/assets-v2/assets/${asset.id}/photo?v=${encodeURIComponent(asset.photoUpdatedAt)}` : null);
 
-async function shrunkJpeg(file: File): Promise<string> {
+export async function shrunkJpeg(file: Blob): Promise<string> {
     const picture = await createImageBitmap(file);
-    const scale = Math.min(1, LONGEST_SIDE_PX / Math.max(picture.width, picture.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(picture.width * scale);
-    canvas.height = Math.round(picture.height * scale);
-    (canvas.getContext('2d') as CanvasRenderingContext2D).drawImage(picture, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+    try {
+        const scale = Math.min(1, LONGEST_SIDE_PX / Math.max(picture.width, picture.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(picture.width * scale);
+        canvas.height = Math.round(picture.height * scale);
+        (canvas.getContext('2d') as CanvasRenderingContext2D).drawImage(picture, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+    } finally {
+        picture.close();
+    }
 }
 
 const AssetPhoto: React.FC<{ asset: AssetItem; canChange: boolean; onChanged: (asset: AssetItem) => void }> = ({ asset, canChange, onChanged }) => {

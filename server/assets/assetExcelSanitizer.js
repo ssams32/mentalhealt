@@ -1,27 +1,31 @@
-/**
- * server/assets/assetExcelSanitizer.js — Stage 3
- * 엑셀 수식 주입 방어 규칙.
- * 가져오기 검증(경고 + 중화)과 내보내기(텍스트 셀 중화, 숫자 셀은 숫자 유지)에서 쓴다.
- */
+const DANGEROUS_FORMULA_PREFIX = /^[=+\-@\t\r]/;
+const DANGEROUS_TRIMMED_FORMULA_PREFIX = /^[=+\-@]/;
 
-const DANGEROUS_FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r'];
+export function containsFormulaInjectionRisk(value) {
+    if (typeof value !== 'string' || value.length === 0) return false;
+    return DANGEROUS_FORMULA_PREFIX.test(value) || DANGEROUS_TRIMMED_FORMULA_PREFIX.test(value.trimStart());
+}
 
 export function sanitizeExcelCell(value) {
     if (value === null || value === undefined) return '';
     const str = String(value);
     if (str.length === 0) return '';
-    if (DANGEROUS_FORMULA_PREFIXES.some((prefix) => str.startsWith(prefix))) {
-        return `'${str}`;
+    return containsFormulaInjectionRisk(str) ? `'${str}` : str;
+}
+
+export function sanitizeWorksheetStrings(worksheet) {
+    if (!worksheet || typeof worksheet !== 'object') return worksheet;
+    for (const [address, cell] of Object.entries(worksheet)) {
+        if (address.startsWith('!') || !cell || typeof cell !== 'object') continue;
+        delete cell.f;
+        if (cell.t === 's' && typeof cell.v === 'string') {
+            cell.v = sanitizeExcelCell(cell.v);
+            cell.w = cell.v;
+        }
     }
-    return str;
+    return worksheet;
 }
 
-export function containsFormulaInjectionRisk(value) {
-    if (typeof value !== 'string' || value.length === 0) return false;
-    return DANGEROUS_FORMULA_PREFIXES.some((prefix) => value.startsWith(prefix));
-}
-
-/** 내보내기 셀: 숫자는 숫자 타입 유지, 그 외는 텍스트로 중화한다 (원본 formatExportCell). */
 export function formatExportCell(value) {
     if (typeof value === 'number') return value;
     if (value === null || value === undefined) return '';
@@ -29,7 +33,6 @@ export function formatExportCell(value) {
     return sanitizeExcelCell(value);
 }
 
-/** CSV 셀: 따옴표·쉼표·개행이 있으면 큰따옴표로 감싸고 내부 따옴표는 두 배로 한다. */
 export function csvEscape(value) {
     const text = value === null || value === undefined ? '' : String(value);
     if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;

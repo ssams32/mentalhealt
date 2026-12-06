@@ -117,11 +117,12 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
         setError(''); setPeopleMessage('');
         try {
             const names = { custodianName: people.custodianName.trim(), deputyCustodianName: people.deputyCustodianName.trim() };
-            const saved = await assetApi('/assets/custodians', 'POST', { assetIds: pickedShown.map(a => a.id), ...names });
+            const shownIds = new Set(pickedShown.map(a => a.id));
+            const saved = await assetApi('/assets/custodians', 'POST', { assetIds: [...shownIds], ...names });
             const changed = Object.fromEntries(Object.entries(names).filter(([, name]) => name));
-            setAssets(assets.map(a => (picked.includes(a.id) ? { ...a, ...changed } : a)));
-            if (selected && picked.includes(selected.id)) setSelected({ ...selected, ...changed });
-            setPicked([]);
+            setAssets(assets.map(a => (shownIds.has(a.id) ? { ...a, ...changed } : a)));
+            if (selected && shownIds.has(selected.id)) setSelected({ ...selected, ...changed });
+            setPicked(picked.filter(id => !shownIds.has(id)));
             setPeopleMessage(`비품 ${saved.updatedCount}개의 관리책임자를 넣었습니다.`);
         } catch (e: any) {
             setError(e.message);

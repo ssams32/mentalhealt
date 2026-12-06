@@ -1,8 +1,8 @@
-import { User, Log, Referral, SuicideAttempterReferral, ToDo, CalendarEvent, Note, ActivityLog, ActivityEntry, ActivityFilters, WebsiteReferralSummary,
+import { User, Log, Referral, SuicideAttempterReferral, Note, ActivityLog, ActivityEntry, ActivityFilters, WebsiteReferralSummary,
     ExternalApiConfig, ExternalApiStatus, ExternalApiHistoryItem, ExternalApiTestResult, ExternalApiSyncJob, MailIntakeStatus, MailProviderId, MailProviderStatus,
     IntakeAssignmentInfo, IntakeAssignmentSettings, CaseMeetingOverview, CaseMeetingReportInput
 } from '../types';
-import { classifyIncomingReferral, ReferralMatchKind } from '../utils/clientIdentity';
+import { classifyIncomingReferral, ReferralCompositeIndex, ReferralMatchKind } from '../utils/clientIdentity';
 
 import {
     IspAchievementYearlyResponse,
@@ -408,18 +408,6 @@ class ApiClient {
         });
     }
 
-    // ToDos & Calendar
-    async getTodos(): Promise<ToDo[]> { return this.request<ToDo[]>('/todos'); }
-    async createTodo(todo: ToDo): Promise<any> { return this.request('/todos', { method: 'POST', body: JSON.stringify(todo) }); }
-    async updateTodo(todo: ToDo): Promise<any> { return this.request('/todos', { method: 'PUT', body: JSON.stringify(todo) }); }
-    async deleteTodo(id: string): Promise<any> { return this.request(`/todos/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
-
-    async getCalendarEvents(start: string, end: string): Promise<CalendarEvent[]> {
-        return this.request<CalendarEvent[]>(`/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
-    }
-    async createCalendarEvent(event: any): Promise<any> { return this.request('/calendar', { method: 'POST', body: JSON.stringify(event) }); }
-    async deleteCalendarEvent(id: string): Promise<any> { return this.request(`/calendar/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
-
     // Files
     async uploadFile(data: any): Promise<any> { return this.request('/upload', { method: 'POST', body: JSON.stringify(data) }); }
     async deleteFile(folder: string, fileId: string): Promise<any> {
@@ -430,7 +418,10 @@ class ApiClient {
      * Stage 2: Data Synchronization & Comparison Logic
      * 홈페이지 인입 데이터와 기존 의뢰대장을 비교하여 동기화합니다.
      */
-    async syncRequest(incoming: any, existingReferrals: Referral[]): Promise<{ updated: boolean; alert: boolean; matchKind?: ReferralMatchKind; matchedRefNo?: string; error?: string }> {
+    async syncRequest(
+        incoming: any,
+        existingReferrals: Referral[] | ReferralCompositeIndex<Referral>
+    ): Promise<{ updated: boolean; alert: boolean; matchKind?: ReferralMatchKind; matchedRefNo?: string; error?: string }> {
         try {
             if (!incoming || !incoming.name) {
                 console.warn('[Sync] 필수 데이터(이름)가 누락되어 비교를 건너뜁니다.');

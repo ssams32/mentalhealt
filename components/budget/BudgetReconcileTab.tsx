@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import type { BudgetTransaction } from '../../types';
-import { sanitizeExcelRows } from '../../utils/excelSanitize';
+import { sanitizeExcelRows, sanitizeWorksheetStrings } from '../../utils/excelSanitize';
 import { getTeams } from '../../services/orgConfig';
 import { normalizeBudgetItem, normalizeDepartmentName } from './budgetYear';
 import type { ProposalRow, ProposalStatus, ReconcilePlan, ReconcileResult, SpendingRow, UnlinkedSpendingRow } from './reconcile';
@@ -145,6 +145,7 @@ export default function BudgetReconcileTab({
             결재상태: '',
         }));
         const sheet = XLSX.utils.json_to_sheet(sanitizeExcelRows(rows));
+        sanitizeWorksheetStrings(sheet as any);
         const book = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(book, sheet, '검수 확인 필요');
         XLSX.writeFile(book, `예산_품의검수_${year}${month ? `_${month}` : ''}.xlsx`);

@@ -15,6 +15,9 @@ export const sanitizeExcelRows = (rows: Record<string, unknown>[]): Record<strin
         Object.fromEntries(Object.entries(row).map(([header, value]) => [sanitizeExcelCell(header), sanitizeExcelValue(value)]))
     );
 
+export const sanitizeExcelAoa = (rows: unknown[][]): unknown[][] =>
+    rows.map(row => row.map(cell => sanitizeExcelValue(cell)));
+
 interface WorksheetCell {
     t?: string;
     v?: unknown;

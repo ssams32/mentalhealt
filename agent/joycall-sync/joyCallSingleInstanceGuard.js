@@ -12,9 +12,16 @@
  */
 
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
+import { execFileSync } from 'child_process';
 import { JoyCallSyncError, JOYCALL_SYNC_ERROR_CODES } from './joyCallSyncErrors.js';
+
+function normalizeExecutableName(name) {
+    if (!name || typeof name !== 'string') return '';
+    return path.basename(name.trim()).toLowerCase().replace(/\.exe$/, '');
+}
 
 export class JoyCallSingleInstanceGuard {
     /**
@@ -28,6 +35,11 @@ export class JoyCallSingleInstanceGuard {
         this.lockFilename = options.lockFilename || 'joycall_sync_agent.lock';
         this.lockPath = path.join(this.stateDir, this.lockFilename);
         this.agentInstanceId = options.instanceId || `inst_${crypto.randomUUID()}`;
+        this.nowFn = typeof options.nowFn === 'function' ? options.nowFn : () => Date.now();
+        this.uptimeSecFn = typeof options.uptimeSecFn === 'function' ? options.uptimeSecFn : () => os.uptime();
+        this.processExecutableLookup = typeof options.processExecutableLookup === 'function'
+            ? options.processExecutableLookup
+            : (pid) => this._defaultProcessExecutableLookup(pid);
         this.isAcquired = false;
     }
 
@@ -44,15 +56,71 @@ export class JoyCallSingleInstanceGuard {
         }
     }
 
-    /**
-     * Build hardened lock payload containing all required identity fields.
-     */
+    _defaultProcessExecutableLookup(pid) {
+        if (process.platform === 'linux') {
+            try {
+                const exeLink = fs.readlinkSync(`/proc/${pid}/exe`);
+                if (exeLink) return path.basename(exeLink);
+            } catch {}
+            try {
+                const comm = fs.readFileSync(`/proc/${pid}/comm`, 'utf-8').trim();
+                if (comm) return comm;
+            } catch {}
+            return null;
+        }
+        if (process.platform === 'win32') {
+            try {
+                const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], {
+                    encoding: 'utf-8',
+                    timeout: 1500,
+                    windowsHide: true
+                }).trim();
+                const match = out.match(/^"([^"]+)"/);
+                if (match && match[1]) return match[1];
+            } catch {}
+            return null;
+        }
+        return null;
+    }
+
+    _isLockHeldByActiveAgent(lockData) {
+        if (!lockData || typeof lockData.pid !== 'number' || lockData.pid <= 0) {
+            return false;
+        }
+
+        if (typeof lockData.startedAt === 'string') {
+            const startedMs = Date.parse(lockData.startedAt);
+            if (!Number.isNaN(startedMs)) {
+                const bootTimeMs = this.nowFn() - this.uptimeSecFn() * 1000;
+                if (startedMs < bootTimeMs - 2000) {
+                    return false;
+                }
+            }
+        }
+
+        if (!this._isProcessAlive(lockData.pid)) {
+            return false;
+        }
+
+        if (typeof lockData.executableIdentity === 'string' && lockData.executableIdentity.trim() !== '') {
+            const actualExec = this.processExecutableLookup(lockData.pid);
+            if (actualExec) {
+                const expectedNorm = normalizeExecutableName(lockData.executableIdentity);
+                const actualNorm = normalizeExecutableName(actualExec);
+                if (expectedNorm && actualNorm && expectedNorm !== actualNorm) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
     _createLockPayload() {
         return JSON.stringify({
             schemaVersion: 2,
             pid: process.pid,
             agentInstanceId: this.agentInstanceId,
-            startedAt: new Date().toISOString(),
+            startedAt: new Date(this.nowFn()).toISOString(),
             executableIdentity: process.execPath ? path.basename(process.execPath) : 'node'
         }, null, 2);
     }
@@ -95,8 +163,7 @@ export class JoyCallSingleInstanceGuard {
             lockData = null; // Malformed
         }
 
-        if (lockData && typeof lockData.pid === 'number' && this._isProcessAlive(lockData.pid)) {
-            // Active instance is already running! Refuse to start.
+        if (this._isLockHeldByActiveAgent(lockData)) {
             throw new JoyCallSyncError(
                 'AGENT_ALREADY_RUNNING',
                 'Another instance of JoyCall Sync Agent is already running.'

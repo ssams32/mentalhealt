@@ -16,6 +16,7 @@ import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { Printer, FileDown, LayoutDashboard, Calendar, Users, TrendingUp } from 'lucide-react';
 import { sanitizeExcelRows, sanitizeWorksheetStrings } from '../../utils/excelSanitize';
+import { apiClient } from '../../services/apiClient';
 import { AlertCircle, CheckCircle2, XCircle, ClipboardList } from 'lucide-react';
 import PerformanceReportView from './PerformanceReportView';
 import CaseMeetingReportView from './CaseMeetingReportView';
@@ -552,6 +553,7 @@ interface ReportsPageProps {
     suicideAttempterReferrals: SuicideAttempterReferral[];
     sortedTeamTabs: Team[];
     users?: User[];
+    currentUser?: User | null;
 }
 
 // --- Reports Page ---
@@ -708,7 +710,8 @@ const ReportBarChart = React.memo(({ title, data, color = "#8884d8", downloadIma
     );
 });
 
-export default function ReportsPage({ referrals, suicideAttempterReferrals, sortedTeamTabs, users }: ReportsPageProps) {
+export default function ReportsPage({ referrals, suicideAttempterReferrals, sortedTeamTabs, users, currentUser }: ReportsPageProps) {
+    const isAdmin = currentUser?.role === 'admin';
     const downloadImage = async (elementId: string, fileName: string) => {
         const element = document.getElementById(elementId);
         if (!element) return;
@@ -726,10 +729,25 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
 
     const downloadExcel = (data: any[], fileName: string) => {
         const ws = XLSX.utils.json_to_sheet(sanitizeExcelRows(data));
+        sanitizeWorksheetStrings(ws as any);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
         const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
         saveAs(new Blob([wbout], { type: 'application/octet-stream' }), `${fileName}.xlsx`);
+    };
+
+    const handleBulkExportReferrals = async (records: Referral[]) => {
+        if (!isAdmin) return;
+        downloadExcel(records, '전체데이터');
+        try {
+            await apiClient.logActivity(
+                '통계 및 보고서',
+                '전체 데이터 엑셀 다운로드',
+                `전체데이터.xlsx (${records.length}건, 팀: ${selectedTeam})`
+            );
+        } catch (err) {
+            console.warn('감사 로그 전송 실패:', err);
+        }
     };
 
     const downloadTableAsExcel = (tableId: string, fileName: string) => {
@@ -1367,13 +1385,15 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                             <Printer size={20} />
                             <span>인쇄</span>
                         </button>
-                        <button
-                            onClick={() => downloadExcel(filteredReferrals, '전체데이터')}
-                            className="flex items-center gap-3 px-6 py-4 bg-indigo-600 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-indigo-100 hover:bg-indigo-700 transition-all hover:-translate-y-1 active:scale-95"
-                        >
-                            <FileDown size={20} />
-                            <span>엑셀 다운로드</span>
-                        </button>
+                        {isAdmin && (
+                            <button
+                                onClick={() => handleBulkExportReferrals(filteredReferrals)}
+                                className="flex items-center gap-3 px-6 py-4 bg-indigo-600 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-indigo-100 hover:bg-indigo-700 transition-all hover:-translate-y-1 active:scale-95"
+                            >
+                                <FileDown size={20} />
+                                <span>엑셀 다운로드</span>
+                            </button>
+                        )}
                     </div>
                 </div>
             </div>

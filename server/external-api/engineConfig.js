@@ -8,6 +8,7 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
+import { writeFileAtomicSync } from "../storage/atomicWriteSync.js";
 import { validateHomepageBaseUrl } from "./urlValidator.js";
 import {
   HomepageIntegrationError,
@@ -391,8 +392,7 @@ export async function saveEngineSettings(
     await persistData("EngineSettings", validated);
   } else {
     const settingsPath = getSettingsPath(dataDir);
-    fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-    fs.writeFileSync(settingsPath, JSON.stringify(validated, null, 2), "utf8");
+    writeFileAtomicSync(settingsPath, JSON.stringify(validated, null, 2), "utf8");
   }
 
   // 키 제외 요약 반환
@@ -555,12 +555,7 @@ export async function saveEncryptedApiKey(key, { dataDir, masterKey } = {}) {
     updatedAt: now,
   };
 
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-
-  fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), {
+  writeFileAtomicSync(filePath, JSON.stringify(payload, null, 2), {
     encoding: "utf8",
     mode: 0o600,
   });

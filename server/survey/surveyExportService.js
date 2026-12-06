@@ -5,21 +5,10 @@
  */
 
 import XLSX from 'xlsx';
+import { sanitizeExcelCell, sanitizeWorksheetStrings } from '../assets/assetExcelSanitizer.js';
+import { toKstMinuteString } from '../../shared/referralDomain.js';
 
-/**
- * Formula Injection Sanitizer (CWE-1236)
- * Any string value beginning with '=', '+', '-', '@', '\t', or '\r' is escaped
- * with a leading single quote to prevent executable formula execution in spreadsheet software.
- */
-export function sanitizeExcelCell(value) {
-    if (value === null || value === undefined) return '';
-    const str = String(value);
-    // Check if starts with dangerous formula character (including leading spaces)
-    if (/^[=+\-@\t\r]/.test(str) || /^[=+\-@]/.test(str.trimStart())) {
-        return `'${str}`;
-    }
-    return str;
-}
+export { sanitizeExcelCell };
 
 function maskName(name) {
     if (!name || typeof name !== 'string') return '-';
@@ -285,9 +274,9 @@ export class SurveyExportService {
             }
         }
 
-        // Build XLSX workbook in-memory
         const sheetData = [headers, ...rows];
         const ws = (XLSX.default?.utils || XLSX.utils).aoa_to_sheet(sheetData);
+        sanitizeWorksheetStrings(ws);
 
         // Explicitly format column widths and text cells
         const colWidths = [
@@ -309,12 +298,11 @@ export class SurveyExportService {
         // Write directly to in-memory Buffer (Zero temporary file on disk)
         const buffer = (XLSX.default || XLSX).write(wb, { type: 'buffer', bookType: 'xlsx' });
 
-        // Neutral filename: online-surveys_YYYYMMDD_HHmm.xlsx
-        const now = new Date();
-        const yyyymmdd = now.toISOString().split('T')[0].replace(/-/g, '');
-        const hh = String(now.getHours()).padStart(2, '0');
-        const mm = String(now.getMinutes()).padStart(2, '0');
-        const filename = `online-surveys_${yyyymmdd}_${hh}${mm}.xlsx`;
+        const kstMinute = toKstMinuteString(new Date());
+        const [datePart = '', timePart = '00:00'] = kstMinute.split(' ');
+        const yyyymmdd = datePart.replace(/-/g, '');
+        const hhmm = timePart.replace(/:/g, '');
+        const filename = `online-surveys_${yyyymmdd}_${hhmm}.xlsx`;
 
         return {
             buffer,

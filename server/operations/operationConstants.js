@@ -42,7 +42,7 @@ export const OPERATIONAL_STORAGE_FILES = Object.freeze({
     NOTIFICATION_OUTBOX: 'NotificationOutbox.json',
     ASSIGNMENT_OPERATIONS: 'VoiceCallAssignmentOperations.json',
     ASSIGNMENT_HISTORY: 'VoiceCallAssignmentHistory.json',
-    AUDIT_ENTRIES: 'AuditEntries.json',
+    AUDIT_ENTRIES: 'AuditChainEntries.json',
     AUDIT_HEAD: 'AuditHead.json'
 });
 

@@ -16,7 +16,12 @@ import { apiClient } from '../../services/apiClient';
 import * as XLSX from 'xlsx';
 import { getPasswordWeaknesses, PASSWORD_RECOMMENDATION_TEXT } from '../../utils/passwordPolicy';
 import { todayKST } from '../../utils/date';
-import { sanitizeExcelRows } from '../../utils/excelSanitize';
+import { sanitizeExcelRows, sanitizeWorksheetStrings } from '../../utils/excelSanitize';
+import {
+    hasOnlineSurveyPermissionFlag,
+    hasVoicePermissionFlag,
+    hasSurveyAssignmentPermissionFlag,
+} from '../../utils/permissionFlags';
 
 const UNAMBIGUOUS_PASSWORD_CHARACTERS = 'abcdefghijkmnpqrstuvwxyz23456789';
 
@@ -58,36 +63,11 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
     const [permissionFilter, setPermissionFilter] = useState<'all' | 'survey' | 'voice' | 'unassigned' | 'inactive'>('all');
     const [searchQuery, setSearchQuery] = useState('');
 
-    // 서버 판정(server/permissions/voiceCapabilities.js의 isPermissionFlagGranted)과 동일한 규칙.
-    // boolean true 외에 'true'/'TRUE'/'1'/1 같은 명시적 true 표현만 ON으로 인정하고,
-    // 'false' 문자열처럼 truthy이지만 실제로는 미부여인 값을 ON으로 잘못 표시하지 않는다.
-    const isPermissionFlagGranted = (value: any): boolean => {
-        if (value === true || value === 1) return true;
-        if (typeof value === 'string') {
-            const normalized = value.trim().toLowerCase();
-            return normalized === 'true' || normalized === '1';
-        }
-        return false;
-    };
+    const checkHasSurveyAccess = (u: User) => hasOnlineSurveyPermissionFlag(u.permissions);
 
-    const checkHasSurveyAccess = (u: User) => {
-        return Array.isArray(u.permissions)
-            ? u.permissions.includes('ONLINE_SURVEY_ACCESS')
-            : isPermissionFlagGranted((u.permissions as any)?.ONLINE_SURVEY_ACCESS);
-    };
+    const checkHasVoiceAccess = (u: User) => hasVoicePermissionFlag(u.permissions);
 
-    const checkHasVoiceAccess = (u: User) => {
-        return Array.isArray(u.permissions)
-            ? u.permissions.includes('VOICE_RECORDING_AI_ACCESS') || u.permissions.includes('voiceCalls')
-            : Boolean((u.permissions as any)?.VOICE_RECORDING_AI_ACCESS || (u.permissions as any)?.voiceCalls);
-    };
-
-    const checkHasSurveyAssignmentAccess = (u: User) => {
-        if (!u.permissions) return false;
-        return Array.isArray(u.permissions)
-            ? (u.permissions as any).includes('SURVEY_ASSIGNMENT_ACCESS')
-            : isPermissionFlagGranted((u.permissions as any)?.SURVEY_ASSIGNMENT_ACCESS);
-    };
+    const checkHasSurveyAssignmentAccess = (u: User) => hasSurveyAssignmentPermissionFlag(u.permissions);
 
     const handleToggleOnlineSurveyAccess = async (user: User) => {
         if (currentUser.role !== 'admin') return;
@@ -497,6 +477,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
         }));
 
         const worksheet = XLSX.utils.json_to_sheet(dataToExport);
+        sanitizeWorksheetStrings(worksheet as any);
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, 'Users');
 

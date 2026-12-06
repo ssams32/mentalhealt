@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, Download, FileText, Loader2, ZoomIn, ZoomOut, Maximize } from 'lucide-react';
 import { Attachment } from '../../types';
+import { isAllowedPreviewUrl } from '../../utils/previewUrlGuard';
 
 interface FilePreviewModalProps {
     file: Attachment | null;
@@ -16,81 +17,84 @@ const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClose }) =>
     useEffect(() => {
         if (!file) return;
 
+        let cancelled = false;
+        let createdObjectUrl: string | null = null;
+
         setIsLoading(true);
         setError(null);
         setPreviewUrl(null);
         setZoomLevel(1);
 
+        const applySafePreviewUrl = (candidate: string | null) => {
+            if (cancelled) return;
+            if (candidate && isAllowedPreviewUrl(candidate)) {
+                setPreviewUrl(candidate);
+            } else {
+                setError('허용되지 않는 미리보기 주소입니다.');
+            }
+        };
+
         const loadPreview = async () => {
             try {
-                // If it's a stored NAS attachment or local URL
-                if (file.url && (file.url.startsWith('/attachments') || file.url.startsWith('/api') || file.url.startsWith('blob:'))) {
-                    setPreviewUrl(file.url);
-                    setIsLoading(false);
-                    return;
-                }
-
-                // If it's a Drive file with no data but has an ID, use Drive Preview
-                if (!file.content && file.id && !file.url?.startsWith('blob:')) {
-                    if (file.id.startsWith('att_')) {
-                        setPreviewUrl(file.url || null);
-                    } else {
-                        setPreviewUrl(`https://drive.google.com/file/d/${file.id}/preview`);
-                    }
-                    setIsLoading(false);
-                    return;
-                }
-
-                // If it has a blob URL (local preview)
-                if (file.url && file.url.startsWith('blob:')) {
-                    setPreviewUrl(file.url);
-                    setIsLoading(false);
-                    return;
-                }
-
-                // If it has Base64 Data
                 if (file.content) {
                     const isFullDataUrl = file.content.startsWith('data:');
-                    
                     if (file.type.startsWith('image/')) {
-                        setPreviewUrl(isFullDataUrl ? file.content : `data:${file.type};base64,${file.content}`);
+                        const imageUrl = isFullDataUrl ? file.content : `data:${file.type};base64,${file.content}`;
+                        applySafePreviewUrl(imageUrl);
                     } else if (file.type === 'application/pdf') {
                         const base64Url = isFullDataUrl ? file.content : `data:application/pdf;base64,${file.content}`;
+                        if (!isAllowedPreviewUrl(base64Url)) {
+                            if (!cancelled) setError('허용되지 않는 미리보기 주소입니다.');
+                            return;
+                        }
                         const base64Response = await fetch(base64Url);
                         const blob = await base64Response.blob();
                         const blobUrl = URL.createObjectURL(blob);
+                        if (cancelled) {
+                            URL.revokeObjectURL(blobUrl);
+                            return;
+                        }
+                        createdObjectUrl = blobUrl;
                         setPreviewUrl(blobUrl);
                     } else {
-                        setError('미리보기를 지원하지 않는 파일 형식입니다.');
+                        if (!cancelled) setError('미리보기를 지원하지 않는 파일 형식입니다.');
                     }
                 } else if (file.url) {
-                    setPreviewUrl(file.url);
+                    applySafePreviewUrl(file.url);
                 } else {
-                    setError('파일 데이터를 찾을 수 없습니다.');
+                    if (!cancelled) setError('파일 데이터를 찾을 수 없습니다.');
                 }
-
             } catch (err) {
                 console.error('Preview loading error:', err);
-                setError('미리보기를 불러오는 중 오류가 발생했습니다.');
+                if (!cancelled) setError('미리보기를 불러오는 중 오류가 발생했습니다.');
             } finally {
-                setIsLoading(false);
+                if (!cancelled) setIsLoading(false);
             }
         };
 
         loadPreview();
+
+        return () => {
+            cancelled = true;
+            if (createdObjectUrl) {
+                URL.revokeObjectURL(createdObjectUrl);
+            }
+        };
     }, [file]);
 
     const handleDownload = () => {
         if (!file) return;
-        if (file.url && file.url !== '#') {
+        if (file.url && file.url !== '#' && isAllowedPreviewUrl(file.url)) {
             const link = document.createElement('a');
             link.href = file.url;
             link.download = file.name;
             link.click();
         } else if (file.content) {
             const isFullDataUrl = file.content.startsWith('data:');
+            const candidate = isFullDataUrl ? file.content : `data:${file.type};base64,${file.content}`;
+            if (!isAllowedPreviewUrl(candidate)) return;
             const link = document.createElement('a');
-            link.href = isFullDataUrl ? file.content : `data:${file.type};base64,${file.content}`;
+            link.href = candidate;
             link.download = file.name;
             link.click();
         }
@@ -162,9 +166,7 @@ const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClose }) =>
                             </button>
                         </div>
                     ) : previewUrl ? (
-                        previewUrl.includes('drive.google.com') ? (
-                            <iframe src={previewUrl} className="w-full h-full bg-white" title="Drive Viewer" />
-                        ) : file.type === 'application/pdf' || file.name.endsWith('.pdf') ? (
+                        file.type === 'application/pdf' || file.name.endsWith('.pdf') ? (
                             <iframe src={previewUrl} className="w-full h-full bg-white" title="PDF Viewer" />
                         ) : (
                             <div className="w-full h-full overflow-auto flex items-center justify-center cursor-move custom-scrollbar">

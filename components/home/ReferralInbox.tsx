@@ -3,6 +3,7 @@ import { IntakeAssignmentInfo, User as UserType } from '../../types';
 import { AlertTriangle, Bell, User, Phone, Building2, ChevronRight, FileInput, Trash2, X } from 'lucide-react';
 import MailReferralDetails from './MailReferralDetails';
 import { AssignmentChip, AssignmentControls } from './PendingAssignment';
+import { isWebsiteReferralItem } from '../../shared/referralDomain';
 
 interface PendingReferral {
     id: string;
@@ -43,23 +44,8 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onDismi
     const [expandedId, setExpandedId] = useState<string | null>(null);
     const [scope, setScope] = useState<InboxScope>('all');
 
-    // [Security & Channel Isolation Filter] Ensure only website referrals are shown, strictly exclude surveys/voice/spam
     const cleanReferrals = useMemo(() => {
-        return (pendingReferrals || []).filter(p => {
-            if (!p || typeof p !== 'object') return false;
-            // Strictly exclude online surveys
-            if (p.source === 'online_survey' || p.surveySubmissionId || p.submissionId || p.sourceSurveyId) return false;
-            if (p.referralPath === '온라인설문' || p.requestAgency === '온라인 자가검진') return false;
-            // Strictly exclude voice calls
-            if (p.source === 'voice_call' || p.voiceCallId || p.referralPath === '음성통화' || p.referralPath === '음성접수') return false;
-            // Exclude automated scanner probes or test spam
-            if (/sparrow|dast|<script|alert\(/i.test(`${p.name} ${p.phone} ${p.problem} ${p.reason}`)) return false;
-            // Explicit website channel requirement (fail-closed, externalIdx alone is not sufficient)
-            const isExplicitWeb = p.source === 'website' || p.source === 'homepage' || p.source === 'web' ||
-                p.referralPath === '홈페이지' || p.referralPath === '홈페이지 의뢰' || p.referralPath === '홈페이지 상담신청' ||
-                p.requestAgency === '홈페이지' || p.isWebsiteReferral === true;
-            return isExplicitWeb;
-        });
+        return (pendingReferrals || []).filter(p => isWebsiteReferralItem(p, { rejectSpam: true }));
     }, [pendingReferrals]);
 
     const arrivalSummary = useMemo(() => {

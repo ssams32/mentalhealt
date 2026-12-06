@@ -928,23 +928,8 @@ const MemberAnalysisTab: React.FC<MemberAnalysisTabProps> = ({ data }) => {
         try {
             const controller = new AbortController();
             const { signal } = controller;
+            const detailedSessions = record.detailedSessions || [];
 
-            // 1. GET current analysis API 호출
-            const currentData = await apiClient.getAnalysisCurrent();
-            let detailedSessions = record.detailedSessions || [];
-            
-            if (currentData && currentData.memberPerformance) {
-                // 현재 회원의 detailedSessions 확인
-                const foundMember = currentData.memberPerformance.find((m: any) => 
-                    buildMemberEvaluationKeyFromRecord(m) === evaluationKey || 
-                    (registrationNo && m.registrationNo === registrationNo)
-                );
-                if (foundMember && foundMember.detailedSessions) {
-                    detailedSessions = foundMember.detailedSessions;
-                }
-            }
-
-            // 2. GET isp-achievement-yearly 호출
             const cacheKey = `${year}:summary`;
             let res = yearlyDataCache.current[cacheKey];
             

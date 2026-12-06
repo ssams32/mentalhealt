@@ -96,13 +96,41 @@ function hatPieces(style: string, color: string): Piece[] {
  * A character as one mesh: big head, small body, standing at the origin facing +Z, about 1.05 units tall.
  * `sitting` bends the legs forward so the character can be placed on a chair seat.
  */
+export const AVATAR_GEOMETRY_CACHE_MAX = 64;
 const built = new Map<string, THREE.BufferGeometry>();
 
-export function avatarGeometry(avatar: Avatar, sitting: boolean = false): THREE.BufferGeometry {
+export function avatarGeometryCacheSize(): number {
+    return built.size;
+}
+
+export function clearAvatarGeometryCache(): void {
+    for (const geometry of built.values()) {
+        geometry.dispose();
+    }
+    built.clear();
+}
+
+export function avatarGeometry(
+    avatar: Avatar,
+    sitting: boolean = false,
+    maxCacheEntries: number = AVATAR_GEOMETRY_CACHE_MAX,
+): THREE.BufferGeometry {
     const key = `${JSON.stringify(avatar)}|${sitting}`;
     const cached = built.get(key);
-    if (cached) return cached;
+    if (cached) {
+        built.delete(key);
+        built.set(key, cached);
+        return cached;
+    }
     const geometry = buildAvatar(avatar, sitting);
+    const cap = Math.max(1, Math.trunc(maxCacheEntries));
+    while (built.size >= cap) {
+        const oldestKey = built.keys().next().value;
+        if (oldestKey === undefined) break;
+        const evicted = built.get(oldestKey);
+        built.delete(oldestKey);
+        evicted?.dispose();
+    }
     built.set(key, geometry);
     return geometry;
 }

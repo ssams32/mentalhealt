@@ -3,6 +3,7 @@ import { VoiceCallItem, User, Referral, Team } from '../../types';
 import { STAFF_LIST } from '../../constants';
 import { apiClient } from '../../services/apiClient';
 import { getTeams } from '../../services/orgConfig';
+import { todayKST, toKSTDateString } from '../../utils/date';
 import {
     PhoneCall,
     Clock,
@@ -223,7 +224,7 @@ export const CallAutomationPage: React.FC<CallAutomationPageProps> = ({
         const initialData = {
             name: selectedCall.clientName || '',
             contact: selectedCall.callerPhoneNumber || '',
-            requestDate: selectedCall.receivedAt ? selectedCall.receivedAt.split('T')[0] : new Date().toISOString().split('T')[0],
+            requestDate: selectedCall.receivedAt ? (toKSTDateString(new Date(selectedCall.receivedAt)) || selectedCall.receivedAt.split('T')[0]) : todayKST(),
             referralPath: '본인',
             notes: selectedCall.notes ? [{
                 id: `note_call_${Date.now()}`,

@@ -161,7 +161,7 @@ try {
         fs.writeFileSync(path.join(healthyDir, 'NotificationOutbox.json'), JSON.stringify([]));
         fs.writeFileSync(path.join(healthyDir, 'VoiceCallAssignmentOperations.json'), JSON.stringify([]));
         fs.writeFileSync(path.join(healthyDir, 'VoiceCallAssignmentHistory.json'), JSON.stringify([]));
-        fs.writeFileSync(path.join(healthyDir, 'AuditEntries.json'), JSON.stringify([]));
+        fs.writeFileSync(path.join(healthyDir, 'AuditChainEntries.json'), JSON.stringify([]));
         fs.writeFileSync(path.join(healthyDir, 'AuditHead.json'), JSON.stringify({ sequence: 0 }));
 
         const readiness = new VoiceSystemReadiness({

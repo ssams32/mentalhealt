@@ -11,7 +11,7 @@ import ReferralFormModal from './ReferralFormModal';
 import FilePreviewModal from '../common/FilePreviewModal';
 import ReferralEditor from './ReferralEditor';
 import { compareReferralsByRequestDate } from './referralSort';
-import { sanitizeExcelCell } from '../../utils/excelSanitize';
+import { sanitizeExcelCell, sanitizeWorksheetStrings } from '../../utils/excelSanitize';
 import { todayKST } from '../../utils/date';
 import { matchesStatusFilter } from './referralStatusFilter';
 import { isDesktopViewport } from './referralViewport';
@@ -540,6 +540,7 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
             ];
 
             const ws = XLSX.utils.aoa_to_sheet(wsData);
+            sanitizeWorksheetStrings(ws as any);
 
             ws['!rows'] = [
                 { hpt: 35 },

@@ -20,6 +20,9 @@ import FilePreviewModal from '../common/FilePreviewModal';
 import { apiClient } from '../../services/apiClient';
 import { todayKST } from '../../utils/date';
 import { filterStaffByTeam, resolveAssigneeForTeam } from '../../utils/teamStaffFilter';
+import { isAllowedPreviewUrl, safeDecodeURIComponent } from '../../utils/previewUrlGuard';
+import { normalizeAge } from '../../utils/clientIdentity';
+import { normalizeReferralPath, toKstDateString } from '../../shared/referralDomain';
 import MhisFillButton from '../mhis/MhisFillButton';
 
 declare var _: any;
@@ -68,85 +71,11 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
     const diagnosisRecordKey = formData.referralId || formData.clientId || '';
     useEffect(() => setDiagnosisTypedByHand(false), [diagnosisRecordKey]);
     const isCustomDiagnosis = diagnosisTypedByHand || (!!formData.diagnosisName && !DIAGNOSIS_OPTIONS.includes(formData.diagnosisName));
-    // 첨부파일 모달의 표시 여부를 관리하는 상태
     const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
-    const canvasRef = useRef<HTMLCanvasElement>(null); // [NEW] Canvas Ref for PDF
-    // 폼 유효성 검사 오류 메시지를 관리하는 상태
     const [error, setError] = useState('');
     const [currentNote, setCurrentNote] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    // [NEW] PDF Rendering Logic
-    // [NEW] PDF Rendering Logic
-    useEffect(() => {
-        if (!previewFile || !canvasRef.current) return;
-
-        // Only trigger for PDF Content (Base64)
-        if (previewFile.content && (previewFile.type === 'application/pdf' || previewFile.type?.includes('pdf') || previewFile.name.toLowerCase().endsWith('.pdf'))) {
-            const renderPdf = async () => {
-                try {
-                    let pdfjsLib = (window as any).pdfjsLib;
-
-                    // Dynamically load PDF.js if not present
-                    if (!pdfjsLib) {
-                        try {
-                            await new Promise<void>((resolve, reject) => {
-                                const script = document.createElement('script');
-                                script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js';
-                                script.onload = () => resolve();
-                                script.onerror = () => reject(new Error('PDF.js loading failed'));
-                                document.head.appendChild(script);
-                            });
-                            // Wait a tiny bit for window.pdfjsLib to be available
-                            await new Promise(r => setTimeout(r, 100));
-                            pdfjsLib = (window as any).pdfjsLib;
-                        } catch (err) {
-                            console.error('Failed to load PDF.js:', err);
-                            return;
-                        }
-                    }
-
-                    if (!pdfjsLib) return;
-
-                    // Ensure worker is set
-                    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
-
-                    // Convert Base64 to Unit8Array handled by pdf.js getDocument
-                    // pdf.js can handle base64 string natively check
-                    let data: any = previewFile.content;
-                    // If content is pure base64 string without data URI prefix, pdf.js might need Uint8Array or specific handling
-                    // But getDocument usually handles data URIs or ArrayBuffers.
-                    // If content comes from FileReader.readAsDataURL, it is a data URI.
-
-                    const loadingTask = pdfjsLib.getDocument(data);
-                    const pdf = await loadingTask.promise;
-                    const page = await pdf.getPage(1);
-
-                    const canvas = canvasRef.current;
-                    if (!canvas) return;
-
-                    const context = canvas.getContext('2d');
-                    // Adjust scale for better quality
-                    const viewport = page.getViewport({ scale: 1.5 });
-
-                    canvas.height = viewport.height;
-                    canvas.width = viewport.width;
-
-                    if (context) {
-                        await page.render({ canvasContext: context, viewport: viewport }).promise;
-                    }
-                } catch (e) {
-                    console.error('PDF Render Error:', e);
-                }
-            };
-            renderPdf();
-        }
-    }, [previewFile]);
-
-    // [NEW] PDF Rendering Logic - Reverted to Native Embed
-    // No specific effect needed for native embed
-
-    // [NEW] Ref for hidden summary renderer
     const summaryRef = useRef<HTMLDivElement>(null);
     const [isGeneratingImage, setIsGeneratingImage] = useState(false);
 
@@ -251,30 +180,38 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             }] : [];
 
             const validGender = (referralData.gender === '남성' || referralData.gender === '여성' || referralData.gender === '기타') ? referralData.gender : '';
-            const validAge = (typeof referralData.age === 'number' && !isNaN(referralData.age) && referralData.age > 0)
-                ? referralData.age
-                : (referralData.age && !isNaN(parseInt(String(referralData.age), 10)) && parseInt(String(referralData.age), 10) > 0)
-                    ? parseInt(String(referralData.age), 10)
-                    : '';
+            const normalizedAge = normalizeAge(referralData.age);
+            const validAge = normalizedAge !== null ? normalizedAge : '';
 
             const configuredTeams = getTeams();
             const defaultTeam = (currentUser?.team && configuredTeams.includes(currentUser.team) ? currentUser.team : configuredTeams[0]) as Team;
+            const availablePaths = getReferralPaths();
+            const defaultReferralPath = availablePaths.includes('기타') ? '기타' : (availablePaths[0] || '기타');
+            const normalizedIncomingPath =
+                normalizeReferralPath(referralData.referralPath, { allowWebsiteLabel: true }) ||
+                (typeof referralData.referralPath === 'string' && referralData.referralPath.trim() ? referralData.referralPath.trim() : '');
+            const resolvedReferralPath = normalizedIncomingPath || defaultReferralPath;
+            const resolvedRequestDate =
+                (typeof referralData.requestDate === 'string' && referralData.requestDate.trim())
+                    ? referralData.requestDate.trim()
+                    : (toKstDateString(referralData.externalReceivedAt) || todayKST());
 
             const resolvedInitialNotes = (referralData.notes && referralData.notes.length > 0) ? referralData.notes : initialNotes;
             lastSyncedNotesJsonRef.current = JSON.stringify(resolvedInitialNotes || []);
             setFormData({
-                requestDate: referralData.requestDate || (referralData.externalReceivedAt ? String(referralData.externalReceivedAt).split('T')[0].split(' ')[0] : todayKST()),
-                team: defaultTeam,
-                closureStatus: '미종결',
                 diagnosisProtectionRequest: false,
                 writtenRequest: false,
                 phoneRequest: false,
                 policeIntervention: false,
                 reply: false,
                 isWebsiteReferral: isMarkedNew,
-                criLevel: 'c',
                 attachments: [],
                 ...referralData,
+                requestDate: resolvedRequestDate,
+                referralPath: resolvedReferralPath,
+                team: (referralData.team || defaultTeam) as Team,
+                closureStatus: referralData.closureStatus || '미종결',
+                criLevel: referralData.criLevel || 'c',
                 gender: validGender as any,
                 age: validAge as any,
                 notes: resolvedInitialNotes,
@@ -294,8 +231,11 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             lastSyncedNotesJsonRef.current = '[]';
             const configuredTeams = getTeams();
             const defaultTeam = (currentUser?.team && configuredTeams.includes(currentUser.team) ? currentUser.team : configuredTeams[0]) as Team;
+            const availablePaths = getReferralPaths();
+            const defaultReferralPath = availablePaths.includes('기타') ? '기타' : (availablePaths[0] || '기타');
             setFormData({
                 requestDate: todayKST(),
+                referralPath: defaultReferralPath,
                 team: defaultTeam,
                 region: getRegions()[0],
                 closureStatus: '미종결',
@@ -552,8 +492,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             if (file.url && file.url.startsWith('/attachments/')) {
                 const parts = file.url.split('/');
                 if (parts.length >= 4) {
-                    folder = decodeURIComponent(parts[2]);
-                    fileId = decodeURIComponent(parts[3].split('?')[0]);
+                    folder = safeDecodeURIComponent(parts[2]);
+                    fileId = safeDecodeURIComponent(parts[3].split('?')[0]);
                 }
             }
 
@@ -740,8 +680,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             if (file.url && file.url.startsWith('/attachments/')) {
                 const parts = file.url.split('/');
                 if (parts.length >= 4) {
-                    folder = decodeURIComponent(parts[2]);
-                    fileId = decodeURIComponent(parts[3].split('?')[0]);
+                    folder = safeDecodeURIComponent(parts[2]);
+                    fileId = safeDecodeURIComponent(parts[3].split('?')[0]);
                 }
             }
 
@@ -1045,6 +985,9 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 <label className={labelClass}>의뢰 경로</label>
                                 <select name="referralPath" value={formData.referralPath || '기타'} onChange={handleInputChange} className={inputClass}>
                                     {getReferralPaths().map(o => <option key={o} value={o}>{o}</option>)}
+                                    {formData.referralPath && !getReferralPaths().includes(formData.referralPath) && (
+                                        <option value={formData.referralPath}>{formData.referralPath}</option>
+                                    )}
                                 </select>
                             </div>
                         </div>
@@ -1394,44 +1337,45 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                         </div>
                         <div className="aspect-[16/10] w-full bg-slate-100 relative">
                             {(() => {
-                                const isHwp = previewFile.name.toLowerCase().endsWith('.hwp') || previewFile.name.toLowerCase().endsWith('.hwpx');
-                                const isDriveFile = previewFile.id && !previewFile.id.includes('_') && !previewFile.url?.startsWith('/attachments');
                                 const isPdf = previewFile.type === 'application/pdf' || previewFile.type?.includes('pdf') || previewFile.name.toLowerCase().endsWith('.pdf');
+                                const isImage = Boolean(previewFile.type?.startsWith('image/') || previewFile.name.toLowerCase().match(/\.(jpg|jpeg|png|gif|webp)$/));
 
-                                if (isDriveFile && isHwp) {
-                                    return <iframe src={`https://drive.google.com/file/d/${previewFile.id}/preview`} className="w-full h-full border-none" title="Document Preview" />;
-                                }
-
-                                // [NEW] Image Preview Support
-                                if (previewFile.type?.startsWith('image/') || previewFile.name.toLowerCase().match(/\.(jpg|jpeg|png|gif|webp)$/)) {
-                                    let srcUrl = previewFile.url || '';
-                                    if (previewFile.content && previewFile.content.startsWith('data:')) {
-                                        srcUrl = previewFile.content;
+                                let candidateUrl = previewFile.url || '';
+                                if (previewFile.content) {
+                                    if (previewFile.content.startsWith('data:')) {
+                                        candidateUrl = previewFile.content;
+                                    } else if (isPdf) {
+                                        candidateUrl = `data:application/pdf;base64,${previewFile.content}`;
+                                    } else if (isImage && previewFile.type) {
+                                        candidateUrl = `data:${previewFile.type};base64,${previewFile.content}`;
                                     }
+                                }
+                                const safePreviewUrl = isAllowedPreviewUrl(candidateUrl) ? candidateUrl : '';
+                                const safeDownloadUrl = previewFile.url && isAllowedPreviewUrl(previewFile.url) ? previewFile.url : '';
+
+                                if (isImage && safePreviewUrl) {
                                     return (
                                         <div className="w-full h-full bg-slate-50 flex items-center justify-center overflow-auto p-4">
-                                            <img src={srcUrl} alt={previewFile.name} className="max-w-full max-h-full object-contain shadow-md rounded-lg" />
+                                            <img src={safePreviewUrl} alt={previewFile.name} className="max-w-full max-h-full object-contain shadow-md rounded-lg" />
                                         </div>
                                     );
                                 }
 
-                                if (isPdf && (previewFile.content || (previewFile.url && previewFile.url !== '#' && previewFile.url !== ''))) {
-                                    let srcUrl = previewFile.url || '';
-                                    if (previewFile.content && previewFile.content.startsWith('data:')) {
-                                        srcUrl = previewFile.content;
-                                    }
+                                if (isPdf && safePreviewUrl) {
                                     return (
                                         <div className="w-full h-full bg-slate-50 flex flex-col overflow-hidden">
-                                            <iframe src={srcUrl} className="w-full h-full border-none" title="PDF Preview" />
+                                            <iframe src={safePreviewUrl} className="w-full h-full border-none" title="PDF Preview" />
                                         </div>
                                     );
                                 }
                                 return (
                                     <div className="flex flex-col items-center justify-center h-full bg-slate-50 text-slate-400 p-8 rounded-2xl">
-                                        <p className="mb-4 font-bold text-center text-xs">미리보기를 불러올 수 없거나 지원하지 않는 형식입니다.</p>
-                                        <a href={previewFile.url} download={previewFile.name} className="flex items-center gap-2 px-6 py-2 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors font-bold text-xs shadow-lg">
-                                            <Download size={14} /> 파일 다운로드
-                                        </a>
+                                        <p className="mb-4 font-bold text-center text-xs">미리보기를 불러올 수 없거나 허용되지 않는 경로입니다.</p>
+                                        {safeDownloadUrl && (
+                                            <a href={safeDownloadUrl} download={previewFile.name} className="flex items-center gap-2 px-6 py-2 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors font-bold text-xs shadow-lg">
+                                                <Download size={14} /> 파일 다운로드
+                                            </a>
+                                        )}
                                     </div>
                                 );
                             })()}

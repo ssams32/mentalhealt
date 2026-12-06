@@ -18,7 +18,7 @@ const { outputText } = ts.transpileModule(src, {
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'client-identity-'));
 const tmpFile = path.join(tmpDir, 'clientIdentity.mjs');
 fs.writeFileSync(tmpFile, outputText);
-const { getClientCompositeKey, classifyIncomingReferral, normalizeDate } = await import(pathToFileURL(tmpFile).href);
+const { normalizeAge, getClientCompositeKey, classifyIncomingReferral, normalizeDate } = await import(pathToFileURL(tmpFile).href);
 fs.rmSync(tmpDir, { recursive: true, force: true });
 
 const existing = [
@@ -32,10 +32,16 @@ describe('getClientCompositeKey', () => {
             getClientCompositeKey({ name: ' 김 민수 ', age: '34세', phone: '010 1111 2222' }),
             getClientCompositeKey({ name: '김민수', age: 34, phone: '010-1111-2222' }),
         );
+        assert.equal(normalizeAge('25세(1999년생)'), 25);
+        assert.equal(normalizeAge(0), 0);
+        assert.equal(normalizeAge(130), 130);
+        assert.equal(normalizeAge(131), null);
+        assert.equal(normalizeAge('-5'), null);
     });
     it('returns null when any key part is missing', () => {
         assert.equal(getClientCompositeKey({ name: '김민수', age: 34, phone: '' }), null);
-        assert.equal(getClientCompositeKey({ name: '김민수', age: 0, phone: '01011112222' }), null);
+        assert.equal(getClientCompositeKey({ name: '김민수', age: '', phone: '01011112222' }), null);
+        assert.equal(getClientCompositeKey({ name: '김민수', age: null, phone: '01011112222' }), null);
         assert.equal(getClientCompositeKey({ name: '', age: 34, phone: '01011112222' }), null);
     });
 });

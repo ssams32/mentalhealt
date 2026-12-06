@@ -9,6 +9,7 @@ import { apiClient } from '../../services/apiClient';
 import { getOrgShortName, getTeams, getSubTeamParent, getBudgetDocType } from '../../services/orgConfig';
 import { getBudgetDocLabels, isResolutionDocType, resolveItemExecution } from './budgetDocType';
 import { safeLocalStorage } from '../../utils/safeLocalStorage';
+import { todayKST } from '../../utils/date';
 import sampleBudgetHierarchy from './sampleBudgetHierarchy.json';
 import { matchManualEntriesToProposals, buildManualEntryFromProposal, isProposalEntered } from './proposalMatch';
 import {
@@ -387,7 +388,7 @@ function ManualEntryModal({
         // 3. Add exactly 5 empty rows
         const placeholders = Array.from({ length: 5 }).map((_, i) => ({
             id: `empty_${Date.now()}_${i}`,
-            date: new Date().toISOString().split('T')[0],
+            date: todayKST(),
             writer: currentUser.name,
             amount: 0,
             description: '',
@@ -426,7 +427,7 @@ function ManualEntryModal({
                 lines,
                 (lineIndex) => ({
                     id: `pasted_${pastedAt}_${lineIndex}`,
-                    date: new Date().toISOString().split('T')[0],
+                    date: todayKST(),
                     writer: currentUser.name,
                     amount: 0,
                     description: ''
@@ -440,7 +441,7 @@ function ManualEntryModal({
             const parts = line.split('\t');
             return {
                 id: (Date.now() + Math.random()).toString(),
-                date: parts[0]?.trim() || new Date().toISOString().split('T')[0],
+                date: parts[0]?.trim() || todayKST(),
                 writer: parts[1]?.trim() || currentUser.name,
                 amount: parseAmount(parts[2]),
                 description: parts[3]?.trim() || '',
@@ -479,7 +480,7 @@ function ManualEntryModal({
     const handleAdd = () => {
         const newEntry: ManualEntry = {
             id: Date.now().toString(),
-            date: new Date().toISOString().split('T')[0],
+            date: todayKST(),
             writer: currentUser.name,
             amount: 0,
             description: '',
@@ -499,7 +500,7 @@ function ManualEntryModal({
                     const needed = 5 - emptyCount;
                     const newOnes = Array.from({ length: needed }).map((_, i) => ({
                         id: `empty_${Date.now()}_${i}`,
-                        date: new Date().toISOString().split('T')[0],
+                        date: todayKST(),
                         writer: currentUser.name,
                         amount: 0,
                         description: '',
@@ -3219,7 +3220,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     isOpen={transactionModalOpen}
                                     onClose={() => setTransactionModalOpen(false)}
                                     title="지출 내역 추가"
-                                    entries={[{ id: 'new', date: new Date().toISOString().split('T')[0], writer: currentUser.name, amount: 0, description: '' }]}
+                                    entries={[{ id: 'new', date: todayKST(), writer: currentUser.name, amount: 0, description: '' }]}
                                     onSave={async (entries) => {
                                         await handleManualTransactionSave(entries);
                                     }}

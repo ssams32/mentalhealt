@@ -1,5 +1,5 @@
 import path from 'node:path';
-import express from 'express';
+import { createAsyncRouter } from '../http/asyncRouter.js';
 import { CYCLE_INTERVAL_MS, DEFAULT_FOLDER, PROVIDERS, PROVIDER_IDS, loadProviderCredentials } from './config.js';
 import { createCredentialsStore, validateGmailCredentials } from './credentialsStore.js';
 import { createMailStore } from './mailStore.js';
@@ -110,7 +110,7 @@ export function createMailIntake({
         return running;
     }
 
-    const router = express.Router();
+    const router = createAsyncRouter();
     router.get('/enabled', requireAuth ?? requireAdmin, (req, res) => {
         res.json({ enabled: isMasterEnabled() });
     });

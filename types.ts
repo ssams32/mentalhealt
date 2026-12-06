@@ -291,31 +291,8 @@ export interface SuicideAttempterReferral {
     lastModifiedBy?: string;
 }
 
-export interface ToDo {
-    id: string;
-    content: string;
-    isCompleted: boolean;
-    dueDate?: string; // YYYY-MM-DD
-    assignee?: string;
-    linkedEventId?: string; // Google Calendar Event ID
-}
-
-export interface CalendarEvent {
-    id: string;
-    title: string;
-    start: string;
-    end?: string;
-    allDay?: boolean;
-    resourceId?: string;
-    backgroundColor?: string;
-    extendedProps?: {
-        description?: string;
-        status?: string;
-    };
-}
-
-export type Page = 'home' | 'referrals' | 'suicideAttempters' | 'caseAnalysis' | 'data' | 'reports' | 'accounts' | 'calendar' | 'budget'
-    | 'aiNotepad' | 'assets' | 'antiGravity' | 'voiceCalls' | 'surveyManagement' | 'genogram' | 'mseAssistant';
+export type Page = 'home' | 'referrals' | 'suicideAttempters' | 'caseAnalysis' | 'data' | 'reports' | 'accounts' | 'budget'
+    | 'aiNotepad' | 'assets' | 'voiceCalls' | 'surveyManagement' | 'genogram' | 'mseAssistant';
 
 export interface SurveyImportItem {
     internalImportId: string;
@@ -536,6 +513,7 @@ export interface BriefingComment {
     id: string;
     text: string;
     author: string;
+    authorId?: string;
     createdAt: string;
     updatedAt: string;
 }

@@ -1,4 +1,4 @@
-import express from 'express';
+import { createAsyncRouter } from '../http/asyncRouter.js';
 import crypto from 'crypto';
 import { helperBatch } from './helperFile.js';
 import { matchedLicenseIds } from './programMatch.js';
@@ -118,7 +118,7 @@ function pcChanges(body, pcs, ownId) {
  * admins and team leads may change the ledgers; product keys are for admins only.
  */
 export function createSoftwareRouter({ requireAuth, getData, persistData, now = Date.now }) {
-    const router = express.Router();
+    const router = createAsyncRouter();
     const helperTokens = new Map();
 
     const load = (file) => getData(file, []).map((row) => ({ ...row }));

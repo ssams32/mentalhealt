@@ -17,8 +17,9 @@ import { createAuthMiddleware } from './server/auth/authMiddleware.js';
 import { createAuthRouter } from './server/auth/authRouter.js';
 import { verifyStateChangingOrigin } from './server/auth/csrfProtection.js';
 import { hashPassword, verifyPassword, withHashedPassword } from './server/auth/passwordHash.js';
+import { isPlaceholderInitPassword, validatePasswordPolicy } from './server/auth/passwordPolicy.js';
 import { createCorsOptions } from './server/config/corsPolicy.js';
-import { getEffectiveVoiceCapabilities, hasOnlineSurveyAccess } from './server/permissions/voiceCapabilities.js';
+import { getEffectiveVoiceCapabilities, hasOnlineSurveyAccess, isPermissionFlagGranted } from './server/permissions/voiceCapabilities.js';
 import { createReferralMutationEngine, restoreCacheInPlace } from './server/referralMutationEngine.js';
 import { createActivityLog, referralChangeEntries } from './server/activity/activityLog.js';
 import { requireVoiceCapability, requireRole } from './server/permissions/permissionMiddleware.js';
@@ -72,6 +73,14 @@ import {
     createNotificationRouter
 } from './server/notifications/index.js';
 import { getNextKstPurgeTime, canAccessReferralAttachment } from './server/survey/kstUtils.js';
+import { wrapAsyncTarget, safeDecodeURIComponent } from './server/http/asyncRouter.js';
+import {
+    todayKst,
+    toKstDateString,
+    classifyReferralPath,
+    isWebsiteReferralItem,
+    isSpamReferralProbe,
+} from './shared/referralDomain.js';
 
 // --- Backup Targets: 데이터 관리에서 백업 대상 지정 + 실행 ---
 import { createBackupService, createBackupRouter, getBackupTargetsFromEnv } from './server/backup/index.js';
@@ -80,6 +89,7 @@ import { createAssetRouter, createPhotoStore } from './server/assets/index.js';
 import { createSoftwareRouter } from './server/software/softwareRouter.js';
 import { createMhisRouter } from './server/mhis/mhisRouter.js';
 import { inTeam } from './server/referrals/teamFilter.js';
+import { mutatePendingReferrals } from './server/referrals/pendingReferralsMutex.js';
 import { setBranchTeamSource, setOrgSettingsSource } from './server/permissions/canonicalDepartment.js';
 import { TEAM_NAME_FIELDS, renameTeamsIn, teamRenamesOf, renameSettingsFields, renameIntakeAssignmentSettings } from './server/settings/teamRename.js';
 import { withReportGroups, reportGroupsError } from './server/settings/reportGroups.js';
@@ -97,29 +107,7 @@ try {
 } catch (ignore) {}
 
 const app = express();
-
-// Express 4 does not forward rejected promises from async handlers to error middleware.
-for (const method of ['get', 'post', 'put', 'patch', 'delete', 'all']) {
-    const original = app[method].bind(app);
-    app[method] = (...args) => {
-        if (method === 'get' && args.length === 1 && typeof args[0] === 'string') {
-            return original(...args);
-        }
-        const wrapped = args.map(arg => {
-            if (typeof arg !== 'function' || arg.length >= 4) return arg;
-            return function asyncSafeHandler(req, res, next) {
-                try {
-                    const result = arg(req, res, next);
-                    if (result && typeof result.catch === 'function') result.catch(next);
-                    return result;
-                } catch (err) {
-                    next(err);
-                }
-            };
-        });
-        return original(...wrapped);
-    };
-}
+wrapAsyncTarget(app);
 
 process.on('unhandledRejection', (reason) => {
     console.error('❌ [UNHANDLED_REJECTION]:', reason && reason.stack ? reason.stack : reason);
@@ -389,7 +377,7 @@ const createBackup = async (filename, { force = false } = {}) => {
         return;
     }
     lastPreSaveBackupAt[filename] = nowMs;
-    const backupDir = path.join(DATA_DIR, 'backups', new Date().toISOString().split('T')[0]);
+    const backupDir = path.join(DATA_DIR, 'backups', todayKst());
     if (!fs.existsSync(backupDir)) {
         fs.mkdirSync(backupDir, { recursive: true });
     }
@@ -607,7 +595,14 @@ const { mutateReferrals } = createReferralMutationEngine({
     referralAuditLogger,
     onCommitted: async ({ actorUserId, before, after }) => {
         await activityLog.record(actorUserId, referralChangeEntries(before, after));
-        await notifyCriEscalations({ before, after, actorUserId, users: getData('Users', []), notificationRepository: internalNotificationRepository });
+        await notifyCriEscalations({
+            before,
+            after,
+            actorUserId,
+            users: getData('Users', []),
+            branchTeam: getOrgSettings().subTeamParent,
+            notificationRepository: internalNotificationRepository,
+        });
     },
 });
 app.use('/api', activityLog.routeRecorder);
@@ -633,8 +628,8 @@ const authRouter = createAuthRouter(authService, requireAuth, {
         const users = getData('Users', []);
         if (users.length > 0) return { created: false };
         const initPassword = process.env.ADMIN_INIT_PASSWORD;
-        if (!initPassword) {
-            console.error('[Bootstrap] ADMIN_INIT_PASSWORD 미설정 — 초기 관리자 생성 불가 (fail-closed)');
+        if (isPlaceholderInitPassword(initPassword)) {
+            console.error('[Bootstrap] ADMIN_INIT_PASSWORD 미설정 또는 예시 플레이스홀더 값 — 초기 관리자 생성 불가 (fail-closed)');
             return { blocked: true };
         }
         const adminUser = {
@@ -645,7 +640,7 @@ const authRouter = createAuthRouter(authService, requireAuth, {
             role: "admin",
             status: "active",
             team: "증진팀",
-            createdDate: new Date().toISOString().split('T')[0],
+            createdDate: todayKst(),
             lastLogin: ""
         };
         try {
@@ -673,7 +668,10 @@ app.use('/api/auth', authRouter);
 // ==========================================
 // [Fix] Legacy URL Rewrite Middleware
 app.use('/attachments', (req, res, next) => {
-    const url = decodeURIComponent(req.url);
+    const url = safeDecodeURIComponent(req.url, null);
+    if (url === null) {
+        return res.status(400).json({ success: false, error: '잘못된 첨부파일 URL 형식입니다.' });
+    }
     if (url.includes('이천센터의뢰관리 파일저장소')) {
         req.url = req.url.replace(/이천센터의뢰관리 파일저장소\/의뢰관리 첨부파일/, 'legacy')
             .replace(/이천센터의뢰관리 파일저장소/, 'legacy');
@@ -735,8 +733,13 @@ const voiceAccessSyncRepo = new VoiceAccessRepository({
 const hasVoiceAiAccess = (user) => {
     if (!user) return false;
     const perms = user.permissions;
-    if (Array.isArray(perms)) return perms.includes('VOICE_RECORDING_AI_ACCESS');
-    if (perms && typeof perms === 'object') return perms.VOICE_RECORDING_AI_ACCESS === true;
+    if (Array.isArray(perms)) return perms.includes('VOICE_RECORDING_AI_ACCESS') || perms.includes('voiceCalls');
+    if (perms && typeof perms === 'object') {
+        if (perms.VOICE_RECORDING_AI_ACCESS !== undefined) {
+            return isPermissionFlagGranted(perms.VOICE_RECORDING_AI_ACCESS);
+        }
+        return isPermissionFlagGranted(perms.voiceCalls);
+    }
     return false;
 };
 
@@ -1167,14 +1170,6 @@ const normalizeMemberRegistrationNo = (raw) => {
     return str.replace(/[^a-zA-Z0-9]/g, '');
 };
 
-function normalizeRegistrationNo(value) {
-  return String(value ?? '')
-    .trim()
-    .replace(/\s+/g, '')
-    .replace(/-/g, '')
-    .replace(/\.0$/, '');
-}
-
 function normalizeKeyText(value) {
   return String(value ?? '').trim().replace(/\s+/g, '');
 }
@@ -1185,7 +1180,7 @@ function buildMemberEvaluationKey(member) {
     return `id:${String(memberId).trim()}`;
   }
 
-  const reg = normalizeRegistrationNo(
+  const reg = normalizeMemberRegistrationNo(
     member?.memberRegistrationNo ??
     member?.registrationNo ??
     member?.memberNo ??
@@ -1416,7 +1411,7 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
 
             const otherTables = Object.fromEntries(
                 Object.keys(TEAM_NAME_FIELDS)
-                    .filter(table => table !== 'Referrals')
+                    .filter(table => table !== 'Referrals' && table !== 'PendingReferrals')
                     .map(table => [table, getData(table, [])])
             );
             const { changed: otherChanged, counts: otherCounts } = renameTeamsIn(otherTables, renames, merged.subTeamParent);
@@ -1424,6 +1419,15 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
             for (const [table, rows] of Object.entries(otherChanged)) {
                 await persistData(table, rows);
             }
+
+            await mutatePendingReferrals({ getData, persistData }, (pendingList) => {
+                const pendingRenamed = renameTeamsIn({ PendingReferrals: pendingList }, renames, merged.subTeamParent);
+                if (!pendingRenamed.changed.PendingReferrals) {
+                    return { persist: false, nextList: pendingList, result: 0 };
+                }
+                counts.PendingReferrals = pendingRenamed.counts.PendingReferrals;
+                return { persist: true, nextList: pendingRenamed.changed.PendingReferrals, result: pendingRenamed.counts.PendingReferrals };
+            });
 
             const rawIntake = getData('IntakeAssignmentSettings', null);
             const intakeRenamed = renameIntakeAssignmentSettings(rawIntake, renames);
@@ -1458,8 +1462,12 @@ app.post('/api/setup', optionalAuth, async (req, res) => {
         if (!Array.isArray(teams) || teams.length === 0 || teams.some(t => !t || !t.name || !t.code)) {
             return res.status(400).json({ success: false, error: '팀 목록( 이름+코드 )은 최소 1개 이상 필수입니다.' });
         }
-        if (!admin || !admin.username || !admin.password || String(admin.password).length < 4) {
-            return res.status(400).json({ success: false, error: '관리자 계정(ID/4자 이상 비밀번호)은 필수입니다.' });
+        if (!admin || !admin.username || !String(admin.username).trim() || !admin.password) {
+            return res.status(400).json({ success: false, error: '관리자 계정(ID/비밀번호)은 필수입니다.' });
+        }
+        const setupPwCheck = validatePasswordPolicy(String(admin.password));
+        if (!setupPwCheck.valid) {
+            return res.status(400).json({ success: false, error: setupPwCheck.message, reasons: setupPwCheck.reasons });
         }
         const settings = {
             orgName: String(orgName).trim(),
@@ -1484,7 +1492,7 @@ app.post('/api/setup', optionalAuth, async (req, res) => {
                 role: 'admin',
                 team: settings.teams[0].name,
                 status: 'active',
-                createdDate: new Date().toISOString().split('T')[0],
+                createdDate: todayKst(),
             });
             await persistData('Users', users);
         }
@@ -1518,6 +1526,10 @@ app.post('/api/users', requireAdmin, async (req, res) => {
     if (!newUser.id || !newUser.password) {
         return res.status(400).json({ success: false, error: "id and password are required" });
     }
+    const createPwCheck = validatePasswordPolicy(String(newUser.password));
+    if (!createPwCheck.valid) {
+        return res.status(400).json({ success: false, error: createPwCheck.message, reasons: createPwCheck.reasons });
+    }
     if (newUser.role && !ALLOWED_USER_ROLES.includes(newUser.role)) {
         return res.status(400).json({ success: false, error: "Invalid role" });
     }
@@ -1528,7 +1540,7 @@ app.post('/api/users', requireAdmin, async (req, res) => {
         ...newUser,
         role: normalizeUserRole(newUser.role),
         status: newUser.status || 'active',
-        createdDate: newUser.createdDate || new Date().toISOString().split('T')[0]
+        createdDate: newUser.createdDate || todayKst()
     }));
     await persistData('Users', users);
     res.json({ success: true });
@@ -2126,11 +2138,7 @@ const matchesAttachmentUrl = (rawUrl, safeFolder, safeFile) => {
     if (!cleanUrl.startsWith('/attachments/')) return false;
     const parts = cleanUrl.split('/');
     if (parts.length < 4) return false;
-    try {
-        return decodeURIComponent(parts[2]) === safeFolder && decodeURIComponent(parts[3]) === safeFile;
-    } catch {
-        return false;
-    }
+    return safeDecodeURIComponent(parts[2], '') === safeFolder && safeDecodeURIComponent(parts[3], '') === safeFile;
 };
 
 const findConnectedAttachmentOwners = (safeFolder, safeFile) => {
@@ -2276,8 +2284,34 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
         let isAuthorized = false;
         let denialReason = 'OBJECT_AUTHORIZATION_FAILED';
 
+        const lowerSafeFile = safeFile.toLowerCase();
+        const isRawMailOriginal = lowerSafeFile === 'mail-original.eml' || lowerSafeFile.endsWith('.eml');
+        const isMailBodyFile = lowerSafeFile === 'mail-body.txt';
+
         if (isAdmin) {
             isAuthorized = true;
+        } else if (isRawMailOriginal) {
+            denialReason = 'MAIL_RAW_ORIGINAL_ADMIN_ONLY';
+        } else if (isMailBodyFile) {
+            const targetRecord = connectedReferral || connectedPendingReferral;
+            const explicitAssignedId = String(
+                targetRecord?.assignedStaffId ||
+                targetRecord?.assignedUserId ||
+                targetRecord?.assigneeId ||
+                ''
+            ).trim();
+            const targetTeam = typeof targetRecord?.team === 'string' ? targetRecord.team.trim() : '';
+            const resolvedAssignedId = explicitAssignedId || (
+                resolveStaffIdForAssignee(targetRecord?.assignee, getData('Users', []), targetTeam) || ''
+            );
+            const actorTeam = typeof req.auth?.team === 'string' ? req.auth.team.trim() : '';
+            const isAssignedStaff = Boolean(currentUserId && resolvedAssignedId && resolvedAssignedId === currentUserId);
+            const isAssignedTeamManager = userRole === 'manager' && Boolean(targetTeam && actorTeam && targetTeam === actorTeam);
+            if (isAssignedStaff || isAssignedTeamManager) {
+                isAuthorized = true;
+            } else {
+                denialReason = 'MAIL_BODY_ACCESS_RESTRICTED';
+            }
         } else if (connectedSurvey || isUnregisteredSurveyDraft(connectedReferral)) {
             const hasSurveyPerm = hasOnlineSurveyAccess(req.auth);
             const surveyAssigneeId = connectedSurvey?.assignedUserId || connectedReferral?.assignedStaffId || connectedReferral?.assignedUserId || '';
@@ -2635,6 +2669,55 @@ app.post('/api/referrals', requireAuth, async (req, res) => {
         const referralId = newReferral.referralId;
         const assignedRefNo = newReferral.refNo;
         const isoNow = newReferral.updatedAt;
+
+        const pendingMatchKeys = new Set(
+            [req.body?.pendingReferralId, req.body?.externalIdx, req.body?.id]
+                .filter(v => typeof v === 'string' && v.trim())
+                .map(v => v.trim())
+        );
+        if (pendingMatchKeys.size > 0) {
+            try {
+                const matchedExternalIds = await mutatePendingReferrals({ getData, persistData }, (list) => {
+                    let touched = false;
+                    const scrapedCandidates = [];
+                    const nextList = list.map(p => {
+                        if (!p) return p;
+                        const matches =
+                            (p.id && pendingMatchKeys.has(String(p.id))) ||
+                            (p.externalIdx && pendingMatchKeys.has(String(p.externalIdx)));
+                        if (!matches) return p;
+                        touched = true;
+                        const copy = {
+                            ...p,
+                            status: 'completed',
+                            registeredAt: isoNow,
+                            registeredReferralId: referralId,
+                            registeredRefNo: assignedRefNo,
+                        };
+                        delete copy.dismissedAt;
+                        delete copy.dismissedBy;
+                        if (copy.id && String(copy.id).startsWith('ext_')) scrapedCandidates.push(String(copy.id));
+                        if (copy.externalIdx && String(copy.externalIdx).startsWith('ext_')) scrapedCandidates.push(String(copy.externalIdx));
+                        return copy;
+                    });
+                    return { persist: touched, nextList, result: scrapedCandidates };
+                });
+
+                for (const key of pendingMatchKeys) {
+                    if (key.startsWith('ext_')) matchedExternalIds.push(key);
+                }
+                if (matchedExternalIds.length > 0) {
+                    const scrapedSet = new Set(getData('ScrapedExternalIds', []));
+                    const beforeSize = scrapedSet.size;
+                    matchedExternalIds.forEach(extKey => scrapedSet.add(extKey));
+                    if (scrapedSet.size !== beforeSize) {
+                        await persistData('ScrapedExternalIds', Array.from(scrapedSet));
+                    }
+                }
+            } catch (pendingSyncErr) {
+                console.error('Failed to mark pending referral completed on registration:', pendingSyncErr);
+            }
+        }
 
         // Update Survey Record Link & Emit Audit Event
         if (linkedSubmission) {
@@ -3175,10 +3258,35 @@ function getAnalysisVersion(analysisData) {
     return analysisData.savedAt || `${analysisData.memberPerformance?.length || 0}-${analysisData.ispPlans?.length || 0}`;
 }
 
+function parseFlexibleUtcDay(value) {
+    const text = String(value ?? '').trim();
+    if (!text) return null;
+    const m = text.match(/^(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
+    if (m) {
+        const year = Number(m[1]);
+        const month = Number(m[2]);
+        const day = Number(m[3]);
+        const utcMs = Date.UTC(year, month - 1, day);
+        const check = new Date(utcMs);
+        if (check.getUTCFullYear() === year && check.getUTCMonth() === month - 1 && check.getUTCDate() === day) {
+            return {
+                ymd: `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+                dayNumber: Math.trunc(utcMs / 86400000),
+            };
+        }
+    }
+    const kstYmd = toKstDateString(text);
+    if (kstYmd) {
+        const [y, mo, d] = kstYmd.split('-').map(Number);
+        return { ymd: kstYmd, dayNumber: Math.trunc(Date.UTC(y, mo - 1, d) / 86400000) };
+    }
+    return null;
+}
+
 function evaluateIspAchievement(actualCount, targetCount, month, year) {
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth() + 1;
+    const [kstYearStr, kstMonthStr] = todayKst().split('-');
+    const currentYear = Number(kstYearStr);
+    const currentMonth = Number(kstMonthStr);
 
     const isFuture = (year > currentYear) || (year === currentYear && month > currentMonth);
     const isCurrent = (year === currentYear && month === currentMonth);
@@ -3334,7 +3442,7 @@ app.get('/api/analysis/isp-achievement-yearly', requireAuth, (req, res) => {
             membersByName[nameKey].push(m);
         }
 
-        const reg = normalizeRegistrationNo(m.registrationNo);
+        const reg = normalizeMemberRegistrationNo(m.registrationNo);
         if (reg) {
             regNoCounts[reg] = (regNoCounts[reg] || 0) + 1;
         }
@@ -3358,7 +3466,10 @@ app.get('/api/analysis/isp-achievement-yearly', requireAuth, (req, res) => {
         let matchMethod = 'NONE';
         let matchReason = '';
 
-        if (normRegNo && ispByRegNo[normRegNo] && !duplicateRegistrationNoCounts[normRegNo]) {
+        if (normRegNo && ispByRegNo[normRegNo] && duplicateRegistrationNoCounts[normRegNo]) {
+            matchStatus = 'DUPLICATE_REG_BLOCKED';
+            matchReason = 'DUPLICATE_REGISTRATION_NO';
+        } else if (normRegNo && ispByRegNo[normRegNo]) {
             matchedIspPlans = ispByRegNo[normRegNo];
             matchStatus = 'MATCHED';
             matchMethod = 'NORMALIZED_MEMBER_REGISTRATION_NO';
@@ -3376,36 +3487,45 @@ app.get('/api/analysis/isp-achievement-yearly', requireAuth, (req, res) => {
                 matchMethod = 'EXACT_NAME_UNIQUE_HISTORY';
                 matchReason = 'MATCHED_BY_EXACT_NAME_UNIQUE_HISTORY_FALLBACK';
             }
-        } else if (normRegNo && ispByRegNo[normRegNo] && duplicateRegistrationNoCounts[normRegNo]) {
-            matchStatus = 'DUPLICATE_REG_BLOCKED';
-            matchReason = 'DUPLICATE_REGISTRATION_NO';
         }
 
         const monthlyItems = [];
         const effectiveSegments = [];
 
         if (matchStatus === 'MATCHED' && matchedIspPlans.length > 0) {
-            const sortedPlans = [...matchedIspPlans].sort((a, b) => (a.establishedDate || '').localeCompare(b.establishedDate || ''));
-            const preYearPlans = sortedPlans.filter(p => p.establishedDate && p.establishedDate < `${targetYear}-01-01`);
+            const normalizedPlans = matchedIspPlans
+                .map(p => ({ plan: p, parsed: parseFlexibleUtcDay(p?.establishedDate) }))
+                .filter(entry => entry.parsed !== null)
+                .sort((a, b) => a.parsed.dayNumber - b.parsed.dayNumber);
+            const yearStartDay = Math.trunc(Date.UTC(targetYear, 0, 1) / 86400000);
+            const yearEndDay = Math.trunc(Date.UTC(targetYear, 11, 31) / 86400000);
+            const preYearPlans = normalizedPlans.filter(entry => entry.parsed.dayNumber < yearStartDay);
             if (preYearPlans.length > 0) {
-                effectiveSegments.push({ startDate: `${targetYear}-01-01`, plan: preYearPlans[preYearPlans.length - 1] });
+                effectiveSegments.push({
+                    startDate: `${targetYear}-01-01`,
+                    startDay: yearStartDay,
+                    plan: preYearPlans[preYearPlans.length - 1].plan,
+                });
             }
-            sortedPlans.filter(p => p.establishedDate && p.establishedDate.startsWith(String(targetYear))).forEach(plan => {
-                effectiveSegments.push({ startDate: plan.establishedDate, plan: plan });
-            });
+            normalizedPlans
+                .filter(entry => entry.parsed.dayNumber >= yearStartDay && entry.parsed.dayNumber <= yearEndDay)
+                .forEach(entry => {
+                    effectiveSegments.push({
+                        startDate: entry.parsed.ymd,
+                        startDay: entry.parsed.dayNumber,
+                        plan: entry.plan,
+                    });
+                });
         }
 
         for (let m = 1; m <= 12; m++) {
-            const monthStr = `${year}-${String(m).padStart(2, '0')}`;
-            const daysInMonth = new Date(targetYear, m, 0).getDate();
-            const monthStart = `${monthStr}-01`;
-            const monthEnd = `${monthStr}-${daysInMonth}`;
+            const monthStartDay = Math.trunc(Date.UTC(targetYear, m - 1, 1) / 86400000);
+            const monthEndDay = Math.trunc(Date.UTC(targetYear, m, 0) / 86400000);
 
-            const applicableSegments = effectiveSegments.filter(seg => {
-                const idx = effectiveSegments.indexOf(seg);
+            const applicableSegments = effectiveSegments.filter((seg, idx) => {
                 const nextSeg = effectiveSegments[idx + 1];
-                const segEnd = nextSeg ? nextSeg.startDate : '9999-12-31';
-                return seg.startDate <= monthEnd && segEnd > monthStart;
+                const segEndDay = nextSeg ? nextSeg.startDay - 1 : Infinity;
+                return seg.startDay <= monthEndDay && segEndDay >= monthStartDay;
             });
 
             let totalTarget = 0;
@@ -3416,11 +3536,9 @@ app.get('/api/analysis/isp-achievement-yearly', requireAuth, (req, res) => {
             applicableSegments.forEach(seg => {
                 const idx = effectiveSegments.indexOf(seg);
                 const nextSeg = effectiveSegments[idx + 1];
-                const actualStart = seg.startDate < monthStart ? monthStart : seg.startDate;
-                const actualEnd = (nextSeg && nextSeg.startDate <= monthEnd) ?
-                    new Date(new Date(nextSeg.startDate).getTime() - 86400000).toISOString().split('T')[0] : monthEnd;
-
-                const overlapDays = (new Date(actualEnd) - new Date(actualStart)) / 86400000 + 1;
+                const actualStartDay = Math.max(seg.startDay, monthStartDay);
+                const actualEndDay = Math.min(nextSeg ? nextSeg.startDay - 1 : monthEndDay, monthEndDay);
+                const overlapDays = actualEndDay - actualStartDay + 1;
                 if (overlapDays > 0) {
                     const type = seg.plan.managementCategory || '유지관리';
                     if (!mergeMap.has(type)) mergeMap.set(type, { days: 0 });
@@ -3565,11 +3683,13 @@ app.post('/api/analysis/briefing-comments', requireAuth, async (req, res) => {
             data.briefingComments[memberKey] = [];
         }
 
+        const authorId = String(req.auth?.id || '').trim();
         const author = req.auth?.name || req.auth?.username || '상담사';
         const comment = {
             id: `c_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
             text: String(text).trim(),
             author,
+            authorId,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
         };
@@ -3600,9 +3720,10 @@ app.put('/api/analysis/briefing-comments', requireAuth, async (req, res) => {
             return res.status(404).json({ success: false, error: '코멘트를 찾을 수 없습니다.' });
         }
 
-        const currentUserName = req.auth?.name || req.auth?.username;
+        const currentUserId = String(req.auth?.id || '').trim();
         const isAdmin = req.auth?.role === 'admin';
-        if (!isAdmin && comment.author !== currentUserName) {
+        const isOwner = Boolean(currentUserId && comment.authorId && String(comment.authorId).trim() === currentUserId);
+        if (!isAdmin && !isOwner) {
             return res.status(403).json({ success: false, error: '본인이 작성한 코멘트만 수정할 수 있습니다.' });
         }
 
@@ -3634,9 +3755,10 @@ app.delete('/api/analysis/briefing-comments', requireAuth, async (req, res) => {
             return res.status(404).json({ success: false, error: '코멘트를 찾을 수 없습니다.' });
         }
 
-        const currentUserName = req.auth?.name || req.auth?.username;
+        const currentUserId = String(req.auth?.id || '').trim();
         const isAdmin = req.auth?.role === 'admin';
-        if (!isAdmin && comment.author !== currentUserName) {
+        const isOwner = Boolean(currentUserId && comment.authorId && String(comment.authorId).trim() === currentUserId);
+        if (!isAdmin && !isOwner) {
             return res.status(403).json({ success: false, error: '본인이 작성한 코멘트만 삭제할 수 있습니다.' });
         }
 
@@ -3649,29 +3771,6 @@ app.delete('/api/analysis/briefing-comments', requireAuth, async (req, res) => {
     }
 });
 
-// Helper to identify genuine website referrals and strictly exclude online surveys and voice calls
-function isWebsiteReferralItem(item) {
-    if (!item) return false;
-    // Strictly exclude online survey items
-    if (item.source === 'online_survey') return false;
-    if (item.surveySubmissionId || item.submissionId || item.sourceSurveyId || item.sourceSubmissionId) return false;
-    if (item.referralPath === '온라인설문' || item.requestAgency === '온라인 자가검진') return false;
-
-    // Strictly exclude voice calls
-    if (item.source === 'voice_call' || item.source === 'voiceCalls' || item.voiceCallId || item.referralPath === '음성통화') return false;
-
-    // Strictly exclude quarantined items
-    if (item.isSbqrQuarantined || item.quarantinedAt) return false;
-
-    // Explicit website source check (fail-closed against unknown/missing sources; externalIdx alone does NOT classify as website)
-    const isExplicitWebSource = item.source === 'website' || item.source === 'homepage' || item.source === 'web' || item.sourceType === 'website' || item.sourceType === 'homepage';
-    const isExplicitWebPath = item.referralPath === '홈페이지' || item.referralPath === '홈페이지 의뢰' || item.referralPath === '홈페이지 상담신청' || item.requestAgency === '홈페이지';
-    const isExplicitWebFlag = item.isWebsiteReferral === true;
-
-    return isExplicitWebSource || isExplicitWebPath || isExplicitWebFlag;
-}
-
-// PENDING REFERRALS (Scraper Sync - Website Referrals Only)
 const toDateKey = (value) => {
     const m = String(value ?? '').trim().match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
     return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
@@ -3698,26 +3797,32 @@ const isWebsiteReferralRegistered = (referrals, pending, pendingDate) => {
     });
 };
 
+const isPendingAlreadyRegistered = (referrals, pending) => {
+    if (!pending) return false;
+    if (pending.registeredAt || pending.registeredReferralId || pending.status === 'completed') return true;
+    return isWebsiteReferralRegistered(
+        referrals,
+        pending,
+        pending.externalReceivedAt || pending.registrationDate || pending.createdAt || pending.requestDate,
+    );
+};
+
 app.get('/api/pending-referrals', requireAuth, (req, res) => {
     const referrals = getData('Referrals', []);
     let allPending = getData('PendingReferrals', []);
 
-    // Filter out scanner probes / spam and items staff excluded
-    allPending = allPending.filter(p => !p.dismissedAt && !/sparrow|dast|<script|alert\(/i.test(`${p.name} ${p.phone} ${p.problem} ${p.reason}`));
+    allPending = allPending.filter(p => p && !p.dismissedAt && !isSpamReferralProbe(p));
 
     const beforeCount = allPending.length;
     allPending = allPending.filter(p => {
-        // Only prune registered website referrals from PendingReferrals; preserve non-website items (e.g. survey/voice) untouched
         if (!isWebsiteReferralItem(p)) return true;
-
-        return !isWebsiteReferralRegistered(referrals, p, p.externalReceivedAt || p.registrationDate || p.createdAt || p.requestDate);
+        return !isPendingAlreadyRegistered(referrals, p);
     });
 
     if (allPending.length !== beforeCount) {
         console.log(`[pending-referrals] 등록된 것으로 보이는 대기 항목 ${beforeCount - allPending.length}건을 응답에서 제외 (원본 보존)`);
     }
 
-    // Return ONLY website referrals to caller (0 surveys, 0 voice calls)
     const websiteList = allPending.filter(p => isWebsiteReferralItem(p));
     res.json(websiteList);
 });
@@ -3750,9 +3855,7 @@ app.post('/api/pending-referrals', requireAuth, async (req, res) => {
     if (!item || typeof item !== 'object' || Array.isArray(item) || !String(item.name || '').trim()) {
         return res.status(400).json({ success: false, error: '이름이 있는 의뢰 한 건(객체)이 필요합니다.' });
     }
-    const list = getData('PendingReferrals', []);
-    list.push(item);
-    await persistData('PendingReferrals', list);
+    await mutatePendingReferrals({ getData, persistData }, (list) => [...list, item]);
     res.json({ success: true });
 });
 
@@ -3835,7 +3938,7 @@ app.post('/api/users/import', requireAdmin, async (req, res) => {
             } else {
                 users.push(withHashedPassword({
                     ...newUser,
-                    createdDate: newUser.createdDate || new Date().toISOString().split('T')[0],
+                    createdDate: newUser.createdDate || todayKst(),
                     status: newUser.status || 'active',
                     role: normalizeUserRole(normalizedRole),
                     team: newUser.team || '증진팀'
@@ -3863,8 +3966,9 @@ app.post('/api/users/import', requireAdmin, async (req, res) => {
 // FE가 adminId를 계속 보내도 무시된다 (회귀 없음).
 app.post('/api/users/reset-password', requireAdmin, async (req, res) => {
     const { targetId, newPassword } = req.body || {};
-    if (typeof newPassword !== 'string' || newPassword.length < 4) {
-        return res.status(400).json({ success: false, error: "새 비밀번호는 4자 이상이어야 합니다." });
+    const resetPwCheck = validatePasswordPolicy(newPassword);
+    if (!resetPwCheck.valid) {
+        return res.status(400).json({ success: false, error: resetPwCheck.message, reasons: resetPwCheck.reasons });
     }
     const users = getData('Users', []);
 
@@ -3881,8 +3985,9 @@ app.post('/api/users/reset-password', requireAdmin, async (req, res) => {
 
 app.post('/api/users/change-password', requireAuth, async (req, res) => {
     const { userId, oldPassword, newPassword } = req.body || {};
-    if (typeof newPassword !== 'string' || newPassword.length < 4) {
-        return res.status(400).json({ success: false, error: "새 비밀번호는 4자 이상이어야 합니다." });
+    const changePwCheck = validatePasswordPolicy(newPassword);
+    if (!changePwCheck.valid) {
+        return res.status(400).json({ success: false, error: changePwCheck.message, reasons: changePwCheck.reasons });
     }
 
     const requester = req.auth || {};
@@ -4715,15 +4820,23 @@ app.post('/api/budget/hierarchy', requireAuth, requireBudgetEditor, async (req, 
 
 app.delete('/api/pending-referrals/:id', requireAuth, async (req, res) => {
     const { id } = req.params;
-    const list = getData('PendingReferrals', []);
-    const item = list.find(p => p && p.id === id);
-    if (item) {
-        item.dismissedAt = new Date().toISOString();
-        item.dismissedBy = req.auth?.id || null;
-        await persistData('PendingReferrals', list);
-    }
+    const referrals = getData('Referrals', []);
+    await mutatePendingReferrals({ getData, persistData }, (list) => {
+        const idx = list.findIndex(p => p && p.id === id);
+        if (idx === -1) return { persist: false, nextList: list, result: false };
+        const current = list[idx];
+        if (isPendingAlreadyRegistered(referrals, current)) {
+            return { persist: false, nextList: list, result: false };
+        }
+        const updated = {
+            ...current,
+            dismissedAt: new Date().toISOString(),
+            dismissedBy: req.auth?.id || null,
+        };
+        const nextList = list.map((entry, i) => (i === idx ? updated : entry));
+        return { persist: true, nextList, result: true };
+    });
 
-    // Explicitly add to ScrapedExternalIds to prevent re-scraping
     const scrapedIdsArray = getData('ScrapedExternalIds', []);
     const scrapedIds = new Set(scrapedIdsArray);
     scrapedIds.add(id);
@@ -4733,20 +4846,25 @@ app.delete('/api/pending-referrals/:id', requireAuth, async (req, res) => {
 });
 
 app.get('/api/pending-referrals/dismissed', requireAuth, (req, res) => {
+    const referrals = getData('Referrals', []);
     const list = getData('PendingReferrals', [])
-        .filter(p => p && p.dismissedAt && isWebsiteReferralItem(p))
+        .filter(p => p && p.dismissedAt && !isPendingAlreadyRegistered(referrals, p) && isWebsiteReferralItem(p))
         .sort((a, b) => String(b.dismissedAt).localeCompare(String(a.dismissedAt)));
     res.json(list);
 });
 
 app.post('/api/pending-referrals/:id/restore', requireAuth, async (req, res) => {
-    const list = getData('PendingReferrals', []);
-    const item = list.find(p => p && p.id === req.params.id);
-    if (!item) return res.status(404).json({ success: false, error: '제외 목록에서 찾을 수 없습니다.' });
-    delete item.dismissedAt;
-    delete item.dismissedBy;
-    await persistData('PendingReferrals', list);
-    res.json({ success: true, item });
+    const outcome = await mutatePendingReferrals({ getData, persistData }, (list) => {
+        const idx = list.findIndex(p => p && p.id === req.params.id);
+        if (idx === -1) return { persist: false, nextList: list, result: null };
+        const restored = { ...list[idx] };
+        delete restored.dismissedAt;
+        delete restored.dismissedBy;
+        const nextList = list.map((entry, i) => (i === idx ? restored : entry));
+        return { persist: true, nextList, result: restored };
+    });
+    if (!outcome) return res.status(404).json({ success: false, error: '제외 목록에서 찾을 수 없습니다.' });
+    res.json({ success: true, item: outcome });
 });
 
 app.get('/api/logs', requireAdmin, (req, res) => {
@@ -5636,43 +5754,37 @@ async function fetchExternalReferralsInner(options = {}) {
 
     try {
         const referrals = getData('Referrals', []);
-        let existingPending = getData('PendingReferrals', []);
         const scrapedIdsArray = getData('ScrapedExternalIds', []);
         const scrapedIds = new Set(scrapedIdsArray);
 
-        // Auto-cleanup:
-        // 1. Keep 2026-09 and later; remove older months (June/July/August test data)
-        // 2. Remove already registered clients from existingPending
-        const beforeCleanupCount = existingPending.length;
-        existingPending = existingPending.filter(p => {
-            const extId = p.externalIdx || (p.id && String(p.id).startsWith('ext_') ? p.id : null);
-            const isWeb = !!extId || !!p.isWebsiteReferral;
-            const receivedAt = p.externalReceivedAt || p.registrationDate || p.createdAt || '';
+        const cleanupOutcome = await mutatePendingReferrals({ getData, persistData }, (currentPending) => {
+            const cleaned = currentPending.filter(p => {
+                const extId = p.externalIdx || (p.id && String(p.id).startsWith('ext_') ? p.id : null);
+                const isWeb = !!extId || !!p.isWebsiteReferral;
+                const receivedAt = p.externalReceivedAt || p.registrationDate || p.createdAt || '';
 
-            // [Constraint] Website referrals from 2026-09-01 KST onward are kept in PendingReferrals
-            if (isWeb && !isAllowedWebsiteReferralPeriod(receivedAt)) {
-                console.log(`🧹 [Scraper Cleanup] Purging pre-September-2026 website referral: ${p.name} (${receivedAt})`);
-                // [Track B hotfix] 최종관리자 확정 기준: 날짜 조건으로 제외된 의뢰의 externalIdx를
-                // ScrapedExternalIds에 추가하지 않는다 (9월 이전 테스트 데이터 포함).
-                // -> 이 분기의 scrapedIds.add 호출을 제거함. 재수집 영구 차단 방지.
-                return false;
-            }
+                if (isWeb && !isAllowedWebsiteReferralPeriod(receivedAt)) {
+                    console.log(`🧹 [Scraper Cleanup] Purging pre-September-2026 website referral: ${p.name} (${receivedAt})`);
+                    return false;
+                }
 
-            if (isWebsiteReferralRegistered(referrals, p, receivedAt)) {
-                console.log(`🧹 [Scraper Cleanup] Removing pending referral for already-registered person: ${p.name}`);
-                if (p.externalIdx) scrapedIds.add(p.externalIdx);
-                if (p.id) scrapedIds.add(p.id);
-                return false;
-            }
-            return true;
+                if (isWebsiteReferralRegistered(referrals, p, receivedAt)) {
+                    console.log(`🧹 [Scraper Cleanup] Removing pending referral for already-registered person: ${p.name}`);
+                    if (p.externalIdx) scrapedIds.add(p.externalIdx);
+                    if (p.id) scrapedIds.add(p.id);
+                    return false;
+                }
+                return true;
+            });
+            const changed = cleaned.length !== currentPending.length;
+            return { persist: changed, nextList: cleaned, result: { cleaned, changed } };
         });
 
-        if (existingPending.length !== beforeCleanupCount) {
-            await persistData('PendingReferrals', existingPending);
+        if (cleanupOutcome.changed) {
             await persistData('ScrapedExternalIds', Array.from(scrapedIds));
         }
 
-        existingPending.forEach(p => {
+        cleanupOutcome.cleaned.forEach(p => {
             if (p.externalIdx) scrapedIds.add(p.externalIdx);
             if (p.id) scrapedIds.add(p.id);
         });
@@ -5754,21 +5866,15 @@ async function fetchExternalReferralsInner(options = {}) {
                 const genderRaw = extractField('성별');
                 const gender = genderRaw.includes('남') ? '남성' : (genderRaw.includes('여') ? '여성' : '기타');
 
-                let age = 0;
+                let age = null;
                 if (birthDate && birthDate.match(/^\d{4}/)) {
-                    const birthYear = parseInt(birthDate.substring(0, 4));
-                    age = new Date().getFullYear() - birthYear;
+                    const birthYear = parseInt(birthDate.substring(0, 4), 10);
+                    const currentYear = Number(todayKst().slice(0, 4));
+                    age = currentYear - birthYear;
                 }
 
                 const agency = extractField('의뢰인기관명');
-                let referralPath = '기타';
-                if (agency.includes('행정복지센터') || agency.includes('동사무소') || agency.includes('면사무소')) referralPath = '읍면동 행정복지센터';
-                else if (agency.includes('경찰')) referralPath = '경찰서';
-                else if (agency.includes('소방') || agency.includes('119')) referralPath = '소방';
-                else if (agency.includes('보건소')) referralPath = '보건소';
-                else if (agency.includes('병원') || agency.includes('의료원') || agency.includes('의원')) referralPath = '의료기관';
-                else if (agency.includes('이천시청') || agency.includes('시청')) referralPath = '이천시청';
-                else if (agency) referralPath = '의뢰기관';
+                const referralPath = classifyReferralPath(agency) || '기타';
 
                 const nowIso = new Date().toISOString();
                 const item = {
@@ -5808,10 +5914,7 @@ async function fetchExternalReferralsInner(options = {}) {
                     status: 'pending'
                 };
 
-                // [Security] Quarantine check for automated scanner probes / test spam
-                const isSpamProbe = /sparrow|dast|<script|onload=|javascript:|alert\(/i.test(
-                    `${item.name} ${item.phone} ${item.problem} ${item.reason} ${item.requesterName}`
-                );
+                const isSpamProbe = isSpamReferralProbe(item);
                 if (isSpamProbe) {
                     console.warn(`🛡️ [SCRAPER QUARANTINE] Quarantined security probe/spam: ${item.name} (${currentExtId})`);
                     const quarantined = getData('QuarantinedReferrals', []);
@@ -5849,8 +5952,18 @@ async function fetchExternalReferralsInner(options = {}) {
         }
 
         if (newItems.length > 0) {
-            const updatedPending = [...newItems, ...existingPending];
-            await persistData('PendingReferrals', updatedPending);
+            await mutatePendingReferrals({ getData, persistData }, (latestPending) => {
+                const existingKeys = new Set(
+                    latestPending.flatMap(p => [p?.id, p?.externalIdx].filter(Boolean).map(String)),
+                );
+                const freshAdditions = newItems.filter(
+                    item => !existingKeys.has(String(item.id)) && !existingKeys.has(String(item.externalIdx)),
+                );
+                if (freshAdditions.length === 0) {
+                    return { persist: false, nextList: latestPending, result: 0 };
+                }
+                return { persist: true, nextList: [...freshAdditions, ...latestPending], result: freshAdditions.length };
+            });
             console.log(`🚀 [Scraper] Added ${newItems.length} new external referrals`);
         } else {
             console.log('😴 [Scraper] No new referrals to add');
@@ -5924,7 +6037,7 @@ function getWebsiteReferralsSummary() {
 
     // 1. Pending referrals
     pendingReferrals.forEach(p => {
-        if (!isWebsiteReferralItem(p) || p.dismissedAt || p.source === 'mail') return;
+        if (!isWebsiteReferralItem(p) || p.dismissedAt || p.registeredAt || p.registeredReferralId || p.status === 'completed' || p.source === 'mail') return;
         const extId = p.externalIdx || (p.id && String(p.id).startsWith('ext_') ? p.id : null);
         if (!extId && !p.isWebsiteReferral) return;
 
@@ -6073,32 +6186,34 @@ app.post('/api/website-referrals/mark-seen', requireAuth, async (req, res) => {
         const { ids } = req.body || {};
         const meta = getWebsiteSyncMetadata();
         const now = new Date().toISOString();
-        const pendingReferrals = getData('PendingReferrals', []);
 
         if (Array.isArray(ids) && ids.length > 0) {
             ids.forEach(id => {
                 meta.seenExternalIds[id] = now;
             });
-            pendingReferrals.forEach(p => {
-                if (isWebsiteReferralItem(p) && (ids.includes(p.id) || ids.includes(p.externalIdx))) {
-                    p.websiteReferralSeenAt = now;
-                }
-            });
+            await mutatePendingReferrals({ getData, persistData }, (pendingReferrals) =>
+                pendingReferrals.map(p => (
+                    isWebsiteReferralItem(p) && (ids.includes(p.id) || ids.includes(p.externalIdx))
+                        ? { ...p, websiteReferralSeenAt: now }
+                        : p
+                )),
+            );
         } else {
             const summary = getWebsiteReferralsSummary();
             summary.items.forEach(item => {
                 if (item.externalIdx) meta.seenExternalIds[item.externalIdx] = now;
                 if (item.id) meta.seenExternalIds[item.id] = now;
             });
-            pendingReferrals.forEach(p => {
-                if (isWebsiteReferralItem(p) && isAllowedWebsiteReferralPeriod(p.externalReceivedAt || p.registrationDate || p.createdAt || '')) {
-                    p.websiteReferralSeenAt = now;
-                }
-            });
+            await mutatePendingReferrals({ getData, persistData }, (pendingReferrals) =>
+                pendingReferrals.map(p => (
+                    isWebsiteReferralItem(p) && isAllowedWebsiteReferralPeriod(p.externalReceivedAt || p.registrationDate || p.createdAt || '')
+                        ? { ...p, websiteReferralSeenAt: now }
+                        : p
+                )),
+            );
         }
 
         await saveWebsiteSyncMetadata(meta);
-        await persistData('PendingReferrals', pendingReferrals);
 
         res.json(getWebsiteReferralsSummary());
     } catch (err) {

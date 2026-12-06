@@ -74,13 +74,14 @@ interface WorkQueuePanelProps {
     referrals: Referral[];
     suicideAttempters: SuicideAttempterReferral[];
     currentUser: User;
+    users?: User[];
     onOpenReferral: (refNo: string) => void;
     onOpenSuicideAttempters: () => void;
 }
 
-const WorkQueuePanel: React.FC<WorkQueuePanelProps> = ({ referrals, suicideAttempters, currentUser, onOpenReferral, onOpenSuicideAttempters }) => {
+const WorkQueuePanel: React.FC<WorkQueuePanelProps> = ({ referrals, suicideAttempters, currentUser, users, onOpenReferral, onOpenSuicideAttempters }) => {
     const [scope, setScope] = useState<WorkQueueScope>(DEFAULT_SCOPE[currentUser.role] || 'mine');
-    const queue = useMemo(() => buildWorkQueue({ referrals, suicideAttempters, today: todayKST() }), [referrals, suicideAttempters]);
+    const queue = useMemo(() => buildWorkQueue({ referrals, suicideAttempters, today: todayKST(), users }), [referrals, suicideAttempters, users]);
     const visible = useMemo(() => filterWorkQueue(queue, { scope, userName: currentUser.name, team: currentUser.team }), [queue, scope, currentUser.name, currentUser.team]);
     const open = (item: WorkQueueItem) => (item.kind === 'referral' ? onOpenReferral(item.key) : onOpenSuicideAttempters());
 

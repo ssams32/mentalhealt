@@ -1,4 +1,4 @@
-import express from 'express';
+import { createAsyncRouter } from '../http/asyncRouter.js';
 
 const STORE = 'CaseMeetingReports';
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -66,7 +66,7 @@ function mergePatchBase(existing, patch) {
 
 export function createCaseMeetingReports({ getData, persistData, requireAuth }) {
     const all = () => getData(STORE, {}) || {};
-    const router = express.Router();
+    const router = createAsyncRouter();
     router.use(requireAuth);
     router.param('month', (req, res, next, month) => (MONTH.test(month) ? next() : res.status(400).json({ error: '월은 YYYY-MM 형식이어야 합니다.' })));
 

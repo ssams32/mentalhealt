@@ -14,7 +14,7 @@ import {
     PROMOTION_ERROR_CODES,
     DEFAULT_STORAGE_LIMITS
 } from './privateAudioStorageConstants.js';
-import { resolveAndValidatePath } from './privateAudioStorageKey.js';
+import { generatePermanentStorageKey, resolveAndValidatePath } from './privateAudioStorageKey.js';
 import { detectAudioSignature } from '../audio-intake/audioSignatureDetector.js';
 
 export class PrivateAudioStorage {
@@ -400,5 +400,141 @@ export class PrivateAudioStorage {
             contentHash: sourceMeta.actualHash,
             usedCopyFallback
         };
+    }
+
+    async storeAudioFile(sourceFilePath, options = {}) {
+        if (!sourceFilePath || typeof sourceFilePath !== 'string' || sourceFilePath.includes('\0')) {
+            throw new PrivateAudioStorageError(
+                PROMOTION_ERROR_CODES.AUDIO_SOURCE_NOT_FOUND,
+                '오디오 소스 파일 경로가 제공되지 않았습니다.'
+            );
+        }
+
+        const resolvedSource = path.resolve(sourceFilePath);
+        let stat;
+        try {
+            stat = await fs.promises.lstat(resolvedSource);
+        } catch {
+            throw new PrivateAudioStorageError(
+                PROMOTION_ERROR_CODES.AUDIO_SOURCE_NOT_FOUND,
+                '저장 대상 오디오 소스 파일을 찾을 수 없습니다.'
+            );
+        }
+
+        if (stat.isSymbolicLink()) {
+            throw new PrivateAudioStorageError(
+                PROMOTION_ERROR_CODES.AUDIO_SOURCE_IS_SYMLINK,
+                '심볼릭 링크는 오디오 소스 파일로 허용되지 않습니다.'
+            );
+        }
+
+        if (!stat.isFile() || stat.size <= 0) {
+            throw new PrivateAudioStorageError(
+                PROMOTION_ERROR_CODES.AUDIO_SOURCE_NOT_REGULAR_FILE,
+                '오디오 소스가 유효한 일반 파일이 아닙니다.'
+            );
+        }
+
+        if (stat.size > this.config.maxSingleFileBytes) {
+            throw new PrivateAudioStorageError(
+                PROMOTION_ERROR_CODES.AUDIO_SIZE_MISMATCH,
+                `파일 크기가 영구 저장소 단일 파일 제한(${this.config.maxSingleFileBytes} bytes)을 초과했습니다.`
+            );
+        }
+
+        const cap = await this.checkCapacity(stat.size);
+        if (cap.verified && !cap.available) {
+            throw new PrivateAudioStorageError(
+                PROMOTION_ERROR_CODES.AUDIO_INSUFFICIENT_STORAGE,
+                `영구 저장소의 디스크 여유 공간이 부족합니다 (남은 공간: ${cap.freeBytes} bytes).`,
+                507
+            );
+        }
+
+        const rawExt = path.extname(options.targetFilename || resolvedSource).toLowerCase().replace(/^\./, '');
+        const callId = options.callId || `call_jc_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        const storageKey = options.permanentStorageKey || generatePermanentStorageKey(callId, rawExt || 'wav');
+        const { resolvedPath: targetPath } = resolveAndValidatePath(this.config.privateAudioRoot, storageKey);
+
+        if (fs.existsSync(targetPath)) {
+            throw new PrivateAudioStorageError(
+                PROMOTION_ERROR_CODES.AUDIO_STORAGE_COLLISION,
+                '대상 영구 저장소 키에 이미 파일이 존재합니다 (덮어쓰기 금지).'
+            );
+        }
+
+        await fs.promises.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o700 });
+        const targetPartialPath = `${targetPath}.part_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
+        const cleanupPartial = async () => {
+            if (fs.existsSync(targetPartialPath)) {
+                try {
+                    await fs.promises.unlink(targetPartialPath);
+                } catch {}
+            }
+        };
+
+        const copyHash = crypto.createHash('sha256');
+        let headerBuffer = Buffer.alloc(0);
+        const MAX_HEADER_PROBE = 4096;
+
+        try {
+            const readStream = fs.createReadStream(resolvedSource);
+            const writeStream = fs.createWriteStream(targetPartialPath, { flags: 'wx', mode: 0o600 });
+
+            readStream.on('data', (chunk) => {
+                copyHash.update(chunk);
+                if (headerBuffer.length < MAX_HEADER_PROBE) {
+                    const needed = MAX_HEADER_PROBE - headerBuffer.length;
+                    headerBuffer = Buffer.concat([headerBuffer, chunk.slice(0, needed)]);
+                }
+            });
+
+            await pipeline(readStream, writeStream);
+
+            const actualHash = copyHash.digest('hex').toLowerCase();
+            if (options.sha256 && actualHash !== String(options.sha256).toLowerCase().trim()) {
+                await cleanupPartial();
+                throw new PrivateAudioStorageError(
+                    PROMOTION_ERROR_CODES.AUDIO_HASH_MISMATCH,
+                    '복사된 오디오 파일의 해시(SHA-256)가 기대값과 일치하지 않습니다.'
+                );
+            }
+
+            const sig = detectAudioSignature(headerBuffer);
+            if (sig.isDangerous || !sig.detected) {
+                await cleanupPartial();
+                throw new PrivateAudioStorageError(
+                    PROMOTION_ERROR_CODES.AUDIO_SIGNATURE_CHANGED,
+                    '오디오 시그니처가 유효하지 않거나 허용되지 않는 형식입니다.'
+                );
+            }
+
+            const targetStat = await fs.promises.lstat(targetPartialPath);
+            if (targetStat.size !== stat.size) {
+                await cleanupPartial();
+                throw new PrivateAudioStorageError(
+                    PROMOTION_ERROR_CODES.AUDIO_SIZE_MISMATCH,
+                    '저장된 오디오 파일 크기가 원본 크기와 일치하지 않습니다.'
+                );
+            }
+
+            await fs.promises.rename(targetPartialPath, targetPath);
+
+            return {
+                storageKey,
+                permanentStorageKey: storageKey,
+                targetPath,
+                fileSize: stat.size,
+                contentHash: actualHash
+            };
+        } catch (err) {
+            await cleanupPartial();
+            if (err instanceof PrivateAudioStorageError) throw err;
+            throw new PrivateAudioStorageError(
+                PROMOTION_ERROR_CODES.AUDIO_PROMOTION_COPY_FAILED,
+                `영구 오디오 파일 저장 실패: ${err.message}`
+            );
+        }
     }
 }

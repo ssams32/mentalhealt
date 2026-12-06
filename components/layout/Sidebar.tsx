@@ -14,10 +14,8 @@ import {
     LogOut,
     Calculator,
     FileText,
-    Calendar,
     Monitor,
     Map,
-    Rocket,
     Clock,
     Home, // [New] Icon for Home
     PhoneCall, // [New] Icon for Voice Calls
@@ -27,16 +25,7 @@ import {
 } from 'lucide-react';
 
 import { NotificationBell } from '../notifications/NotificationBell';
-
-// 서버 판정(hasOnlineSurveyAccess)과 동일한 규칙: 명시적 true 표현만 권한 있음으로 인정
-const isPermissionFlagGranted = (value: any): boolean => {
-    if (value === true || value === 1) return true;
-    if (typeof value === 'string') {
-        const normalized = value.trim().toLowerCase();
-        return normalized === 'true' || normalized === '1';
-    }
-    return false;
-};
+import { hasOnlineSurveyPermissionFlag, hasActiveVoiceAiAccess } from '../../utils/permissionFlags';
 
 interface SidebarProps {
     currentUser: User;
@@ -60,9 +49,7 @@ const PAGE_ICONS: Record<Page, React.ElementType> = {
     accounts: UserCog,
     aiNotepad: FileText,
     budget: Calculator,
-    calendar: Calendar,
     assets: Map,
-    antiGravity: Rocket,
     voiceCalls: PhoneCall,
     surveyManagement: ClipboardList,
     genogram: GitBranch,
@@ -116,21 +103,12 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
                             if (p === 'caseAnalysis') return true; // 모든 실무 직원이 사례분석시스템 메뉴 접근 가능
                             if (p === 'voiceCalls') {
                                 if (!VOICE_CALLS_VISIBLE) return false;
-                                // 음성 녹음 분석(AI): 관리자 또는 VOICE_RECORDING_AI_ACCESS 명시적 권한 사용자에게만 노출
-                                if (!currentUser || currentUser.status !== 'active') return false;
-                                const isAdmin = currentUser.role === 'admin';
-                                const hasPermission = Array.isArray(currentUser.permissions)
-                                    ? currentUser.permissions.includes('VOICE_RECORDING_AI_ACCESS') || currentUser.permissions.includes('voiceCalls')
-                                    : Boolean((currentUser.permissions as any)?.VOICE_RECORDING_AI_ACCESS || (currentUser.permissions as any)?.voiceCalls);
-                                return isAdmin || hasPermission;
+                                return hasActiveVoiceAiAccess(currentUser);
                             }
                             if (p === 'surveyManagement') {
-                                // 온라인 설문: 관리자 또는 ONLINE_SURVEY_ACCESS 명시적 권한 활성 사용자에게만 노출
                                 if (!currentUser || currentUser.status !== 'active') return false;
                                 if (currentUser.role === 'admin') return true;
-                                return Array.isArray(currentUser.permissions)
-                                    ? currentUser.permissions.includes('ONLINE_SURVEY_ACCESS')
-                                    : isPermissionFlagGranted((currentUser.permissions as any)?.ONLINE_SURVEY_ACCESS);
+                                return hasOnlineSurveyPermissionFlag(currentUser.permissions);
                             }
                             if (p === 'data') return currentUser.role === 'admin';
                             return true;

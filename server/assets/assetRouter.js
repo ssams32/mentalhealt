@@ -27,15 +27,18 @@
     // 감사로그(Asset_AuditLogs)는 append-only를 유지하며, Stage 3에서도 쓰기·수정·삭제 API를 두지 않는다.
  */
 
-import express from 'express';
+import { createAsyncRouter } from '../http/asyncRouter.js';
+import { todayKst } from '../../shared/referralDomain.js';
 import crypto from 'crypto';
 import XLSX from 'xlsx';
 import {
     sanitizeExcelCell,
+    sanitizeWorksheetStrings,
     containsFormulaInjectionRisk,
     formatExportCell,
     csvEscape,
 } from './assetExcelSanitizer.js';
+import { isPermissionFlagGranted } from '../permissions/voiceCapabilities.js';
 import {
     OPERATIONAL_STATUSES,
     canTransitionOperationalStatus,
@@ -114,7 +117,7 @@ export function createAssetRouter(deps = {}) {
     if (!persistData) throw new Error('createAssetRouter requires persistData dependency');
     if (!photoStore) throw new Error('createAssetRouter requires photoStore dependency');
 
-    const router = express.Router();
+    const router = createAsyncRouter();
 
     // ============ 공개 QR 조회 (무인증 — 이 라우트만 requireAuth보다 먼저 등록) ============
     // 반환은 자산번호·품명·등록 사무실명만으로 제한한다.
@@ -1725,8 +1728,7 @@ export function createAssetRouter(deps = {}) {
         if (!perms) return false;
         if (Array.isArray(perms)) return perms.includes('ASSET_AUDIT_ACCESS');
         if (typeof perms === 'object') {
-            const v = perms.ASSET_AUDIT_ACCESS;
-            return v === true || v === 1 || v === 'true' || v === 'TRUE' || v === '1';
+            return isPermissionFlagGranted(perms.ASSET_AUDIT_ACCESS);
         }
         return false;
     }
@@ -2320,6 +2322,7 @@ export function createAssetRouter(deps = {}) {
             const custodianName = importText(row.custodianName) || null;
             const deputyCustodianName = importText(row.deputyCustodianName) || null;
             const statusText = importText(row.operationalStatus);
+            const operationalStatusProvided = Boolean(statusText);
             const operationalStatus = STATUS_BY_KOREAN_LABEL[statusText.replace(/\s/g, '')] || statusText || 'IN_USE';
             const dateText = importText(row.acquisitionDate);
             const acquisitionDate = dateText ? parseImportDate(dateText) : null;
@@ -2333,7 +2336,20 @@ export function createAssetRouter(deps = {}) {
                 const prev = seenNumbers.get(assetNumber);
                 if (prev !== undefined) errors.push(['DUPLICATE_IN_FILE', `파일 안의 ${prev}번째 줄과 자산번호가 같습니다.`]);
                 else seenNumbers.set(assetNumber, rowNumber);
-                if (opts.dbAssetNumbers.get(assetNumber) && opts.mode === 'INSERT_ONLY') errors.push(['DUPLICATE_IN_DB', '이미 등록된 자산번호입니다.']);
+                const existingAsset = opts.dbAssetNumbers.get(assetNumber);
+                if (existingAsset && opts.mode === 'INSERT_ONLY') errors.push(['DUPLICATE_IN_DB', '이미 등록된 자산번호입니다.']);
+                if (
+                    existingAsset &&
+                    opts.mode === 'UPSERT' &&
+                    operationalStatusProvided &&
+                    OPERATIONAL_STATUSES.includes(operationalStatus) &&
+                    !canTransitionOperationalStatus(existingAsset.operationalStatus, operationalStatus)
+                ) {
+                    errors.push([
+                        'INVALID_STATUS_TRANSITION',
+                        `운영 상태 전이가 허용되지 않습니다: ${existingAsset.operationalStatus} -> ${operationalStatus}`,
+                    ]);
+                }
             }
             if (serialNumber) {
                 const prev = seenSerials.get(serialNumber);
@@ -2353,7 +2369,7 @@ export function createAssetRouter(deps = {}) {
                 normalized: errors.length ? null : {
                     assetNumber: clean(assetNumber), name: clean(name), category: clean(category), roomName: clean(roomName),
                     manufacturer: clean(manufacturer), modelName: clean(modelName), serialNumber,
-                    departmentCode: clean(departmentCode), operationalStatus, acquisitionDate, acquisitionCost, notes: clean(notes),
+                    departmentCode: clean(departmentCode), operationalStatus, operationalStatusProvided, acquisitionDate, acquisitionCost, notes: clean(notes),
                     custodianName: clean(custodianName), deputyCustodianName: clean(deputyCustodianName),
                 },
                 validationStatus: errors.length ? 'ERROR' : (warnings.length ? 'WARNING' : 'VALID'),
@@ -2498,6 +2514,15 @@ export function createAssetRouter(deps = {}) {
                 if (!n) { conflicts.push({ rowNumber: row.rowNumber, codes: ['MISSING_NORMALIZED'] }); continue; }
                 const existing = n.assetNumber ? currentByNumber.get(n.assetNumber) : null;
                 if (job.importMode === 'INSERT_ONLY' && existing) conflicts.push({ rowNumber: row.rowNumber, codes: ['DUPLICATE_IN_DB'] });
+                if (
+                    job.importMode === 'UPSERT' &&
+                    existing &&
+                    n.operationalStatusProvided !== false &&
+                    n.operationalStatus &&
+                    !canTransitionOperationalStatus(existing.operationalStatus, n.operationalStatus)
+                ) {
+                    conflicts.push({ rowNumber: row.rowNumber, codes: ['INVALID_STATUS_TRANSITION'] });
+                }
                 if (n.serialNumber) {
                     const ownerId = currentSerials.get(n.serialNumber);
                     const sameAsset = ownerId && existing && ownerId === existing.id;
@@ -2564,19 +2589,21 @@ export function createAssetRouter(deps = {}) {
                         },
                         location: loc ? { ...loc } : null,
                     };
-                    existing.name = n.name;
-                    existing.categoryId = category ? category.id : null;
+                    if (n.name) existing.name = n.name;
+                    if (category) existing.categoryId = category.id;
                     if (n.acquisitionDate) existing.acquisitionDate = n.acquisitionDate;
                     if (n.acquisitionCost !== null && n.acquisitionCost !== undefined) existing.acquisitionCost = n.acquisitionCost;
                     if (n.notes) existing.notes = n.notes;
                     if (n.custodianName) existing.custodianName = n.custodianName;
                     if (n.deputyCustodianName) existing.deputyCustodianName = n.deputyCustodianName;
                     if (room) roomIdByAssetId.set(existing.id, room.id);
-                    existing.manufacturer = n.manufacturer;
-                    existing.modelName = n.modelName;
-                    existing.serialNumber = n.serialNumber;
-                    existing.team = n.departmentCode;
-                    existing.operationalStatus = n.operationalStatus;
+                    if (n.manufacturer) existing.manufacturer = n.manufacturer;
+                    if (n.modelName) existing.modelName = n.modelName;
+                    if (n.serialNumber) existing.serialNumber = n.serialNumber;
+                    if (n.departmentCode) existing.team = n.departmentCode;
+                    if (n.operationalStatusProvided !== false && n.operationalStatus) {
+                        existing.operationalStatus = n.operationalStatus;
+                    }
                     existing.updatedAt = nowIso();
                     row.actionTaken = 'UPDATED';
                     row.targetAssetId = existing.id;
@@ -2762,7 +2789,7 @@ export function createAssetRouter(deps = {}) {
             if (preset === 'AUDIT_LOGS' && !isAdmin(req)) {
                 return res.status(403).json({ success: false, error: '관리자 권한이 필요합니다.' });
             }
-            const dateStamp = new Date().toISOString().split('T')[0].replace(/-/g, '');
+            const dateStamp = todayKst().replace(/-/g, '');
             const scopedAssets = load(ASSETS_FILE).filter((a) => a.isActive && inTeamScope(req, a));
             const categories = load(CATEGORIES_FILE);
             const spaces = load(SPACES_FILE);
@@ -2811,8 +2838,9 @@ export function createAssetRouter(deps = {}) {
             const rowCount = aoa.length - 1;
             await appendAudit({ action: 'DATA_EXPORTED', entityType: 'Export', entityId: null, req, detail: { preset, format, rowCount } });
             if (format === 'xlsx') {
-                const sanitized = aoa.map((row, ri) => row.map((cell) => (ri === 0 ? String(cell) : formatExportCell(cell))));
+                const sanitized = aoa.map((row, ri) => row.map((cell) => (ri === 0 ? sanitizeExcelCell(cell) : formatExportCell(cell))));
                 const ws = XLSX.utils.aoa_to_sheet(sanitized);
+                sanitizeWorksheetStrings(ws);
                 const wb = XLSX.utils.book_new();
                 XLSX.utils.book_append_sheet(wb, ws, 'assets');
                 const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });

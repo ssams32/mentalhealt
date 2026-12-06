@@ -15,7 +15,9 @@ import KeyStatsPanel from './KeyStatsPanel';
 import SeptemberWebsiteReferralBanner from './SeptemberWebsiteReferralBanner';
 import ReleaseNotesCard from './ReleaseNotesCard';
 import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from '../../utils/homeReferralVisibility';
-import { deduplicateReferrals } from '../../utils/clientIdentity';
+import { deduplicateReferrals, normalizeDate } from '../../utils/clientIdentity';
+import { todayKST } from '../../utils/date';
+import { isWebsiteReferralItem } from '../../shared/referralDomain';
 
 interface HomePageProps {
     referrals: Referral[];
@@ -119,11 +121,8 @@ const HomePage: React.FC<HomePageProps> = ({
 
         const ongoing = filteredByTeam.filter(r => r.closureStatus === '미종결').length;
         const closed = filteredByTeam.filter(r => r.closureStatus !== '미종결').length;
-        const thisMonth = filteredByTeam.filter(r => {
-            const date = new Date(r.requestDate);
-            const now = new Date();
-            return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
-        }).length;
+        const currentMonthKey = todayKST().slice(0, 7);
+        const thisMonth = filteredByTeam.filter(r => normalizeDate(r.requestDate).slice(0, 7) === currentMonthKey).length;
 
         return {
             total: filteredByTeam.length,
@@ -136,7 +135,7 @@ const HomePage: React.FC<HomePageProps> = ({
             uniqueReferrals,
             uniqueSuicide,
         };
-    }, [referrals, suicideAttempters, unregistered, trashCount]);
+    }, [referrals, suicideAttempters, unregistered, trashCount, selectedTeam]);
 
     const StatCard = ({
         title, value, subValue, icon: Icon, color, onClick
@@ -190,6 +189,7 @@ const HomePage: React.FC<HomePageProps> = ({
                 {/* 1. 2026년 9월 홈페이지 의뢰 요약 배너 */}
                 <SeptemberWebsiteReferralBanner
                     websiteReferralItems={visibleWebsiteItems}
+                    mailIntakeEnabled={mailIntakeEnabled}
                     onImportReferral={handleImportReferral}
                     onNavigate={onNavigate}
                     onSyncComplete={async () => {
@@ -197,14 +197,7 @@ const HomePage: React.FC<HomePageProps> = ({
                             const raw = await apiClient.getPendingReferrals();
                             const uniqueMap = new Map();
                             (Array.isArray(raw) ? raw : []).forEach((item: any) => {
-                                if (!item || typeof item !== 'object') return;
-                                if (item.source === 'online_survey' || item.source === 'voice_call') return;
-                                if (item.surveySubmissionId || item.submissionId || item.sourceSurveyId) return;
-                                if (item.referralPath === '온라인설문' || item.referralPath === '음성통화' || item.referralPath === '음성접수') return;
-                                const isExplicitWeb = item.source === 'website' || item.source === 'homepage' || item.source === 'web' ||
-                                    item.referralPath === '홈페이지' || item.referralPath === '홈페이지 의뢰' || item.referralPath === '홈페이지 상담신청' ||
-                                    item.requestAgency === '홈페이지' || item.isWebsiteReferral === true;
-                                if (!isExplicitWeb) return;
+                                if (!isWebsiteReferralItem(item, { rejectSpam: true })) return;
                                 const key = item.id || item.externalIdx || `${item.name}_${item.phone || ''}`;
                                 if (!uniqueMap.has(key)) uniqueMap.set(key, item);
                             });
@@ -240,6 +233,7 @@ const HomePage: React.FC<HomePageProps> = ({
                     referrals={referrals}
                     suicideAttempters={suicideAttempters}
                     currentUser={currentUser}
+                    users={users}
                     onOpenReferral={(refNo) => onImportReferral({ targetReferralId: refNo, source: 'registered' })}
                     onOpenSuicideAttempters={() => onNavigate('suicideAttempters')}
                 />

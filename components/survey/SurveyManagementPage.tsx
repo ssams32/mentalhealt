@@ -3,8 +3,9 @@ import { User, SurveyImportItem, SurveyStatusSummary, Attachment } from '../../t
 import { apiClient, buildCampaignDistributionUrl, getCampaignLabelInfo } from '../../services/apiClient';
 import { getSurveyPublicUrl } from '../../services/orgConfig';
 import FilePreviewModal from '../common/FilePreviewModal';
-import SurveyCharts from './SurveyCharts';
+import SurveyCharts, { normalizeSurveyGender } from './SurveyCharts';
 import { formatBepsiKScoreDisplay, resolveSurveyReportStage3 } from '../../utils/surveyDisplay';
+import { todayKST, toKSTDateString } from '../../utils/date';
 import {
     ClipboardList,
     Download,
@@ -63,67 +64,24 @@ import {
     MoreHorizontal,
 } from 'lucide-react';
 import { formatKstDateTime, getKstPresetDateStrings } from '../../server/survey/kstUtils.js';
+import {
+    isPermissionFlagGranted,
+    hasOnlineSurveyPermissionFlag,
+    hasSurveyAssignmentPermissionFlag,
+} from '../../utils/permissionFlags';
 
-/**
- * Tolerant reader for a stored permission flag value.
- * Mirrors the server rule (server/permissions/voiceCapabilities.js):
- * only explicit true-forms (true, 1, 'true', '1') count as granted.
- */
-function isPermissionFlagGrantedValue(value: any): boolean {
-    if (value === true || value === 1) return true;
-    if (typeof value === 'string') {
-        const normalized = value.trim().toLowerCase();
-        return normalized === 'true' || normalized === '1';
-    }
-    return false;
-}
-
-/**
- * Check if user has access to Online Survey management.
- * Admin or active users with ONLINE_SURVEY_ACCESS permission.
- */
 export function hasOnlineSurveyAccess(user?: User | null): boolean {
     if (!user) return false;
     if (user.status && user.status !== 'active') return false;
     if (user.role === 'admin') return true;
-    if (!user.permissions) return false;
-    if (Array.isArray(user.permissions)) {
-        return (user.permissions as any).includes('ONLINE_SURVEY_ACCESS');
-    }
-    if (typeof user.permissions === 'object' && user.permissions !== null) {
-        const perms = user.permissions as Record<string, any>;
-        if (perms.ONLINE_SURVEY_ACCESS !== undefined) {
-            return isPermissionFlagGrantedValue(perms.ONLINE_SURVEY_ACCESS);
-        }
-        if (perms.onlineSurveyAccess !== undefined) {
-            return isPermissionFlagGrantedValue(perms.onlineSurveyAccess);
-        }
-    }
-    return false;
+    return hasOnlineSurveyPermissionFlag(user.permissions);
 }
 
-/**
- * Check if user has survey assignment access.
- * Admin or active users with SURVEY_ASSIGNMENT_ACCESS permission.
- */
 export function hasSurveyAssignmentAccess(user?: User | null): boolean {
     if (!user) return false;
     if (user.status && user.status !== 'active') return false;
     if (user.role === 'admin') return true;
-    if (!user.permissions) return false;
-    if (Array.isArray(user.permissions)) {
-        return (user.permissions as any).includes('SURVEY_ASSIGNMENT_ACCESS');
-    }
-    if (typeof user.permissions === 'object' && user.permissions !== null) {
-        const perms = user.permissions as Record<string, any>;
-        if (perms.SURVEY_ASSIGNMENT_ACCESS !== undefined) {
-            return isPermissionFlagGrantedValue(perms.SURVEY_ASSIGNMENT_ACCESS);
-        }
-        if (perms.surveyAssignmentAccess !== undefined) {
-            return isPermissionFlagGrantedValue(perms.surveyAssignmentAccess);
-        }
-    }
-    return false;
+    return hasSurveyAssignmentPermissionFlag(user.permissions);
 }
 
 declare module '../../types' {
@@ -400,8 +358,12 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
     // Permissions
     const canAccessSystemTab = currentUser.role === 'admin' ||
         currentUser.role === 'manager' ||
-        !!(currentUser.permissions as any)?.surveyImport ||
-        !!(currentUser.permissions as any)?.SURVEY_IMPORT_MANAGER;
+        (Array.isArray(currentUser.permissions)
+            ? (currentUser.permissions.includes('surveyImport') || currentUser.permissions.includes('SURVEY_IMPORT_MANAGER'))
+            : (
+                isPermissionFlagGranted((currentUser.permissions as any)?.surveyImport) ||
+                isPermissionFlagGranted((currentUser.permissions as any)?.SURVEY_IMPORT_MANAGER)
+            ));
 
     // --- Data Fetching ---
     const loadData = useCallback(async (preserveSelectionId?: string | null) => {
@@ -774,15 +736,13 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
     // - 성별: contact.gender → identity.gender 순으로 확인, 영문 코드를 한글로 변환
     // - 나이: contact.demographics.age → identity.demographics.age → birthDate 계산 순
     const resolveDisplayGender = useCallback((submission: any): string => {
+        const normalized = normalizeSurveyGender(submission);
+        if (normalized === '여성') return '여';
+        if (normalized === '남성') return '남';
+        if (normalized === '기타') return '기타';
         const raw = submission?.contact?.gender ?? submission?.identity?.gender;
-        if (!raw || typeof raw !== 'string') return '미입력';
-        const trimmed = raw.trim();
-        if (!trimmed) return '미입력';
-        const upper = trimmed.toUpperCase();
-        if (upper === 'FEMALE' || upper === 'F' || trimmed === '여성' || trimmed === '여자' || trimmed === '여') return '여';
-        if (upper === 'MALE' || upper === 'M' || trimmed === '남성' || trimmed === '남자' || trimmed === '남') return '남';
-        if (upper === 'OTHER' || trimmed === '기타') return '기타';
-        return trimmed;
+        const trimmed = typeof raw === 'string' ? raw.trim() : '';
+        return trimmed || '미입력';
     }, []);
 
     const resolveDisplayAge = useCallback((submission: any, submittedAtStr?: string): string => {
@@ -1628,12 +1588,14 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
         }
     };
 
-    // --- Helper: Date & Filtering ---
-    const todayStr = useMemo(() => new Date().toISOString().substring(0, 10), []);
+    const todayStr = useMemo(() => todayKST(), []);
 
     const isToday = (dateStr?: string | null) => {
         if (!dateStr) return false;
-        return dateStr.substring(0, 10) === todayStr;
+        const trimmed = dateStr.trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed === todayStr;
+        const parsed = new Date(trimmed);
+        return !Number.isNaN(parsed.getTime()) && toKSTDateString(parsed) === todayStr;
     };
 
     const isConsultationRequest = (item: any) => {

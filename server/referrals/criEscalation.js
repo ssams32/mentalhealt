@@ -1,3 +1,6 @@
+import { inTeam } from './teamFilter.js';
+import { todayKst } from '../../shared/referralDomain.js';
+
 const CRI_ORDER = ['a', 'b', 'c', 'd', 'e'];
 const CRISIS_LEVELS = new Set(['a', 'b']);
 const CRI_LABELS = { a: 'A등급(위기)', b: 'B등급(고위험)' };
@@ -10,27 +13,23 @@ const rank = (level) => {
     return index < 0 ? CRI_ORDER.length : index;
 };
 
-/** Referrals that became grade A or B in this change: newly registered there, or raised from a lower grade. */
 export function findCriEscalations(before, after) {
     const previousById = new Map(before.filter(Boolean).map(r => [r.referralId, r]));
     return after
         .filter(r => r && CRISIS_LEVELS.has(r.criLevel))
         .filter(r => !previousById.has(r.referralId) || rank(r.criLevel) < rank(previousById.get(r.referralId).criLevel))
         .map(r => ({
+            referralId: r.referralId,
             refNo: r.refNo,
             team: r.team,
+            subTeam: r.subTeam,
             assignee: r.assignee || '',
             criLevel: r.criLevel,
             previous: previousById.get(r.referralId)?.criLevel ?? null,
         }));
 }
 
-/**
- * In-app notifications for escalations: to active admins and the active managers of the referral's
- * team, except whoever made the change. Messages carry the referral number and assignee only.
- * More than BULK_ESCALATION_LIMIT escalations in one change (an import) become one summary each.
- */
-export function buildCriNotifications({ escalations, users, actorUserId, today }) {
+export function buildCriNotifications({ escalations, users, actorUserId, today, branchTeam }) {
     const active = users.filter(u => u && u.status === 'active' && u.id !== actorUserId);
     const admins = active.filter(u => u.role === 'admin');
     const managers = active.filter(u => u.role === 'manager');
@@ -47,28 +46,28 @@ export function buildCriNotifications({ escalations, users, actorUserId, today }
         }));
     }
 
-    return escalations.flatMap(escalation => {
-        const recipients = [...admins, ...managers.filter(u => u.team === escalation.team)];
+    return escalations.flatMap((escalation, index) => {
+        const recipients = [...admins, ...managers.filter(u => inTeam(escalation, u.team, branchTeam))];
         const change = escalation.previous ? '위기등급이 올라갔습니다' : '새로 등록되었습니다';
+        const dedupEntityId = escalation.referralId || escalation.refNo || `idx-${index}`;
+        const relatedEntityId = escalation.refNo || escalation.referralId || null;
+        const displayRef = escalation.refNo || escalation.referralId || '신규';
         return recipients.map(user => ({
             ...common,
             recipientUserId: user.id,
-            relatedEntityId: escalation.refNo,
+            relatedEntityId,
             safeTitle: `위기등급 ${CRI_LABELS[escalation.criLevel]} 의뢰`,
-            safeMessage: `${escalation.refNo} 의뢰가 ${CRI_LABELS[escalation.criLevel]}으로 ${change}. (담당: ${escalation.assignee || '미지정'})`,
-            deduplicationKey: `cri:${escalation.refNo}:${escalation.criLevel}:${today}:${user.id}`,
+            safeMessage: `${displayRef} 의뢰가 ${CRI_LABELS[escalation.criLevel]}으로 ${change}. (담당: ${escalation.assignee || '미지정'})`,
+            deduplicationKey: `cri:${dedupEntityId}:${escalation.criLevel}:${today}:${user.id}`,
         }));
     });
 }
 
-const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
-
-/** Sends the notifications for one committed referral change. */
-export async function notifyCriEscalations({ before, after, actorUserId, users, notificationRepository }) {
+export async function notifyCriEscalations({ before, after, actorUserId, users, branchTeam, notificationRepository }) {
     const escalations = findCriEscalations(before, after);
     if (escalations.length === 0) return;
-    const today = new Date(Date.now() + KST_OFFSET_MS).toISOString().slice(0, 10);
-    for (const notification of buildCriNotifications({ escalations, users, actorUserId, today })) {
+    const today = todayKst();
+    for (const notification of buildCriNotifications({ escalations, users, actorUserId, today, branchTeam })) {
         await notificationRepository.createNotification(notification);
     }
 }
