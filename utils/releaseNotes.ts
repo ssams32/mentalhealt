@@ -9,7 +9,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.3.0';
+export const APP_VERSION = '3.3.1';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -18,6 +18,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-06',
+        changes: [
+            '사례분석 풀브리핑에서 빠지던 데이터·동명이인·날짜 문제를 고쳤습니다.',
+        ],
+    },
+    {
+        version: '3.3.0',
         date: '2026-12-05',
         changes: [
             '메일 연동을 쓰지 않는 기관은 관리자 페이지에서 메일 연동을 끌 수 있습니다.',

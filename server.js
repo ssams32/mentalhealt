@@ -21,6 +21,7 @@ import { getEffectiveVoiceCapabilities, hasOnlineSurveyAccess } from './server/p
 import { createReferralMutationEngine, restoreCacheInPlace } from './server/referralMutationEngine.js';
 import { createActivityLog, referralChangeEntries } from './server/activity/activityLog.js';
 import { requireVoiceCapability, requireRole } from './server/permissions/permissionMiddleware.js';
+import { filterAnalysisForUser, mergeAnalysisComments } from './server/caseAnalysisFilter.js';
 
 // --- Track A7 & Voice Management: Authenticated Audio Streaming & Call Management ---
 import { VoiceCallRepository, createVoiceCallRouter } from './server/voice-calls/index.js';
@@ -3206,35 +3207,12 @@ app.get('/api/analysis/current', requireAuth, (req, res) => {
         const userTeam = user.team;
 
         if (role === 'user' && userTeam) {
-            const teamMap = {
-                '자살예방센터': ['자살팀', '자살예방센터'],
-                '증진팀': ['증진팀'],
-                '회복팀': ['회복팀'],
-                '남부분소': ['남부분소'],
-                '아동청소년': ['아동청소년', '아청팀']
-            };
-            const allowedDepts = teamMap[userTeam] || [userTeam];
-            const counselorPerf = Array.isArray(data.counselorPerformance) ? data.counselorPerformance : [];
-            const filteredCounselors = counselorPerf.filter(c => allowedDepts.includes(c.department));
-            const allowedCounselorNames = new Set(filteredCounselors.map(c => c.counselorName));
-
-            const filteredMemberPerf = Array.isArray(data.memberPerformance)
-                ? data.memberPerformance.filter(m => allowedCounselorNames.has(m.counselorName) || allowedCounselorNames.has(m.mainCounselor) || allowedCounselorNames.has(m.registrant))
-                : [];
-
-            const filteredISP = Array.isArray(data.ispExpiringMembers)
-                ? data.ispExpiringMembers.filter(m => allowedCounselorNames.has(m.counselorName) || allowedCounselorNames.has(m.mainCounselor) || allowedCounselorNames.has(m.registrant))
-                : [];
-
-            data = {
-                ...data,
-                counselorPerformance: filteredCounselors,
-                memberPerformance: filteredMemberPerf,
-                ispExpiringMembers: filteredISP,
-                briefingMembers: Array.isArray(data.briefingMembers)
-                    ? data.briefingMembers.filter(m => allowedCounselorNames.has(m.mainCounselor))
-                    : data.briefingMembers
-            };
+            data = filterAnalysisForUser(data, {
+                role,
+                userTeam,
+                users,
+                settings: getOrgSettings(),
+            });
         }
 
         res.json({ success: true, data });
@@ -3245,7 +3223,9 @@ app.get('/api/analysis/current', requireAuth, (req, res) => {
 });
 
 app.post('/api/analysis/current', requireAuth, async (req, res) => {
-    await persistData('GlobalCaseAnalysis', req.body.data);
+    const existing = getData('GlobalCaseAnalysis', null);
+    const merged = mergeAnalysisComments(existing, req.body.data);
+    await persistData('GlobalCaseAnalysis', merged);
     clearIspAchievementCache();
     res.json({ success: true });
 });

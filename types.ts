@@ -515,6 +515,8 @@ export interface BriefingSession {
 export interface BriefingMember {
     memberName: string;
     normalizedName: string;
+    registrationNo?: string;
+    normalizedRegistrationNo?: string;
     gender?: string;
     age?: number;
     diagnosis?: string;
@@ -546,6 +548,7 @@ export interface FileCountDiagnostics {
 }
 export interface CountDiagnostics {
     files: FileCountDiagnostics[];
+    unmatchedFiles?: string[];
 }
 
 export interface AnalysisResult {

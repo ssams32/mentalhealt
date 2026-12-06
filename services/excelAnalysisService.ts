@@ -11,77 +11,85 @@ import {
 import { ISP_NEED_LABELS, normalizePersonName } from '../utils/briefingUtils';
 import { addContact, caseGroupOf, maskName, parseMemberSheet, parseRegistrationSheet } from '../utils/caseMeetingReport';
 import type { CaseMeetingSource, ContactMethod } from '../types';
-import { resolveSessionColumns, SessionField } from '../utils/sessionColumns';
+import { resolveColumnsByTitles, resolveSessionColumns, SessionField } from '../utils/sessionColumns';
 import { createCrossFileDuplicateCheck } from '../utils/crossFileDuplicates';
+import { formatLocalDateKey, parseExcelDateKey } from '../utils/date';
 
 import * as XLSX from 'xlsx';
 declare var _: any;
 
-const localDateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+export { parseExcelDateKey };
+
+const localDateKey = (date: Date) => formatLocalDateKey(date);
 
 const isYes = (value: unknown) => /^(y|yes|o|예|유|출동)/i.test(String(value ?? '').trim());
 
-/** Rows (as arrays) of the sheet whose name contains `sheetName`; empty when the workbook has no such sheet. */
-const readSheetRows = async (file: File, sheetName: string): Promise<unknown[][]> => {
-    const workbook = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', cellDates: true });
-    const found = workbook.SheetNames.find((name: string) => name.includes(sheetName));
-    return found ? XLSX.utils.sheet_to_json(workbook.Sheets[found], { header: 1, defval: '' }) as unknown[][] : [];
-};
-
-const readExcelFile = (file: File, options = {}, preferSheetIncludes?: string | string[]): Promise<any[]> => {
-    return new Promise((resolve, reject) => {
+const readFileBuffer = (file: File): Promise<Uint8Array> =>
+    new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = (e) => {
-            try {
-                if (!e.target?.result) {
-                    reject(new Error("File could not be read."));
-                    return;
-                }
-                const data = new Uint8Array(e.target.result as ArrayBuffer);
-                const workbook = XLSX.read(data, { type: 'array', cellDates: true });
-                
-                let sheetName = workbook.SheetNames[0];
-                if (preferSheetIncludes) {
-                    const prefers = Array.isArray(preferSheetIncludes) ? preferSheetIncludes : [preferSheetIncludes];
-                    for (const pref of prefers) {
-                        const found = workbook.SheetNames.find((name: string) => name.includes(pref));
-                        if (found) {
-                            sheetName = found;
-                            break;
-                        }
-                    }
-                }
-                const worksheet = workbook.Sheets[sheetName];
-                const json = XLSX.utils.sheet_to_json(worksheet, options);
-                resolve(json);
-            } catch (error: any) {
-                reject(new Error(`"${file.name}" 파싱 오류: ${error.message}`));
+            if (!e.target?.result) {
+                reject(new Error('File could not be read.'));
+                return;
             }
+            resolve(new Uint8Array(e.target.result as ArrayBuffer));
         };
         reader.onerror = () => reject(new Error(`"${file.name}" 읽기 오류: ${reader.error?.message ?? '알 수 없는 오류가 발생했습니다.'}`));
         reader.readAsArrayBuffer(file);
     });
+
+/** Rows (as arrays) of all sheets whose name contains `sheetName`; empty when none match. */
+const readSheetRows = async (file: File, sheetName: string, excludeSheetName?: string): Promise<unknown[][]> => {
+    const workbook = XLSX.read(await readFileBuffer(file), { type: 'array' });
+    const matched = workbook.SheetNames.filter(
+        (name: string) => name.includes(sheetName) && (!excludeSheetName || !name.includes(excludeSheetName))
+    );
+    return matched.flatMap((name: string) => XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, defval: '' }) as unknown[][]);
+};
+
+const readExcelMatchingSheets = async (
+    file: File,
+    options: XLSX.Sheet2JSONOpts = {},
+    preferSheetIncludes?: string | string[]
+): Promise<{ sheetName: string; rows: any[] }[]> => {
+    try {
+        const data = await readFileBuffer(file);
+        const workbook = XLSX.read(data, { type: 'array' });
+        let matchedNames: string[] = [];
+        if (preferSheetIncludes) {
+            const prefers = Array.isArray(preferSheetIncludes) ? preferSheetIncludes : [preferSheetIncludes];
+            matchedNames = workbook.SheetNames.filter((name: string) =>
+                prefers.some(pref => name.includes(pref))
+            );
+        }
+        if (matchedNames.length === 0 && workbook.SheetNames.length > 0) {
+            matchedNames = [workbook.SheetNames[0]];
+        }
+        return matchedNames.map(sheetName => ({
+            sheetName,
+            rows: XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], options) as any[],
+        }));
+    } catch (error: any) {
+        throw new Error(`"${file.name}" 파싱 오류: ${error.message}`);
+    }
+};
+
+const readExcelFile = async (file: File, options: XLSX.Sheet2JSONOpts = {}, preferSheetIncludes?: string | string[]): Promise<any[]> => {
+    const sheets = await readExcelMatchingSheets(file, options, preferSheetIncludes);
+    return sheets.flatMap(s => s.rows);
 };
 
 /**
  * 워크북 시트명 배열을 빠르게 추출하는 유틸 (파일 판별 보조용)
  */
-const getWorkbookSheetNames = (file: File): Promise<string[]> => {
-    return new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            try {
-                if (!e.target?.result) return resolve([]);
-                const data = new Uint8Array(e.target.result as ArrayBuffer);
-                const workbook = XLSX.read(data, { type: 'array', bookSheets: true });
-                resolve(workbook.SheetNames || []);
-            } catch {
-                resolve([]);
-            }
-        };
-        reader.onerror = () => resolve([]);
-        reader.readAsArrayBuffer(file);
-    });
+const getWorkbookSheetNames = async (file: File): Promise<string[]> => {
+    try {
+        const data = await readFileBuffer(file);
+        const workbook = XLSX.read(data, { type: 'array', bookSheets: true });
+        return workbook.SheetNames || [];
+    } catch {
+        return [];
+    }
 };
 
 export const normalizeMemberRegistrationNo = (raw: any): string => {
@@ -95,51 +103,51 @@ export const normalizeMemberRegistrationNo = (raw: any): string => {
 };
 
 export const parseDate = (dateRaw: any): Date | null => {
-    if (!dateRaw) return null;
-    if (dateRaw instanceof Date) {
-        return isNaN(dateRaw.getTime()) ? null : dateRaw;
-    }
+    const key = parseExcelDateKey(dateRaw);
+    if (!key) return null;
+    const [year, month, day] = key.split('-').map(Number);
+    const date = new Date(year, month - 1, day);
+    return Number.isNaN(date.getTime()) ? null : date;
+};
 
-    // 1. Handle Excel Serial Numbers
-    if (typeof dateRaw === 'number') {
-        const date = new Date((dateRaw - 25569) * 86400000);
-        return new Date(date.getTime() + (date.getTimezoneOffset() * 60000));
-    }
+type IspField =
+    | 'registrationNo' | 'memberName' | 'gender' | 'age' | 'establishedDate' | 'registrant'
+    | 'managementCategory' | 'suicideRiskFlag' | 'thoughtScore' | 'thoughtReason'
+    | 'planFlag' | 'planMethod' | 'suicideContent' | 'ispResultText' | 'goalsRaw';
 
-    const dateStr = String(dateRaw).trim();
+const ISP_TITLES: Record<IspField, string[]> = {
+    registrationNo: ['회원등록번호', '등록번호', '회원번호'],
+    memberName: ['이름', '성명', '회원명'],
+    gender: ['성별'],
+    age: ['나이', '연령'],
+    establishedDate: ['수립일자', '수립일'],
+    registrant: ['등록자', '담당자', '사례관리자'],
+    managementCategory: ['관리구분'],
+    suicideRiskFlag: ['자살위험여부', '자살위험'],
+    thoughtScore: ['자살생각점수'],
+    thoughtReason: ['자살생각사유'],
+    planFlag: ['자살계획여부'],
+    planMethod: ['자살계획방법'],
+    suicideContent: ['자살관련내용', '자살내용'],
+    ispResultText: ['ISP결과', 'ISP 결과'],
+    goalsRaw: ['장단기목표수립', '장단기목표', '목표수립'],
+};
 
-    // 2. YYYYMMDD 8자리 숫자 형식 (또는 뒤에 시간 있는 형식)
-    const compactMatch = dateStr.match(/^(\d{4})(\d{2})(\d{2})/);
-    if (compactMatch) {
-        const year = parseInt(compactMatch[1]);
-        const month = parseInt(compactMatch[2]) - 1;
-        const day = parseInt(compactMatch[3]);
-        const date = new Date(year, month, day);
-        if (!isNaN(date.getTime()) && date.getFullYear() === year && date.getMonth() === month && date.getDate() === day) {
-            const offset = date.getTimezoneOffset() * 60000;
-            return new Date(date.getTime() - offset);
-        }
-    }
+const DEREG_TITLES = {
+    registrationNo: ['회원등록번호', '등록번호', '회원번호'],
+    memberName: ['회원명', '성명', '이름'],
+    deregDate: ['퇴록일', '퇴록일자'],
+};
 
-    // 3. YYYY-MM-DD or YYYY.MM.DD or YYYY/MM/DD 형식 (시간 포함 시에도 앞 날짜 추출)
-    const regex = /(\d{4})[\.\-\/\s년]*(\d{1,2})[\.\-\/\s월]*(\d{1,2})/;
-    const match = dateStr.match(regex);
-    if (match) {
-        const year = parseInt(match[1]);
-        const month = parseInt(match[2]) - 1;
-        const day = parseInt(match[3]);
-        const date = new Date(year, month, day);
-        if (!isNaN(date.getTime()) && date.getFullYear() === year) {
-            const offset = date.getTimezoneOffset() * 60000;
-            return new Date(date.getTime() - offset);
-        }
-    }
+const ROSTER_TITLES = {
+    registrationNo: ['회원등록번호', '등록번호', '회원번호'],
+    memberName: ['회원명', '성명', '이름'],
+};
 
-    // 4. Fallback to standard Date
-    const fallback = new Date(dateStr);
-    if (!isNaN(fallback.getTime())) return fallback;
-
-    return null;
+const REG_TITLES = {
+    registrationNo: ['회원등록번호', '등록번호', '회원번호'],
+    memberName: ['회원명', '성명', '이름'],
+    regDate: ['등록일', '등록일자'],
 };
 
 export interface StaffRosterEntry {
@@ -157,23 +165,31 @@ export const analyzeAllFiles = async (
     files: File[],
     staffOptions?: StaffRosterOptions
 ): Promise<AnalysisResult> => {
-    const requiredFileRegex = {
+    const fileRegexes: Record<string, RegExp> = {
         '1.개별상담': /1.*개별상담|개별상담.*1/i,
         '2.자원조정': /2.*자원조정|자원조정.*2/i,
         '3.일반상담': /3.*일반상담|일반상담.*3/i,
+        '4.등퇴록대장': /등퇴록|퇴록/,
         '5.ISP수립': /5.*(isp|수립)|(isp|수립).*5|ISP.*수립/i,
         '6.팀구별': /6.*팀구별|팀구별.*6/i,
     };
 
     const fileMap: { [key: string]: File } = {};
-    const sessionFiles: { [key: string]: File[] } = { '1.개별상담': [], '2.자원조정': [] };
+    const multiFiles: { [key: string]: File[] } = {
+        '1.개별상담': [],
+        '2.자원조정': [],
+        '3.일반상담': [],
+        '4.등퇴록대장': [],
+        '5.ISP수립': [],
+    };
     let availableFiles = files.filter(f => !f.name.startsWith('~$'));
 
     // 1차: 파일명 정규식으로 매핑
-    for (const [key, regex] of Object.entries(requiredFileRegex)) {
-        if (sessionFiles[key]) {
-            sessionFiles[key] = availableFiles.filter(file => regex.test(file.name));
-            availableFiles = availableFiles.filter(file => !sessionFiles[key].includes(file));
+    for (const [key, regex] of Object.entries(fileRegexes)) {
+        if (multiFiles[key]) {
+            const matched = availableFiles.filter(file => regex.test(file.name));
+            multiFiles[key].push(...matched);
+            availableFiles = availableFiles.filter(file => !matched.includes(file));
             continue;
         }
         const foundIndex = availableFiles.findIndex(file => regex.test(file.name));
@@ -183,16 +199,7 @@ export const analyzeAllFiles = async (
         }
     }
 
-    // 선택 파일: 등퇴록대장 (파일명에 '등퇴록'이 있으면 먼저 선별 — 필수 아님)
-    {
-        const deregIdx = availableFiles.findIndex(file => /등퇴록|퇴록/.test(file.name));
-        if (deregIdx !== -1) {
-            fileMap['4.등퇴록대장'] = availableFiles[deregIdx];
-            availableFiles.splice(deregIdx, 1);
-        }
-    }
-
-    // 2차: 미매칭 슬롯에 대해 시트명 기반 판별 (설계서 §2 확정 사실 반영)
+    // 2차: 미매칭 파일에 대해 시트명 기반 판별
     if (availableFiles.length > 0) {
         const sheetMapList = await Promise.all(
             availableFiles.map(async file => ({
@@ -206,59 +213,68 @@ export const analyzeAllFiles = async (
             { key: '2.자원조정', test: sheets => sheets.some(s => s.includes('자원조정')) },
             { key: '3.일반상담', test: sheets => sheets.some(s => s.includes('접수상담대장') || s.includes('일반상담')) },
             { key: '5.ISP수립', test: sheets => sheets.some(s => s.includes('중증정신질환') || s.includes('ISP') || s.includes('수립')) },
+            { key: '4.등퇴록대장', test: sheets => sheets.some(s => s.includes('퇴록') || s.includes('등록_리스트') || s.includes('기준일')) },
             { key: '6.팀구별', test: sheets => sheets.some(s => s.includes('팀구별')) },
         ];
 
         for (const matcher of slotSheetMatchers) {
             const matching = sheetMapList.filter(item => availableFiles.includes(item.file) && matcher.test(item.sheets)).map(item => item.file);
-            const taken = sessionFiles[matcher.key] ? matching : fileMap[matcher.key] ? [] : matching.slice(0, 1);
-            if (sessionFiles[matcher.key]) sessionFiles[matcher.key].push(...taken);
-            else if (taken.length > 0) fileMap[matcher.key] = taken[0];
-            availableFiles = availableFiles.filter(f => !taken.includes(f));
+            if (multiFiles[matcher.key]) {
+                multiFiles[matcher.key].push(...matching);
+                availableFiles = availableFiles.filter(f => !matching.includes(f));
+            } else if (!fileMap[matcher.key] && matching.length > 0) {
+                fileMap[matcher.key] = matching[0];
+                availableFiles = availableFiles.filter(f => f !== matching[0]);
+            }
         }
     }
 
+    // 3차: 제목 행 기반 폴백 (파일명·시트명이 'Sheet1'/'리스트' 등인 경우)
+    if (availableFiles.length > 0) {
+        const stillUnmatched: File[] = [];
+        for (const file of availableFiles) {
+            const sheets = await readExcelMatchingSheets(file, { header: 'A', defval: '' });
+            const rows = sheets.flatMap(s => s.rows.slice(0, 20));
+            const ispCols = resolveColumnsByTitles(rows, ISP_TITLES, ['memberName', 'establishedDate']);
+            if (ispCols) {
+                multiFiles['5.ISP수립'].push(file);
+                continue;
+            }
+            const deregCols = resolveColumnsByTitles(rows, DEREG_TITLES, ['registrationNo', 'deregDate']);
+            const rosterCols = resolveColumnsByTitles(rows, ROSTER_TITLES, ['registrationNo', 'memberName']);
+            const sessionCols = resolveSessionColumns(rows, { includeLegacy: true });
+            if (deregCols && !sessionCols) {
+                multiFiles['4.등퇴록대장'].push(file);
+                continue;
+            }
+            if (sessionCols) {
+                if (sessionCols.agency || /자원/.test(file.name)) {
+                    multiFiles['2.자원조정'].push(file);
+                } else {
+                    multiFiles['1.개별상담'].push(file);
+                }
+                continue;
+            }
+            if (rosterCols) {
+                multiFiles['4.등퇴록대장'].push(file);
+                continue;
+            }
+            stillUnmatched.push(file);
+        }
+        availableFiles = stillUnmatched;
+    }
+
+    const unmatchedFiles = availableFiles.map(f => f.name);
+
     const missingFiles: string[] = [];
     ['1.개별상담', '2.자원조정', '3.일반상담', '5.ISP수립'].forEach(k => {
-        if (!fileMap[k] && !sessionFiles[k]?.length) missingFiles.push(k);
+        if (!fileMap[k] && !multiFiles[k]?.length) missingFiles.push(k);
     });
     // [2026-10-27 jun 지시] 6.팀구별 파일은 선택사항 — 없어도 분석이 진행된다.
 
     if (missingFiles.length > 0) {
         throw new Error(`필수 파일 누락: ${missingFiles.join(', ')}`);
     }
-
-    // 등퇴록대장 시트명 폴백: 파일명으로 못 잡았으면 남은 파일의 시트에서 '퇴록_리스트'를 찾는다
-    if (!fileMap['4.등퇴록대장'] && availableFiles.length > 0) {
-        for (const file of availableFiles) {
-            const sheets = await getWorkbookSheetNames(file);
-            if (sheets.some(name => name.includes('퇴록'))) {
-                fileMap['4.등퇴록대장'] = file;
-                break;
-            }
-        }
-    }
-
-    const findValue = (row: any, potentialKeys: string[], columnIndexFallback?: number): any => {
-        const rowKeys = Object.keys(row);
-        for (const pKey of potentialKeys) {
-            const normalizedPKey = pKey.toLowerCase().replace(/\s+/g, '');
-            for (const rKey of rowKeys) {
-                const normalizedRKey = rKey.trim().toLowerCase().replace(/\s+/g, '');
-                if (normalizedRKey === normalizedPKey && row[rKey] != null) {
-                    return row[rKey];
-                }
-            }
-        }
-        if (columnIndexFallback !== undefined) {
-            const charKey = String.fromCharCode(65 + columnIndexFallback);
-            if (row[charKey] != null) return row[charKey];
-            if (row[columnIndexFallback] != null) return row[columnIndexFallback];
-            const lowerCharKey = charKey.toLowerCase();
-            if (row[lowerCharKey] != null) return row[lowerCharKey];
-        }
-        return null;
-    };
 
     // 부서(팀) 매핑 — 우선순위: 직원 설정 추가 > 시스템 등록 직원 명단 > 팀구별 파일(선택사항, 최후순위)
     // [2026-10-27 jun 지시] 팀 구분은 시스템 등록 직원 명단 + 설정 추가 직원 기준. 팀구별 파일은 더 이상 필수가 아니다.
@@ -284,19 +300,21 @@ export const analyzeAllFiles = async (
 
     // 파일 1, 2, 3 읽기
     const readSessionFiles = async (key: string, category: 'individual' | 'resource', sheetNames: string[]) => {
-        const sheets = await Promise.all(sessionFiles[key].map(file => readExcelFile(file, { header: 'A', defval: '' }, sheetNames)));
-        return sheets.flatMap((rows, fileIndex) => {
-            const columns = resolveSessionColumns(rows);
-            return rows.map((r: any) => ({ ...r, _category: category, _columns: columns, _fileIndex: fileIndex }));
-        });
+        const perFileSheets = await Promise.all(
+            multiFiles[key].map(file => readExcelMatchingSheets(file, { header: 'A', defval: '' }, sheetNames))
+        );
+        return perFileSheets.flatMap((sheets, fileIndex) =>
+            sheets.flatMap(({ rows }) => {
+                const columns = resolveSessionColumns(rows, { includeLegacy: true });
+                return rows.map((r: any) => ({ ...r, _category: category, _columns: columns, _fileIndex: fileIndex }));
+            })
+        );
     };
     const individualData = await readSessionFiles('1.개별상담', 'individual', ['개별상담내역', '개별상담', '리스트']);
     const resourceData = await readSessionFiles('2.자원조정', 'resource', ['자원조정내역', '자원조정', '리스트']);
-    const generalData = await readExcelFile(
-        fileMap['3.일반상담'],
-        { header: 'A', defval: '' },
-        ['접수상담대장', '일반상담']
-    );
+    const generalData = (await Promise.all(
+        multiFiles['3.일반상담'].map(file => readExcelFile(file, { header: 'A', defval: '' }, ['접수상담대장', '일반상담']))
+    )).flat();
 
     const allSessionsData = [...individualData, ...resourceData];
     const isCrossFileDuplicate = createCrossFileDuplicateCheck();
@@ -339,6 +357,7 @@ export const analyzeAllFiles = async (
         content?: string;
         memberName: string;
         normalizedName: string;
+        registrationNo?: string;
         gender?: string;
         age?: number;
         diagnosis?: string;
@@ -357,11 +376,9 @@ export const analyzeAllFiles = async (
     const diagIndividual = newDiag('1.개별상담');
     const diagResource = newDiag('2.자원조정');
     const diagGeneral = newDiag('3.일반상담');
+    const diagIsp = newDiag('5.ISP수립');
 
     allSessionsData.forEach((row: any) => {
-        // 신규 24열 양식(X열 상담자) 여부 확인
-        const isNewFormat = Boolean(row['X'] != null && String(row['X']).trim() !== '');
-
         let counselorRaw: any;
         let memberNameRaw: any;
         let dateRaw: any;
@@ -382,6 +399,7 @@ export const analyzeAllFiles = async (
         if (row._columns) {
             counselorRaw = titled('counselor');
             memberNameRaw = titled('memberName');
+            regNoRaw = titled('registrationNo');
             genderRaw = titled('gender');
             ageRaw = titled('age');
             diagnosisRaw = titled('diagnosis');
@@ -394,42 +412,22 @@ export const analyzeAllFiles = async (
             needItemRaw = titled('needItem');
             topicRaw = titled('topic');
             contentRaw = titled('content');
-        } else if (isNewFormat) {
-            // 신규 24열 양식 매핑 (설계서 §2 표 기준)
-            counselorRaw = row['X'];
-            memberNameRaw = row['D'];
-            genderRaw = row['E'];
-            ageRaw = row['F'];
-            diagnosisRaw = row['G'];
-            diagnosisCodeRaw = row['H'];
-            // 일자: 개별상담·자원조정 모두 I열 (2026-10-27 jun 확인 — 자원조정 J열 가정은 오기)
-            dateRaw = row['I'];
-            typeRaw = row['O'];
-            // 부재여부: 개별상담 P열, 자원조정 Q열
-            absentRaw = row._category === 'individual' ? row['P'] : row['Q'];
-            // 응급개입: 개별상담 Q열, 자원조정 R열 ('응급'/'비응급' 텍스트)
-            emergencyRaw = row._category === 'individual' ? row['Q'] : row['R'];
-            problemAreaRaw = row['T'];
-            needItemRaw = row['U'];
-            topicRaw = row['V'];
-            contentRaw = row['W'];
         } else {
-            // 기존 실적 리스트 양식 폴백 (회귀 지원)
-            counselorRaw = findValue(row, ['C', 'c', '상담자', '등록자', '담당자'], 2);
-            memberNameRaw = findValue(row, ['G', 'g', '성명', '회원명', '대상자'], 6);
+            counselorRaw = row['C'];
+            memberNameRaw = row['G'];
             genderRaw = row['H'];
             ageRaw = row['I'];
-            dateRaw = findValue(row, ['L', 'l', '상담일자2', '상담일자'], 11) || row['D'];
-            typeRaw = findValue(row, ['K', 'k', '상담유형', '유형'], 10);
-            emergencyRaw = findValue(row, ['J', 'j', '응급개입'], 9);
-            regNoRaw = findValue(row, ['F', 'f', '회원등록번호', '등록번호'], 5);
+            dateRaw = row['L'] || row['D'];
+            typeRaw = row['K'];
+            emergencyRaw = row['J'];
+            regNoRaw = row['F'];
         }
 
         const counselor = counselorRaw ? String(counselorRaw).trim() : null;
         const memberNameStr = memberNameRaw ? String(memberNameRaw).trim() : '';
 
         // 헤더 행은 진단 집계에서 제외하고 스킵
-        const isHeaderRow = counselor === '상담자' || counselor === '상담사' ||
+        const isHeaderRow = counselor === '상담자' || counselor === '상담사' || counselor === '담당자' || counselor === '등록자' ||
             memberNameStr === '회원명' || memberNameStr === '성명' || memberNameStr === '이름' || memberNameStr === '대상자';
         if (isHeaderRow) return;
 
@@ -439,8 +437,8 @@ export const analyzeAllFiles = async (
         diag.totalRows++;
         if (!counselor) { diag.dropNoCounselor++; return; }
 
-        const date = parseDate(dateRaw);
-        const isoDate = date && !isNaN(date.getTime()) ? date.toISOString().split('T')[0] : null;
+        const isoDate = parseExcelDateKey(dateRaw);
+        const date = isoDate ? parseDate(isoDate) : null;
 
         // 부재(노쇼) 여부 판정
         const absentStr = String(absentRaw || '').trim().toLowerCase();
@@ -469,24 +467,31 @@ export const analyzeAllFiles = async (
         else if (isMessage) sessionType = 'message';
         else if (isOther) sessionType = 'other';
 
-        if (date) {
-            const sessionKey = [row._category, counselor, memberNameStr, localDateKey(date), typeStr.replace(/\s/g, '')].join('|');
+        if (isoDate) {
+            const normalizedTypeKey = sessionType || typeStr.replace(/\s/g, '');
+            const sessionKey = [
+                row._category,
+                normalizePersonName(counselor),
+                normalizePersonName(memberNameStr),
+                isoDate,
+                normalizedTypeKey,
+            ].join('|');
             if (isCrossFileDuplicate(row._fileIndex, sessionKey)) { diag.dropDuplicate++; return; }
         }
 
-        if (date) {
+        if (isoDate) {
             const method: ContactMethod | null = isInOffice ? 'walkIn' : isVisit ? 'visit' : isOnline ? 'online' : isPhone ? 'phone' : null;
             const sourceLabel = row._category === 'individual' ? '개별상담' : '자원조정';
             if (method) {
-                const group = caseGroupOf({ department: counselorMap[counselor], division: String(titled('division') ?? (isNewFormat ? row['C'] : '') ?? '') });
-                addContact(caseMeeting.contacts, { date: localDateKey(date), group, method });
+                const group = caseGroupOf({ department: counselorMap[counselor], division: String(titled('division') ?? (row._columns ? '' : row['C']) ?? '') });
+                addContact(caseMeeting.contacts, { date: isoDate, group, method });
             }
             if (isEmergency) {
                 caseMeeting.emergencies.push({
                     source: sourceLabel,
-                    date: localDateKey(date),
+                    date: isoDate,
                     name: maskName(memberNameStr),
-                    agency: String(titled('agency') ?? (isNewFormat && row._category === 'individual' ? row['L'] : '') ?? '').trim(),
+                    agency: String(titled('agency') ?? '').trim(),
                     intervention: String(topicRaw ?? '').trim().slice(0, 100),
                     action: '',
                     assignee: counselor,
@@ -593,6 +598,7 @@ export const analyzeAllFiles = async (
         // 브리핑 전용 세션 행 수집 (부재 건도 absent: true로 함께 수집)
         if (memberNameStr && isoDate) {
             const ageNum = ageRaw != null && !isNaN(Number(ageRaw)) ? Number(ageRaw) : undefined;
+            const normRegNo = normalizeMemberRegistrationNo(regNoRaw);
             briefingRows.push({
                 counselor,
                 date: isoDate,
@@ -608,6 +614,7 @@ export const analyzeAllFiles = async (
                 content: contentRaw ? String(contentRaw).trim() : undefined,
                 memberName: memberNameStr,
                 normalizedName: normalizePersonName(memberNameStr),
+                registrationNo: normRegNo || undefined,
                 gender: genderRaw ? String(genderRaw).trim() : undefined,
                 age: ageNum,
                 diagnosis: diagnosisRaw ? String(diagnosisRaw).trim() : undefined,
@@ -653,8 +660,7 @@ export const analyzeAllFiles = async (
         // [2026-10-27 jun 지시] 일반상담도 N열 상담자 이름 기준으로 구분하고 팀구별 게이트를 적용하지 않는다.
 
         const dateRaw = row['D'];
-        const date = parseDate(dateRaw);
-        const isoDate = date && !isNaN(date.getTime()) ? date.toISOString().split('T')[0] : null;
+        const isoDate = parseExcelDateKey(dateRaw);
         if (!isoDate) { diagGeneral.dropBadDate++; return; }
 
         // [2026-10-28 jun 지시] 일반상담 유형은 AH열 우선, AH에 목록 값이 없으면 AI열 확인.
@@ -679,7 +685,7 @@ export const analyzeAllFiles = async (
         if (sessionType === 'emergency' || dispatched || (urgency.includes('응급') && !urgency.includes('비응급'))) {
             caseMeeting.emergencies.push({
                 source: '접수상담',
-                date: localDateKey(date as Date),
+                date: isoDate,
                 name: maskName(String(row['S'] ?? '').trim()),
                 agency: [row['AO'], row['AP']].map(value => String(value ?? '').trim()).filter(Boolean).join(' '),
                 intervention: dispatched ? '응급출동' : '응급개입',
@@ -697,12 +703,12 @@ export const analyzeAllFiles = async (
         }
     });
 
-    // 5. ISP수립 파일 파싱: 전 필드 열 매핑 이관 (설계서 §4.1)
-    const ispData = await readExcelFile(
-        fileMap['5.ISP수립'],
-        { header: 'A', defval: '' },
-        ['중증정신질환', 'ISP', '수립']
-    );
+    // 5. ISP수립 파일 파싱: 복수 파일·복수 시트 + 제목 기반 열 매핑
+    const ispSheets = (await Promise.all(
+        multiFiles['5.ISP수립'].map(file =>
+            readExcelMatchingSheets(file, { header: 'A', defval: '' }, ['중증정신질환', 'ISP', '수립'])
+        )
+    )).flat();
 
     const ispPlans: IspPlan[] = [];
     const ispExpiringMembers: ISPExpiringMember[] = [];
@@ -710,73 +716,98 @@ export const analyzeAllFiles = async (
     today.setHours(0, 0, 0, 0);
     const ISP_REVIEW_CYCLE_DAYS = 180;
 
-    const needCols = ['R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'AA', 'AB', 'AC', 'AD', 'AE', 'AF', 'AG'];
+    const defaultNeedCols = ['R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'AA', 'AB', 'AC', 'AD', 'AE', 'AF', 'AG'];
+    const normalizeTitle = (v: unknown) => String(v ?? '').replace(/[\s·,]/g, '');
 
-    ispData.forEach((row: any, arrayIndex: number) => {
-        const rawName = row['D'];
-        const memberName = rawName ? String(rawName).trim() : '';
-
-        // 헤더 행 스킵 (1·2행)
-        if (
-            !memberName ||
-            memberName === '이름' ||
-            memberName === '성명' ||
-            row['C'] === '회원등록번호' ||
-            row['C'] === '회원번호' ||
-            row['G'] === '수립일자' ||
-            row['G'] === '수립일' ||
-            row['R'] === '자살, 자해 및 타해 위험' ||
-            row['R'] === '자살·자해 및 타해 위험'
-        ) {
-            return;
+    const resolveIspNeedCols = (rows: Record<string, unknown>[]): string[] => {
+        for (const row of rows.slice(0, 15)) {
+            const colByTitle = new Map(Object.entries(row || {}).map(([col, val]) => [normalizeTitle(val), col]));
+            const resolved = ISP_NEED_LABELS.map(label => colByTitle.get(normalizeTitle(label)));
+            if (resolved.filter(Boolean).length >= 8) {
+                return resolved.map((col, idx) => col || defaultNeedCols[idx]);
+            }
         }
+        return defaultNeedCols;
+    };
 
-        const normalizedName = normalizePersonName(memberName);
-        const registrationNoRaw = row['C'];
-        const registrationNo = normalizeMemberRegistrationNo(registrationNoRaw);
-        const establishedDateRaw = row['G'];
-        const establishedDate = parseDate(establishedDateRaw);
-        const registrant = row['H'] ? String(row['H']).trim() : '';
-        const managementCategoryRaw = row['I'];
-        const managementCategory = managementCategoryRaw ? String(managementCategoryRaw).trim() : '미분류';
-        const gender = row['E'] ? String(row['E']).trim() : undefined;
-        const ageNum = row['F'] != null && !isNaN(Number(row['F'])) ? Number(row['F']) : undefined;
+    ispSheets.forEach(({ rows: ispData }) => {
+        const ispCols = resolveColumnsByTitles(ispData, ISP_TITLES, ['memberName', 'establishedDate'], 15);
+        const needCols = resolveIspNeedCols(ispData);
+        const col = (row: any, field: IspField, fallbackCol: string) => row[ispCols?.[field] || fallbackCol];
 
-        // 실제 Excel 행 번호 (0-based arrayIndex + 1)
-        const actualExcelRowNum = arrayIndex + 1;
+        ispData.forEach((row: any, arrayIndex: number) => {
+            const rawName = col(row, 'memberName', 'D');
+            const memberName = rawName ? String(rawName).trim() : '';
+            const regNoCell = col(row, 'registrationNo', 'C');
+            const estDateCell = col(row, 'establishedDate', 'G');
 
-        if (establishedDate) {
-            // J~O 자살정보 추출
+            if (
+                !memberName ||
+                memberName === '이름' ||
+                memberName === '성명' ||
+                memberName === '회원명' ||
+                regNoCell === '회원등록번호' ||
+                regNoCell === '회원번호' ||
+                regNoCell === '등록번호' ||
+                estDateCell === '수립일자' ||
+                estDateCell === '수립일' ||
+                row['R'] === '자살, 자해 및 타해 위험' ||
+                row['R'] === '자살·자해 및 타해 위험'
+            ) {
+                return;
+            }
+
+            diagIsp.totalRows++;
+
+            const normalizedName = normalizePersonName(memberName);
+            const registrationNo = normalizeMemberRegistrationNo(regNoCell);
+            const establishedDateKey = parseExcelDateKey(estDateCell);
+            const establishedDate = establishedDateKey ? parseDate(establishedDateKey) : null;
+            const registrantRaw = col(row, 'registrant', 'H');
+            const registrant = registrantRaw ? String(registrantRaw).trim() : '';
+            const managementCategoryRaw = col(row, 'managementCategory', 'I');
+            const managementCategory = managementCategoryRaw ? String(managementCategoryRaw).trim() : '미분류';
+            const genderRaw = col(row, 'gender', 'E');
+            const gender = genderRaw ? String(genderRaw).trim() : undefined;
+            const ageRaw = col(row, 'age', 'F');
+            const ageNum = ageRaw != null && ageRaw !== '' && !isNaN(Number(ageRaw)) ? Number(ageRaw) : undefined;
+            const actualExcelRowNum = arrayIndex + 1;
+
+            if (!establishedDateKey || !establishedDate) {
+                diagIsp.dropBadDate++;
+                return;
+            }
+
+            diagIsp.counted++;
+
             const suicideInfo = {
-                riskFlag: row['J'] ? String(row['J']).trim() : '',
-                thoughtScore: row['K'] !== undefined ? row['K'] : '',
-                thoughtReason: row['L'] ? String(row['L']).trim() : '',
-                planFlag: row['M'] ? String(row['M']).trim() : '',
-                planMethod: row['N'] ? String(row['N']).trim() : '',
-                content: row['O'] ? String(row['O']).trim() : ''
+                riskFlag: col(row, 'suicideRiskFlag', 'J') ? String(col(row, 'suicideRiskFlag', 'J')).trim() : '',
+                thoughtScore: col(row, 'thoughtScore', 'K') !== undefined ? col(row, 'thoughtScore', 'K') : '',
+                thoughtReason: col(row, 'thoughtReason', 'L') ? String(col(row, 'thoughtReason', 'L')).trim() : '',
+                planFlag: col(row, 'planFlag', 'M') ? String(col(row, 'planFlag', 'M')).trim() : '',
+                planMethod: col(row, 'planMethod', 'N') ? String(col(row, 'planMethod', 'N')).trim() : '',
+                content: col(row, 'suicideContent', 'O') ? String(col(row, 'suicideContent', 'O')).trim() : ''
             };
 
-            // P열 ISP결과 원문
-            const ispResultText = row['P'] ? String(row['P']).trim() : '';
+            const ispResultRaw = col(row, 'ispResultText', 'P');
+            const ispResultText = ispResultRaw ? String(ispResultRaw).trim() : '';
+            const goalsRawCell = col(row, 'goalsRaw', 'Q');
+            const goalsRaw = goalsRawCell ? String(goalsRawCell).trim() : '';
 
-            // Q열 장단기 목표 원문
-            const goalsRaw = row['Q'] ? String(row['Q']).trim() : '';
-
-            // R~AG 16개 영역 상태평가 점수
-            const needs = needCols.map((col, idx) => ({
+            const needs = needCols.map((needCol, idx) => ({
                 label: ISP_NEED_LABELS[idx],
-                score: Number(row[col]) || 0
+                score: Number(row[needCol]) || 0
             }));
 
             ispPlans.push({
-                registrationNo: registrationNoRaw ? String(registrationNoRaw).trim() : '',
+                registrationNo: regNoCell ? String(regNoCell).trim() : '',
                 normalizedRegistrationNo: registrationNo,
-                memberName: memberName,
-                normalizedName: normalizedName,
-                managementCategory: managementCategory,
-                establishedDate: establishedDate.toISOString().split('T')[0],
-                registrant: registrant,
-                gender: gender,
+                memberName,
+                normalizedName,
+                managementCategory,
+                establishedDate: establishedDateKey,
+                registrant,
+                gender,
                 age: ageNum,
                 excelRowNumber: actualExcelRowNum,
                 parseStatus: 'success',
@@ -786,7 +817,6 @@ export const analyzeAllFiles = async (
                 suicideInfo
             });
 
-            // 재수립 만기 판정 (기존 호환 유지)
             if (registrant && counselorMap[registrant]) {
                 const dueDate = new Date(establishedDate);
                 dueDate.setHours(0, 0, 0, 0);
@@ -797,32 +827,22 @@ export const analyzeAllFiles = async (
                     ispExpiringMembers.push({
                         id: registrationNo || `N/A-${actualExcelRowNum}`,
                         name: memberName,
-                        registrant: registrant,
-                        date: dueDate.toISOString().split('T')[0],
+                        registrant,
+                        date: formatLocalDateKey(dueDate),
                         daysPassed: -daysDiff,
                         rowNum: actualExcelRowNum
                     });
                 }
             }
-        }
+        });
     });
 
-    // 브리핑 회원 전용 컬렉션 구성 (설계서 §4.3, §5 조인 대비)
-    // ISP 등록자 목록을 인지하여 동일 이름 분리(동명이인) 지원
-    const ispRegistrantSetByNormName = new Map<string, Set<string>>();
-    ispPlans.forEach(plan => {
-        if (plan.registrant) {
-            if (!ispRegistrantSetByNormName.has(plan.normalizedName)) {
-                ispRegistrantSetByNormName.set(plan.normalizedName, new Set());
-            }
-            ispRegistrantSetByNormName.get(plan.normalizedName)!.add(plan.registrant);
-        }
-    });
-
-    // (정규화 이름, 담당자) 단위로 세션 묶음 생성
+    // 브리핑 회원 전용 컬렉션 구성: 등록번호 우선, 없으면 (정규화 이름, 상담사) 단위로 세션 묶음 생성
     interface MemberCluster {
         memberName: string;
         normalizedName: string;
+        registrationNo?: string;
+        normalizedRegistrationNo?: string;
         gender?: string;
         age?: number;
         diagnosis?: string;
@@ -836,27 +856,19 @@ export const analyzeAllFiles = async (
 
     briefingRows.forEach(row => {
         const normName = row.normalizedName;
-        const ispRegistrants = ispRegistrantSetByNormName.get(normName);
-
-        // 기본 클러스터 키 결정:
-        // 만약 해당 이름에 ISP 수립 등록자가 여럿 존재(동명이인)하고 세션의 상담사가 그중 하나와 일치하면 해당 등록자 클러스터로 배정
-        let targetCounselor = row.counselor;
-        if (ispRegistrants && ispRegistrants.size > 1) {
-            if (ispRegistrants.has(row.counselor)) {
-                targetCounselor = row.counselor;
-            }
-        }
-
-        const clusterKey = `${normName}::${targetCounselor}`;
+        const normRegNo = row.registrationNo || '';
+        const clusterKey = normRegNo ? `reg:${normRegNo}` : `name:${normName}::${row.counselor}`;
         if (!clusterMap.has(clusterKey)) {
             clusterMap.set(clusterKey, {
                 memberName: row.memberName,
                 normalizedName: row.normalizedName,
+                registrationNo: normRegNo || undefined,
+                normalizedRegistrationNo: normRegNo || undefined,
                 gender: row.gender,
                 age: row.age,
                 diagnosis: row.diagnosis,
                 diagnosisCode: row.diagnosisCode,
-                mainCounselor: targetCounselor,
+                mainCounselor: row.counselor,
                 sessions: [],
                 counselorCounts: {}
             });
@@ -899,6 +911,8 @@ export const analyzeAllFiles = async (
         briefingMembers.push({
             memberName: cluster.memberName,
             normalizedName: cluster.normalizedName,
+            registrationNo: cluster.registrationNo,
+            normalizedRegistrationNo: cluster.normalizedRegistrationNo,
             gender: cluster.gender,
             age: cluster.age,
             diagnosis: cluster.diagnosis,
@@ -909,33 +923,91 @@ export const analyzeAllFiles = async (
         });
     });
 
-    // 등퇴록대장 파싱 (선택): 퇴록_리스트 D열 회원등록번호 수집 — 풀브리핑 퇴록자 제외용
+    // 등퇴록대장 파싱 (선택): 복수 파일·복수 시트 + 제목 기반 + 재등록 회원 제외 해제
     const deregisteredRegNos: string[] = [];
-    if (fileMap['4.등퇴록대장']) {
-        const deregData = await readExcelFile(
-            fileMap['4.등퇴록대장'],
-            { header: 'A', defval: '' },
-            ['퇴록_리스트', '퇴록']
-        );
-        const seen = new Set<string>();
-        deregData.forEach((row: any) => {
-            const raw = row['D'];
-            if (raw == null || String(raw).trim() === '' || String(raw).trim() === '회원등록번호') return;
-            const no = normalizeMemberRegistrationNo(raw);
-            if (no && !seen.has(no)) {
-                seen.add(no);
-                deregisteredRegNos.push(no);
+    const registrations: ReturnType<typeof parseRegistrationSheet> = [];
+    const ledgerFiles = multiFiles['4.등퇴록대장'];
+    if (ledgerFiles.length > 0) {
+        const latestDeregDateByRegNo = new Map<string, string>();
+        const latestRegDateByRegNo = new Map<string, string>();
+        const activeRosterRegNos = new Set<string>();
+        const latestIspDateByRegNo = new Map<string, string>();
+
+        ispPlans.forEach(plan => {
+            if (!plan.normalizedRegistrationNo || !plan.establishedDate) return;
+            const prev = latestIspDateByRegNo.get(plan.normalizedRegistrationNo);
+            if (!prev || plan.establishedDate > prev) {
+                latestIspDateByRegNo.set(plan.normalizedRegistrationNo, plan.establishedDate);
             }
         });
-    }
 
-    const ledger = fileMap['4.등퇴록대장'];
-    const registrations = ledger ? parseRegistrationSheet(await readSheetRows(ledger, '등록_리스트')) : [];
-    if (ledger) {
-        caseMeeting.roster = parseMemberSheet(await readSheetRows(ledger, '기준일 회원수_리스트'), null)
-            .map(({ program, birthDate, gender }) => ({ program, birthDate, gender }));
-        caseMeeting.discharges = parseMemberSheet(await readSheetRows(ledger, '퇴록_리스트'), '퇴록일')
-            .map(({ program, date }) => ({ program, date }));
+        for (const ledger of ledgerFiles) {
+            const deregSheets = await readExcelMatchingSheets(ledger, { header: 'A', defval: '' }, ['퇴록_리스트', '퇴록']);
+            deregSheets.forEach(({ rows }) => {
+                const cols = resolveColumnsByTitles<keyof typeof DEREG_TITLES>(rows, DEREG_TITLES, ['registrationNo'], 15);
+                const regCol = cols?.registrationNo || 'D';
+                const dateCol = cols?.deregDate;
+                rows.forEach((row: any) => {
+                    const raw = row[regCol];
+                    const rawStr = raw == null ? '' : String(raw).trim();
+                    if (!rawStr || rawStr === '회원등록번호' || rawStr === '등록번호' || rawStr === '회원번호') return;
+                    const no = normalizeMemberRegistrationNo(raw);
+                    if (!no) return;
+                    const deregDate = (dateCol ? parseExcelDateKey(row[dateCol]) : null) || '';
+                    const prev = latestDeregDateByRegNo.get(no);
+                    if (prev === undefined || deregDate > prev) {
+                        latestDeregDateByRegNo.set(no, deregDate);
+                    }
+                });
+            });
+
+            const workbook = XLSX.read(await readFileBuffer(ledger), { type: 'array' });
+            for (const sheetName of workbook.SheetNames) {
+                if (sheetName.includes('기준일') || sheetName.includes('회원수')) {
+                    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 'A', defval: '' }) as any[];
+                    const cols = resolveColumnsByTitles(rows, ROSTER_TITLES, ['registrationNo'], 15);
+                    if (cols?.registrationNo) {
+                        rows.forEach((row: any) => {
+                            const no = normalizeMemberRegistrationNo(row[cols.registrationNo!]);
+                            if (no) activeRosterRegNos.add(no);
+                        });
+                    }
+                } else if (sheetName.includes('등록') && !sheetName.includes('퇴록')) {
+                    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 'A', defval: '' }) as any[];
+                    const cols = resolveColumnsByTitles<keyof typeof REG_TITLES>(rows, REG_TITLES, ['registrationNo'], 15);
+                    if (cols?.registrationNo) {
+                        rows.forEach((row: any) => {
+                            const no = normalizeMemberRegistrationNo(row[cols.registrationNo!]);
+                            if (!no) return;
+                            const regDate = (cols.regDate ? parseExcelDateKey(row[cols.regDate]) : null) || '';
+                            const prev = latestRegDateByRegNo.get(no);
+                            if (prev === undefined || regDate > prev) {
+                                latestRegDateByRegNo.set(no, regDate);
+                            }
+                        });
+                    }
+                }
+            }
+
+            registrations.push(...parseRegistrationSheet(await readSheetRows(ledger, '등록_리스트')));
+            caseMeeting.roster.push(
+                ...parseMemberSheet(await readSheetRows(ledger, '기준일 회원수_리스트'), null)
+                    .map(({ program, birthDate, gender }) => ({ program, birthDate, gender }))
+            );
+            caseMeeting.discharges.push(
+                ...parseMemberSheet(await readSheetRows(ledger, '퇴록_리스트'), '퇴록일')
+                    .map(({ program, date }) => ({ program, date }))
+            );
+        }
+
+        latestDeregDateByRegNo.forEach((deregDate, regNo) => {
+            if (activeRosterRegNos.has(regNo)) return;
+            const latestRegDate = latestRegDateByRegNo.get(regNo);
+            if (latestRegDate && (!deregDate || latestRegDate > deregDate)) return;
+            const latestIspDate = latestIspDateByRegNo.get(regNo);
+            if (latestIspDate && (!deregDate || latestIspDate > deregDate)) return;
+            deregisteredRegNos.push(regNo);
+        });
     }
 
     return {
@@ -947,6 +1019,9 @@ export const analyzeAllFiles = async (
         deregisteredRegNos: deregisteredRegNos,
         registrations,
         caseMeeting,
-        diagnostics: { files: [diagIndividual, diagResource, diagGeneral] }
+        diagnostics: {
+            files: [diagIndividual, diagResource, diagGeneral, diagIsp],
+            ...(unmatchedFiles.length > 0 ? { unmatchedFiles } : {}),
+        }
     };
 };

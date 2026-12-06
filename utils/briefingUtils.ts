@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { IspPlan, BriefingMember, BriefingSession, BriefingComment } from '../types';
+import { formatLocalDateKey, parseExcelDateKey } from './date';
 
 /**
  * 상태평가 16개 영역 고정 라벨표 (설계서 §2 표기 기준)
@@ -26,12 +27,45 @@ export const ISP_NEED_LABELS = [
 
 export type IspNeedLabel = typeof ISP_NEED_LABELS[number];
 
+const ZERO_WIDTH_RE = /[\u200B-\u200D\uFEFF]/g;
+
 /**
- * 사람 이름 정규화 (공백 제거)
+ * 사람 이름 정규화 (NFC 정규화, 제로폭 문자 제거, 공백 제거)
  */
 export const normalizePersonName = (value: any): string => {
     if (value == null) return '';
-    return String(value).trim().replace(/\s+/g, '');
+    return String(value).normalize('NFC').replace(ZERO_WIDTH_RE, '').replace(/\s+/g, '');
+};
+
+/**
+ * 동명이인 구분 표기(괄호·영문·숫자 접미사)를 제거한 보조 매칭용 기본 이름 추출
+ */
+export const extractBasePersonName = (value: any): string => {
+    const norm = normalizePersonName(value);
+    if (!norm) return '';
+    return norm
+        .replace(/\([^)]*\)$/g, '')
+        .replace(/[A-Za-z0-9]+$/g, '');
+};
+
+export type MemberIdentityKey = `reg:${string}` | `name:${string}::${string}`;
+
+export type BriefingJoinStatus =
+    | '확정연결_등록번호'
+    | '확정연결_단일이름'
+    | '확정연결_속성분리'
+    | '동명이인_확인필요'
+    | '개입없음'
+    | 'ISP미수립';
+
+export const buildMemberIdentityKey = (
+    normalizedRegNo: string | undefined,
+    normName: string,
+    counselorKey: string,
+): MemberIdentityKey => {
+    const cleanReg = String(normalizedRegNo || '').replace(/[^a-zA-Z0-9]/g, '');
+    if (cleanReg) return `reg:${cleanReg}`;
+    return `name:${normName}::${normalizePersonName(counselorKey)}`;
 };
 
 /**
@@ -273,13 +307,16 @@ export const evaluateSuitability = (params: {
 };
 
 export interface JoinedBriefingItem {
-    id: string; // key: normalizedName::counselor
+    id: MemberIdentityKey | string;
+    legacyIds: string[];
     memberName: string;
     normalizedName: string;
     registrationNo: string;
     maskedRegNo: string; // …052
-    counselor: string; // 주 상담자 우선, 개입 0건은 ISP 등록자 폴백
+    counselor: string; // ISP 등록자 우선, 개입 0건이 아닌 ISP 미수립은 최다 상담자 폴백
     registrant: string; // ISP 등록자
+    ispRegistrant: string; // 최근 ISP 등록자
+    activeCounselor: string; // 기간 내(또는 전체) 최다 세션 상담사
     department: string;
     managementCategory: string;
     normalizedCategory: '집중관리' | '유지관리' | '일시관리' | '미분류';
@@ -316,7 +353,7 @@ export interface JoinedBriefingItem {
     isExcessive: boolean;
     suitabilityEval: SuitabilityEvaluation;
     latestSessionDate: string | null;
-    joinStatus: '확정연결' | '개입없음' | 'ISP미수립' | '확인필요';
+    joinStatus: BriefingJoinStatus;
     counselorChanged: boolean;
     previousPlansCount: number;
     planHistory: BriefingPlanHistoryEntry[]; // 전 수립 건 (최근순) — 이전 수립내역 바로 보기용
@@ -338,24 +375,62 @@ export interface BriefingPlanHistoryEntry {
 /**
  * 조인 유틸 (순수 함수 — 설계서 §5)
  */
-/** 등퇴록대장 적용 시 풀브리핑에서 제외되는 인원 수 (이름 기준 최근 수립의 등록번호 대조) */
-export const countDeregisteredExclusions = (ispPlans: IspPlan[], deregisteredRegNos?: string[]): number => {
-    const deregSet = new Set((deregisteredRegNos || []).map(v => String(v).replace(/[^a-zA-Z0-9]/g, '')));
-    if (deregSet.size === 0) return 0;
-    const latestByName = new Map<string, IspPlan>();
+interface IspIdentityGroup {
+    id: MemberIdentityKey;
+    normName: string;
+    baseName: string;
+    normRegNo: string;
+    latest: IspPlan;
+    plans: IspPlan[];
+}
+
+const cleanRegNo = (raw: unknown): string => String(raw ?? '').replace(/[^a-zA-Z0-9]/g, '');
+
+const normalizeGender = (raw: unknown): string => {
+    const s = String(raw ?? '').trim().toUpperCase();
+    if (!s) return '';
+    if (s === 'M' || s.startsWith('남')) return 'M';
+    if (s === 'F' || s.startsWith('여')) return 'F';
+    return s;
+};
+
+const groupIspPlansByIdentity = (ispPlans: IspPlan[]): IspIdentityGroup[] => {
+    const grouped = new Map<string, IspPlan[]>();
     (ispPlans || []).forEach(plan => {
         const normName = normalizePersonName(plan.memberName || plan.normalizedName);
-        const cur = latestByName.get(normName);
-        if (!cur || new Date(plan.establishedDate || 0).getTime() > new Date(cur.establishedDate || 0).getTime()) {
-            latestByName.set(normName, plan);
-        }
+        const normRegNo = cleanRegNo(plan.normalizedRegistrationNo || plan.registrationNo);
+        const groupKey = normRegNo ? `reg:${normRegNo}` : `name:${normName}`;
+        if (!grouped.has(groupKey)) grouped.set(groupKey, []);
+        grouped.get(groupKey)!.push(plan);
     });
-    let count = 0;
-    latestByName.forEach(plan => {
-        const reg = String(plan.registrationNo || '').replace(/[^a-zA-Z0-9]/g, '');
-        if (reg && deregSet.has(reg)) count++;
+
+    const groups: IspIdentityGroup[] = [];
+    grouped.forEach(plans => {
+        const sorted = [...plans].sort((a, b) => {
+            const da = a.establishedDate ? new Date(a.establishedDate).getTime() : 0;
+            const db = b.establishedDate ? new Date(b.establishedDate).getTime() : 0;
+            return db - da;
+        });
+        const latest = sorted[0];
+        const normName = normalizePersonName(latest.memberName || latest.normalizedName);
+        const normRegNo = cleanRegNo(latest.normalizedRegistrationNo || latest.registrationNo);
+        groups.push({
+            id: buildMemberIdentityKey(normRegNo, normName, latest.registrant || ''),
+            normName,
+            baseName: extractBasePersonName(latest.memberName || latest.normalizedName),
+            normRegNo,
+            latest,
+            plans: sorted,
+        });
     });
-    return count;
+    return groups;
+};
+
+/** 등퇴록대장 적용 시 풀브리핑에서 제외되는 인원 수 (등록번호 우선 그룹핑 기준, joinBriefingData와 1:1 일치) */
+export const countDeregisteredExclusions = (ispPlans: IspPlan[], deregisteredRegNos?: string[]): number => {
+    const deregSet = new Set((deregisteredRegNos || []).map(cleanRegNo).filter(Boolean));
+    if (deregSet.size === 0) return 0;
+    return groupIspPlansByIdentity(ispPlans).filter(g => g.normRegNo && deregSet.has(g.normRegNo)).length;
 };
 
 export const joinBriefingData = (params: {
@@ -367,52 +442,28 @@ export const joinBriefingData = (params: {
     deregisteredRegNos?: string[];
 }): JoinedBriefingItem[] => {
     const { ispPlans, briefingMembers, counselorMap, dateRange } = params;
-    // 퇴록자 제외 (등퇴록대장 첨부 시): ISP 등록번호가 퇴록_리스트에 있으면 목록에서 뺀다
-    const deregSet = new Set((params.deregisteredRegNos || []).map(v => String(v).replace(/[^a-zA-Z0-9]/g, '')));
+    const deregSet = new Set((params.deregisteredRegNos || []).map(cleanRegNo).filter(Boolean));
     const today = params.today ? new Date(params.today) : new Date();
     today.setHours(0, 0, 0, 0);
 
     const ISP_REVIEW_CYCLE_DAYS = 180;
 
-    // 1. ISP 수립 내역 정리: 회원(이름) 단위로 묶어 가장 최근 수립 1건만 대표로 삼는다
-    // (2026-10-23 jun 지시: 수립내역에 같은 사람이 여러 건 있어도 최근 1건만 불러온다.
-    //  등록자가 다르다는 이유로 분리하면 대상자 수가 실제보다 부풀려진다.)
-    const ispPlansByName = new Map<string, IspPlan[]>();
-    (ispPlans || []).forEach(plan => {
-        const normName = normalizePersonName(plan.memberName || plan.normalizedName);
-        if (!ispPlansByName.has(normName)) ispPlansByName.set(normName, []);
-        ispPlansByName.get(normName)!.push(plan);
-    });
-    const ispRepresentativeMap = new Map<string, { latest: IspPlan; count: number }>();
-    ispPlansByName.forEach((plans, normName) => {
-        const sorted = [...plans].sort((a, b) => {
-            const da = a.establishedDate ? new Date(a.establishedDate).getTime() : 0;
-            const db = b.establishedDate ? new Date(b.establishedDate).getTime() : 0;
-            return db - da; // 최신순
-        });
-        const latest = sorted[0];
-        ispRepresentativeMap.set(`${normName}::${normalizePersonName(latest.registrant || '')}`, { latest, count: sorted.length });
+    // 1. ISP 수립 내역 정리: 등록번호 우선(없으면 정규화 이름)으로 묶어 동명이인을 절대 합치지 않는다
+    const ispGroups = groupIspPlansByIdentity(ispPlans || []);
+    const ispGroupByRegNo = new Map<string, IspIdentityGroup>();
+    const ispGroupsByNormName = new Map<string, IspIdentityGroup[]>();
+    const ispGroupsByBaseName = new Map<string, IspIdentityGroup[]>();
+
+    ispGroups.forEach(group => {
+        if (group.normRegNo) ispGroupByRegNo.set(group.normRegNo, group);
+        if (!ispGroupsByNormName.has(group.normName)) ispGroupsByNormName.set(group.normName, []);
+        ispGroupsByNormName.get(group.normName)!.push(group);
+        if (group.baseName) {
+            if (!ispGroupsByBaseName.has(group.baseName)) ispGroupsByBaseName.set(group.baseName, []);
+            ispGroupsByBaseName.get(group.baseName)!.push(group);
+        }
     });
 
-    // 2. 개입 회원 목록 정리: 이름 단위 그룹핑
-    // (2026-10-23 수정: 연결 키를 (이름+담당자) 쌍에서 이름 기준으로 교체.
-    //  ISP 등록자와 현재 주 상담자가 다르면(담당 변경 등) 세션이 전부 누락되던 문제 해결.
-    //  담당자는 속성이며, 주 상담자는 세션이 가장 많은 상담사로 정한다.)
-    const membersByName = new Map<string, BriefingMember[]>();
-    (briefingMembers || []).forEach(m => {
-        const normName = normalizePersonName(m.memberName || m.normalizedName);
-        if (!membersByName.has(normName)) membersByName.set(normName, []);
-        membersByName.get(normName)!.push(m);
-    });
-
-    const ispGroupsByName = new Map<string, Array<{ key: string; latest: IspPlan; count: number }>>();
-    ispRepresentativeMap.forEach((entry, key) => {
-        const normName = key.split('::')[0];
-        if (!ispGroupsByName.has(normName)) ispGroupsByName.set(normName, []);
-        ispGroupsByName.get(normName)!.push({ key, latest: entry.latest, count: entry.count });
-    });
-
-    // 상담자별로 갈라진 동일 회원의 개입 묶음을 하나로 합친다
     const mergeMembers = (list: BriefingMember[]): BriefingMember => {
         const sessions = list.flatMap(m => m.sessions || []);
         const counts = new Map<string, number>();
@@ -428,100 +479,189 @@ export const joinBriefingData = (params: {
         return {
             ...base,
             mainCounselor,
+            registrationNo: list.find(m => m.registrationNo)?.registrationNo,
+            normalizedRegistrationNo: list.find(m => m.normalizedRegistrationNo)?.normalizedRegistrationNo,
             gender: list.find(m => m.gender)?.gender,
-            age: list.find(m => m.age)?.age,
+            age: list.find(m => m.age != null)?.age,
             diagnosis: list.find(m => m.diagnosis)?.diagnosis,
             diagnosisCode: list.find(m => m.diagnosisCode)?.diagnosisCode,
             sessions
         };
     };
 
+    const scoreCandidate = (member: BriefingMember, cand: IspIdentityGroup): number => {
+        const mGender = normalizeGender(member.gender);
+        const cGender = normalizeGender(cand.latest.gender);
+        if (mGender && cGender && mGender !== cGender) return -1000;
+
+        if (member.age != null && cand.latest.age != null && Math.abs(member.age - cand.latest.age) > 5) {
+            return -1000;
+        }
+
+        let score = 0;
+        const registrantNames = new Set(
+            cand.plans.map(p => normalizePersonName(p.registrant || '')).filter(Boolean)
+        );
+        const memberCounselors = new Set<string>([
+            normalizePersonName(member.mainCounselor),
+            ...(member.sessions || []).map(s => normalizePersonName(s.counselor)),
+        ].filter(Boolean));
+
+        const hasCounselorMatch = [...registrantNames].some(r => memberCounselors.has(r));
+        if (hasCounselorMatch) score += 100;
+        if (mGender && cGender && mGender === cGender) score += 20;
+        if (member.age != null && cand.latest.age != null && Math.abs(member.age - cand.latest.age) <= 2) {
+            score += 10;
+        }
+        return score;
+    };
+
+    // 2. 세션(BriefingMember) ↔ ISP 다단계 매칭
+    const matchedMembersByGroupId = new Map<string, { members: BriefingMember[]; status: BriefingJoinStatus }>();
+    const unjoinedMembersByKey = new Map<string, { members: BriefingMember[]; status: BriefingJoinStatus }>();
+
+    (briefingMembers || []).forEach(member => {
+        const normName = normalizePersonName(member.memberName || member.normalizedName);
+        const baseName = extractBasePersonName(member.memberName || member.normalizedName);
+        const memberRegNo = cleanRegNo(member.normalizedRegistrationNo || member.registrationNo);
+
+        // 1단계: 등록번호 즉시 확정 연결
+        if (memberRegNo && ispGroupByRegNo.has(memberRegNo)) {
+            const group = ispGroupByRegNo.get(memberRegNo)!;
+            const entry = matchedMembersByGroupId.get(group.id) || { members: [], status: '확정연결_등록번호' };
+            entry.members.push(member);
+            matchedMembersByGroupId.set(group.id, entry);
+            return;
+        }
+
+        const exactCandidates = ispGroupsByNormName.get(normName) || [];
+        const candidates = exactCandidates.length > 0
+            ? exactCandidates
+            : (baseName ? (ispGroupsByBaseName.get(baseName) || []) : []);
+
+        // 2단계: 단일 이름 연결 (성별 충돌 없을 때)
+        if (candidates.length === 1) {
+            const group = candidates[0];
+            const mGender = normalizeGender(member.gender);
+            const cGender = normalizeGender(group.latest.gender);
+            if (mGender && cGender && mGender !== cGender) {
+                const key = `ambig:${normName}::${normalizePersonName(member.mainCounselor)}`;
+                const entry = unjoinedMembersByKey.get(key) || { members: [], status: '동명이인_확인필요' };
+                entry.members.push(member);
+                unjoinedMembersByKey.set(key, entry);
+                return;
+            }
+            const entry = matchedMembersByGroupId.get(group.id) || { members: [], status: '확정연결_단일이름' };
+            entry.members.push(member);
+            matchedMembersByGroupId.set(group.id, entry);
+            return;
+        }
+
+        // 3단계: 동명이인(2명 이상) 점수 기반 분리 배정 (확정 불가 시 합병 금지)
+        if (candidates.length > 1) {
+            const scored = candidates
+                .map(cand => ({ cand, score: scoreCandidate(member, cand) }))
+                .sort((a, b) => b.score - a.score);
+
+            const best = scored[0];
+            const second = scored[1];
+            if (best && best.score > 0 && (!second || best.score > second.score)) {
+                const entry = matchedMembersByGroupId.get(best.cand.id) || { members: [], status: '확정연결_속성분리' };
+                entry.members.push(member);
+                matchedMembersByGroupId.set(best.cand.id, entry);
+                return;
+            }
+
+            const key = `ambig:${normName}::${normalizePersonName(member.mainCounselor)}`;
+            const entry = unjoinedMembersByKey.get(key) || { members: [], status: '동명이인_확인필요' };
+            entry.members.push(member);
+            unjoinedMembersByKey.set(key, entry);
+            return;
+        }
+
+        // 4단계: ISP 후보 없음 -> ISP미수립
+        const unjoinedKey = memberRegNo
+            ? `reg:${memberRegNo}`
+            : `unestablished:${normName}`;
+        const entry = unjoinedMembersByKey.get(unjoinedKey) || { members: [], status: 'ISP미수립' };
+        entry.members.push(member);
+        unjoinedMembersByKey.set(unjoinedKey, entry);
+    });
+
     interface JoinWorkItem {
-        id: string;
+        id: MemberIdentityKey | string;
+        legacyIds: string[];
         normName: string;
         isp?: IspPlan;
         plansCount: number;
         member?: BriefingMember;
-        joinStatus: '확정연결' | '개입없음' | 'ISP미수립' | '확인필요';
+        joinStatus: BriefingJoinStatus;
         counselorChanged: boolean;
-        planHistory?: BriefingPlanHistoryEntry[];
+        planHistory: BriefingPlanHistoryEntry[];
     }
     const workItems: JoinWorkItem[] = [];
 
-    const allNames = new Set<string>();
-    ispGroupsByName.forEach((_, n) => allNames.add(n));
-    membersByName.forEach((_, n) => allNames.add(n));
+    const toPlanHistory = (plans: IspPlan[]): BriefingPlanHistoryEntry[] =>
+        plans.map(plan => {
+            const g = parseGoals(plan.goalsRaw);
+            const needs = plan.needs || [];
+            return {
+                establishedDate: plan.establishedDate || '',
+                registrant: plan.registrant || '',
+                managementCategory: plan.managementCategory || '미분류',
+                longTermGoal: g.longTermGoal,
+                shortTermGoal: g.shortTermGoal,
+                isGoalSplit: g.isSplit,
+                ispResultText: plan.ispResultText || '',
+                unmetNeeds: needs.filter(n => n.score >= 1),
+                allNeeds: needs
+            };
+        });
 
-    allNames.forEach(normName => {
-        const groups = ispGroupsByName.get(normName) || [];
-        const members = membersByName.get(normName) || [];
-
-        // 동명이인: ISP 등록자가 여럿이고 개입도 상담자별로 갈라지면 등록자=주상담자 쌍으로 분리한다
-        if (groups.length > 1 && members.length > 1) {
-            const usedGroups = new Set<string>();
-            const usedMembers = new Set<BriefingMember>();
-            members.forEach(m => {
-                const g = groups.find(g => !usedGroups.has(g.key) && normalizePersonName(g.latest.registrant || '') === normalizePersonName(m.mainCounselor));
-                if (g) {
-                    usedGroups.add(g.key);
-                    usedMembers.add(m);
-                    workItems.push({ id: g.key, normName, isp: g.latest, plansCount: g.count, member: m, joinStatus: '확정연결', counselorChanged: false });
-                }
-            });
-            groups.filter(g => !usedGroups.has(g.key)).forEach(g => {
-                workItems.push({ id: g.key, normName, isp: g.latest, plansCount: g.count, member: undefined, joinStatus: '개입없음', counselorChanged: false });
-            });
-            const rest = members.filter(m => !usedMembers.has(m));
-            if (rest.length) {
-                const merged = mergeMembers(rest);
-                workItems.push({ id: `${normName}::${normalizePersonName(merged.mainCounselor)}`, normName, isp: undefined, plansCount: 0, member: merged, joinStatus: 'ISP미수립', counselorChanged: false });
-            }
-            return;
-        }
-
-        const member = members.length ? mergeMembers(members) : undefined;
-
-        // ISP 대표 선택: 수립이 여럿이면 담당자 매칭과 무관하게 가장 최근 수립을 대표로 한다
-        // (2026-10-23 jun 확정: ISP 담당자는 최근 수립한 사람으로 정해진다)
-        let chosen: { key: string; latest: IspPlan; count: number } | undefined;
-        if (groups.length) {
-            chosen = [...groups].sort((a, b) => new Date(b.latest.establishedDate || 0).getTime() - new Date(a.latest.establishedDate || 0).getTime())[0];
-        }
-
-        let joinStatus: JoinWorkItem['joinStatus'] = '확정연결';
-        if (chosen && !member) joinStatus = '개입없음';
-        else if (!chosen && member) joinStatus = 'ISP미수립';
-
-        const counselorChanged = !!(chosen && member && normalizePersonName(chosen.latest.registrant || '') !== normalizePersonName(member.mainCounselor));
-
-        // 수립 이력: 그 회원의 전 수립 건을 최근순으로 (대표 선정과 무관하게 전부 유지)
-        const planHistory: BriefingPlanHistoryEntry[] = [...(ispPlansByName.get(normName) || [])]
-            .sort((a, b) => new Date(b.establishedDate || 0).getTime() - new Date(a.establishedDate || 0).getTime())
-            .map(plan => {
-                const g = parseGoals(plan.goalsRaw);
-                const needs = plan.needs || [];
-                return {
-                    establishedDate: plan.establishedDate || '',
-                    registrant: plan.registrant || '',
-                    managementCategory: plan.managementCategory || '미분류',
-                    longTermGoal: g.longTermGoal,
-                    shortTermGoal: g.shortTermGoal,
-                    isGoalSplit: g.isSplit,
-                    ispResultText: plan.ispResultText || '',
-                    unmetNeeds: needs.filter(n => n.score >= 1),
-                    allNeeds: needs
-                };
-            });
+    ispGroups.forEach(group => {
+        const matched = matchedMembersByGroupId.get(group.id);
+        const member = matched ? mergeMembers(matched.members) : undefined;
+        const joinStatus: BriefingJoinStatus = member ? matched!.status : '개입없음';
+        const counselorChanged = !!(
+            member &&
+            normalizePersonName(group.latest.registrant || '') !== normalizePersonName(member.mainCounselor)
+        );
+        const legacyIds = Array.from(new Set([
+            `${group.normName}::${normalizePersonName(group.latest.registrant || '')}`,
+            ...(member ? [`${group.normName}::${normalizePersonName(member.mainCounselor)}`] : []),
+            ...group.plans.map(p => `${group.normName}::${normalizePersonName(p.registrant || '')}`),
+        ].filter(Boolean)));
 
         workItems.push({
-            id: chosen ? chosen.key : `${normName}::${normalizePersonName(member!.mainCounselor)}`,
-            normName,
-            isp: chosen?.latest,
-            plansCount: chosen?.count || 0,
+            id: group.id,
+            legacyIds,
+            normName: group.normName,
+            isp: group.latest,
+            plansCount: group.plans.length,
             member,
             joinStatus,
             counselorChanged,
-            planHistory
+            planHistory: toPlanHistory(group.plans),
+        });
+    });
+
+    unjoinedMembersByKey.forEach(({ members, status }) => {
+        const merged = mergeMembers(members);
+        const normName = normalizePersonName(merged.memberName || merged.normalizedName);
+        const normRegNo = cleanRegNo(merged.normalizedRegistrationNo || merged.registrationNo);
+        const baseKey = buildMemberIdentityKey(normRegNo, normName, merged.mainCounselor);
+        const id = status === '동명이인_확인필요' ? `${baseKey}::ambiguous` : baseKey;
+        const legacyIds = [`${normName}::${normalizePersonName(merged.mainCounselor)}`];
+        workItems.push({
+            id,
+            legacyIds,
+            normName,
+            isp: undefined,
+            plansCount: 0,
+            member: merged,
+            joinStatus: status,
+            counselorChanged: false,
+            planHistory: [],
         });
     });
 
@@ -529,16 +669,16 @@ export const joinBriefingData = (params: {
 
     const visibleWorkItems = workItems.filter(w => {
         if (!w.isp || deregSet.size === 0) return true;
-        const reg = String(w.isp.registrationNo || '').replace(/[^a-zA-Z0-9]/g, '');
+        const reg = cleanRegNo(w.isp.normalizedRegistrationNo || w.isp.registrationNo);
         return !(reg && deregSet.has(reg));
     });
 
-    visibleWorkItems.forEach(({ id: itemId, normName, isp, member, joinStatus, counselorChanged, plansCount, planHistory }) => {
+    visibleWorkItems.forEach(({ id: itemId, legacyIds, normName, isp, member, joinStatus, counselorChanged, plansCount, planHistory }) => {
         const rawName = isp?.memberName || member?.memberName || normName;
-        // 담당자: ISP 최근 수립의 등록자가 담당자다 (2026-10-23 jun 확정). ISP가 없을 때만 최다 상담자로 대체
-        const mainCounselor = isp?.registrant || member?.mainCounselor || '미지정';
-        const registrant = isp?.registrant || '';
-        const department = member?.department || counselorMap[mainCounselor] || counselorMap[registrant] || '부서정보없음';
+        const ispRegistrant = isp?.registrant || '';
+        const activeCounselor = member?.mainCounselor || '';
+        const mainCounselor = ispRegistrant || activeCounselor || '미지정';
+        const department = counselorMap[mainCounselor] || counselorMap[activeCounselor] || member?.department || '부서정보없음';
         const managementCategory = isp?.managementCategory || '미분류';
         const normCat = normalizeManagementCategory(managementCategory);
         const establishedDate = isp?.establishedDate || '';
@@ -549,15 +689,14 @@ export const joinBriefingData = (params: {
         let reviewDueDate = '';
 
         if (establishedDate) {
-            const estDate = new Date(establishedDate);
-            if (!isNaN(estDate.getTime())) {
-                const dueDate = new Date(estDate);
-                dueDate.setHours(0, 0, 0, 0);
+            const estKey = parseExcelDateKey(establishedDate);
+            if (estKey) {
+                const [y, m, d] = estKey.split('-').map(Number);
+                const dueDate = new Date(y, m - 1, d);
                 dueDate.setDate(dueDate.getDate() + ISP_REVIEW_CYCLE_DAYS);
-                reviewDueDate = dueDate.toISOString().split('T')[0];
+                reviewDueDate = formatLocalDateKey(dueDate);
                 const diffTime = dueDate.getTime() - today.getTime();
                 daysUntilReview = Math.ceil(diffTime / (1000 * 3600 * 24));
-                // 30일 이내이거나 이미 경과한 경우
                 if (daysUntilReview <= 30) {
                     isExpiring = true;
                 }
@@ -605,7 +744,7 @@ export const joinBriefingData = (params: {
         });
 
         // 등록번호 마스킹 (뒷자리 3~4자리 표기: …052)
-        const rawRegNo = isp?.registrationNo || '';
+        const rawRegNo = isp?.registrationNo || member?.registrationNo || '';
         let maskedRegNo = '';
         if (rawRegNo) {
             const clean = rawRegNo.replace(/[^a-zA-Z0-9]/g, '');
@@ -621,12 +760,15 @@ export const joinBriefingData = (params: {
 
         result.push({
             id: itemId,
+            legacyIds,
             memberName: rawName,
             normalizedName: normName,
             registrationNo: rawRegNo,
             maskedRegNo,
             counselor: mainCounselor,
-            registrant,
+            registrant: ispRegistrant,
+            ispRegistrant,
+            activeCounselor,
             department,
             managementCategory,
             normalizedCategory: normCat,
@@ -700,8 +842,12 @@ export const exportBriefingToExcel = (params: {
         const goals = m.goalsRaw || '';
         const counselor = m.counselor || '';
 
-        // 해당 대상자의 코멘트 합산
-        const memberComments = comments[m.id] || [];
+        // 해당 대상자의 코멘트 합산 (신규 reg: 키 우선, 없으면 레거시 이름::상담사 키 폴백)
+        const directComments = comments[m.id] || [];
+        const legacyComments = directComments.length === 0
+            ? (m.legacyIds || []).flatMap(lid => comments[lid] || [])
+            : [];
+        const memberComments = directComments.length > 0 ? directComments : legacyComments;
         const commentText = memberComments
             .map(c => (c.author ? `[${c.author}] ${c.text}` : c.text))
             .join('\n');
@@ -723,7 +869,7 @@ export const exportBriefingToExcel = (params: {
 
     XLSX.utils.book_append_sheet(wb, ws, '풀브리핑_수퍼비전');
 
-    const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const todayStr = formatLocalDateKey(new Date()).replace(/-/g, '');
     const outName = fileName || `풀브리핑-수퍼비전-${todayStr}.xlsx`;
 
     const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });

@@ -2,6 +2,7 @@ import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { AnalysisResult, User } from '../../types';
 import { analyzeAllFiles } from '../../services/excelAnalysisService';
 import { apiClient } from '../../services/apiClient';
+import { formatLocalDateKey } from '../../utils/date';
 import PageContainer from '../layout/PageContainer';
 import FileUploadArea from './FileUploadArea';
 import FilterControls from './FilterControls';
@@ -13,23 +14,26 @@ interface CaseAnalysisSystemProps {
     currentUser?: User;
 }
 
-const TEAM_TO_DEPT_MAP: Record<string, string[]> = {
-    '자살예방센터': ['자살팀', '자살예방센터'],
-    '아동청소년': ['아동청소년', '아청팀']
-};
-
 const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) => {
+    const [orgSettings, setOrgSettings] = useState<{ subTeamParent?: string; subTeams?: { name: string }[] } | null>(null);
     // [Role & Team Isolation]
     const isRestrictedUser = Boolean(currentUser && currentUser.role === 'user');
     const userAllowedDepts = useMemo(() => {
         if (!isRestrictedUser || !currentUser?.team) return null;
-        return TEAM_TO_DEPT_MAP[currentUser.team] || [currentUser.team];
-    }, [isRestrictedUser, currentUser?.team]);
+        const allowed: string[] = [currentUser.team];
+        if (orgSettings?.subTeamParent === currentUser.team && Array.isArray(orgSettings.subTeams)) {
+            orgSettings.subTeams.forEach(st => {
+                if (st?.name && !allowed.includes(st.name)) allowed.push(st.name);
+            });
+        }
+        return allowed;
+    }, [isRestrictedUser, currentUser?.team, orgSettings]);
 
     // --- State ---
     const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+    const [saveWarning, setSaveWarning] = useState<string | null>(null);
 
     // Filters
     const [selectedDepartments, setSelectedDepartments] = useState<string[]>([]);
@@ -47,19 +51,16 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
     useEffect(() => {
         (async () => {
             try {
-                const res = await fetch('/api/users', { credentials: 'include' });
-                if (res.ok) {
-                    const data = await res.json();
-                    const users = Array.isArray(data) ? data : (data.users || []);
-                    setSystemStaff(users
-                        .filter((u: any) => u && u.name)
-                        .map((u: any) => ({ name: String(u.name).trim(), team: u.team || '부서정보없음' })));
-                }
+                const data = await apiClient.getUsers();
+                const users = Array.isArray(data) ? data : ((data as any)?.users || []);
+                setSystemStaff(users
+                    .filter((u: any) => u && u.name)
+                    .map((u: any) => ({ name: String(u.name).trim(), team: u.team || '부서정보없음' })));
             } catch { /* 명단 로드 실패 시 빈 명단으로 진행 (건수에는 영향 없음) */ }
             try {
-                const res = await fetch('/api/settings', { credentials: 'include' });
-                if (res.ok) {
-                    const data = await res.json();
+                const data = await apiClient.getSettings();
+                if (data && typeof data === 'object') {
+                    setOrgSettings({ subTeamParent: data.subTeamParent, subTeams: data.subTeams });
                     const extra = Array.isArray(data.caseAnalysisExtraStaff) ? data.caseAnalysisExtraStaff : [];
                     setExtraStaff(extra.filter((s: any) => s && s.name).map((s: any) => ({ name: String(s.name).trim(), team: s.team || '부서정보없음' })));
                 }
@@ -72,6 +73,7 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
         if (uploadedFiles.length === 0) return;
         setIsAnalyzing(true);
         setAnalyzeError(null);
+        setSaveWarning(null);
         setAnalysisResult(null);
 
         try {
@@ -79,11 +81,14 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
             setAnalysisResult(results);
             initializeFilters(results);
 
-            // 분석 결과 자동 저장 (설정 실패는 조용히 무시)
             try {
-                await apiClient.saveAnalysisCurrent(results);
+                const saved = await apiClient.saveAnalysisCurrent(results);
+                if (saved && saved.success === false) {
+                    setSaveWarning('서버 저장에 실패하여 현재 화면에만 표시됩니다.');
+                }
             } catch (saveErr) {
-                console.warn("[CaseAnalysis] 자동저장 실패 (ignore):", saveErr);
+                console.warn("[CaseAnalysis] 자동저장 실패:", saveErr);
+                setSaveWarning('서버 저장에 실패하여 현재 화면에만 표시됩니다.');
             }
         } catch (err: any) {
             console.error(err);
@@ -120,7 +125,7 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
         }
         const start = `${year}-01-01`;
         const end = year === new Date().getFullYear()
-            ? new Date().toISOString().split('T')[0]
+            ? formatLocalDateKey(new Date())
             : `${year}-12-31`;
         setDateRange({ start, end });
     };
@@ -321,6 +326,21 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                     </div>
                 )}
 
+                {saveWarning && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2 text-amber-800 text-xs font-bold">
+                            <AlertTriangle size={16} className="text-amber-600 shrink-0" />
+                            <span>{saveWarning}</span>
+                        </div>
+                        <button
+                            onClick={() => setSaveWarning(null)}
+                            className="text-xs font-bold text-amber-700 hover:text-amber-900"
+                        >
+                            닫기
+                        </button>
+                    </div>
+                )}
+
                 {/* 2. Results Dashboard */}
                 {!isAnalyzing && !analyzeError && filteredResults && (
                     <div className="animate-in fade-in slide-in-from-bottom-8 duration-700 space-y-[var(--space-7,34px)]">
@@ -340,6 +360,9 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                         <AnalysisDashboard
                             analysisResult={filteredResults}
                             dateRange={dateRange}
+                            currentUser={currentUser}
+                            systemStaff={systemStaff}
+                            extraStaff={extraStaff}
                         />
                     </div>
                 )}

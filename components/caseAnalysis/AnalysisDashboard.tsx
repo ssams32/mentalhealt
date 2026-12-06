@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { AnalysisResult } from '../../types';
+import { AnalysisResult, User } from '../../types';
+import { StaffEntry } from './StaffSettingsPanel';
 import SummaryCards from './SummaryCards';
 import DiagnosticsPanel from './DiagnosticsPanel';
 import CounselorPerformanceTab from './tabs/CounselorPerformanceTab';
@@ -12,6 +13,9 @@ import { PieChart, Users, FileText, Target, ClipboardList } from 'lucide-react';
 interface AnalysisDashboardProps {
     analysisResult: AnalysisResult;
     dateRange: { start: string; end: string };
+    currentUser?: User;
+    systemStaff?: StaffEntry[];
+    extraStaff?: StaffEntry[];
 }
 
 // Styled Tab Component
@@ -33,7 +37,10 @@ const TabButton: any = ({ label, icon: Icon, isActive, onClick }: any) => (
 
 const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
     analysisResult: initialResult,
-    dateRange
+    dateRange,
+    currentUser,
+    systemStaff,
+    extraStaff
 }) => {
     // Tabs configuration
     const TABS = [
@@ -88,7 +95,15 @@ const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                     {activeTabId === 'general' && <GeneralAnalysisTab data={initialResult.counselorPerformance} dateRange={dateRange} />}
                     {activeTabId === 'member' && <MemberAnalysisTab data={initialResult.memberPerformance} dateRange={dateRange} />}
                     {activeTabId === 'isp' && <ISPAnalysisTab />}
-                    {activeTabId === 'briefing' && <BriefingTab analysisResult={initialResult} dateRange={dateRange} />}
+                    {activeTabId === 'briefing' && (
+                        <BriefingTab
+                            analysisResult={initialResult}
+                            dateRange={dateRange}
+                            currentUser={currentUser}
+                            systemStaff={systemStaff}
+                            extraStaff={extraStaff}
+                        />
+                    )}
                 </div>
             </div>
         </div>

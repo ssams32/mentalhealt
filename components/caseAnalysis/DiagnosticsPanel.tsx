@@ -27,10 +27,17 @@ const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ analysisResult, dat
         '1.개별상담': displayedByCategory('individual'),
         '2.자원조정': displayedByCategory('resource'),
         '3.일반상담': displayedByCategory('general'),
+        '5.ISP수립': Array.isArray(analysisResult.ispPlans) ? analysisResult.ispPlans.length : 0,
     };
+    const unmatchedFiles = diagnostics.unmatchedFiles || [];
 
     return (
         <div className="bg-white rounded-[24px] p-[21px] border border-slate-100 shadow-sm">
+            {unmatchedFiles.length > 0 && (
+                <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-800">
+                    인식되지 않은 파일이 제외되었습니다: {unmatchedFiles.join(', ')}
+                </div>
+            )}
             <div className="flex flex-col sm:flex-row justify-between gap-2 mb-4">
                 <h3 className="text-[15px] font-black text-slate-800">건수 진단 — 파일별 행수 대조</h3>
                 <span className="text-[11px] text-slate-400 font-medium">개인정보 없음 · 사유별 건수만 표시 · 분석 기간 {dateRange.start} ~ {dateRange.end}</span>
