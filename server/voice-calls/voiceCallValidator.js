@@ -362,14 +362,66 @@ export function validateSummaryReviewLimits(review) {
  * @param {Object} [actorContext] - The requesting caller context (user, permissions, role)
  * @returns {Object} Projected safe copy of VoiceCall
  */
+const CLIENT_SAFE_VOICE_CALL_FIELDS = Object.freeze([
+    'id',
+    'originalFileName',
+    'callerPhoneNumber',
+    'clientName',
+    'fileSize',
+    'durationSeconds',
+    'mimeType',
+    'intakeSource',
+    'validationStatus',
+    'rejectionCode',
+    'processingStatus',
+    'callCategory',
+    'callRecordType',
+    'classificationStatus',
+    'classificationMethod',
+    'classificationConfidence',
+    'classifiedByUserId',
+    'classifiedByUserName',
+    'classifiedAt',
+    'requiresHumanReview',
+    'subjectType',
+    'subjectId',
+    'referralId',
+    'refNo',
+    'clientId',
+    'subjectLinkStatus',
+    'recommendedDepartmentId',
+    'recommendedAssigneeId',
+    'owningDepartmentId',
+    'assignedDepartmentId',
+    'assignedUserId',
+    'assignedUserName',
+    'assignmentStatus',
+    'assignmentChangedAt',
+    'reviewStatus',
+    'activeProcessingRevisionId',
+    'notes',
+    'receivedAt',
+    'processedAt',
+    'confirmedAt',
+    'confirmedBy',
+    'createdAt',
+    'updatedAt',
+    'version',
+]);
+
 export function projectVoiceCallForClient(voiceCall, actorContext = {}) {
     if (!voiceCall || typeof voiceCall !== 'object') {
         return voiceCall;
     }
 
-    const projected = deepClone(voiceCall);
+    const cloned = deepClone(voiceCall);
+    const projected = {};
+    for (const key of CLIENT_SAFE_VOICE_CALL_FIELDS) {
+        if (cloned[key] !== undefined) {
+            projected[key] = cloned[key];
+        }
+    }
 
-    // Determine if actor has explicit audit view permission
     const hasExplicitAuditPermission = Boolean(
         actorContext && (
             actorContext.permissions?.canViewAudit === true ||
@@ -379,8 +431,8 @@ export function projectVoiceCallForClient(voiceCall, actorContext = {}) {
         )
     );
 
-    if (!hasExplicitAuditPermission) {
-        delete projected.lastAssignmentActorId;
+    if (hasExplicitAuditPermission && cloned.lastAssignmentActorId !== undefined) {
+        projected.lastAssignmentActorId = cloned.lastAssignmentActorId;
     }
 
     return projected;

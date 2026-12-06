@@ -12,6 +12,7 @@ services:
       - PORT=3001
       - DATA_DIR=/app/data
       - ATTACHMENTS_DIR=/app/attachments
+      - PRIVATE_AUDIO_DIR=/app/private-audio
       - TZ=Asia/Seoul
       # [백업 대상 지정 예시] 데이터 관리 화면에서 고를 백업 대상 (최대 3개, 필요할 때만 주석 해제)
       # - BACKUP_TARGET_1_NAME=volume1 시점 백업
@@ -24,6 +25,7 @@ services:
     volumes:
       - /volume2/docker/imhc/app/data:/app/data
       - /volume2/docker/imhc/app/attachments:/app/attachments
+      - /volume2/docker/imhc/app/private-audio:/app/private-audio
       # [백업 대상 볼륨 예시] 위 BACKUP_TARGET_N_PATH와 짝을 맞춰 주석 해제
       # - /volume1/의뢰대장-시점백업:/app/external-backup/volume1
       # - /volumeUSB1/usbshare:/app/external-backup/usb

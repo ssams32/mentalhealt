@@ -4,6 +4,16 @@ const normalizeName = (value) =>
 const cleanRegNo = (value) =>
     String(value ?? '').replace(/[^a-zA-Z0-9]/g, '');
 
+const ALLOWED_META_KEYS = [
+    'diagnostics',
+    'period',
+    'dateRange',
+    'analysisDate',
+    'createdAt',
+    'updatedAt',
+    'version',
+];
+
 export function mergeAnalysisComments(existingData, incomingData) {
     const existingComments = (existingData && typeof existingData.briefingComments === 'object' && existingData.briefingComments) || {};
     const incoming = incomingData && typeof incomingData === 'object' ? incomingData : {};
@@ -11,7 +21,7 @@ export function mergeAnalysisComments(existingData, incomingData) {
 
     const mergedComments = { ...existingComments };
     for (const [key, list] of Object.entries(incomingComments)) {
-        if (Array.isArray(list) && list.length > 0) {
+        if (Array.isArray(list)) {
             mergedComments[key] = list;
         }
     }
@@ -23,24 +33,107 @@ export function mergeAnalysisComments(existingData, incomingData) {
 
 export function resolveAllowedDepartments(userTeam, settings) {
     const allowed = new Set();
-    if (!userTeam) return allowed;
-    allowed.add(userTeam);
-    if (settings && settings.subTeamParent === userTeam && Array.isArray(settings.subTeams)) {
+    const trimmedTeam = typeof userTeam === 'string' ? userTeam.trim() : '';
+    if (!trimmedTeam) return allowed;
+    allowed.add(trimmedTeam);
+    if (settings && settings.subTeamParent === trimmedTeam && Array.isArray(settings.subTeams)) {
         for (const sub of settings.subTeams) {
-            if (sub && sub.name) allowed.add(sub.name);
+            const name = typeof sub === 'string' ? sub.trim() : sub?.name?.trim();
+            if (name) allowed.add(name);
         }
     }
     return allowed;
 }
 
+function caseGroupOfProgramOrDept(text = '') {
+    const raw = String(text ?? '');
+    if (raw.includes('자살')) return 'suicide';
+    if (raw.includes('아동') || raw.includes('청소년') || raw.includes('아청')) return 'youth';
+    return 'adult';
+}
+
+function resolveAllowedCaseGroups(allowedDepts, settings) {
+    const groups = new Set();
+    if (allowedDepts.size === 0) return groups;
+
+    const teamMap = new Map();
+    if (Array.isArray(settings?.teams)) {
+        for (const t of settings.teams) {
+            if (t?.name) teamMap.set(String(t.name).trim(), t.report || '');
+        }
+    }
+    const subTeamReports = (settings && typeof settings.subTeamReports === 'object' && settings.subTeamReports) || {};
+
+    for (const dept of allowedDepts) {
+        const report = subTeamReports[dept] ?? teamMap.get(dept) ?? '';
+        if (report === '나이') {
+            groups.add('youth');
+            groups.add('adult');
+        } else if (report) {
+            groups.add(caseGroupOfProgramOrDept(report));
+        } else if (settings?.subTeamParent !== dept) {
+            groups.add(caseGroupOfProgramOrDept(dept));
+        }
+    }
+    return groups;
+}
+
+function filterCaseMeetingForTeam(caseMeeting, allowedDepts, settings, isAllowedCounselor) {
+    if (!caseMeeting || typeof caseMeeting !== 'object') return undefined;
+
+    const allowedGroups = resolveAllowedCaseGroups(allowedDepts, settings);
+    const filteredContacts = {};
+    if (caseMeeting.contacts && typeof caseMeeting.contacts === 'object' && allowedGroups.size > 0) {
+        for (const [monthKey, groupCounts] of Object.entries(caseMeeting.contacts)) {
+            if (!groupCounts || typeof groupCounts !== 'object') continue;
+            const monthFiltered = {};
+            for (const group of allowedGroups) {
+                if (groupCounts[group] !== undefined) {
+                    monthFiltered[group] = groupCounts[group];
+                }
+            }
+            if (Object.keys(monthFiltered).length > 0) {
+                filteredContacts[monthKey] = monthFiltered;
+            }
+        }
+    }
+
+    const filterByProgramGroup = (items) => {
+        if (!Array.isArray(items) || allowedGroups.size === 0) return [];
+        return items.filter(item => item && allowedGroups.has(caseGroupOfProgramOrDept(item.program)));
+    };
+
+    const filteredEmergencies = Array.isArray(caseMeeting.emergencies)
+        ? caseMeeting.emergencies.filter(e => e && isAllowedCounselor(e.assignee))
+        : [];
+
+    return {
+        contacts: filteredContacts,
+        roster: filterByProgramGroup(caseMeeting.roster),
+        discharges: filterByProgramGroup(caseMeeting.discharges),
+        emergencies: filteredEmergencies,
+    };
+}
+
 export function filterAnalysisForUser(data, { role, userTeam, users = [], settings = null } = {}) {
-    if (!data || role !== 'user' || !userTeam) return data;
+    if (!data || typeof data !== 'object') return data;
+
+    if (!Array.isArray(data.counselorPerformance) && data.data && typeof data.data === 'object') {
+        return {
+            data: filterAnalysisForUser(data.data, { role, userTeam, users, settings }),
+        };
+    }
+
+    const normalizedRole = String(role || 'user').toLowerCase();
+    if (normalizedRole === 'admin' || normalizedRole === 'manager') {
+        return data;
+    }
 
     const allowedDepts = resolveAllowedDepartments(userTeam, settings);
     const counselorPerf = Array.isArray(data.counselorPerformance) ? data.counselorPerformance : [];
-    const filteredCounselors = counselorPerf.filter(c => allowedDepts.has(c.department));
+    const filteredCounselors = counselorPerf.filter(c => c && allowedDepts.has(c.department));
 
-    const allowedCounselorNames = new Set(filteredCounselors.map(c => c.counselorName));
+    const allowedCounselorNames = new Set(filteredCounselors.map(c => c.counselorName).filter(Boolean));
     for (const u of users) {
         if (u && u.name && allowedDepts.has(u.team)) {
             allowedCounselorNames.add(String(u.name).trim());
@@ -61,56 +154,152 @@ export function filterAnalysisForUser(data, { role, userTeam, users = [], settin
 
     const ispPlans = Array.isArray(data.ispPlans) ? data.ispPlans : [];
     const briefingMembers = Array.isArray(data.briefingMembers) ? data.briefingMembers : [];
+    const memberPerf = Array.isArray(data.memberPerformance) ? data.memberPerformance : [];
+    const ispExpiring = Array.isArray(data.ispExpiringMembers) ? data.ispExpiringMembers : [];
 
-    // 우리 팀 담당 회원 식별: ISP 등록자 또는 주상담자가 우리 팀 소속인 회원
     const allowedRegNos = new Set();
     const allowedNames = new Set();
+    const allowedCommentKeys = new Set();
+
+    const registerAllowedMemberIdentity = (item, counselorFields) => {
+        const reg = cleanRegNo(item.normalizedRegistrationNo || item.registrationNo);
+        if (reg) {
+            allowedRegNos.add(reg);
+            allowedCommentKeys.add(`reg:${reg}`);
+        }
+        const normName = normalizeName(item.memberName || item.normalizedName || item.name);
+        if (normName) {
+            allowedNames.add(normName);
+            for (const cf of counselorFields) {
+                const cNorm = normalizeName(item[cf]);
+                if (cNorm) allowedCommentKeys.add(`name:${normName}::${cNorm}`);
+            }
+        }
+    };
 
     for (const plan of ispPlans) {
-        if (isAllowedCounselor(plan.registrant)) {
-            const reg = cleanRegNo(plan.normalizedRegistrationNo || plan.registrationNo);
-            if (reg) allowedRegNos.add(reg);
-            const n = normalizeName(plan.memberName || plan.normalizedName);
-            if (n) allowedNames.add(n);
+        if (plan && isAllowedCounselor(plan.registrant)) {
+            registerAllowedMemberIdentity(plan, ['registrant']);
         }
     }
 
     for (const member of briefingMembers) {
-        if (isAllowedCounselor(member.mainCounselor)) {
-            const reg = cleanRegNo(member.normalizedRegistrationNo || member.registrationNo);
-            if (reg) allowedRegNos.add(reg);
-            const n = normalizeName(member.memberName || member.normalizedName);
-            if (n) allowedNames.add(n);
+        if (member && isAllowedCounselor(member.mainCounselor)) {
+            registerAllowedMemberIdentity(member, ['mainCounselor']);
+        }
+    }
+
+    for (const m of memberPerf) {
+        if (m && (isAllowedCounselor(m.counselorName) || isAllowedCounselor(m.mainCounselor) || isAllowedCounselor(m.registrant))) {
+            registerAllowedMemberIdentity(m, ['counselorName', 'mainCounselor', 'registrant']);
+        }
+    }
+
+    for (const m of ispExpiring) {
+        if (m && (isAllowedCounselor(m.counselorName) || isAllowedCounselor(m.mainCounselor) || isAllowedCounselor(m.registrant))) {
+            registerAllowedMemberIdentity(m, ['counselorName', 'mainCounselor', 'registrant']);
         }
     }
 
     const isAllowedMember = (item, counselorField) => {
+        if (!item) return false;
         if (isAllowedCounselor(item[counselorField])) return true;
         const reg = cleanRegNo(item.normalizedRegistrationNo || item.registrationNo);
         if (reg) return allowedRegNos.has(reg);
-        const n = normalizeName(item.memberName || item.normalizedName);
+        const n = normalizeName(item.memberName || item.normalizedName || item.name);
         return Boolean(n && allowedNames.has(n));
     };
 
+    const isAllowedAnyCounselorMember = (item) => {
+        if (!item) return false;
+        if (isAllowedCounselor(item.counselorName) || isAllowedCounselor(item.mainCounselor) || isAllowedCounselor(item.registrant)) {
+            return true;
+        }
+        const reg = cleanRegNo(item.normalizedRegistrationNo || item.registrationNo);
+        if (reg) return allowedRegNos.has(reg);
+        return false;
+    };
+
     const filteredIspPlans = ispPlans.filter(plan => isAllowedMember(plan, 'registrant'));
-    const filteredBriefingMembers = Array.isArray(data.briefingMembers)
-        ? briefingMembers.filter(member => isAllowedMember(member, 'mainCounselor'))
-        : data.briefingMembers;
+    const filteredBriefingMembers = briefingMembers.filter(member => isAllowedMember(member, 'mainCounselor'));
+    const filteredMemberPerf = memberPerf.filter(isAllowedAnyCounselorMember);
+    const filteredISP = ispExpiring.filter(isAllowedAnyCounselorMember);
 
-    const filteredMemberPerf = Array.isArray(data.memberPerformance)
-        ? data.memberPerformance.filter(m => isAllowedCounselor(m.counselorName) || isAllowedCounselor(m.mainCounselor) || isAllowedCounselor(m.registrant))
+    const filteredRegistrations = Array.isArray(data.registrations)
+        ? data.registrations.filter(r => r && isAllowedCounselor(r.assignee))
         : [];
 
-    const filteredISP = Array.isArray(data.ispExpiringMembers)
-        ? data.ispExpiringMembers.filter(m => isAllowedCounselor(m.counselorName) || isAllowedCounselor(m.mainCounselor) || isAllowedCounselor(m.registrant))
+    const filteredDeregisteredRegNos = Array.isArray(data.deregisteredRegNos)
+        ? data.deregisteredRegNos.filter(reg => {
+            const cleaned = cleanRegNo(reg);
+            return Boolean(cleaned && allowedRegNos.has(cleaned));
+        })
         : [];
 
-    return {
-        ...data,
+    const isAllowedBriefingCommentKey = (memberKey) => {
+        if (!memberKey || typeof memberKey !== 'string') return false;
+        if (allowedCommentKeys.has(memberKey)) return true;
+        if (memberKey.startsWith('reg:')) {
+            const reg = cleanRegNo(memberKey.slice(4));
+            return Boolean(reg && allowedRegNos.has(reg));
+        }
+        if (memberKey.startsWith('name:')) {
+            const body = memberKey.slice(5);
+            const sepIdx = body.indexOf('::');
+            if (sepIdx >= 0) {
+                const counselorPart = body.slice(sepIdx + 2);
+                return isAllowedCounselor(counselorPart);
+            }
+            const normName = normalizeName(body);
+            return Boolean(normName && allowedNames.has(normName));
+        }
+        if (memberKey.includes('::')) {
+            const [left, right] = memberKey.split('::');
+            if (isAllowedCounselor(right)) return true;
+            const reg = cleanRegNo(left);
+            return Boolean(reg && allowedRegNos.has(reg));
+        }
+        const reg = cleanRegNo(memberKey);
+        if (reg && allowedRegNos.has(reg)) return true;
+        const normName = normalizeName(memberKey);
+        return Boolean(normName && allowedNames.has(normName));
+    };
+
+    const filteredBriefingComments = {};
+    if (data.briefingComments && typeof data.briefingComments === 'object') {
+        for (const [key, comments] of Object.entries(data.briefingComments)) {
+            if (Array.isArray(comments) && isAllowedBriefingCommentKey(key)) {
+                filteredBriefingComments[key] = comments;
+            }
+        }
+    }
+
+    const filtered = {
         counselorPerformance: filteredCounselors,
         memberPerformance: filteredMemberPerf,
         ispExpiringMembers: filteredISP,
         ispPlans: filteredIspPlans,
         briefingMembers: filteredBriefingMembers,
+        briefingComments: filteredBriefingComments,
+        registrations: filteredRegistrations,
+        deregisteredRegNos: filteredDeregisteredRegNos,
     };
+
+    const filteredCaseMeeting = filterCaseMeetingForTeam(
+        data.caseMeeting,
+        allowedDepts,
+        settings,
+        isAllowedCounselor,
+    );
+    if (filteredCaseMeeting !== undefined) {
+        filtered.caseMeeting = filteredCaseMeeting;
+    }
+
+    for (const metaKey of ALLOWED_META_KEYS) {
+        if (data[metaKey] !== undefined) {
+            filtered[metaKey] = data[metaKey];
+        }
+    }
+
+    return filtered;
 }

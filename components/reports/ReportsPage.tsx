@@ -3,7 +3,7 @@ import { Referral, SuicideAttempterReferral, Team, User } from '../../types';
 import { DIAGNOSIS_OPTIONS } from '../../constants';
 import { getSubTeamParent } from '../../services/orgConfig';
 import { branchWordOf, mentionsBranch } from '../../utils/branchName';
-import { normalizeAge } from '../../utils/clientIdentity';
+import { deduplicateReferrals, normalizeAge } from '../../utils/clientIdentity';
 import {
     PieChart, Pie, Cell, Tooltip, Legend,
     BarChart, Bar, XAxis, YAxis, CartesianGrid,
@@ -750,24 +750,11 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
     const [endDate, setEndDate] = useState<string>('');
     const [selectedSaStatsYear, setSelectedSaStatsYear] = useState<string>('');
 
-    // 데이터 필터링 및 중복 제거 로직 (ReferralDashboardV2와 일치)
     const periodReferrals = useMemo(() => {
         if (!referrals || referrals.length === 0) return [];
 
-        // 1. 중복 제거 (clientId 또는 refNo_name_date 기준)
-        const seen = new Set();
-        const uniqueData = referrals
-            .filter(r => {
-                const key = r.clientId || `${r.refNo}_${r.name}_${r.requestDate}`;
-                if (!key || key.startsWith('NO ID')) return true;
-                if (seen.has(key)) return false;
-                seen.add(key);
-                return true;
-            });
+        let data = [...deduplicateReferrals(referrals)];
 
-        let data = [...uniqueData];
-
-        // 2. 기간 필터 적용
         if (startDate) {
             data = data.filter(r => r.requestDate >= startDate);
         }

@@ -1,75 +1,98 @@
-import React, { useState, useEffect } from 'react';
-import { 
-    Play, 
-    FileSpreadsheet, 
-    AlertCircle as AlertCircleIcon, 
-    CheckCircle as CheckCircleIcon, 
-    XCircle as XCircleIcon, 
-    Calendar, 
-    Target, 
-    Award, 
-    Users, 
-    TrendingUp, 
-    Search 
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+    Play,
+    AlertCircle as AlertCircleIcon,
+    CheckCircle as CheckCircleIcon,
+    XCircle as XCircleIcon,
+    Target,
+    Users,
+    TrendingUp,
+    Search
 } from 'lucide-react';
 import { apiClient } from '../../../services/apiClient';
-// @ts-ignore - Legacy type
-import { ISPAchievement } from '../../../types';
+import { todayKST } from '../../../utils/date';
+import {
+    IspComplianceSummary,
+    buildMonthlyAchievementsFromYearly,
+    computeIspComplianceSummary,
+} from '../../../utils/ispComplianceMetrics';
+import type { AnalysisResult, ISPAchievement } from '../../../types';
 
-interface ISPSummary {
-    denominator: number;
-    numerator: number;
-    rate: string;
-    totalScore: string;
+interface ISPAnalysisTabProps {
+    analysisResult?: AnalysisResult | null;
+    dateRange?: { start: string; end: string };
 }
 
-const ISPAnalysisTab: React.FC = () => {
+const ISPAnalysisTab: React.FC<ISPAnalysisTabProps> = ({ analysisResult, dateRange }) => {
     const [isAnalyzing, setIsAnalyzing] = useState(false);
-    const [summary, setSummary] = useState<ISPSummary | null>(null);
+    const [summary, setSummary] = useState<IspComplianceSummary | null>(null);
     const [error, setError] = useState<string | null>(null);
 
-    // Achievement State
     const [achievements, setAchievements] = useState<ISPAchievement[]>([]);
-    const [selectedMonth, setSelectedMonth] = useState(new Date().toISOString().slice(0, 7)); // YYYY-MM
+    const [selectedMonth, setSelectedMonth] = useState(() => todayKST().slice(0, 7));
     const [isAchievementLoading, setIsAchievementLoading] = useState(false);
 
-    useEffect(() => {
-        loadAchievements();
-    }, [selectedMonth]);
-
-    const loadAchievements = async () => {
+    const loadAchievements = useCallback(async () => {
+        const [yearStr, monthStr] = (selectedMonth || '').split('-');
+        const yearNum = Number(yearStr);
+        const monthNum = Number(monthStr);
+        if (!yearNum || !monthNum) {
+            setAchievements([]);
+            return;
+        }
         setIsAchievementLoading(true);
         try {
-            const res = await apiClient.getISPAchievement(selectedMonth);
-            if (res.success) {
-                setAchievements(res.data);
-            }
+            const yearlyRes = await apiClient.getISPAchievementYearly(yearNum, {
+                detailLevel: 'summary',
+            });
+            const members = Array.isArray((yearlyRes as any)?.members)
+                ? (yearlyRes as any).members
+                : Object.values(yearlyRes?.data || {});
+            setAchievements(buildMonthlyAchievementsFromYearly(members, monthNum, analysisResult));
         } catch (err) {
-            console.error("Failed to load achievements:", err);
+            console.error('Failed to load ISP achievements:', err);
+            setAchievements([]);
         } finally {
             setIsAchievementLoading(false);
         }
-    };
+    }, [selectedMonth, analysisResult]);
 
-    const handleRunAnalysis = () => {
+    useEffect(() => {
+        loadAchievements();
+    }, [loadAchievements]);
+
+    const handleRunAnalysis = async () => {
         setIsAnalyzing(true);
         setError(null);
-        setSummary(null);
-
-        // Standard ISP Compliance Analysis (Keep existing logic or migrate to API if needed)
-        // For now, keeping as is but we can migrate to a backend endpoint later
-        setTimeout(() => {
-            setSummary({
-                denominator: 120,
-                numerator: 115,
-                rate: '95.8%',
-                totalScore: '7.0'
+        try {
+            let targetData: AnalysisResult | null | undefined = analysisResult;
+            if (!targetData) {
+                const res = await apiClient.getAnalysisCurrent();
+                targetData = res?.data || null;
+            }
+            const referenceDate = dateRange?.end || todayKST();
+            const computed = computeIspComplianceSummary({
+                ispPlans: targetData?.ispPlans,
+                memberPerformance: targetData?.memberPerformance,
+                deregisteredRegNos: targetData?.deregisteredRegNos,
+                referenceDate,
             });
+            setSummary(computed);
+        } catch (err: any) {
+            setError(err?.message || 'ISP 준수율 평가 중 오류가 발생했습니다.');
+            setSummary({
+                hasData: false,
+                denominator: null,
+                numerator: null,
+                nonCompliant: null,
+                rate: '데이터 없음',
+            });
+        } finally {
             setIsAnalyzing(false);
-        }, 1000);
+        }
     };
 
-    const StatCard = ({ label, value, color, icon: Icon }: { label: string, value: string, color: string, icon: any }) => (
+    const StatCard = ({ label, value, color, icon: Icon }: { label: string; value: string; color: string; icon: any }) => (
         <div className={`p-[21px] rounded-[24px] border transition-all duration-300 hover:shadow-lg hover:-translate-y-1 ${color === 'indigo' ? 'bg-indigo-50/50 border-indigo-100 text-indigo-900 ring-indigo-200' :
                 color === 'emerald' ? 'bg-emerald-50/50 border-emerald-100 text-emerald-900 ring-emerald-200' :
                     color === 'amber' ? 'bg-amber-50/50 border-amber-100 text-amber-900 ring-amber-200' :
@@ -87,13 +110,12 @@ const ISPAnalysisTab: React.FC = () => {
                                 'text-rose-500'
                     }`} />
             </div>
-            <p className="text-[34px] font-black">{value}</p>
+            <p className="text-[28px] font-black">{value}</p>
         </div>
     );
 
     return (
         <div className="space-y-[var(--space-7,34px)] animate-in fade-in slide-in-from-bottom-2 duration-500 pb-20">
-            {/* 1. ISP Compliance Evaluation Section */}
             <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100">
                 <header className="mb-[var(--space-7,34px)] text-center max-w-2xl mx-auto">
                     <h2 className="text-[26px] font-black text-slate-800 mb-2">ISP 수립 및 준수율 평가</h2>
@@ -108,7 +130,7 @@ const ISPAnalysisTab: React.FC = () => {
                         disabled={isAnalyzing}
                         className="
                             relative disabled:opacity-70 disabled:cursor-not-allowed
-                            bg-slate-900 hover:bg-indigo-600 text-white font-bold text-[16px] py-[13px] px-[34px] rounded-[24px] shadow-xl shadow-slate-200 
+                            bg-slate-900 hover:bg-indigo-600 text-white font-bold text-[16px] py-[13px] px-[34px] rounded-[24px] shadow-xl shadow-slate-200
                             flex items-center gap-3 transition-all duration-300 active:scale-95 group hover:shadow-indigo-200 hover:-translate-y-1
                         "
                     >
@@ -126,17 +148,42 @@ const ISPAnalysisTab: React.FC = () => {
                     </button>
                 </div>
 
+                {error && (
+                    <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs font-bold text-rose-700 text-center">
+                        {error}
+                    </div>
+                )}
+
                 {summary && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-[21px] animate-in zoom-in-95 duration-500">
-                        <StatCard label="분모 대상자" value={`${summary.denominator}명`} color="indigo" icon={Users} />
-                        <StatCard label="분자 (준수자)" value={`${summary.numerator}명`} color="emerald" icon={CheckCircleIcon} />
-                        <StatCard label="ISP 준수율" value={summary.rate} color="amber" icon={Target} />
-                        <StatCard label="최종 점수" value={`${summary.totalScore}점`} color="rose" icon={Award} />
+                        <StatCard
+                            label="분모 대상자"
+                            value={summary.hasData && summary.denominator != null ? `${summary.denominator}명` : '데이터 없음'}
+                            color="indigo"
+                            icon={Users}
+                        />
+                        <StatCard
+                            label="분자 (준수자)"
+                            value={summary.hasData && summary.numerator != null ? `${summary.numerator}명` : '데이터 없음'}
+                            color="emerald"
+                            icon={CheckCircleIcon}
+                        />
+                        <StatCard
+                            label="ISP 준수율"
+                            value={summary.hasData ? summary.rate : '데이터 없음'}
+                            color="amber"
+                            icon={Target}
+                        />
+                        <StatCard
+                            label="미수립·주기초과"
+                            value={summary.hasData && summary.nonCompliant != null ? `${summary.nonCompliant}명` : '데이터 없음'}
+                            color="rose"
+                            icon={AlertCircleIcon}
+                        />
                     </div>
                 )}
             </div>
 
-            {/* 2. ISP Intervention Achievement (Monthly) Section */}
             <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100">
                 <div className="flex flex-col md:flex-row md:items-center justify-between mb-[var(--space-7,34px)] gap-[21px]">
                     <div>
@@ -156,7 +203,7 @@ const ISPAnalysisTab: React.FC = () => {
                             onChange={(e) => setSelectedMonth(e.target.value)}
                             className="bg-transparent border-none text-[13px] font-bold text-slate-700 focus:ring-0 p-2 cursor-pointer"
                         />
-                        <button 
+                        <button
                             onClick={loadAchievements}
                             className="p-2 bg-white rounded-lg shadow-sm hover:bg-indigo-50 text-indigo-600 transition-colors"
                         >
@@ -171,7 +218,7 @@ const ISPAnalysisTab: React.FC = () => {
                         <p className="text-sm font-bold text-slate-500">데이터 집계 중...</p>
                     </div>
                 ) : achievements.length > 0 ? (
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto max-h-[60vh] overflow-y-auto custom-scrollbar">
                         <table className="w-full text-sm text-left border-separate border-spacing-y-2">
                             <thead>
                                 <tr className="text-slate-400 font-black uppercase text-[10px] tracking-widest px-4">
@@ -192,9 +239,9 @@ const ISPAnalysisTab: React.FC = () => {
                                         </td>
                                         <td className="py-4">
                                             <span className={`px-2.5 py-1 rounded-lg font-bold text-[10px] ${
-                                                item.managementCategory === '집중관리' 
-                                                ? 'bg-rose-100 text-rose-600' 
-                                                : 'bg-indigo-100 text-indigo-600'
+                                                item.managementCategory.includes('집중') || item.managementCategory.includes('고위험')
+                                                    ? 'bg-rose-100 text-rose-600'
+                                                    : 'bg-indigo-100 text-indigo-600'
                                             }`}>
                                                 {item.managementCategory}
                                             </span>
@@ -208,7 +255,7 @@ const ISPAnalysisTab: React.FC = () => {
                                         <td className="py-4 text-center">
                                             <div className="flex items-center justify-center gap-2">
                                                 <div className="w-16 h-[8px] bg-slate-200 rounded-full overflow-hidden">
-                                                    <div 
+                                                    <div
                                                         className={`h-full transition-all duration-1000 ${
                                                             item.status === 'success' ? 'bg-emerald-500' : 'bg-rose-400'
                                                         }`}
@@ -250,13 +297,12 @@ const ISPAnalysisTab: React.FC = () => {
                         <div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-4 text-slate-300">
                             <TrendingUp size={32} />
                         </div>
-                        <h4 className="text-slate-800 font-black mb-1">분석 결과가 없습니다</h4>
-                        <p className="text-slate-500 text-xs">선택한 월에 해당하는 상담 데이터가 존재하지 않습니다.</p>
+                        <h4 className="text-slate-800 font-black mb-1">데이터 없음</h4>
+                        <p className="text-slate-500 text-xs">선택한 월에 해당하는 ISP 및 상담 실적 데이터가 없습니다.</p>
                     </div>
                 )}
             </div>
 
-            {/* 3. Detailed Criteria (existing) */}
             <div className="bg-slate-50 p-[21px] rounded-[24px] border border-slate-100">
                 <h3 className="font-black text-slate-700 mb-6 flex items-center gap-2 text-[16px] uppercase tracking-wide">
                     <AlertCircleIcon size={16} className="text-amber-500" /> 상세 평가 기준

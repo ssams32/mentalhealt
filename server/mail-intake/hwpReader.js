@@ -9,10 +9,38 @@ const FLAG_PASSWORD = 2;
 const FLAG_DISTRIBUTION = 4;
 const ENCRYPT_VERSION_AES = 4;
 const HWP_RECORD_TAG_MIN = 16;
+const HWP_RECORD_TAG_MAX = 99;
 const TAG_PARA_TEXT = 67;
 const EIGHT_UNIT_CONTROLS = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
 
+export const DEFAULT_MAX_SECTION_OUTPUT_BYTES = 16 * 1024 * 1024;
+export const DEFAULT_MAX_TOTAL_OUTPUT_BYTES = 64 * 1024 * 1024;
+const HWP_PREFIX_PROBE_BYTES = 512;
+const HWP_PREFIX_CHUNK_BYTES = 1024;
+const HWP_PREFIX_MAX_INFLATE_BYTES = 4096;
+
 const locked = (reason) => ({ sections: [], locked: true, reason });
+
+function resolveOutputLimits(options = {}) {
+    const hasExplicitMax = Number.isFinite(options.maxOutputLength) && options.maxOutputLength > 0;
+    const maxSectionBytes = hasExplicitMax
+        ? Math.floor(options.maxOutputLength)
+        : DEFAULT_MAX_SECTION_OUTPUT_BYTES;
+    const maxTotalBytes = Number.isFinite(options.maxTotalOutputLength) && options.maxTotalOutputLength > 0
+        ? Math.floor(options.maxTotalOutputLength)
+        : (hasExplicitMax ? maxSectionBytes : DEFAULT_MAX_TOTAL_OUTPUT_BYTES);
+    return { maxSectionBytes, maxTotalBytes };
+}
+
+function isOutputLimitError(err) {
+    return Boolean(
+        err && (
+            err.code === 'ERR_BUFFER_TOO_LARGE' ||
+            err instanceof RangeError ||
+            /maxOutputLength/i.test(err.message || '')
+        )
+    );
+}
 
 function deriveHwp5Key(pwBuf) {
     const input = Buffer.alloc(pwBuf.length * 2);
@@ -24,27 +52,60 @@ function deriveHwp5Key(pwBuf) {
     return crypto.createHash('sha1').update(input).digest().subarray(0, 16);
 }
 
-function decryptHwp5Stream(input, pwBuf) {
-    const key = deriveHwp5Key(pwBuf);
-    const cipher = crypto.createCipheriv('aes-128-ecb', key, null);
-    cipher.setAutoPadding(false);
-    const rem = input.length % 16;
-    const padded = rem === 0 ? input : Buffer.concat([input, Buffer.alloc(16 - rem, 16 - rem)]);
-    const register = Buffer.alloc(16, 0);
-    const output = Buffer.alloc(padded.length);
-    for (let off = 0; off < padded.length; off += 16) {
-        for (let bit = 0; bit < 128; bit += 1) {
-            const bi = bit >> 3;
-            const shift = 7 - (bit & 7);
-            const inputBit = (padded[off + bi] >> shift) & 1;
-            const msb = (cipher.update(register)[0] >> 7) & 1;
-            const resultBit = inputBit ^ msb;
-            for (let j = 0; j < 15; j += 1) register[j] = ((register[j] << 1) | (register[j + 1] >> 7)) & 0xff;
-            register[15] = ((register[15] << 1) | inputBit) & 0xff;
-            output[off + bi] |= (resultBit << shift);
+function decryptHwp5Stream(input, key) {
+    const decipher = crypto.createDecipheriv('aes-128-cfb1', key, Buffer.alloc(16, 0));
+    return Buffer.concat([decipher.update(input), decipher.final()]);
+}
+
+function hasValidRecordPrefix(data) {
+    if (data.length < 4) return false;
+    let i = 0;
+    while (i + 4 <= data.length) {
+        const header = data.readUInt32LE(i);
+        const tag = header & 0x3ff;
+        const level = (header >>> 10) & 0x3ff;
+        if (tag < HWP_RECORD_TAG_MIN || tag > HWP_RECORD_TAG_MAX) return false;
+        if (i === 0 && level !== 0) return false;
+        let size = header >>> 20;
+        let next = i + 4;
+        if (size === 0xfff) {
+            if (next + 4 > data.length) return true;
+            size = data.readUInt32LE(next);
+            next += 4;
         }
+        if (next + size > data.length) return true;
+        i = next + size;
     }
-    return output.subarray(0, input.length);
+    return true;
+}
+
+function passesHwp5PrefixProbe(firstRaw, compressed, key) {
+    if (firstRaw.length <= HWP_PREFIX_PROBE_BYTES) return true;
+    const probeDecrypted = decryptHwp5Stream(firstRaw.subarray(0, HWP_PREFIX_PROBE_BYTES), key);
+    if (!compressed) {
+        return hasValidRecordPrefix(probeDecrypted);
+    }
+    const btype = (probeDecrypted[0] >> 1) & 0x03;
+    if (btype === 3) return false;
+    if (btype === 0) {
+        const len = probeDecrypted.readUInt16LE(1);
+        const nlen = probeDecrypted.readUInt16LE(3);
+        if ((len ^ nlen) !== 0xffff) return false;
+        return hasValidRecordPrefix(probeDecrypted.subarray(5, 5 + Math.min(len, probeDecrypted.length - 5)));
+    }
+    try {
+        const probePlain = zlib.inflateRawSync(probeDecrypted, {
+            finishFlush: zlib.constants.Z_SYNC_FLUSH,
+            chunkSize: HWP_PREFIX_CHUNK_BYTES,
+            maxOutputLength: HWP_PREFIX_MAX_INFLATE_BYTES,
+        });
+        return hasValidRecordPrefix(probePlain);
+    } catch (err) {
+        if (err && err.code === 'ERR_BUFFER_TOO_LARGE') {
+            return true;
+        }
+        return false;
+    }
 }
 
 function isValidRecordStream(data) {
@@ -69,22 +130,43 @@ function isValidRecordStream(data) {
     return count > 0;
 }
 
-function tryDecryptHwpSections(rawSections, compressed, passwords) {
+function tryDecryptHwpSections(rawSections, compressed, passwords, limits) {
     for (const candidate of passwords) {
         if (!candidate?.value) continue;
         const pwBuf = Buffer.from(String(candidate.value), 'utf8');
+        const key = deriveHwp5Key(pwBuf);
+        if (!passesHwp5PrefixProbe(rawSections[0], compressed, key)) {
+            continue;
+        }
         const decoded = [];
+        let remainingTotal = limits.maxTotalBytes;
         let ok = true;
         for (const raw of rawSections) {
             try {
-                const decrypted = decryptHwp5Stream(raw, pwBuf);
-                const plain = compressed ? zlib.inflateRawSync(decrypted) : decrypted;
+                const decrypted = decryptHwp5Stream(raw, key);
+                const sectionBudget = Math.min(limits.maxSectionBytes, remainingTotal);
+                if (sectionBudget <= 0 && decrypted.length > 0) {
+                    throw new RangeError('HWP output exceeds maxOutputLength');
+                }
+                let plain;
+                if (compressed) {
+                    plain = zlib.inflateRawSync(decrypted, { maxOutputLength: sectionBudget });
+                } else {
+                    if (decrypted.length > sectionBudget) {
+                        throw new RangeError('HWP output exceeds maxOutputLength');
+                    }
+                    plain = decrypted;
+                }
                 if (!isValidRecordStream(plain)) {
                     ok = false;
                     break;
                 }
+                remainingTotal -= plain.length;
                 decoded.push(sectionText(plain));
-            } catch {
+            } catch (err) {
+                if (isOutputLimitError(err)) {
+                    throw new RangeError('HWP output exceeds maxOutputLength');
+                }
                 ok = false;
                 break;
             }
@@ -136,7 +218,9 @@ function sectionText(data) {
  * order; only the winning source is returned, never the value. Distribution-only documents and
  * files that no candidate opens are reported as locked.
  */
-export function readHwp(buffer, { passwords = [] } = {}) {
+export function readHwp(buffer, options = {}) {
+    const { passwords = [] } = options;
+    const limits = resolveOutputLimits(options);
     const container = CFB.read(buffer, { type: 'buffer' });
     const stream = (name) => {
         const index = container.FullPaths.indexOf(`Root Entry/${name}`);
@@ -157,13 +241,37 @@ export function readHwp(buffer, { passwords = [] } = {}) {
     if (flags & FLAG_PASSWORD) {
         const encryptVersion = header.length >= 44 ? header.readUInt32LE(40) : 0;
         if (encryptVersion === ENCRYPT_VERSION_AES && rawSections.length > 0 && passwords.length > 0) {
-            const opened = tryDecryptHwpSections(rawSections, Boolean(flags & FLAG_COMPRESSED), passwords);
+            const opened = tryDecryptHwpSections(rawSections, Boolean(flags & FLAG_COMPRESSED), passwords, limits);
             if (opened) return { sections: opened.sections, locked: false, passwordSource: opened.passwordSource };
         }
         return locked('HWP_PASSWORD_PROTECTED');
     }
 
-    const sections = rawSections.map(raw => sectionText(flags & FLAG_COMPRESSED ? zlib.inflateRawSync(raw) : raw));
+    let remainingTotal = limits.maxTotalBytes;
+    const sections = rawSections.map((raw) => {
+        const sectionBudget = Math.min(limits.maxSectionBytes, remainingTotal);
+        if (sectionBudget <= 0 && raw.length > 0) {
+            throw new RangeError('HWP output exceeds maxOutputLength');
+        }
+        let plain;
+        if (flags & FLAG_COMPRESSED) {
+            try {
+                plain = zlib.inflateRawSync(raw, { maxOutputLength: sectionBudget });
+            } catch (err) {
+                if (isOutputLimitError(err)) {
+                    throw new RangeError('HWP output exceeds maxOutputLength');
+                }
+                throw err;
+            }
+        } else {
+            if (raw.length > sectionBudget) {
+                throw new RangeError('HWP output exceeds maxOutputLength');
+            }
+            plain = raw;
+        }
+        remainingTotal -= plain.length;
+        return sectionText(plain);
+    });
     return { sections, locked: false };
 }
 
@@ -224,52 +332,69 @@ function parseHwpxEncryptionEntries(manifest) {
     return entries;
 }
 
-function inflatePaddedRaw(padded) {
+function inflatePaddedRaw(padded, maxOutputLength) {
     const minCut = Math.max(1, padded.length - 16);
     for (let cut = padded.length; cut >= minCut; cut -= 1) {
         try {
-            return zlib.inflateRawSync(padded.subarray(0, cut));
-        } catch {
+            return zlib.inflateRawSync(padded.subarray(0, cut), { maxOutputLength });
+        } catch (err) {
+            if (isOutputLimitError(err)) {
+                throw new RangeError('HWPX output exceeds maxOutputLength');
+            }
             if (cut > minCut && padded[cut - 1] !== 0) break;
         }
     }
     return null;
 }
 
-function decryptHwpxEntry(cipherBytes, meta, startKey) {
+function decryptHwpxEntry(cipherBytes, meta, startKey, maxOutputLength) {
     if (cipherBytes.length === 0 || cipherBytes.length % 16 !== 0) return null;
     try {
         const key = crypto.pbkdf2Sync(startKey, meta.salt, meta.iterations, meta.keySize, 'sha1');
         const decipher = crypto.createDecipheriv('aes-256-cbc', key, meta.iv);
         decipher.setAutoPadding(false);
         const padded = Buffer.concat([decipher.update(cipherBytes), decipher.final()]);
-        const plain = inflatePaddedRaw(padded);
+        const plain = inflatePaddedRaw(padded, maxOutputLength);
         if (!plain) return null;
         const digest = crypto.createHash('sha256').update(plain.subarray(0, Math.min(1024, plain.length))).digest('base64');
         return digest === meta.checksum ? plain : null;
-    } catch {
+    } catch (err) {
+        if (isOutputLimitError(err)) {
+            throw err;
+        }
         return null;
     }
 }
 
-function tryDecryptHwpxSections(files, sectionNames, encryptedEntries, passwords) {
+function tryDecryptHwpxSections(files, sectionNames, encryptedEntries, passwords, limits) {
     if (!sectionNames.some(({ name }) => encryptedEntries.has(name))) return null;
     for (const candidate of passwords) {
         if (!candidate?.value) continue;
         const startKey = crypto.createHash('sha256').update(String(candidate.value), 'utf8').digest();
         const sections = [];
+        let remainingTotal = limits.maxTotalBytes;
         let ok = true;
         for (const { name } of sectionNames) {
             const meta = encryptedEntries.get(name);
             if (!meta) {
-                sections.push(hwpxSectionText(strFromU8(files[name])));
+                const rawBytes = files[name];
+                if (rawBytes.byteLength > remainingTotal) {
+                    throw new RangeError('HWPX output exceeds maxOutputLength');
+                }
+                remainingTotal -= rawBytes.byteLength;
+                sections.push(hwpxSectionText(strFromU8(rawBytes)));
                 continue;
             }
-            const plain = decryptHwpxEntry(Buffer.from(files[name]), meta, startKey);
+            const sectionBudget = Math.min(limits.maxSectionBytes, remainingTotal);
+            if (sectionBudget <= 0) {
+                throw new RangeError('HWPX output exceeds maxOutputLength');
+            }
+            const plain = decryptHwpxEntry(Buffer.from(files[name]), meta, startKey, sectionBudget);
             if (!plain) {
                 ok = false;
                 break;
             }
+            remainingTotal -= plain.length;
             sections.push(hwpxSectionText(plain.toString('utf8')));
         }
         if (ok) return { sections, passwordSource: candidate.source ?? null };
@@ -282,8 +407,22 @@ function tryDecryptHwpxSections(files, sectionNames, encryptedEntries, passwords
  * encryption-data in META-INF/manifest.xml, are tried with `passwords` ({ value, source }) in
  * order; only the winning source is returned, never the value.
  */
-export function readHwpx(buffer, { passwords = [] } = {}) {
-    const files = unzipSync(new Uint8Array(buffer));
+export function readHwpx(buffer, options = {}) {
+    const { passwords = [] } = options;
+    const limits = resolveOutputLimits(options);
+    let unzippedBytes = 0;
+    const files = unzipSync(new Uint8Array(buffer), {
+        filter(file) {
+            const isNeeded = file.name === 'META-INF/manifest.xml' || /^Contents\/section\d+\.xml$/.test(file.name);
+            if (!isNeeded) return false;
+            const expectedBytes = file.compression === 0 ? file.size : file.originalSize;
+            if (expectedBytes > limits.maxSectionBytes || unzippedBytes + expectedBytes > limits.maxTotalBytes) {
+                throw new RangeError('HWPX output exceeds maxOutputLength');
+            }
+            unzippedBytes += expectedBytes;
+            return true;
+        },
+    });
     const manifest = files['META-INF/manifest.xml'] ? strFromU8(files['META-INF/manifest.xml']) : '';
     const sectionNames = Object.keys(files)
         .map(name => ({ name, n: name.match(/^Contents\/section(\d+)\.xml$/)?.[1] }))
@@ -292,7 +431,7 @@ export function readHwpx(buffer, { passwords = [] } = {}) {
     if (/encryption-data/.test(manifest)) {
         if (sectionNames.length > 0 && passwords.length > 0) {
             const encryptedEntries = parseHwpxEncryptionEntries(manifest);
-            const opened = tryDecryptHwpxSections(files, sectionNames, encryptedEntries, passwords);
+            const opened = tryDecryptHwpxSections(files, sectionNames, encryptedEntries, passwords, limits);
             if (opened) return { sections: opened.sections, locked: false, passwordSource: opened.passwordSource };
         }
         return locked('HWPX_ENCRYPTED');

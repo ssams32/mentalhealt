@@ -38,8 +38,8 @@ async function runTests() {
     console.log('🧪 P0 ENCRYPTION CONTRACT VERIFICATION');
     console.log('============================================================\n');
 
-    const privateKeyPath = process.env.SURVEY_PRIVATE_KEY_PATH || 'C:/Users/김준삼/secure-test-keys/survey_private_key.pem';
-    const publicKeyPath = 'C:/Users/김준삼/secure-test-keys/survey_public_key.pem';
+    const privateKeyPath = process.env.SURVEY_PRIVATE_KEY_PATH || './secure-test-keys/survey_private_key.pem';
+    const publicKeyPath = process.env.SURVEY_PUBLIC_KEY_PATH || './secure-test-keys/survey_public_key.pem';
 
     const privPem = fs.readFileSync(privateKeyPath, 'utf8');
     const pubPem = fs.readFileSync(publicKeyPath, 'utf8');

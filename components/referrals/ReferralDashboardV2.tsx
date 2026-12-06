@@ -1,4 +1,4 @@
-import { findSuspectedDuplicates } from '../../utils/clientIdentity';
+import { deduplicateReferrals, findSuspectedDuplicates, getReferralKey, isPlaceholderRefNo } from '../../utils/clientIdentity';
 import { confirmLeaveWithUnsavedChanges } from '../../utils/unsavedChanges';
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { Referral, User, Team, Attachment } from '../../types';
@@ -155,23 +155,15 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
     const [isTrashOpen, setIsTrashOpen] = useState(false);
     const [trashItems, setTrashItems] = useState<Referral[]>([]);
 
-    // --- Computed ---
-    // [Stabilization] Visual Deduplication Shield
-    const uniqueAllReferrals = useMemo(() => {
-        const seen = new Set();
-        return allReferrals
-            .filter(r => {
-                const key = r.clientId || `${r.refNo}_${r.name}_${r.requestDate}`;
-                if (!key || key.startsWith('NO ID')) return true;
-                if (seen.has(key)) return false;
-                seen.add(key);
-                return true;
-            });
-    }, [allReferrals]);
+    const uniqueAllReferrals = useMemo(
+        () => deduplicateReferrals(allReferrals),
+        [allReferrals],
+    );
 
     const findOriginalReferral = useCallback((copy: Referral) =>
         (copy.referralId && allReferrals.find(r => r.referralId === copy.referralId))
-        || (copy.refNo && allReferrals.find(r => r.refNo === copy.refNo))
+        || (copy.refNo && !isPlaceholderRefNo(copy.refNo) && allReferrals.find(r => r.refNo === copy.refNo))
+        || (copy.clientId && allReferrals.find(r => r.clientId === copy.clientId && (r.requestDate || '') === (copy.requestDate || '')))
         || (copy.clientId && allReferrals.find(r => r.clientId === copy.clientId))
         || undefined,
     [allReferrals]);
@@ -186,10 +178,6 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
             return r.isUnregistered !== false;
         });
     }, [unregisteredCandidates, allReferrals, findOriginalReferral]);
-
-    const getReferralKey = useCallback((r: Referral) => {
-        return r.clientId || `${r.refNo || 'NOID'}_${r.name || 'NONAME'}_${r.requestDate || ''}_${r.requestAgency || ''}`;
-    }, []);
 
     const activeDataset = useMemo(() => {
         if (viewMode === 'trash') return trashItems;

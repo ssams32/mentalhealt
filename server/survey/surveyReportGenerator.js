@@ -453,7 +453,9 @@ export class SurveyReportGenerator {
                     if (!d) return { score: '검사 미실시', result: '해당 없음', note: '기준점 16점' };
                     const totalVal = d.totalScore !== undefined && d.totalScore !== null ? `${d.totalScore}점` : '미전송';
                     const num = Number(d.totalScore) || 0;
-                    const res = d.riskFlag || (num >= 16 ? '추가 확인 권장' : '선별 기준점 미만');
+                    const res = typeof d.riskFlag === 'string' && d.riskFlag.trim()
+                        ? d.riskFlag.trim()
+                        : ((d.riskFlag === true || num >= 16) ? '추가 확인 권장' : '선별 기준점 미만');
                     return { score: totalVal, result: res, note: '기준점 16점' };
                 }
             }
@@ -680,7 +682,9 @@ export class SurveyReportGenerator {
 
             const totalStr = data.totalScore !== undefined && data.totalScore !== null ? `${data.totalScore}점` : '미전송';
             const num = Number(data.totalScore) || 0;
-            const isRisk = data.riskFlag || (num >= 16);
+            const isRisk = data.riskFlag === true
+                || (typeof data.riskFlag === 'string' && data.riskFlag.includes('추가 확인'))
+                || (num >= 16);
 
             doc.setFontSize(9);
             doc.setTextColor(30, 41, 59);

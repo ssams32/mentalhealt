@@ -94,7 +94,7 @@ const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                     {activeTabId === 'counselor' && <CounselorPerformanceTab data={initialResult.counselorPerformance} dateRange={dateRange} />}
                     {activeTabId === 'general' && <GeneralAnalysisTab data={initialResult.counselorPerformance} dateRange={dateRange} />}
                     {activeTabId === 'member' && <MemberAnalysisTab data={initialResult.memberPerformance} dateRange={dateRange} />}
-                    {activeTabId === 'isp' && <ISPAnalysisTab />}
+                    {activeTabId === 'isp' && <ISPAnalysisTab analysisResult={initialResult} dateRange={dateRange} />}
                     {activeTabId === 'briefing' && (
                         <BriefingTab
                             analysisResult={initialResult}

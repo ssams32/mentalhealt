@@ -405,15 +405,6 @@ class ApiClient {
         return this.request(`/deleteFile/${encodeURIComponent(folder)}/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
     }
 
-    // AI
-    async callGeminiApi(prompt: string): Promise<string> {
-        const result = await this.request<{ response: string }>('/ai/gemini', {
-            method: 'POST',
-            body: JSON.stringify({ prompt })
-        });
-        return result.response;
-    }
-
     /**
      * Stage 2: Data Synchronization & Comparison Logic
      * 홈페이지 인입 데이터와 기존 의뢰대장을 비교하여 동기화합니다.

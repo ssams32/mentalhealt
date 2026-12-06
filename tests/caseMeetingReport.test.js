@@ -79,8 +79,8 @@ describe('programOf', () => {
 
 describe('maskName', () => {
     it('hides the second character the way the centre form does', () => {
-        assert.equal(maskName('조민재'), '조0재');
-        assert.equal(maskName('남궁민수'), '남0민수');
+        assert.equal(maskName('홍길동'), '홍0동');
+        assert.equal(maskName('김테스트'), '김0스트');
         assert.equal(maskName('김철'), '김0');
         assert.equal(maskName('김'), '김');
         assert.equal(maskName(''), '');
@@ -94,20 +94,20 @@ describe('parseRegistrationSheet', () => {
         const rows = [
             ['등록 리스트'],
             header,
-            [1, '00시정신건강복지센터', '이혜민', '2026-0001', '자살예방', '조민재', '19980315', '남성', 'F32.9', '우울증 에피소드, 특정불능', '010-0000-0000', '20260901'],
-            [2, '00시정신건강복지센터', '김영주', '2026-0002', '청년', '조하원', new Date(Date.UTC(1993, 4, 1, 15)), '여성', 'F31', '양극성 정동장애', '', new Date(Date.UTC(2026, 8, 0, 15))],
+            [1, '00시정신건강복지센터', '김담당', '2026-0001', '자살예방', '홍길동', '19900101', '남성', 'F00.0', '예시진단A', '010-0000-0000', '20260901'],
+            [2, '00시정신건강복지센터', '이담당', '2026-0002', '청년', '박예시', new Date(Date.UTC(1995, 0, 1, 15)), '여성', 'F00.1', '예시진단B', '', new Date(Date.UTC(2026, 8, 0, 15))],
             ['', '', '', '', '', '', '', '', '', '', '', ''],
         ];
         assert.deepEqual(parseRegistrationSheet(rows), [
-            { assignee: '이혜민', name: '조0재', gender: '남성', program: '자살예방', birthDate: '1998-03-15', registeredDate: '2026-09-01', diagnosis: '우울증 에피소드, 특정불능' },
-            { assignee: '김영주', name: '조0원', gender: '여성', program: '청년', birthDate: '1993-05-02', registeredDate: '2026-09-01', diagnosis: '양극성 정동장애' },
+            { assignee: '김담당', name: '홍0동', gender: '남성', program: '자살예방', birthDate: '1990-01-01', registeredDate: '2026-09-01', diagnosis: '예시진단A' },
+            { assignee: '이담당', name: '박0시', gender: '여성', program: '청년', birthDate: '1995-01-02', registeredDate: '2026-09-01', diagnosis: '예시진단B' },
         ]);
     });
 
     it('finds columns wherever they are and tolerates other title wording', () => {
-        const rows = [['등록일자', '회원명', '담당자', '사업구분', '성별', '진단명', '생년월일'], ['2026.9.3', '김영애', '한승용', '자살예방', '여성', '중등도 우울증 에피소드', '1949-01-02']];
+        const rows = [['등록일자', '회원명', '담당자', '사업구분', '성별', '진단명', '생년월일'], ['2026.9.3', '최가상', '박담당', '자살예방', '여성', '예시진단C', '1950-01-01']];
         assert.deepEqual(parseRegistrationSheet(rows), [
-            { assignee: '한승용', name: '김0애', gender: '여성', program: '자살예방', birthDate: '1949-01-02', registeredDate: '2026-09-03', diagnosis: '중등도 우울증 에피소드' },
+            { assignee: '박담당', name: '최0상', gender: '여성', program: '자살예방', birthDate: '1950-01-01', registeredDate: '2026-09-03', diagnosis: '예시진단C' },
         ]);
     });
 
@@ -119,12 +119,12 @@ describe('parseRegistrationSheet', () => {
 
 describe('buildCaseMeetingReport', () => {
     const referrals = [
-        referral({ name: '조민재', team: '자살예방센터', age: 28 }),
-        referral({ name: '박하은', team: '증진팀', age: 12, requestDate: '2026-08-30' }),
+        referral({ name: '홍길동', team: '자살예방센터', age: 28 }),
+        referral({ name: '박예시', team: '증진팀', age: 12, requestDate: '2026-08-30' }),
         referral({ name: '등록전', team: '회복팀' }),
         referral({ name: '지난달', team: '회복팀', requestDate: '2026-08-15' }),
-        referral({ name: '살영존', team: '자살예방센터', age: 16, requestDate: '2026-09-04', requestAgency: '창전지구대', interventionContent: '응급출동', actionResult: '서비스연계', policeIntervention: true, assignee: '이담당' }),
-        referral({ name: '최영식', team: '회복팀', requestDate: '2026-09-28', referralPath: '본인', requestAgency: '', interventionContent: '', actionResult: '치료연계' }),
+        referral({ name: '이합성', team: '자살예방센터', age: 16, requestDate: '2026-09-04', requestAgency: 'OO지구대', interventionContent: '응급출동', actionResult: '서비스연계', policeIntervention: true, assignee: '이담당' }),
+        referral({ name: '최테스트', team: '회복팀', requestDate: '2026-09-28', referralPath: '본인', requestAgency: '', interventionContent: '', actionResult: '치료연계' }),
         referral({ name: '시월', team: '회복팀', requestDate: '2026-10-02' }),
         referral({ name: '남부', team: '남부분소', subTeam: '청년', requestDate: '2026-01-05' }),
         referral({ name: '미분류', team: '남부분소', subTeam: '', requestDate: '2026-09-05' }),
@@ -138,18 +138,18 @@ describe('buildCaseMeetingReport', () => {
         { uid: 'S-5', receiptDate: '2025-09-20', processingStatus: '서비스동의' },
     ];
     const registrations = [
-        { assignee: '김혜화', name: '박0은', gender: '여성', program: '아동·청소년', birthDate: '2014-03-01', registeredDate: '2026-09-22', diagnosis: 'ADHD' },
-        { assignee: '이혜민', name: '조0재', gender: '남성', program: '자살예방', birthDate: '1998-09-02', registeredDate: '2026-09-01', diagnosis: '우울증 에피소드' },
-        { assignee: '이혜민', name: '팔0월', gender: '남성', program: '자살예방', birthDate: '1990-01-01', registeredDate: '2026-08-31', diagnosis: '' },
-        { assignee: '이혜민', name: '생0없', gender: '남성', program: '청년', birthDate: '', registeredDate: '2026-09-30', diagnosis: '' },
+        { assignee: '박담당', name: '박0시', gender: '여성', program: '아동·청소년', birthDate: '2014-03-01', registeredDate: '2026-09-22', diagnosis: '예시진단B' },
+        { assignee: '김담당', name: '홍0동', gender: '남성', program: '자살예방', birthDate: '1998-09-02', registeredDate: '2026-09-01', diagnosis: '예시진단A' },
+        { assignee: '김담당', name: '팔0월', gender: '남성', program: '자살예방', birthDate: '1990-01-01', registeredDate: '2026-08-31', diagnosis: '' },
+        { assignee: '김담당', name: '생0없', gender: '남성', program: '청년', birthDate: '', registeredDate: '2026-09-30', diagnosis: '' },
     ];
     const report = buildCaseMeetingReport({ referrals, suicideAttempters, registrations, excelEmergencies: [], month: '2026-09', grouping: ICHEON });
 
     it('lists the month\'s registrations from the ledger in date order, with age on the registration date', () => {
         assert.deepEqual(report.registrants, [
-            { assignee: '이혜민', name: '조0재', gender: '남성', program: '자살예방', age: 27, registeredDate: '2026-09-01', diagnosis: '우울증 에피소드' },
-            { assignee: '김혜화', name: '박0은', gender: '여성', program: '아동·청소년', age: 12, registeredDate: '2026-09-22', diagnosis: 'ADHD' },
-            { assignee: '이혜민', name: '생0없', gender: '남성', program: '청년', age: null, registeredDate: '2026-09-30', diagnosis: '' },
+            { assignee: '김담당', name: '홍0동', gender: '남성', program: '자살예방', age: 27, registeredDate: '2026-09-01', diagnosis: '예시진단A' },
+            { assignee: '박담당', name: '박0시', gender: '여성', program: '아동·청소년', age: 12, registeredDate: '2026-09-22', diagnosis: '예시진단B' },
+            { assignee: '김담당', name: '생0없', gender: '남성', program: '청년', age: null, registeredDate: '2026-09-30', diagnosis: '' },
         ]);
     });
 
@@ -172,9 +172,9 @@ describe('buildCaseMeetingReport', () => {
     });
 
     it('offers every referral of the month as an emergency-intervention candidate, in date order', () => {
-        assert.deepEqual(report.emergencyCandidates.map(c => c.name), ['살0존', '미0류', '조0재', '등0전', '최0식']);
-        assert.deepEqual(report.emergencyCandidates[0], { key: referrals[4].refNo, origin: '의뢰대장', suggested: false, date: '2026-09-04', name: '살0존', agency: '창전지구대', intervention: '응급출동', police: true, action: '서비스연계', assignee: '이담당' });
-        assert.deepEqual(report.emergencyCandidates[4], { key: referrals[5].refNo, origin: '의뢰대장', suggested: false, date: '2026-09-28', name: '최0식', agency: '본인', intervention: '', police: false, action: '치료연계', assignee: '김담당' });
+        assert.deepEqual(report.emergencyCandidates.map(c => c.name), ['이0성', '미0류', '홍0동', '등0전', '최0스트']);
+        assert.deepEqual(report.emergencyCandidates[0], { key: referrals[4].refNo, origin: '의뢰대장', suggested: false, date: '2026-09-04', name: '이0성', agency: 'OO지구대', intervention: '응급출동', police: true, action: '서비스연계', assignee: '이담당' });
+        assert.deepEqual(report.emergencyCandidates[4], { key: referrals[5].refNo, origin: '의뢰대장', suggested: false, date: '2026-09-28', name: '최0스트', agency: '본인', intervention: '', police: false, action: '치료연계', assignee: '김담당' });
     });
 });
 
@@ -213,10 +213,10 @@ describe('parseMemberSheet', () => {
     it('reads a discharge list with its date column', () => {
         const rows = [
             ['No', '기관명', '퇴록처리자', '회원등록번호', '신규사업구분', '회원명', '생년월일', '성별', '1순위 진단코드', '1순위 진단명', '연락처(자택)', '연락처(HP)', '퇴록일', '퇴록형태'],
-            [1, 'x', '이혜민', '1', '자살예방', '한미래', '19900101', '여성', 'F41.9', '불안장애', '', '', '20260901', '서비스종결'],
+            [1, 'x', '김담당', '1', '자살예방', '김예시', '19900101', '여성', 'F00.2', '예시진단D', '', '', '20260901', '서비스종결'],
         ];
         assert.deepEqual(parseMemberSheet(rows, '퇴록일'), [
-            { assignee: '이혜민', name: '한0래', gender: '여성', program: '자살예방', birthDate: '1990-01-01', date: '2026-09-01', diagnosis: '불안장애' },
+            { assignee: '김담당', name: '김0시', gender: '여성', program: '자살예방', birthDate: '1990-01-01', date: '2026-09-01', diagnosis: '예시진단D' },
         ]);
     });
 
@@ -295,13 +295,13 @@ describe('buildCaseManagementAuto', () => {
 
 describe('emergency candidates', () => {
     const referrals = [
-        { refNo: 'R-1', name: '김의뢰', requestDate: '2026-09-04', requestAgency: '창전지구대', interventionContent: '', actionResult: '서비스연계', policeIntervention: true, assignee: '이담당' },
+        { refNo: 'R-1', name: '김의뢰', requestDate: '2026-09-04', requestAgency: 'OO지구대', interventionContent: '', actionResult: '서비스연계', policeIntervention: true, assignee: '이담당' },
         { refNo: 'R-2', name: '박시월', requestDate: '2026-10-04' },
     ];
     const excel = [
-        { source: '접수상담', date: '2026-09-11', name: '조0희', agency: '행정복지센터', intervention: '응급출동', action: '지속상담', assignee: '성지원' },
-        { source: '개별상담', date: '2026-09-28', name: '최0식', agency: '', intervention: '내소상담', action: '', assignee: '손창호' },
-        { source: '개별상담', date: '2026-09-28', name: '최0식', agency: '', intervention: '내소상담', action: '', assignee: '손창호' },
+        { source: '접수상담', date: '2026-09-11', name: '김0시', agency: '행정복지센터', intervention: '응급출동', action: '지속상담', assignee: '박담당' },
+        { source: '개별상담', date: '2026-09-28', name: '최0스트', agency: '', intervention: '내소상담', action: '', assignee: '정담당' },
+        { source: '개별상담', date: '2026-09-28', name: '최0스트', agency: '', intervention: '내소상담', action: '', assignee: '정담당' },
         { source: '접수상담', date: '2026-08-30', name: '팔0월', agency: '', intervention: '', action: '', assignee: '' },
     ];
     const candidates = emergencyCandidatesOf({ referrals, excelEmergencies: excel, month: '2026-09' });
@@ -309,9 +309,9 @@ describe('emergency candidates', () => {
     it('lists the month\'s Excel emergencies and referrals in date order, each with its own key', () => {
         assert.deepEqual(candidates.map(c => [c.date, c.name, c.origin, c.suggested]), [
             ['2026-09-04', '김0뢰', '의뢰대장', false],
-            ['2026-09-11', '조0희', '접수상담', true],
-            ['2026-09-28', '최0식', '개별상담', true],
-            ['2026-09-28', '최0식', '개별상담', true],
+            ['2026-09-11', '김0시', '접수상담', true],
+            ['2026-09-28', '최0스트', '개별상담', true],
+            ['2026-09-28', '최0스트', '개별상담', true],
         ]);
         assert.equal(new Set(candidates.map(c => c.key)).size, 4);
         assert.equal(candidates[0].key, 'R-1');

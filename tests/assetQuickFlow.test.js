@@ -107,57 +107,57 @@ describe('registering an asset', () => {
 
 describe('the people in charge of an asset', () => {
     it('keeps the first and second person in charge, and lets either be changed', withApi(async (api) => {
-        const asset = await api.register({ name: '모니터', custodianName: '조명제', deputyCustodianName: ' 김석주 ' });
-        assert.deepEqual([asset.custodianName, asset.deputyCustodianName], ['조명제', '김석주']);
+        const asset = await api.register({ name: '모니터', custodianName: '홍길동', deputyCustodianName: ' 김테스트 ' });
+        assert.deepEqual([asset.custodianName, asset.deputyCustodianName], ['홍길동', '김테스트']);
         await api.call('lead', 'PATCH', `/assets/${asset.id}`, { deputyCustodianName: '박대리' });
         const saved = (await api.call('staff', 'GET', `/assets/${asset.id}`)).json.data;
-        assert.deepEqual([saved.custodianName, saved.deputyCustodianName], ['조명제', '박대리']);
+        assert.deepEqual([saved.custodianName, saved.deputyCustodianName], ['홍길동', '박대리']);
         const plain = await api.register({ name: '의자' });
         assert.deepEqual([plain.custodianName, plain.deputyCustodianName], [null, null]);
     }));
 
     it('sets the people in charge of many assets at once, leaving a blank name as it was', withApi(async (api) => {
-        const monitor = await api.register({ name: '모니터', custodianName: '옛 담당', deputyCustodianName: '김석주' });
+        const monitor = await api.register({ name: '모니터', custodianName: '옛 담당', deputyCustodianName: '김테스트' });
         const chair = await api.register({ name: '의자' });
         const untouched = await api.register({ name: '소파', custodianName: '옛 담당' });
-        const res = await api.call('admin', 'POST', '/assets/custodians', { assetIds: [monitor.id, chair.id], custodianName: ' 조명제 ', deputyCustodianName: '' });
+        const res = await api.call('admin', 'POST', '/assets/custodians', { assetIds: [monitor.id, chair.id], custodianName: ' 홍길동 ', deputyCustodianName: '' });
         assert.deepEqual([res.status, res.json.updatedCount], [200, 2]);
         const people = id => { const a = api.tables.Asset_Assets.find(x => x.id === id); return [a.custodianName, a.deputyCustodianName]; };
-        assert.deepEqual([people(monitor.id), people(chair.id), people(untouched.id)], [['조명제', '김석주'], ['조명제', null], ['옛 담당', null]]);
+        assert.deepEqual([people(monitor.id), people(chair.id), people(untouched.id)], [['홍길동', '김테스트'], ['홍길동', null], ['옛 담당', null]]);
     }));
 
     it('refuses a bulk change with no name, no assets, an unknown asset, or from staff', withApi(async (api) => {
         const chair = await api.register({ name: '의자' });
         const post = (as, body) => api.call(as, 'POST', '/assets/custodians', body).then(r => r.status);
         assert.equal(await post('admin', { assetIds: [chair.id], custodianName: ' ', deputyCustodianName: '' }), 400);
-        assert.equal(await post('admin', { assetIds: [], custodianName: '조명제' }), 400);
-        assert.equal(await post('admin', { assetIds: [chair.id, 'nope'], custodianName: '조명제' }), 404);
-        assert.equal(await post('staff', { assetIds: [chair.id], custodianName: '조명제' }), 403);
+        assert.equal(await post('admin', { assetIds: [], custodianName: '홍길동' }), 400);
+        assert.equal(await post('admin', { assetIds: [chair.id, 'nope'], custodianName: '홍길동' }), 404);
+        assert.equal(await post('staff', { assetIds: [chair.id], custodianName: '홍길동' }), 403);
         assert.equal(api.tables.Asset_Assets.find(a => a.id === chair.id).custodianName, null);
     }));
 
     it('lets a team lead change only the assets of their own team', withApi(async (api) => {
         const mine = await api.register({ name: '의자', team: '증진팀' });
         const theirs = await api.register({ name: '소파', team: '재활팀' });
-        assert.equal((await api.call('lead', 'POST', '/assets/custodians', { assetIds: [mine.id, theirs.id], custodianName: '조명제' })).status, 403);
-        assert.equal((await api.call('lead', 'POST', '/assets/custodians', { assetIds: [mine.id], custodianName: '조명제' })).json.updatedCount, 1);
+        assert.equal((await api.call('lead', 'POST', '/assets/custodians', { assetIds: [mine.id, theirs.id], custodianName: '홍길동' })).status, 403);
+        assert.equal((await api.call('lead', 'POST', '/assets/custodians', { assetIds: [mine.id], custodianName: '홍길동' })).json.updatedCount, 1);
         assert.equal(api.tables.Asset_Assets.find(a => a.id === theirs.id).custodianName, null);
     }));
 
     it('finds assets by a person in charge, by the room and by the furniture they are kept in', withApi(async (api) => {
         await api.call('admin', 'PUT', '/rooms/room-a/layout', { gridWidth: 10, gridDepth: 8, objects: [{ id: 'o-cab', kind: 'cabinet', label: '서류 캐비닛', x: 5, y: 0, width: 1, depth: 1, rotation: 0 }] });
         const cabinetId = (await api.call('admin', 'GET', '/rooms/room-a/layout')).json.data.objects[0].furnitureId;
-        await api.register({ name: '모니터', custodianName: '조명제', deputyCustodianName: '김석주', location: { roomId: 'room-b' } });
+        await api.register({ name: '모니터', custodianName: '홍길동', deputyCustodianName: '김테스트', location: { roomId: 'room-b' } });
         await api.register({ name: '카메라', location: { roomId: 'room-a', furnitureId: cabinetId } });
         const found = async q => (await api.call('staff', 'GET', `/assets/search?q=${encodeURIComponent(q)}`)).json.data.map(a => a.name);
-        assert.deepEqual([await found('조명제'), await found('김석주'), await found('상담실'), await found('캐비닛'), await found('없는말')], [['모니터'], ['모니터'], ['모니터'], ['카메라'], []]);
+        assert.deepEqual([await found('홍길동'), await found('김테스트'), await found('상담실'), await found('캐비닛'), await found('없는말')], [['모니터'], ['모니터'], ['모니터'], ['카메라'], []]);
     }));
 
     it('writes both names in the exported ledger', withApi(async (api) => {
-        await api.register({ name: '모니터', custodianName: '조명제', deputyCustodianName: '김석주' });
+        await api.register({ name: '모니터', custodianName: '홍길동', deputyCustodianName: '김테스트' });
         const csv = (await api.call('admin', 'GET', '/exports?preset=ALL_ASSETS&format=csv')).text;
         const [titles, row] = csv.replace(/^\uFEFF/, '').trim().split(/\r?\n/).map(line => line.split(','));
-        assert.deepEqual([row[titles.indexOf('관리책임자(정)')], row[titles.indexOf('관리책임자(부)')]], ['조명제', '김석주']);
+        assert.deepEqual([row[titles.indexOf('관리책임자(정)')], row[titles.indexOf('관리책임자(부)')]], ['홍길동', '김테스트']);
     }));
 });
 
@@ -508,12 +508,12 @@ describe('importing the institution ledger', () => {
     }));
 
     it('takes the people in charge from the ledger, and keeps them when a later ledger leaves them out', withApi(async (api) => {
-        await commit(api, await upload(api, [{ assetNumber: '사-25-0002', name: '모니터', custodianName: '조명제', deputyCustodianName: '김석주' }]));
+        await commit(api, await upload(api, [{ assetNumber: '사-25-0002', name: '모니터', custodianName: '홍길동', deputyCustodianName: '김테스트' }]));
         const [asset] = byName(api, '모니터');
-        assert.deepEqual([asset.custodianName, asset.deputyCustodianName], ['조명제', '김석주']);
+        assert.deepEqual([asset.custodianName, asset.deputyCustodianName], ['홍길동', '김테스트']);
         await commit(api, await upload(api, [{ assetNumber: '사-25-0002', name: '모니터', custodianName: '이과장' }], 'UPSERT'));
         const [updated] = byName(api, '모니터');
-        assert.deepEqual([updated.custodianName, updated.deputyCustodianName], ['이과장', '김석주']);
+        assert.deepEqual([updated.custodianName, updated.deputyCustodianName], ['이과장', '김테스트']);
     }));
 
     it('skips rows it cannot register and says why', withApi(async (api) => {

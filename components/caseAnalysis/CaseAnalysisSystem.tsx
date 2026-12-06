@@ -15,15 +15,15 @@ interface CaseAnalysisSystemProps {
 }
 
 const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) => {
-    const [orgSettings, setOrgSettings] = useState<{ subTeamParent?: string; subTeams?: { name: string }[] } | null>(null);
-    // [Role & Team Isolation]
-    const isRestrictedUser = Boolean(currentUser && currentUser.role === 'user');
+    const [orgSettings, setOrgSettings] = useState<{ subTeamParent?: string; subTeams?: (string | { name: string })[] } | null>(null);
+    const isRestrictedUser = Boolean(currentUser && currentUser.role !== 'admin' && currentUser.role !== 'manager');
     const userAllowedDepts = useMemo(() => {
         if (!isRestrictedUser || !currentUser?.team) return null;
         const allowed: string[] = [currentUser.team];
         if (orgSettings?.subTeamParent === currentUser.team && Array.isArray(orgSettings.subTeams)) {
             orgSettings.subTeams.forEach(st => {
-                if (st?.name && !allowed.includes(st.name)) allowed.push(st.name);
+                const name = typeof st === 'string' ? st.trim() : st?.name?.trim();
+                if (name && !allowed.includes(name)) allowed.push(name);
             });
         }
         return allowed;

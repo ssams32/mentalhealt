@@ -19,12 +19,16 @@ function storedNameFor(index, fileName) {
 
 const isReadable = (attachment) => attachment.contentType === 'application/pdf' || /\.(pdf|hwp|hwpx)$/i.test(attachment.filename || '');
 
-function withTimeout(promise, ms) {
+function withTimeout(startTask, ms) {
+    const controller = new AbortController();
     let timer;
     const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`parse timeout after ${ms}ms`)), ms);
+        timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error(`parse timeout after ${ms}ms`));
+        }, ms);
     });
-    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+    return Promise.race([startTask(controller.signal), timeout]).finally(() => clearTimeout(timer));
 }
 
 async function saveNewMail(raw, store, provider) {
@@ -69,7 +73,10 @@ async function analyse(record, { store, parse, parseTimeoutMs }) {
             analysed: false,
         };
         if (isReadable(attachment) && attachment.size <= MAX_ANALYSED_BYTES) {
-            const doc = await withTimeout(parse(store.filePath(record.mailKey, storedName), { passwords }), parseTimeoutMs);
+            const doc = await withTimeout(
+                (signal) => parse(store.filePath(record.mailKey, storedName), { passwords, signal }),
+                parseTimeoutMs,
+            );
             const markdownFile = `${storedName}.md`;
             store.writeFile(record.mailKey, markdownFile, doc.markdown);
             Object.assign(entry, {

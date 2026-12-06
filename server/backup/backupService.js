@@ -135,6 +135,99 @@ export function checkTargetAvailability(target) {
   }
 }
 
+function isTempEntryName(entryName) {
+  return (
+    entryName.startsWith(".tmp") ||
+    entryName.includes(".tmp.") ||
+    entryName.includes(".tmp-") ||
+    entryName.endsWith(".tmp") ||
+    entryName.endsWith(".uploading")
+  );
+}
+
+function isSameOrSubPath(parentPath, childPath) {
+  if (!parentPath || !childPath) return false;
+  const rel = path.relative(path.resolve(parentPath), path.resolve(childPath));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function shouldExcludeDataEntry(entryPath, dataDir, targetPath) {
+  const resolvedEntry = path.resolve(entryPath);
+  if (targetPath && isSameOrSubPath(targetPath, resolvedEntry)) {
+    return true;
+  }
+  const entryName = path.basename(resolvedEntry);
+  if (entryName.startsWith(SNAPSHOT_PREFIX) || isTempEntryName(entryName)) {
+    return true;
+  }
+  const rel = path.relative(path.resolve(dataDir), resolvedEntry);
+  if (!rel || rel.startsWith("..")) return false;
+  const parts = rel.split(path.sep);
+  if (parts.length === 1 && parts[0] === BACKUP_SETTINGS_FILENAME) {
+    return true;
+  }
+  if (parts[0] === "backups") {
+    return true;
+  }
+  return false;
+}
+
+function walkFilteredTree(rootDir, shouldExclude) {
+  let count = 0;
+  let bytes = 0;
+  const files = [];
+  const emptyDirs = [];
+  if (!rootDir || !fs.existsSync(rootDir)) {
+    return { count, bytes, files, emptyDirs };
+  }
+  const resolvedRoot = path.resolve(rootDir);
+  const visit = (currentDir) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    let keptChildren = 0;
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      if (shouldExclude(fullPath, entry.name)) continue;
+      keptChildren++;
+      const relPath = path.relative(resolvedRoot, fullPath);
+      if (entry.isDirectory()) {
+        visit(fullPath);
+      } else if (entry.isFile()) {
+        try {
+          const sz = fs.statSync(fullPath).size;
+          bytes += sz;
+          count++;
+          files.push({ src: fullPath, rel: relPath, size: sz });
+        } catch {
+          /* skip unreadable file */
+        }
+      }
+    }
+    if (keptChildren === 0 && path.resolve(currentDir) !== resolvedRoot) {
+      emptyDirs.push(path.relative(resolvedRoot, currentDir));
+    }
+  };
+  visit(resolvedRoot);
+  return { count, bytes, files, emptyDirs };
+}
+
+function copyFilteredTree(rootDir, destDir, shouldExclude) {
+  const walked = walkFilteredTree(rootDir, shouldExclude);
+  for (const relDir of walked.emptyDirs) {
+    fs.mkdirSync(path.join(destDir, relDir), { recursive: true });
+  }
+  for (const file of walked.files) {
+    const destPath = path.join(destDir, file.rel);
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    fs.copyFileSync(file.src, destPath);
+  }
+  return { count: walked.count, bytes: walked.bytes };
+}
+
 function walkDirSize(dir) {
   let count = 0;
   let bytes = 0;
@@ -173,6 +266,7 @@ function validationError(message) {
 export function createBackupService({
   dataDir,
   attachmentsDir,
+  privateAudioDir = null,
   env = process.env,
 } = {}) {
   if (!dataDir || !attachmentsDir) {
@@ -325,28 +419,44 @@ export function createBackupService({
     }
   };
 
-  /** 복사 대상 총량: DATA_DIR의 *.json(BackupSettings.json 제외) + 첨부 전체 */
+  const resolveEffectivePrivateAudioDir = () => {
+    if (privateAudioDir) return path.resolve(privateAudioDir);
+    if (env.PRIVATE_AUDIO_DIR && String(env.PRIVATE_AUDIO_DIR).trim()) {
+      return path.resolve(String(env.PRIVATE_AUDIO_DIR).trim());
+    }
+    return null;
+  };
+
   const calculateSourceSize = () => {
     let total = 0;
+    const resolvedDataDir = path.resolve(dataDir);
+    const resolvedAttDir = path.resolve(attachmentsDir);
+    const resolvedAudioDir = resolveEffectivePrivateAudioDir();
     try {
-      for (const entry of fs.readdirSync(dataDir, { withFileTypes: true })) {
-        if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-        if (entry.name === BACKUP_SETTINGS_FILENAME) continue;
-        try {
-          total += fs.statSync(path.join(dataDir, entry.name)).size;
-        } catch (e) {
-          /* skip */
-        }
-      }
+      total += walkFilteredTree(resolvedDataDir, (entryPath) =>
+        shouldExcludeDataEntry(entryPath, resolvedDataDir, null),
+      ).bytes;
     } catch (e) {
       console.error("[BACKUP] Failed to size DATA_DIR:", e.message);
     }
     try {
-      if (fs.existsSync(attachmentsDir)) {
-        total += walkDirSize(attachmentsDir).bytes;
+      if (fs.existsSync(resolvedAttDir) && !isSameOrSubPath(resolvedDataDir, resolvedAttDir)) {
+        total += walkFilteredTree(resolvedAttDir, (_p, name) => isTempEntryName(name)).bytes;
       }
     } catch (e) {
       console.error("[BACKUP] Failed to size ATTACHMENTS_DIR:", e.message);
+    }
+    try {
+      if (
+        resolvedAudioDir &&
+        fs.existsSync(resolvedAudioDir) &&
+        !isSameOrSubPath(resolvedDataDir, resolvedAudioDir) &&
+        !isSameOrSubPath(resolvedAttDir, resolvedAudioDir)
+      ) {
+        total += walkFilteredTree(resolvedAudioDir, (_p, name) => isTempEntryName(name)).bytes;
+      }
+    } catch (e) {
+      console.error("[BACKUP] Failed to size PRIVATE_AUDIO_DIR:", e.message);
     }
     return total;
   };
@@ -397,21 +507,46 @@ export function createBackupService({
       let copiedFiles = 0;
       let copiedBytes = 0;
 
-      for (const entry of fs.readdirSync(dataDir, { withFileTypes: true })) {
-        if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-        if (entry.name === BACKUP_SETTINGS_FILENAME) continue;
-        const src = path.join(dataDir, entry.name);
-        fs.copyFileSync(src, path.join(tempFolder, entry.name));
-        copiedFiles++;
-        copiedBytes += fs.statSync(src).size;
+      const resolvedDataDir = path.resolve(dataDir);
+      const resolvedAttDir = path.resolve(attachmentsDir);
+      const resolvedAudioDir = resolveEffectivePrivateAudioDir();
+      const resolvedTargetPath = path.resolve(target.path);
+
+      const dataStats = copyFilteredTree(resolvedDataDir, tempFolder, (entryPath) => {
+        if (shouldExcludeDataEntry(entryPath, resolvedDataDir, resolvedTargetPath)) {
+          return true;
+        }
+        if (isSameOrSubPath(resolvedAttDir, entryPath) && resolvedAttDir !== resolvedDataDir) {
+          return true;
+        }
+        if (resolvedAudioDir && isSameOrSubPath(resolvedAudioDir, entryPath) && resolvedAudioDir !== resolvedDataDir) {
+          return true;
+        }
+        return false;
+      });
+      copiedFiles += dataStats.count;
+      copiedBytes += dataStats.bytes;
+
+      if (fs.existsSync(resolvedAttDir)) {
+        const attDest = path.join(tempFolder, "attachments");
+        const attStats = copyFilteredTree(
+          resolvedAttDir,
+          attDest,
+          (entryPath, name) => isSameOrSubPath(resolvedTargetPath, entryPath) || isTempEntryName(name),
+        );
+        copiedFiles += attStats.count;
+        copiedBytes += attStats.bytes;
       }
 
-      if (fs.existsSync(attachmentsDir)) {
-        const attDest = path.join(tempFolder, "attachments");
-        fs.cpSync(attachmentsDir, attDest, { recursive: true });
-        const stats = walkDirSize(attDest);
-        copiedFiles += stats.count;
-        copiedBytes += stats.bytes;
+      if (resolvedAudioDir && fs.existsSync(resolvedAudioDir)) {
+        const audioDest = path.join(tempFolder, "private-audio");
+        const audioStats = copyFilteredTree(
+          resolvedAudioDir,
+          audioDest,
+          (entryPath, name) => isSameOrSubPath(resolvedTargetPath, entryPath) || isTempEntryName(name),
+        );
+        copiedFiles += audioStats.count;
+        copiedBytes += audioStats.bytes;
       }
 
       // 확정 폴더명 충돌(같은 초에 재실행) 방지

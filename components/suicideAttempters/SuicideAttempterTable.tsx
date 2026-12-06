@@ -6,6 +6,7 @@ import {
     PROCESSING_STATUS_OPTIONS, REGISTRATION_STATUS_OPTIONS,
     INFO_TARGET_OPTIONS, DISPOSAL_REASON_OPTIONS, INTERVENTION_STATUS_OPTIONS
 } from '../../constants';
+import { buildNextSuicideAttempterNotes, resolveNoteSyncStatus } from '../../utils/suicideAttempterNoteDraft';
 import {
     Phone, Building2, User as UserIcon, MapPin, Tag, FileText, Edit2, Trash2,
     MoreHorizontal, CheckCircle2, AlertCircle, Plus, Paperclip, Calendar,
@@ -40,78 +41,92 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     onTransferToReferral,
 }) => {
     const [newNotes, setNewNotes] = useState<Record<string, string>>({});
+    const [syncedDraftContent, setSyncedDraftContent] = useState<Record<string, string>>({});
     const [isSavingNote, setIsSavingNote] = useState<Record<string, boolean>>({});
     const [isTyping, setIsTyping] = useState<Record<string, boolean>>({});
     const typingTimers = useRef<Record<string, NodeJS.Timeout>>({});
+    const draftNoteIdsRef = useRef<Record<string, string>>({});
+    const latestItemsByUidRef = useRef<Record<string, SuicideAttempterReferral>>({});
 
-    // Sync local newNotes with incoming props to ensure modal updates reflect immediately
     useEffect(() => {
-        setNewNotes(prev => {
-            const updated = { ...prev };
-            let hasChange = false;
-            data.forEach(item => {
-                const latestNoteContent = item.notes && item.notes.length > 0 ? item.notes[item.notes.length - 1].content : '';
-                // If local draft exists and matches what's now in the props (meaning it was just saved/synced), clear the draft
-                if (updated[item.uid] === latestNoteContent) {
-                    delete updated[item.uid];
-                    hasChange = true;
-                }
-            });
-            return hasChange ? updated : prev;
+        const nextMap: Record<string, SuicideAttempterReferral> = {};
+        data.forEach(item => {
+            nextMap[item.uid] = item;
         });
+        latestItemsByUidRef.current = nextMap;
     }, [data]);
 
-    // Debounced Note Save Logic — 마지막 노트를 업데이트(덮어쓰기), 새 노트는 작성자가 다르거나 처음일 때만 추가
+    const getOrCreateDraftNoteId = useCallback((uid: string) => {
+        if (!draftNoteIdsRef.current[uid]) {
+            draftNoteIdsRef.current[uid] = `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        }
+        return draftNoteIdsRef.current[uid];
+    }, []);
+
+    const resetDraftSession = useCallback((uid: string) => {
+        const pendingSaver = noteSaversRef.current.get(uid);
+        if (pendingSaver) pendingSaver.cancel();
+        delete draftNoteIdsRef.current[uid];
+        setNewNotes(prev => {
+            const next = { ...prev };
+            delete next[uid];
+            return next;
+        });
+        setSyncedDraftContent(prev => {
+            const next = { ...prev };
+            delete next[uid];
+            return next;
+        });
+        setIsTyping(prev => ({ ...prev, [uid]: false }));
+        setIsSavingNote(prev => ({ ...prev, [uid]: false }));
+    }, []);
+
     const saveNote = useCallback(
-        async (item: SuicideAttempterReferral, content: string) => {
-            if (!content.trim()) return;
+        async (uid: string, content: string) => {
+            const trimmed = content.trim();
+            if (!trimmed) {
+                setIsSavingNote(prev => ({ ...prev, [uid]: false }));
+                return;
+            }
 
-            setIsSavingNote(prev => ({ ...prev, [item.uid]: true }));
+            const targetItem = latestItemsByUidRef.current[uid];
+            if (!targetItem) return;
 
+            const draftNoteId = getOrCreateDraftNoteId(uid);
             const author = currentUser?.name || '상담원';
             const now = new Date().toLocaleString('ko-KR');
-            const existingNotes = item.notes || [];
-            const lastNote = existingNotes.length > 0 ? existingNotes[existingNotes.length - 1] : null;
 
-            let updatedNotes: ReferralNote[];
+            const { shouldSave, updatedNotes } = buildNextSuicideAttempterNotes({
+                existingNotes: targetItem.notes || [],
+                draftNoteId,
+                content: trimmed,
+                author,
+                now,
+            });
+            if (!shouldSave) return;
 
-            // 마지막 노트가 같은 작성자라면 덮어쓰기 (새 노트 추가 방지)
-            if (lastNote && lastNote.author === author) {
-                updatedNotes = [
-                    ...existingNotes.slice(0, -1),
-                    { ...lastNote, content: content.trim(), createdAt: now }
-                ];
-            } else {
-                // 작성자가 다르거나 노트가 없을 때만 새 노트 추가
-                const newNote: ReferralNote = {
-                    id: `note_${Date.now()}`,
-                    content: content.trim(),
-                    createdAt: now,
-                    author
-                };
-                updatedNotes = [...existingNotes, newNote];
-            }
-
+            setIsSavingNote(prev => ({ ...prev, [uid]: true }));
             if (onUpdateField) {
-                onUpdateField(item.uid, 'notes', updatedNotes);
+                onUpdateField(uid, 'notes', updatedNotes);
             }
+            setSyncedDraftContent(prev => ({ ...prev, [uid]: trimmed }));
 
             setTimeout(() => {
-                setIsSavingNote(prev => ({ ...prev, [item.uid]: false }));
-            }, 1000);
+                setIsSavingNote(prev => ({ ...prev, [uid]: false }));
+            }, 600);
         },
-        [onUpdateField, currentUser]
+        [onUpdateField, currentUser, getOrCreateDraftNoteId]
     );
     const saveNoteRef = useRef(saveNote);
     saveNoteRef.current = saveNote;
     const noteSaversRef = useRef(new Map<string, ReturnType<typeof _.debounce>>());
-    const debouncedSave = useCallback((item: SuicideAttempterReferral, content: string) => {
-        let saver = noteSaversRef.current.get(item.uid);
+    const debouncedSave = useCallback((uid: string, content: string) => {
+        let saver = noteSaversRef.current.get(uid);
         if (!saver) {
-            saver = _.debounce((target: SuicideAttempterReferral, text: string) => saveNoteRef.current(target, text), 800);
-            noteSaversRef.current.set(item.uid, saver);
+            saver = _.debounce((targetUid: string, text: string) => saveNoteRef.current(targetUid, text), 800);
+            noteSaversRef.current.set(uid, saver);
         }
-        saver(item, content);
+        saver(uid, content);
     }, []);
     useEffect(() => {
         const savers = noteSaversRef.current;
@@ -247,12 +262,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                     <button
                                         onClick={(e) => {
                                             e.stopPropagation();
-                                            // Clear local draft when opening details to prevent stale overrides
-                                            setNewNotes(prev => {
-                                                const updated = { ...prev };
-                                                delete updated[item.uid];
-                                                return updated;
-                                            });
+                                            resetDraftSession(item.uid);
                                             onEdit(item);
                                         }}
                                         className="text-[9px] px-2 py-0.5 bg-slate-800 text-white rounded font-bold hover:bg-slate-700 transition-colors uppercase tracking-tight shrink-0"
@@ -338,46 +348,86 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                 </div>
                             </div>
 
-                            {/* 3. REALTIME NOTE EDITOR */}
-                            <div className="flex-grow px-3 flex flex-col justify-center relative h-full border-l border-slate-100 group/editor min-w-[160px] max-w-[560px]">
-                                <div className="relative w-full">
-                                    <textarea
-                                        value={newNotes[item.uid] ?? (item.notes && item.notes.length > 0 ? item.notes[item.notes.length - 1].content : '')}
-                                        onChange={(e) => {
-                                            const val = e.target.value;
-                                            setNewNotes(prev => ({ ...prev, [item.uid]: val }));
-                                            setIsTyping(prev => ({ ...prev, [item.uid]: true }));
-                                            if (typingTimers.current[item.uid]) clearTimeout(typingTimers.current[item.uid]);
-                                            typingTimers.current[item.uid] = setTimeout(() => setIsTyping(prev => ({ ...prev, [item.uid]: false })), 1500);
-                                            debouncedSave(item, val);
-                                        }}
-                                        className="w-full h-[80px] bg-slate-50 group-hover/editor:bg-white rounded-xl px-3 py-2 border border-slate-200 focus:border-indigo-400 focus:bg-white outline-none resize-none text-[12.5px] font-medium text-slate-700 placeholder:text-slate-400 transition-all focus:shadow-md leading-[1.5] tracking-tight custom-scrollbar shadow-inner"
-                                        placeholder="상담 메모 입력..."
-                                        onClick={(e) => e.stopPropagation()}
-                                    />
-                                    <div className="absolute right-2 -bottom-1 flex items-center gap-1.5 pointer-events-none transition-opacity duration-300">
-                                        <div className="flex items-center gap-1 bg-white/90 backdrop-blur-sm px-1.5 py-0.5 rounded-full border border-slate-100 shadow-sm">
-                                            {(isTyping[item.uid] || isSavingNote[item.uid]) ? (
-                                                <>
-                                                    <div className="w-1 h-1 rounded-full bg-amber-500 animate-pulse" />
-                                                    <span className="text-[8.5px] font-bold text-amber-600 tracking-tight whitespace-nowrap italic">저장 중...</span>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <div className="w-1 h-1 rounded-full bg-emerald-500" />
-                                                    <span className="text-[8.5px] font-bold text-emerald-600 tracking-tight whitespace-nowrap">동기화 완료</span>
-                                                </>
+                            <div className="flex-grow px-3 flex flex-col justify-center gap-1 relative h-full border-l border-slate-100 group/editor min-w-[160px] max-w-[560px]">
+                                {(() => {
+                                    const activeDraftId = draftNoteIdsRef.current[item.uid];
+                                    const savedHistory = (item.notes || []).filter(n => n && n.id !== activeDraftId);
+                                    const latestSaved = savedHistory.length > 0 ? savedHistory[savedHistory.length - 1] : null;
+                                    const draftText = newNotes[item.uid] ?? '';
+                                    const syncStatus = resolveNoteSyncStatus({
+                                        draftContent: draftText,
+                                        isTyping: isTyping[item.uid],
+                                        isSaving: isSavingNote[item.uid],
+                                        lastSyncedContent: syncedDraftContent[item.uid],
+                                    });
+
+                                    return (
+                                        <>
+                                            {latestSaved && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => { e.stopPropagation(); onOpenNotes(item); }}
+                                                    className="w-full text-left px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-indigo-50/60 border border-slate-100 flex items-center justify-between gap-2 transition-colors"
+                                                    title="기존 상담 메모 열람"
+                                                >
+                                                    <span className="text-[11px] text-slate-600 truncate">
+                                                        <strong className="text-slate-700 mr-1">{latestSaved.author}</strong>
+                                                        {latestSaved.content}
+                                                    </span>
+                                                    <span className="text-[9px] font-bold text-indigo-500 shrink-0">
+                                                        기록 {savedHistory.length}건
+                                                    </span>
+                                                </button>
                                             )}
-                                        </div>
-                                        <button
-                                            onClick={(e) => { e.stopPropagation(); onEdit(item); }}
-                                            className="opacity-0 group-hover/editor:opacity-100 w-5 h-5 rounded bg-slate-900 text-white flex items-center justify-center hover:bg-slate-800 transition-all pointer-events-auto"
-                                            title="상세설정"
-                                        >
-                                            <Settings size={11} />
-                                        </button>
-                                    </div>
-                                </div>
+                                            <div className="relative w-full">
+                                                <textarea
+                                                    value={draftText}
+                                                    onChange={(e) => {
+                                                        const val = e.target.value;
+                                                        setNewNotes(prev => ({ ...prev, [item.uid]: val }));
+                                                        if (typingTimers.current[item.uid]) clearTimeout(typingTimers.current[item.uid]);
+                                                        if (!val.trim()) {
+                                                            const pendingSaver = noteSaversRef.current.get(item.uid);
+                                                            if (pendingSaver) pendingSaver.cancel();
+                                                            setIsTyping(prev => ({ ...prev, [item.uid]: false }));
+                                                            setIsSavingNote(prev => ({ ...prev, [item.uid]: false }));
+                                                            return;
+                                                        }
+                                                        getOrCreateDraftNoteId(item.uid);
+                                                        setIsTyping(prev => ({ ...prev, [item.uid]: true }));
+                                                        typingTimers.current[item.uid] = setTimeout(() => setIsTyping(prev => ({ ...prev, [item.uid]: false })), 900);
+                                                        debouncedSave(item.uid, val);
+                                                    }}
+                                                    className="w-full h-[64px] bg-slate-50 group-hover/editor:bg-white rounded-xl px-3 py-2 border border-slate-200 focus:border-indigo-400 focus:bg-white outline-none resize-none text-[12.5px] font-medium text-slate-700 placeholder:text-slate-400 transition-all focus:shadow-md leading-[1.5] tracking-tight custom-scrollbar shadow-inner"
+                                                    placeholder="신규 상담 메모 추가..."
+                                                    onClick={(e) => e.stopPropagation()}
+                                                />
+                                                <div className="absolute right-2 -bottom-1 flex items-center gap-1.5 pointer-events-none transition-opacity duration-300">
+                                                    {syncStatus === 'saving' && (
+                                                        <div className="flex items-center gap-1 bg-white/90 backdrop-blur-sm px-1.5 py-0.5 rounded-full border border-slate-100 shadow-sm">
+                                                            <div className="w-1 h-1 rounded-full bg-amber-500 animate-pulse" />
+                                                            <span className="text-[8.5px] font-bold text-amber-600 tracking-tight whitespace-nowrap italic">저장 중...</span>
+                                                        </div>
+                                                    )}
+                                                    {syncStatus === 'synced' && (
+                                                        <div className="flex items-center gap-1 bg-white/90 backdrop-blur-sm px-1.5 py-0.5 rounded-full border border-slate-100 shadow-sm">
+                                                            <div className="w-1 h-1 rounded-full bg-emerald-500" />
+                                                            <span className="text-[8.5px] font-bold text-emerald-600 tracking-tight whitespace-nowrap">동기화 완료</span>
+                                                        </div>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => { e.stopPropagation(); resetDraftSession(item.uid); onEdit(item); }}
+                                                        className="opacity-0 group-hover/editor:opacity-100 w-5 h-5 rounded bg-slate-900 text-white flex items-center justify-center hover:bg-slate-800 transition-all pointer-events-auto"
+                                                        title="상세설정"
+                                                    >
+                                                        <Settings size={11} />
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </>
+                                    );
+                                })()}
                             </div>
 
                             {/* Removed Old Centered Ghost History Snippet (V14.0 Moving to Left Panel) */}

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Table, Tooltip, Select, Button, Badge, Tag, Input, Space } from 'antd';
 import { FileText, UserCheck, Activity, AlertCircle, CheckCircle2, XCircle, Search, RefreshCw, TrendingUp } from 'lucide-react';
 import { apiClient } from '../../../services/apiClient';
+import { getRecordKey } from '../../../utils/memberAnalysisKey';
 import { MemberPerformance } from '../../../types';
 import { 
     IspAchievementYearlyResponse, 
@@ -468,18 +469,6 @@ function getRecordSearchFields(record: any) {
   };
 }
 
-function getRecordKey(record: any): string {
-  return String(
-    record?.id ??
-    record?.memberId ??
-    record?.memberRegistrationNo ??
-    record?.registrationNo ??
-    record?.memberName ??
-    record?.name ??
-    (record?.registrationNo || record?.memberName)
-  );
-}
-
 function buildMemberEvaluationKeyFromRecord(record: any): string {
   const memberId = record?.memberId ?? record?.id;
   if (memberId !== undefined && memberId !== null && String(memberId).trim()) {
@@ -527,11 +516,11 @@ const MemberAnalysisTab: React.FC<MemberAnalysisTabProps> = ({ data }) => {
     const [searchScope, setSearchScope] = useState<'ALL' | 'MEMBER' | 'REGISTRATION_NO' | 'COUNSELOR' | 'REGISTERED_BY'>('ALL');
 
 
-    // [Stabilization] Map source data with stable original indices for reliable key generation
     const sourceDataWithIndices = useMemo(() => {
         return (Array.isArray(data) ? data : []).map((record, index) => ({
             ...record,
-            _originalIndex: index
+            _originalIndex: index,
+            _stableIndex: index,
         }));
     }, [data]);
 

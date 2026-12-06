@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { readHwp, readHwpx } from './hwpReader.js';
+import { Worker } from 'node:worker_threads';
 
 const DEFAULT_MAX_PAGES = 30;
 const OCR_MODEL = 'ocria-nano';
@@ -66,8 +66,69 @@ async function parsePdf(filePath, { maxPages, ocrSetting, passwords }) {
     return { pages, pageCount: opened.result.totalPages, usedOcr: config.ocrEnabled, passwordSource: opened.passwordSource };
 }
 
-function parseHangul(filePath, format, { maxPages, passwords }) {
-    const doc = (format === 'hwp' ? readHwp : readHwpx)(fs.readFileSync(filePath), { passwords });
+function runHangulWorker(workerPayload, { timeoutMs, signal } = {}) {
+    return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(new Error('parse aborted'));
+            return;
+        }
+        const worker = new Worker(new URL('./hangulWorker.js', import.meta.url), {
+            workerData: workerPayload,
+        });
+        let settled = false;
+        let timer = null;
+
+        const cleanup = () => {
+            if (timer) clearTimeout(timer);
+            if (signal) signal.removeEventListener('abort', onAbort);
+        };
+
+        const finish = (fn, val) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            fn(val);
+        };
+
+        const onAbort = () => {
+            worker.terminate().catch(() => {});
+            finish(reject, new Error('parse aborted'));
+        };
+
+        if (signal) {
+            signal.addEventListener('abort', onAbort, { once: true });
+        }
+
+        if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+            timer = setTimeout(() => {
+                worker.terminate().catch(() => {});
+                finish(reject, new Error(`parse timeout after ${timeoutMs}ms`));
+            }, timeoutMs);
+        }
+
+        worker.once('message', (msg) => {
+            if (msg && msg.ok) {
+                finish(resolve, msg.doc);
+            } else {
+                finish(reject, new Error(msg?.error || 'Hangul worker failed'));
+            }
+        });
+        worker.once('error', (err) => {
+            finish(reject, err);
+        });
+        worker.once('exit', (code) => {
+            if (!settled && code !== 0) {
+                finish(reject, new Error(`Hangul worker exited with code ${code}`));
+            }
+        });
+    });
+}
+
+async function parseHangul(filePath, format, { maxPages, passwords, maxOutputLength, maxTotalOutputLength, timeoutMs, signal }) {
+    const doc = await runHangulWorker(
+        { filePath, format, passwords, maxOutputLength, maxTotalOutputLength },
+        { timeoutMs, signal },
+    );
     if (doc.locked) return { locked: true, error: doc.reason };
     const pages = doc.sections.slice(0, maxPages).map((markdown, index) => ({ pageNum: index + 1, markdown }));
     return { pages, pageCount: doc.sections.length, passwordSource: doc.passwordSource ?? null };
@@ -80,7 +141,15 @@ function parseHangul(filePath, format, { maxPages, passwords }) {
  * Never throws: an unreadable or locked file comes back with `error` set and empty text.
  * `needsManualReview` is set when the file is locked, no page came back, or a page has almost no text.
  */
-export async function parseDocument(filePath, { maxPages = DEFAULT_MAX_PAGES, ocrSetting = true, passwords = [] } = {}) {
+export async function parseDocument(filePath, {
+    maxPages = DEFAULT_MAX_PAGES,
+    ocrSetting = true,
+    passwords = [],
+    maxOutputLength,
+    maxTotalOutputLength,
+    timeoutMs,
+    signal,
+} = {}) {
     const started = performance.now();
     let format = 'pdf';
     let outcome;
@@ -88,7 +157,7 @@ export async function parseDocument(filePath, { maxPages = DEFAULT_MAX_PAGES, oc
         format = detectFormat(filePath);
         outcome = format === 'pdf'
             ? await parsePdf(filePath, { maxPages, ocrSetting, passwords })
-            : parseHangul(filePath, format, { maxPages, passwords });
+            : await parseHangul(filePath, format, { maxPages, passwords, maxOutputLength, maxTotalOutputLength, timeoutMs, signal });
     } catch (err) {
         outcome = { error: err.message };
     }
@@ -103,6 +172,10 @@ export async function parseDocument(filePath, { maxPages = DEFAULT_MAX_PAGES, oc
         locked: outcome.locked ?? false,
         passwordSource: outcome.passwordSource ?? null,
         needsManualReview: Boolean(outcome.error) || pagesNeedManualReview(pages),
-        ...(outcome.error ? { error: outcome.error } : {}),
+        ...(outcome.error ? { error: docErrorString(outcome.error) } : {}),
     };
+}
+
+function docErrorString(err) {
+    return typeof err === 'string' ? err : String(err);
 }

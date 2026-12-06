@@ -41,7 +41,7 @@ describe('case meeting report store', () => {
     it('saves and returns the hand-entered parts of a month', async () => {
         const api = await serve();
         try {
-            const body = { overview, caseManagement: { adult: numbers }, emergencyRefNos: ['JJ-26-001', 'JJ-26-007'], emergencyExcluded: ['xl:접수상담:2026-09-11:조0희:성지원:1'], emergencyNotes: { 'JJ-26-001': { intervention: '응급출동', action: '가족상담 연계', remark: '-', police: true } } };
+            const body = { overview, caseManagement: { adult: numbers }, emergencyRefNos: ['JJ-26-001', 'JJ-26-007'], emergencyExcluded: ['xl:접수상담:2026-09-11:김0시:박담당:1'], emergencyNotes: { 'JJ-26-001': { intervention: '응급출동', action: '가족상담 연계', remark: '-', police: true } } };
             const saved = await api.call('PUT', '/2026-09', body);
             assert.equal(saved.status, 200);
             const { report } = (await api.call('GET', '/2026-09')).json;
@@ -50,7 +50,7 @@ describe('case meeting report store', () => {
             assert.deepEqual(report.caseManagement.youth.ages, [null, null, null, null, null, null]);
             assert.deepEqual(report.emergencyNotes, body.emergencyNotes);
             assert.deepEqual(report.emergencyRefNos, ['JJ-26-001', 'JJ-26-007']);
-            assert.deepEqual(report.emergencyExcluded, ['xl:접수상담:2026-09-11:조0희:성지원:1']);
+            assert.deepEqual(report.emergencyExcluded, ['xl:접수상담:2026-09-11:김0시:박담당:1']);
             assert.equal(report.updatedBy, 'staff-a');
             assert.ok(report.updatedAt);
         } finally { api.close(); }

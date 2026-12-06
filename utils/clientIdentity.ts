@@ -59,10 +59,71 @@ export function classifyIncomingReferral<T extends ClientLike>(
     return { kind: 're-referral', match: sameClient[0] };
 }
 
-/**
- * Records that look like the same referral entered twice: same client (name, age, phone) and same
- * referral date. Records without a complete client key are never flagged.
- */
+export interface ReferralKeyTarget {
+    referralId?: string | null;
+    refNo?: string | null;
+    clientId?: string | null;
+    name?: string | null;
+    requestDate?: string | null;
+    registrationDate?: string | null;
+    requestAgency?: string | null;
+}
+
+export function isPlaceholderRefNo(value: unknown): boolean {
+    const trimmed = String(value ?? '').trim();
+    if (!trimmed) return true;
+    const upper = trimmed.toUpperCase();
+    return upper === 'NOID' || upper.startsWith('NO ID');
+}
+
+export function getReferralKey(r: ReferralKeyTarget | null | undefined): string {
+    if (!r) return '';
+    const referralId = String(r.referralId ?? '').trim();
+    if (referralId) return referralId;
+
+    const refNo = String(r.refNo ?? '').trim();
+    if (!isPlaceholderRefNo(refNo)) return refNo;
+
+    const clientId = String(r.clientId ?? '').trim();
+    const date = normalizeDate(r.requestDate || r.registrationDate) || String(r.requestDate ?? r.registrationDate ?? '').trim();
+    if (clientId && !isPlaceholderRefNo(clientId)) {
+        return `${clientId}_${date}`;
+    }
+
+    const name = String(r.name ?? '').trim();
+    const agency = String(r.requestAgency ?? '').trim();
+    if (name || date || agency) {
+        return `${refNo || 'NOID'}_${name || 'NONAME'}_${date}_${agency}`;
+    }
+    return '';
+}
+
+export function deduplicateReferrals<T extends ReferralKeyTarget>(records: T[] | null | undefined): T[] {
+    if (!Array.isArray(records)) return [];
+    const seen = new Set<string>();
+    return records.filter(r => {
+        if (!r) return false;
+        const referralId = String(r.referralId ?? '').trim();
+        const refNo = String(r.refNo ?? '').trim();
+        const clientId = String(r.clientId ?? '').trim();
+        const hasReliableId = Boolean(
+            referralId ||
+            !isPlaceholderRefNo(refNo) ||
+            (clientId && !isPlaceholderRefNo(clientId))
+        );
+        if (!hasReliableId) {
+            const name = String(r.name ?? '').trim();
+            const date = normalizeDate(r.requestDate || r.registrationDate) || String(r.requestDate ?? '').trim();
+            if (!name && !date) return true;
+        }
+        const key = getReferralKey(r);
+        if (!key) return true;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+}
+
 export function findSuspectedDuplicates<T extends ClientLike>(records: T[]): Set<T> {
     const groups = new Map<string, T[]>();
     records.forEach(record => {

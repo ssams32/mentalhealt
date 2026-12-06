@@ -500,9 +500,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                     }
                 };
                 reader.onerror = reject;
+                reader.readAsDataURL(file);
             });
-
-            reader.readAsDataURL(file);
 
             setFormData(prev => {
                 const updated = {

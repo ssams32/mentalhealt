@@ -4,6 +4,7 @@ import { apiClient, buildCampaignDistributionUrl, getCampaignLabelInfo } from '.
 import { getSurveyPublicUrl } from '../../services/orgConfig';
 import FilePreviewModal from '../common/FilePreviewModal';
 import SurveyCharts from './SurveyCharts';
+import { formatBepsiKScoreDisplay, resolveSurveyReportStage3 } from '../../utils/surveyDisplay';
 import {
     ClipboardList,
     Download,
@@ -3328,17 +3329,20 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                                         </span>
                                                                     </div>
 
-                                                                    {currentSelectedItem.assessmentId.toLowerCase() === 'bepsi-k' ? (
-                                                                        <div className="flex items-baseline gap-3 my-1">
-                                                                            <span className="text-2xl font-black text-amber-700">
-                                                                                {currentSelectedItem.meanScore ?? submissionDetail?.submission?.assessment?.meanScore ?? (currentSelectedItem.totalScore ? (currentSelectedItem.totalScore / 5).toFixed(2) : '-')}
-                                                                            </span>
-                                                                            <span className="text-xs text-amber-800 font-bold">점 (평균 점수)</span>
-                                                                            <span className="text-xs font-semibold text-slate-500 ml-2">
-                                                                                [문항 합계: {currentSelectedItem.totalScore ?? submissionDetail?.submission?.assessment?.totalScore ?? '-'}점]
-                                                                            </span>
-                                                                        </div>
-                                                                    ) : (
+                                                                    {currentSelectedItem.assessmentId.toLowerCase() === 'bepsi-k' ? (() => {
+                                                                        const bepsiDisplay = formatBepsiKScoreDisplay(currentSelectedItem, submissionDetail?.submission?.assessment);
+                                                                        return (
+                                                                            <div className="flex items-baseline gap-3 my-1">
+                                                                                <span className="text-2xl font-black text-amber-700">
+                                                                                    {bepsiDisplay.meanValueOnly}
+                                                                                </span>
+                                                                                <span className="text-xs text-amber-800 font-bold">점 (평균 점수)</span>
+                                                                                <span className="text-xs font-semibold text-slate-500 ml-2">
+                                                                                    [문항 합계: {bepsiDisplay.totalLabel}]
+                                                                                </span>
+                                                                            </div>
+                                                                        );
+                                                                    })() : (
                                                                         <div className="flex items-baseline gap-3 my-1">
                                                                             <span className="text-2xl font-black text-slate-900">
                                                                                 {currentSelectedItem.totalScore ?? submissionDetail?.submission?.assessment?.totalScore ?? '-'}
@@ -3359,27 +3363,29 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                                     </div>
                                                                 </div>
 
-                                                                {/* Card: BEPSI-K / Additional details if present */}
-                                                                {currentSelectedItem.assessmentId.toLowerCase() === 'bepsi-k' ? (
-                                                                    <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/40">
-                                                                        <span className="text-xs font-black text-amber-900 block mb-1">
-                                                                            스트레스 척도 (BEPSI-K) 세부 지표
-                                                                        </span>
-                                                                        <p className="text-xs text-slate-600 leading-relaxed mb-2">
-                                                                            BEPSI-K 척도는 5개 문항의 단순 합계(총점)와 1~5점 척도 환산 평균 점수를 분별하여 평가합니다.
-                                                                        </p>
-                                                                        <div className="grid grid-cols-2 gap-2 text-xs">
-                                                                            <div className="bg-white p-2 rounded-lg border border-amber-200/70">
-                                                                                <span className="text-[10px] text-slate-400 block">문항 합계 (Raw)</span>
-                                                                                <strong className="text-slate-800 font-bold">{currentSelectedItem.totalScore || 14}점</strong>
-                                                                            </div>
-                                                                            <div className="bg-white p-2 rounded-lg border border-amber-200/70">
-                                                                                <span className="text-[10px] text-slate-400 block">평균 점수 (Mean)</span>
-                                                                                <strong className="text-amber-700 font-bold">{currentSelectedItem.meanScore || '2.80'}점</strong>
+                                                                {currentSelectedItem.assessmentId.toLowerCase() === 'bepsi-k' ? (() => {
+                                                                    const bepsiDisplay = formatBepsiKScoreDisplay(currentSelectedItem, submissionDetail?.submission?.assessment);
+                                                                    return (
+                                                                        <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/40">
+                                                                            <span className="text-xs font-black text-amber-900 block mb-1">
+                                                                                스트레스 척도 (BEPSI-K) 세부 지표
+                                                                            </span>
+                                                                            <p className="text-xs text-slate-600 leading-relaxed mb-2">
+                                                                                BEPSI-K 척도는 5개 문항의 단순 합계(총점)와 1~5점 척도 환산 평균 점수를 분별하여 평가합니다.
+                                                                            </p>
+                                                                            <div className="grid grid-cols-2 gap-2 text-xs">
+                                                                                <div className="bg-white p-2 rounded-lg border border-amber-200/70">
+                                                                                    <span className="text-[10px] text-slate-400 block">문항 합계 (Raw)</span>
+                                                                                    <strong className="text-slate-800 font-bold">{bepsiDisplay.totalLabel}</strong>
+                                                                                </div>
+                                                                                <div className="bg-white p-2 rounded-lg border border-amber-200/70">
+                                                                                    <span className="text-[10px] text-slate-400 block">평균 점수 (Mean)</span>
+                                                                                    <strong className="text-amber-700 font-bold">{bepsiDisplay.meanLabel}</strong>
+                                                                                </div>
                                                                             </div>
                                                                         </div>
-                                                                    </div>
-                                                                ) : (
+                                                                    );
+                                                                })() : (
                                                                     <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-center">
                                                                         <span className="text-xs font-bold text-slate-700 block mb-1">
                                                                             문항 응답 세부 내역
@@ -3595,12 +3601,18 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     </div>
                                                 </div>
 
-                                                {/* Stage 3 */}
-                                                <div className="relative">
-                                                    <div className="absolute -left-6 top-0.5 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white shadow-sm flex items-center justify-center text-white text-[8px]">✓</div>
-                                                    <div className="text-xs font-bold text-slate-800">A4 공문 서식 선별결과지 PDF 생성 및 첨부 완료</div>
-                                                    <div className="text-[11px] text-slate-400">SHA-256 해시 검증 통과 및 내부 뷰어 링크 연결</div>
-                                                </div>
+                                                {(() => {
+                                                    const stage3 = resolveSurveyReportStage3(currentSelectedItem as any);
+                                                    return (
+                                                        <div className="relative">
+                                                            <div className={`absolute -left-6 top-0.5 w-4 h-4 rounded-full border-2 border-white shadow-sm flex items-center justify-center text-white text-[8px] ${stage3.badgeClass}`}>
+                                                                {stage3.symbol}
+                                                            </div>
+                                                            <div className="text-xs font-bold text-slate-800">{stage3.title}</div>
+                                                            <div className="text-[11px] text-slate-400">{stage3.subtitle}</div>
+                                                        </div>
+                                                    );
+                                                })()}
 
                                                 {/* Stage 4: Assignment */}
                                                 <div className="relative">

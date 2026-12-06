@@ -1,20 +1,23 @@
 import { parseAllowedOrigins } from '../config/corsPolicy.js';
 
-/**
- * server/auth/csrfProtection.js
- * Origin verification & cross-site mutation defense middleware.
- * Strictly enforces Origin allowlist and strict Content-Type for auth endpoints.
- */
+function isTokenAuthenticatedHelperCall(req) {
+    const fullPath = `${req.baseUrl || ''}${req.path || ''}`.toLowerCase().replace(/\/+$/, '');
+    if (fullPath === '/api/mhis/helper/session' || fullPath === '/mhis/helper/session') {
+        return Boolean(req.headers['x-helper-code']);
+    }
+    if (fullPath === '/api/software/pcs/helper-report' || fullPath === '/software/pcs/helper-report') {
+        return Boolean(req.headers['x-helper-token']);
+    }
+    return false;
+}
 
 export function verifyStateChangingOrigin(req, res, next) {
     const method = req.method.toUpperCase();
 
-    // Safe read-only methods are not state-changing mutations
     if (['GET', 'HEAD', 'OPTIONS'].includes(method)) {
         return next();
     }
 
-    // 1. Sec-Fetch-Site check: immediate defense against cross-site requests
     const secFetchSite = req.headers['sec-fetch-site'];
     if (secFetchSite === 'cross-site') {
         return res.status(403).json({
@@ -25,15 +28,13 @@ export function verifyStateChangingOrigin(req, res, next) {
         });
     }
 
-    // 2. Origin-less mutation policy in production
     const origin = req.headers['origin'];
     const host = req.headers['host'];
     const isProd = process.env.NODE_ENV === 'production';
     const allowOriginless = process.env.ALLOW_ORIGINLESS_MUTATIONS === 'true';
 
     if (!origin) {
-        // In strict production, an origin-less mutating request is blocked unless explicitly enabled or verified same-origin
-        if (isProd && !allowOriginless && secFetchSite !== 'same-origin') {
+        if (isProd && !allowOriginless && secFetchSite !== 'same-origin' && !isTokenAuthenticatedHelperCall(req)) {
             return res.status(403).json({
                 error: {
                     code: 'ORIGIN_REQUIRED',
@@ -42,7 +43,6 @@ export function verifyStateChangingOrigin(req, res, next) {
             });
         }
     } else {
-        // 3. Origin header verification against Host and CORS allowlist
         const cleanOrigin = origin.trim().replace(/\/+$/, '');
         const allowed = parseAllowedOrigins();
 
@@ -67,9 +67,6 @@ export function verifyStateChangingOrigin(req, res, next) {
         }
     }
 
-    // 4. Strict Content-Type enforcement for auth endpoints
-    // Login strictly requires application/json (charset allowed); multipart, urlencoded, text/plain rejected.
-    // Logout permits application/json or bodyless POST; multipart, urlencoded, text/plain strictly rejected.
     const rawContentType = req.headers['content-type'] || '';
     const contentType = rawContentType.toLowerCase().trim();
     const reqPath = (req.path || '').toLowerCase();
@@ -83,7 +80,6 @@ export function verifyStateChangingOrigin(req, res, next) {
     ];
 
     if (['POST', 'PUT', 'PATCH'].includes(method)) {
-        // Explicitly block dangerous or legacy form formats
         if (FORBIDDEN_CONTENT_TYPES.some(t => contentType.startsWith(t))) {
             return res.status(415).json({
                 error: {
@@ -94,7 +90,6 @@ export function verifyStateChangingOrigin(req, res, next) {
         }
 
         if (isLogin) {
-            // Login requires a valid JSON payload with application/json (charset allowed)
             if (!contentType.startsWith('application/json')) {
                 return res.status(415).json({
                     error: {
@@ -104,7 +99,6 @@ export function verifyStateChangingOrigin(req, res, next) {
                 });
             }
         } else if (isLogout) {
-            // Logout permits no content-type (bodyless) OR application/json
             if (contentType && !contentType.startsWith('application/json')) {
                 return res.status(415).json({
                     error: {

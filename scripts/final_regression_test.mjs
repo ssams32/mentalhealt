@@ -56,7 +56,7 @@ async function runRegressionTests() {
         console.log('\n--- Test 3: Business Logic Accuracy ---');
         
         // Find a specific member if possible, otherwise use the first one
-        const member = Object.values(fData.data).find(m => m.memberName === '김준삼') || Object.values(fData.data)[0];
+        const member = Object.values(fData.data).find(m => m.memberName === '홍길동') || Object.values(fData.data)[0];
         console.log(`👤 Testing Logic for: ${member.memberName}`);
 
         // Test C & D: Target Count Logic (Merged segments)

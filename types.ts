@@ -551,12 +551,24 @@ export interface CountDiagnostics {
     unmatchedFiles?: string[];
 }
 
+export interface ISPAchievement {
+    memberId: string;
+    memberName: string;
+    registrationNo?: string;
+    managementCategory: string;
+    targetSessions: number;
+    actualSessions: number;
+    achievementRate: number;
+    status: 'success' | 'warning' | 'fail';
+    statusText?: string;
+}
+
 export interface AnalysisResult {
     counselorPerformance: CounselorPerformance[];
     memberPerformance: MemberPerformance[];
     ispExpiringMembers: ISPExpiringMember[];
     ispPlans: IspPlan[];
-    ispAchievement?: any[]; // Defined as any[] for legacy support, use specialized types for new features
+    ispAchievement?: ISPAchievement[];
     briefingMembers?: BriefingMember[];
     deregisteredRegNos?: string[]; // 등퇴록대장 퇴록_리스트의 회원등록번호(정규화) — 풀브리핑 제외용
     registrations?: RegistrationEntry[];

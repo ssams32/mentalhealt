@@ -1,8 +1,3 @@
-/**
- * server/voice-calls/voiceCallRouter.js
- * Express REST API Router for Voice Call Management & Classification.
- */
-
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -11,7 +6,9 @@ import {
     CALL_CATEGORY,
     ASSIGNMENT_STATUS,
     REVIEW_STATUS,
-    INTAKE_VALIDATION_STATUS
+    INTAKE_VALIDATION_STATUS,
+    AUDIO_INTAKE_SOURCE,
+    SUBJECT_TYPE
 } from './voiceCallConstants.js';
 import {
     JOYCALL_CANONICAL_RECORD_TYPES,
@@ -19,33 +16,22 @@ import {
     JOYCALL_CLASSIFICATION_STATUS
 } from '../joycall-intake/joyCallIntakeConstants.js';
 import { requireVoiceAiAccess } from '../permissions/permissionMiddleware.js';
+import { VOICE_CAPABILITIES, hasVoiceCapability } from '../permissions/voiceCapabilities.js';
+import { authorizeResourceAccess } from '../permissions/resourceScope.js';
+import { resolveCanonicalDepartmentId } from '../permissions/canonicalDepartment.js';
+import { ACCESS_SCOPE_TYPE, VOICE_ACCESS_CAPABILITIES } from '../voice-access/voiceAccessConstants.js';
+import { isValidId, projectVoiceCallForClient } from './voiceCallValidator.js';
 
-/**
- * Factory to create VoiceCall API Router with injected dependencies.
- * 
- * @param {Object} deps
- * @param {Function} deps.requireAuth
- * @param {import('./voiceCallRepository.js').VoiceCallRepository} deps.voiceCallRepository
- * @param {import('../joycall-intake/joyCallIntakeRepository.js').JoyCallIntakeRepository} [deps.joyCallIntakeRepository]
- * @param {import('../joycall-intake/joyCallIntakeCoordinator.js').JoyCallIntakeCoordinator} [deps.joyCallIntakeCoordinator]
- * @param {string} [deps.privateAudioDir]
- * @param {string} [deps.joyCallIncomingDir]
- * @param {Function} [deps.getData]
- * @param {Function} [deps.persistData]
- * @param {Function} [deps.auditLogger]
- * @returns {express.Router}
- */
 export function createVoiceCallRouter(deps = {}) {
     const {
         requireAuth,
         voiceCallRepository,
-        joyCallIntakeRepository,
-        joyCallIntakeCoordinator,
         privateAudioDir,
         joyCallIncomingDir,
         getData,
-        persistData,
-        auditLogger
+        auditLogger,
+        voiceAccessAuthorizer = null,
+        voiceSystemEnabled
     } = deps;
 
     if (!voiceCallRepository) {
@@ -54,25 +40,162 @@ export function createVoiceCallRouter(deps = {}) {
 
     const router = express.Router();
 
-    // Universal authentication requirement for voice calls
+    const recordAudit = (entry) => {
+        if (typeof auditLogger === 'function') {
+            auditLogger(entry);
+        }
+    };
+
+    const isVoiceEnabled = () => {
+        if (voiceSystemEnabled !== undefined) {
+            return Boolean(voiceSystemEnabled);
+        }
+        return String(process.env.VOICE_SYSTEM_ENABLED || '').toLowerCase() === 'true';
+    };
+
+    const normalizeCallForScope = (call) => ({
+        ...call,
+        assignedDepartment: call.assignedDepartmentId || call.owningDepartmentId || call.assignedDepartment
+    });
+
+    const isCallWithinEffectiveScope = (user, call, action, effectiveScope) => {
+        const scopeAuth = authorizeResourceAccess(user, normalizeCallForScope(call), action);
+        if (!scopeAuth.allowed) return false;
+        if (!effectiveScope || !effectiveScope.allowed) return false;
+
+        if (effectiveScope.type === ACCESS_SCOPE_TYPE.ALL) {
+            return true;
+        }
+        if (effectiveScope.type === ACCESS_SCOPE_TYPE.DEPARTMENT) {
+            const rawDept = call.assignedDepartmentId || call.owningDepartmentId || call.assignedDepartment;
+            const callDept = resolveCanonicalDepartmentId(rawDept);
+            const grantDept = resolveCanonicalDepartmentId(effectiveScope.departmentId);
+            return Boolean(callDept && grantDept && callDept === grantDept);
+        }
+        if (effectiveScope.type === ACCESS_SCOPE_TYPE.ASSIGNED_ONLY) {
+            return Boolean(call.assignedUserId && String(call.assignedUserId) === String(user.id));
+        }
+        return false;
+    };
+
     router.use(requireAuth);
+
+    router.use(async (req, res, next) => {
+        const actorUserId = req.auth?.id || 'unknown';
+        if (!isVoiceEnabled() || !voiceAccessAuthorizer) {
+            recordAudit({
+                actorUserId,
+                action: 'VOICE_ACCESS_DENIED',
+                result: 'ERROR',
+                reasonCode: 'VOICE_SYSTEM_UNAVAILABLE'
+            });
+            return res.status(503).json({
+                error: {
+                    code: 'VOICE_SYSTEM_UNAVAILABLE',
+                    message: '음성 통화 기능이 비활성화되어 있습니다.'
+                }
+            });
+        }
+
+        const gate = await voiceAccessAuthorizer.canAccessVoiceSystem(req.auth);
+        if (!gate.allowed) {
+            recordAudit({
+                actorUserId,
+                action: 'VOICE_ACCESS_DENIED',
+                result: 'DENIED',
+                reasonCode: gate.reason || 'VOICE_ACCESS_FORBIDDEN'
+            });
+            return res.status(403).json({
+                error: {
+                    code: 'VOICE_ACCESS_FORBIDDEN',
+                    message: '음성 시스템 접근 권한이 없습니다.'
+                }
+            });
+        }
+
+        const effectiveScope = voiceAccessAuthorizer.resolveEffectiveScope(req.auth, gate.grant);
+        if (!effectiveScope.allowed) {
+            recordAudit({
+                actorUserId,
+                action: 'VOICE_ACCESS_DENIED',
+                result: 'DENIED',
+                reasonCode: effectiveScope.reason || 'SCOPE_DENIED'
+            });
+            return res.status(403).json({
+                error: {
+                    code: 'VOICE_ACCESS_FORBIDDEN',
+                    message: '음성 시스템 범위 권한이 없습니다.'
+                }
+            });
+        }
+
+        req.voiceGrant = gate.grant;
+        req.voiceEffectiveScope = effectiveScope;
+        req.voiceEffectiveCapabilities = voiceAccessAuthorizer.getEffectiveCapabilities(req.auth, gate.grant);
+        return next();
+    });
+
+    const requireRouteCapabilities = ({ roleCaps = [], grantCaps = [] }) => (req, res, next) => {
+        const hasRoleCap = roleCaps.length === 0 || roleCaps.some(c => hasVoiceCapability(req.auth, c));
+        const effectiveCaps = Array.isArray(req.voiceEffectiveCapabilities) ? req.voiceEffectiveCapabilities : [];
+        const hasGrantCap = grantCaps.length === 0 || grantCaps.some(c => effectiveCaps.includes(c));
+
+        if (!hasRoleCap || !hasGrantCap) {
+            recordAudit({
+                actorUserId: req.auth?.id || 'unknown',
+                targetId: req.params?.id || '-',
+                action: 'VOICE_CAPABILITY_DENIED',
+                result: 'DENIED',
+                reasonCode: !hasRoleCap ? 'ROLE_CAPABILITY_DENIED' : 'GRANT_CAPABILITY_DENIED'
+            });
+            return res.status(403).json({
+                error: {
+                    code: 'FORBIDDEN',
+                    message: '이 작업을 수행할 음성 통화 권한이 없습니다.'
+                }
+            });
+        }
+        return next();
+    };
+
+    const readGuard = requireRouteCapabilities({
+        roleCaps: [VOICE_CAPABILITIES.READ_DEPARTMENT, VOICE_CAPABILITIES.READ_ASSIGNED],
+        grantCaps: [VOICE_ACCESS_CAPABILITIES.VIEW, VOICE_CAPABILITIES.READ_DEPARTMENT, VOICE_CAPABILITIES.READ_ASSIGNED]
+    });
+
+    const reviewGuard = requireRouteCapabilities({
+        roleCaps: [VOICE_CAPABILITIES.REVIEW_SUMMARY, VOICE_CAPABILITIES.CONVERT_ADMINISTRATIVE],
+        grantCaps: [VOICE_ACCESS_CAPABILITIES.REVIEW, VOICE_CAPABILITIES.REVIEW_SUMMARY, VOICE_CAPABILITIES.CONVERT_ADMINISTRATIVE]
+    });
+
+    const linkGuard = requireRouteCapabilities({
+        roleCaps: [VOICE_CAPABILITIES.LINK_SUBJECT],
+        grantCaps: [VOICE_ACCESS_CAPABILITIES.REVIEW, VOICE_CAPABILITIES.LINK_SUBJECT, VOICE_ACCESS_CAPABILITIES.VIEW]
+    });
+
+    const manageGuard = requireRouteCapabilities({
+        roleCaps: [VOICE_CAPABILITIES.MANAGE_SETTINGS],
+        grantCaps: [VOICE_ACCESS_CAPABILITIES.MANAGE_ACCESS, VOICE_ACCESS_CAPABILITIES.UPLOAD, VOICE_CAPABILITIES.MANAGE_SETTINGS]
+    });
+
     const voiceAiGuard = requireVoiceAiAccess({ auditLogger });
 
-    // 1. GET /api/voice-calls/stats - 통화 분류 및 처리 현황 통계 (일반 업무: requireAuth)
-    router.get('/stats', (req, res) => {
+    router.get('/stats', readGuard, (req, res) => {
         try {
-            const records = voiceCallRepository.list({ includeDeleted: false });
-            
+            const records = voiceCallRepository
+                .list({ includeDeleted: false })
+                .filter(r => isCallWithinEffectiveScope(req.auth, r, 'read', req.voiceEffectiveScope));
+
             const stats = {
                 total: records.length,
-                pendingClassification: 0, // 분류 대기
-                administrative: 0,        // 행정전화
-                individualCounseling: 0,  // 개별상담
-                intakeCounseling: 0,      // 접수상담
-                totalCounseling: 0,       // 상담전화 합계
-                unassigned: 0,            // 담당자 미배정
-                assigned: 0,              // 담당자 배정 완료
-                linkedToReferral: 0       // 의뢰대장 연동 완료
+                pendingClassification: 0,
+                administrative: 0,
+                individualCounseling: 0,
+                intakeCounseling: 0,
+                totalCounseling: 0,
+                unassigned: 0,
+                assigned: 0,
+                linkedToReferral: 0
             };
 
             for (const r of records) {
@@ -94,7 +217,7 @@ export function createVoiceCallRouter(deps = {}) {
                     stats.totalCounseling++;
                 }
 
-                if (r.assignmentStatus === ASSIGNMENT_STATUS.ASSIGNED || r.assignedUserId) {
+                if (r.assignmentStatus === ASSIGNMENT_STATUS.ASSIGNED || r.assignmentStatus === ASSIGNMENT_STATUS.REASSIGNED || r.assignedUserId) {
                     stats.assigned++;
                 } else {
                     stats.unassigned++;
@@ -108,26 +231,26 @@ export function createVoiceCallRouter(deps = {}) {
             res.json(stats);
         } catch (err) {
             console.error('Error fetching voice call stats:', err);
-            res.status(500).json({ error: '통화 통계 조회 중 오류가 발생했습니다: ' + err.message });
+            res.status(500).json({ error: '통화 통계 조회 중 오류가 발생했습니다.' });
         }
     });
 
-    // 2. GET /api/voice-calls - 통화 목록 조회 (필터링 & 검색)
-    router.get('/', requireAuth, (req, res) => {
+    router.get('/', readGuard, (req, res) => {
         try {
             const {
-                tab,            // 'all' | 'pending' | 'administrative' | 'individual' | 'intake' | 'completed'
-                category,       // specific category filter
-                assignment,     // 'all' | 'assigned' | 'unassigned'
-                search,         // keyword search (filename, caller, notes, client)
+                tab,
+                category,
+                assignment,
+                search,
                 startDate,
                 endDate,
                 department
             } = req.query;
 
-            let records = voiceCallRepository.list({ includeDeleted: false });
+            let records = voiceCallRepository
+                .list({ includeDeleted: false })
+                .filter(r => isCallWithinEffectiveScope(req.auth, r, 'read', req.voiceEffectiveScope));
 
-            // 탭 필터링
             if (tab && tab !== 'all') {
                 if (tab === 'pending') {
                     records = records.filter(r => !r.callRecordType || r.classificationStatus === 'pending' || r.callCategory === 'unknown');
@@ -140,28 +263,28 @@ export function createVoiceCallRouter(deps = {}) {
                 } else if (tab === 'counseling') {
                     records = records.filter(r => r.callRecordType === 'individual_counseling' || r.callRecordType === 'intake_counseling' || r.callCategory === 'clinical');
                 } else if (tab === 'completed') {
-                    records = records.filter(r => r.classificationStatus === 'classified' && r.assignmentStatus === ASSIGNMENT_STATUS.ASSIGNED);
+                    records = records.filter(r => r.classificationStatus === 'classified' && (r.assignmentStatus === ASSIGNMENT_STATUS.ASSIGNED || r.assignmentStatus === ASSIGNMENT_STATUS.REASSIGNED));
                 }
             }
 
-            // 개별 카테고리 필터
             if (category && category !== 'all') {
                 records = records.filter(r => r.callRecordType === category || r.callCategory === category);
             }
 
-            // 배정 여부 필터
             if (assignment === 'assigned') {
-                records = records.filter(r => r.assignmentStatus === ASSIGNMENT_STATUS.ASSIGNED || r.assignedUserId);
+                records = records.filter(r => r.assignmentStatus === ASSIGNMENT_STATUS.ASSIGNED || r.assignmentStatus === ASSIGNMENT_STATUS.REASSIGNED || r.assignedUserId);
             } else if (assignment === 'unassigned') {
-                records = records.filter(r => r.assignmentStatus !== ASSIGNMENT_STATUS.ASSIGNED && !r.assignedUserId);
+                records = records.filter(r => r.assignmentStatus !== ASSIGNMENT_STATUS.ASSIGNED && r.assignmentStatus !== ASSIGNMENT_STATUS.REASSIGNED && !r.assignedUserId);
             }
 
-            // 부서 필터
             if (department && department !== 'all') {
-                records = records.filter(r => r.assignedDepartmentId === department || r.owningDepartmentId === department);
+                const targetDept = resolveCanonicalDepartmentId(String(department));
+                records = records.filter(r => {
+                    const callDept = resolveCanonicalDepartmentId(r.assignedDepartmentId || r.owningDepartmentId);
+                    return callDept === targetDept || r.assignedDepartmentId === department || r.owningDepartmentId === department;
+                });
             }
 
-            // 날짜 범위 필터
             if (startDate) {
                 records = records.filter(r => (r.receivedAt || r.createdAt) >= startDate);
             }
@@ -170,10 +293,9 @@ export function createVoiceCallRouter(deps = {}) {
                 records = records.filter(r => (r.receivedAt || r.createdAt) < nextDay);
             }
 
-            // 검색어 필터
             if (search && String(search).trim()) {
                 const q = String(search).trim().toLowerCase();
-                records = records.filter(r => 
+                records = records.filter(r =>
                     (r.originalFileName && r.originalFileName.toLowerCase().includes(q)) ||
                     (r.callerPhoneNumber && r.callerPhoneNumber.includes(q)) ||
                     (r.clientName && r.clientName.toLowerCase().includes(q)) ||
@@ -183,50 +305,61 @@ export function createVoiceCallRouter(deps = {}) {
                 );
             }
 
-            // 최신 통화 일시 역순 정렬
             records.sort((a, b) => new Date(b.receivedAt || b.createdAt).getTime() - new Date(a.receivedAt || a.createdAt).getTime());
 
+            const projectedCalls = records.map(r => projectVoiceCallForClient(r, req.auth));
+
             res.json({
-                total: records.length,
-                calls: records
+                total: projectedCalls.length,
+                calls: projectedCalls
             });
         } catch (err) {
             console.error('Error listing voice calls:', err);
-            res.status(500).json({ error: '통화 목록 조회 중 오류가 발생했습니다: ' + err.message });
+            res.status(500).json({ error: '통화 목록 조회 중 오류가 발생했습니다.' });
         }
     });
 
-    // 3. GET /api/voice-calls/:id - 단일 통화 상세 조회
-    router.get('/:id', (req, res) => {
+    router.get('/:id', readGuard, (req, res) => {
         try {
-            const call = voiceCallRepository.findById(req.params.id);
-            if (!call) {
-                return res.status(404).json({ error: '통화 녹음 정보를 찾을 수 없습니다.' });
+            if (!isValidId(req.params.id)) {
+                return res.status(400).json({ error: { code: 'INVALID_ID_FORMAT', message: '잘못된 식별자 형식입니다.' } });
             }
-            if (typeof auditLogger === 'function') {
-                auditLogger({
+            const call = voiceCallRepository.findById(req.params.id);
+            if (!call || !isCallWithinEffectiveScope(req.auth, call, 'read', req.voiceEffectiveScope)) {
+                recordAudit({
                     actorUserId: req.auth?.id || 'unknown',
                     targetId: req.params.id,
-                    action: 'VOICE_RECORDING_VIEWED',
-                    result: 'SUCCESS'
+                    action: 'VOICE_RECORDING_VIEW_DENIED',
+                    result: 'DENIED',
+                    reasonCode: !call ? 'NOT_FOUND' : 'SCOPE_DENIED'
                 });
+                return res.status(404).json({ error: '통화 녹음 정보를 찾을 수 없습니다.' });
             }
-            res.json(call);
+            recordAudit({
+                actorUserId: req.auth?.id || 'unknown',
+                targetId: req.params.id,
+                action: 'VOICE_RECORDING_VIEWED',
+                result: 'SUCCESS'
+            });
+            res.json(projectVoiceCallForClient(call, req.auth));
         } catch (err) {
-            res.status(500).json({ error: '통화 정보 조회 실패: ' + err.message });
+            res.status(500).json({ error: '통화 정보 조회 실패' });
         }
     });
 
-    // 4. POST /api/voice-calls/:id/classify - 수동 분류 (행정전화 / 개별상담 / 접수상담)
-    router.post('/:id/classify', requireAuth, async (req, res) => {
+    router.post('/:id/classify', reviewGuard, async (req, res) => {
         try {
             const { id } = req.params;
+            if (!isValidId(id)) {
+                return res.status(400).json({ error: { code: 'INVALID_ID_FORMAT', message: '잘못된 식별자 형식입니다.' } });
+            }
+
             const {
-                callRecordType, // 'administrative_call' | 'individual_counseling' | 'intake_counseling'
+                callRecordType,
                 notes,
                 callerPhoneNumber,
                 clientName
-            } = req.body;
+            } = req.body || {};
 
             const validTypes = [
                 JOYCALL_CANONICAL_RECORD_TYPES.ADMINISTRATIVE_CALL,
@@ -240,8 +373,27 @@ export function createVoiceCallRouter(deps = {}) {
                 });
             }
 
+            if (
+                callRecordType === JOYCALL_CANONICAL_RECORD_TYPES.ADMINISTRATIVE_CALL &&
+                !hasVoiceCapability(req.auth, VOICE_CAPABILITIES.CONVERT_ADMINISTRATIVE)
+            ) {
+                recordAudit({
+                    actorUserId: req.auth?.id || 'unknown',
+                    targetId: id,
+                    action: 'VOICE_CLASSIFY_DENIED',
+                    result: 'DENIED',
+                    reasonCode: 'CONVERT_ADMINISTRATIVE_DENIED'
+                });
+                return res.status(403).json({
+                    error: {
+                        code: 'FORBIDDEN',
+                        message: '행정전화 전환 권한이 없습니다.'
+                    }
+                });
+            }
+
             const current = voiceCallRepository.findById(id);
-            if (!current) {
+            if (!current || !isCallWithinEffectiveScope(req.auth, current, 'review', req.voiceEffectiveScope)) {
                 return res.status(404).json({ error: '해당 통화 기록을 찾을 수 없습니다.' });
             }
 
@@ -249,47 +401,52 @@ export function createVoiceCallRouter(deps = {}) {
             const staffUserName = req.auth?.name || req.auth?.username || '담당자';
             const nowIso = new Date().toISOString();
 
-            // Mapping to high-level callCategory
             let callCategory = CALL_CATEGORY.ADMINISTRATIVE;
-            if (callRecordType === JOYCALL_CANONICAL_RECORD_TYPES.INDIVIDUAL_COUNSELING || 
-                callRecordType === JOYCALL_CANONICAL_RECORD_TYPES.INTAKE_COUNSELING) {
+            if (
+                callRecordType === JOYCALL_CANONICAL_RECORD_TYPES.INDIVIDUAL_COUNSELING ||
+                callRecordType === JOYCALL_CANONICAL_RECORD_TYPES.INTAKE_COUNSELING
+            ) {
                 callCategory = CALL_CATEGORY.CLINICAL;
             }
 
-            const updated = await voiceCallRepository.update(id, (existing) => {
-                existing.callRecordType = callRecordType;
-                existing.callCategory = callCategory;
-                existing.classificationStatus = JOYCALL_CLASSIFICATION_STATUS.CLASSIFIED;
-                existing.classificationMethod = JOYCALL_CANONICAL_CLASSIFICATION_METHODS.STAFF_SELECTED;
-                existing.classifiedByUserId = staffUserId;
-                existing.classifiedByUserName = staffUserName;
-                existing.classifiedAt = nowIso;
-                if (notes !== undefined) existing.notes = String(notes).trim();
-                if (callerPhoneNumber) existing.callerPhoneNumber = String(callerPhoneNumber).trim();
-                if (clientName) existing.clientName = String(clientName).trim();
-                existing.updatedAt = nowIso;
-            });
+            const metadataUpdates = {
+                callRecordType,
+                callCategory,
+                classificationStatus: JOYCALL_CLASSIFICATION_STATUS.CLASSIFIED,
+                classificationMethod: JOYCALL_CANONICAL_CLASSIFICATION_METHODS.STAFF_SELECTED,
+                classifiedByUserId: staffUserId,
+                classifiedByUserName: staffUserName,
+                classifiedAt: nowIso,
+            };
+            if (notes !== undefined) metadataUpdates.notes = String(notes).trim();
+            if (callerPhoneNumber) metadataUpdates.callerPhoneNumber = String(callerPhoneNumber).trim();
+            if (clientName) metadataUpdates.clientName = String(clientName).trim();
+
+            const updated = await voiceCallRepository.updateMetadata(id, current.version, metadataUpdates);
 
             res.json({
                 success: true,
                 message: '통화 분류가 성공적으로 완료되었습니다.',
-                call: updated
+                call: projectVoiceCallForClient(updated, req.auth)
             });
         } catch (err) {
             console.error('Error classifying voice call:', err);
-            res.status(500).json({ error: '통화 분류 처리 중 오류 발생: ' + err.message });
+            res.status(err.status || 500).json({ error: '통화 분류 처리 중 오류가 발생했습니다.' });
         }
     });
 
-    // 5. POST /api/voice-calls/:id/assign - 담당자 및 담당 부서 배정
-    router.post('/:id/assign', requireAuth, async (req, res) => {
+    router.post('/:id/assign', async (req, res) => {
         try {
             const { id } = req.params;
+            if (!isValidId(id)) {
+                return res.status(400).json({ error: { code: 'INVALID_ID_FORMAT', message: '잘못된 식별자 형식입니다.' } });
+            }
+
             const {
-                assignedDepartmentId, // e.g. '증진팀' | '회복팀' | '자살예방센터'
-                assignedUserId,       // e.g. 'user_jin'
-                assignedUserName      // e.g. '김화자'
-            } = req.body;
+                assignedDepartmentId,
+                assignedUserId,
+                assignedUserName
+            } = req.body || {};
 
             if (!assignedDepartmentId && !assignedUserId) {
                 return res.status(400).json({ error: '배정할 부서 또는 담당자 정보가 필요합니다.' });
@@ -300,72 +457,134 @@ export function createVoiceCallRouter(deps = {}) {
                 return res.status(404).json({ error: '해당 통화 기록을 찾을 수 없습니다.' });
             }
 
-            const nowIso = new Date().toISOString();
-            const operatorId = req.auth?.id || req.auth?.username || 'operator';
+            const isReassign = Boolean(
+                current.assignedUserId ||
+                current.assignmentStatus === ASSIGNMENT_STATUS.ASSIGNED ||
+                current.assignmentStatus === ASSIGNMENT_STATUS.REASSIGNED
+            );
+            const requiredCap = isReassign ? VOICE_CAPABILITIES.REASSIGN : VOICE_CAPABILITIES.ASSIGN;
+            const actionName = isReassign ? 'reassign' : 'assign';
 
-            const updated = await voiceCallRepository.update(id, (existing) => {
-                if (assignedDepartmentId) existing.assignedDepartmentId = assignedDepartmentId;
-                if (assignedUserId) existing.assignedUserId = assignedUserId;
-                if (assignedUserName) existing.assignedUserName = assignedUserName;
-                existing.assignmentStatus = ASSIGNMENT_STATUS.ASSIGNED;
-                existing.assignmentChangedAt = nowIso;
-                existing.assignmentChangedBy = operatorId;
-                existing.updatedAt = nowIso;
+            const effectiveCaps = Array.isArray(req.voiceEffectiveCapabilities) ? req.voiceEffectiveCapabilities : [];
+            if (!hasVoiceCapability(req.auth, requiredCap) || !effectiveCaps.includes(requiredCap)) {
+                recordAudit({
+                    actorUserId: req.auth?.id || 'unknown',
+                    targetId: id,
+                    action: 'VOICE_ASSIGN_DENIED',
+                    result: 'DENIED',
+                    reasonCode: 'CAPABILITY_DENIED'
+                });
+                return res.status(403).json({
+                    error: {
+                        code: 'FORBIDDEN',
+                        message: '담당자 배정 권한이 없습니다.'
+                    }
+                });
+            }
+
+            if (!isCallWithinEffectiveScope(req.auth, current, actionName, req.voiceEffectiveScope)) {
+                return res.status(404).json({ error: '해당 통화 기록을 찾을 수 없습니다.' });
+            }
+
+            if (req.voiceEffectiveScope.type === ACCESS_SCOPE_TYPE.DEPARTMENT && assignedDepartmentId) {
+                const targetDept = resolveCanonicalDepartmentId(assignedDepartmentId);
+                const ownDept = resolveCanonicalDepartmentId(req.voiceEffectiveScope.departmentId);
+                if (!targetDept || targetDept !== ownDept) {
+                    return res.status(403).json({
+                        error: {
+                            code: 'FORBIDDEN',
+                            message: '타 부서로 통화를 배정할 수 없습니다.'
+                        }
+                    });
+                }
+            }
+
+            const operatorId = req.auth?.id || req.auth?.username || 'operator';
+            let updated = await voiceCallRepository.applyAssignmentChange({
+                callId: id,
+                operationId: crypto.randomUUID(),
+                expectedVersion: current.version,
+                nextDepartmentId: assignedDepartmentId !== undefined ? assignedDepartmentId : current.assignedDepartmentId,
+                nextUserId: assignedUserId !== undefined ? assignedUserId : current.assignedUserId,
+                assignmentStatus: isReassign ? ASSIGNMENT_STATUS.REASSIGNED : ASSIGNMENT_STATUS.ASSIGNED,
+                actorUserId: operatorId
             });
+
+            if (assignedUserName !== undefined) {
+                updated = await voiceCallRepository.updateMetadata(id, updated.version, {
+                    assignedUserName: String(assignedUserName).trim()
+                });
+            }
 
             res.json({
                 success: true,
                 message: '담당자가 성공적으로 배정되었습니다.',
-                call: updated
+                call: projectVoiceCallForClient(updated, req.auth)
             });
         } catch (err) {
             console.error('Error assigning voice call:', err);
-            res.status(500).json({ error: '담당자 배정 실패: ' + err.message });
+            res.status(err.status || 500).json({ error: '담당자 배정 실패' });
         }
     });
 
-    // 6. POST /api/voice-calls/:id/link - 의뢰대장 내담자 연동
-    router.post('/:id/link', requireAuth, async (req, res) => {
+    router.post('/:id/link', linkGuard, async (req, res) => {
         try {
             const { id } = req.params;
+            if (!isValidId(id)) {
+                return res.status(400).json({ error: { code: 'INVALID_ID_FORMAT', message: '잘못된 식별자 형식입니다.' } });
+            }
+
             const {
                 referralId,
                 refNo,
                 clientId,
                 clientName
-            } = req.body;
+            } = req.body || {};
 
             const current = voiceCallRepository.findById(id);
-            if (!current) {
+            if (!current || !isCallWithinEffectiveScope(req.auth, current, 'link', req.voiceEffectiveScope)) {
                 return res.status(404).json({ error: '해당 통화 기록을 찾을 수 없습니다.' });
             }
 
-            const nowIso = new Date().toISOString();
-            const updated = await voiceCallRepository.update(id, (existing) => {
-                if (referralId) existing.referralId = referralId;
-                if (refNo) existing.refNo = refNo;
-                if (clientId) existing.clientId = clientId;
-                if (clientName) existing.clientName = clientName;
-                existing.subjectLinkStatus = 'linked';
-                existing.updatedAt = nowIso;
-            });
+            const updates = {
+                subjectLinkStatus: 'linked'
+            };
+            if (referralId) updates.referralId = String(referralId);
+            if (refNo) updates.refNo = String(refNo);
+            if (clientId) updates.clientId = String(clientId);
+            if (clientName) updates.clientName = String(clientName);
+            const resolvedSubjectId = referralId || refNo || clientId || current.subjectId;
+            if (resolvedSubjectId) {
+                updates.subjectType = SUBJECT_TYPE.REFERRAL;
+                updates.subjectId = String(resolvedSubjectId);
+            }
+
+            const updated = await voiceCallRepository.updateMetadata(id, current.version, updates);
 
             res.json({
                 success: true,
                 message: '의뢰대장 내담자와 성공적으로 연결되었습니다.',
-                call: updated
+                call: projectVoiceCallForClient(updated, req.auth)
             });
         } catch (err) {
             console.error('Error linking voice call to referral:', err);
-            res.status(500).json({ error: '의뢰 연동 실패: ' + err.message });
+            res.status(err.status || 500).json({ error: '의뢰 연동 실패' });
         }
     });
 
-    // 7. POST /api/voice-calls/sync - 조이콜 NAS incoming 녹음 동기화 실행
-    router.post('/sync', requireAuth, async (req, res) => {
+    router.post('/sync', manageGuard, async (req, res) => {
         try {
+            if (req.auth?.role !== 'admin') {
+                return res.status(403).json({
+                    error: {
+                        code: 'FORBIDDEN',
+                        message: '관리자만 동기화를 실행할 수 있습니다.'
+                    }
+                });
+            }
+
             const incomingDir = joyCallIncomingDir || (privateAudioDir ? path.resolve(privateAudioDir, '..', 'incoming-voice') : null);
-            
+
             if (!incomingDir || !fs.existsSync(incomingDir)) {
                 if (incomingDir) fs.mkdirSync(incomingDir, { recursive: true });
                 return res.json({
@@ -376,7 +595,6 @@ export function createVoiceCallRouter(deps = {}) {
                 });
             }
 
-            // Scan files in incoming directory
             const files = fs.readdirSync(incomingDir)
                 .filter(f => !f.startsWith('.') && !f.endsWith('.uploading') && !f.endsWith('.tmp'))
                 .filter(f => ['.wav', '.mp3', '.m4a'].includes(path.extname(f).toLowerCase()));
@@ -389,20 +607,17 @@ export function createVoiceCallRouter(deps = {}) {
                 const stats = fs.statSync(fullPath);
                 if (!stats.isFile() || stats.size === 0) continue;
 
-                // Compute SHA-256
                 const hash = crypto.createHash('sha256');
                 const fileBuf = fs.readFileSync(fullPath);
                 hash.update(fileBuf);
                 const sha256 = hash.digest('hex');
 
-                // Check duplicate
                 const existing = voiceCallRepository.findByContentHash(sha256);
                 if (existing) {
                     skippedCount++;
                     continue;
                 }
 
-                // Copy to private audio dir if target storage exists
                 let storageKey = file;
                 if (privateAudioDir) {
                     if (!fs.existsSync(privateAudioDir)) fs.mkdirSync(privateAudioDir, { recursive: true });
@@ -412,14 +627,13 @@ export function createVoiceCallRouter(deps = {}) {
                     storageKey = targetFile;
                 }
 
-                // Create intake record
                 await voiceCallRepository.create({
-                    intakeSource: 'joycall_nas_sync',
+                    intakeSource: AUDIO_INTAKE_SOURCE.NAS_INGEST,
                     originalFileName: file,
                     contentHash: sha256,
                     fileSize: stats.size,
-                    mimeType: file.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav',
-                    storageKey: storageKey,
+                    mimeType: file.toLowerCase().endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav',
+                    storageKey,
                     validationStatus: INTAKE_VALIDATION_STATUS.VALID,
                     receivedAt: stats.mtime.toISOString(),
                     callCategory: CALL_CATEGORY.UNKNOWN,
@@ -439,24 +653,20 @@ export function createVoiceCallRouter(deps = {}) {
             });
         } catch (err) {
             console.error('Error during JoyCall sync:', err);
-            res.status(500).json({ error: '조이콜 동기화 중 오류 발생: ' + err.message });
+            res.status(err.status || 500).json({ error: '조이콜 동기화 중 오류 발생' });
         }
     });
 
-    // 8. POST /api/voice-calls/seed-samples - 파일럿 테스트용 샘플 녹음 데이터 주입 (운영환경 차단, 개발/테스트 관리자 전용)
-    router.post('/seed-samples', requireAuth, async (req, res) => {
+    router.post('/seed-samples', manageGuard, async (req, res) => {
         try {
-            // 1. Production environment check (Fail-closed: defaults to production if unset or empty)
             const currentEnv = process.env.NODE_ENV || 'production';
             if (currentEnv === 'production') {
-                if (typeof auditLogger === 'function') {
-                    auditLogger({
-                        actorUserId: req.auth?.id || 'unknown',
-                        action: 'VOICE_SEED_SAMPLES_BLOCKED',
-                        result: 'DENIED',
-                        reasonCode: 'PRODUCTION_ENVIRONMENT'
-                    });
-                }
+                recordAudit({
+                    actorUserId: req.auth?.id || 'unknown',
+                    action: 'VOICE_SEED_SAMPLES_BLOCKED',
+                    result: 'DENIED',
+                    reasonCode: 'PRODUCTION_ENVIRONMENT'
+                });
                 return res.status(403).json({
                     error: {
                         code: 'FORBIDDEN',
@@ -465,16 +675,13 @@ export function createVoiceCallRouter(deps = {}) {
                 });
             }
 
-            // 2. Administrator role check in non-production environments
             if (!req.auth || req.auth.role !== 'admin') {
-                if (typeof auditLogger === 'function') {
-                    auditLogger({
-                        actorUserId: req.auth?.id || 'unknown',
-                        action: 'VOICE_SEED_SAMPLES_BLOCKED',
-                        result: 'DENIED',
-                        reasonCode: 'ADMIN_REQUIRED'
-                    });
-                }
+                recordAudit({
+                    actorUserId: req.auth?.id || 'unknown',
+                    action: 'VOICE_SEED_SAMPLES_BLOCKED',
+                    result: 'DENIED',
+                    reasonCode: 'ADMIN_REQUIRED'
+                });
                 return res.status(403).json({
                     error: {
                         code: 'FORBIDDEN',
@@ -495,58 +702,47 @@ export function createVoiceCallRouter(deps = {}) {
             const now = Date.now();
             const samples = [
                 {
-                    originalFileName: '20260916_101230_01087654321.mp3',
-                    callerPhoneNumber: '010-8765-4321',
-                    clientName: '이영희',
+                    originalFileName: '20260916_101230_01000000001.mp3',
+                    callerPhoneNumber: '010-0000-0001',
+                    clientName: '홍길동',
                     fileSize: 2451200,
                     durationSeconds: 142,
                     receivedAt: new Date(now - 1000 * 60 * 35).toISOString(),
-                    notes: '불안 증상 지속 관련 상담 전화 문의',
-                    callRecordType: null, // 미분류
+                    notes: '샘플 상담 전화 문의 1',
+                    callRecordType: null,
                     callCategory: CALL_CATEGORY.UNKNOWN,
                     assignedDepartmentId: '증진팀'
                 },
                 {
-                    originalFileName: '20260916_105012_0316301234.mp3',
-                    callerPhoneNumber: '031-630-1234',
-                    clientName: '이천시청 복지정책과',
+                    originalFileName: '20260916_105012_0310000002.mp3',
+                    callerPhoneNumber: '031-000-0002',
+                    clientName: 'OO시청 복지과',
                     fileSize: 1124500,
                     durationSeconds: 65,
                     receivedAt: new Date(now - 1000 * 60 * 20).toISOString(),
-                    notes: '2026년 하반기 보건복지 연계 사업 공문 수신 확인',
-                    callRecordType: 'administrative_call', // 행정전화 분류 완료
+                    notes: '샘플 연계 사업 공문 수신 확인',
+                    callRecordType: 'administrative_call',
                     callCategory: CALL_CATEGORY.ADMINISTRATIVE,
                     classificationStatus: 'classified',
                     classifiedByUserName: '시스템관리자',
                     assignedDepartmentId: '회복팀'
                 },
                 {
-                    originalFileName: '20260916_113000_01023456789.mp3',
-                    callerPhoneNumber: '010-2345-6789',
-                    clientName: '김철수',
+                    originalFileName: '20260916_113000_01000000003.mp3',
+                    callerPhoneNumber: '010-0000-0003',
+                    clientName: '김테스트',
                     fileSize: 3584100,
                     durationSeconds: 210,
                     receivedAt: new Date(now - 1000 * 60 * 5).toISOString(),
-                    notes: '우울감 심화 및 외래병원 연계 상담',
-                    callRecordType: 'individual_counseling', // 개별상담 분류 완료
+                    notes: '샘플 외래 연계 상담',
+                    callRecordType: 'individual_counseling',
                     callCategory: CALL_CATEGORY.CLINICAL,
                     classificationStatus: 'classified',
-                    classifiedByUserName: '김화자',
+                    classifiedByUserName: '김상담사',
                     assignedDepartmentId: '증진팀',
-                    assignedUserId: 'user_jin',
-                    assignedUserName: '김화자-증진팀',
+                    assignedUserId: 'user_sample',
+                    assignedUserName: '김상담사-증진팀',
                     assignmentStatus: ASSIGNMENT_STATUS.ASSIGNED
-                },
-                {
-                    originalFileName: '20260916_114520_01099887766.mp3',
-                    callerPhoneNumber: '010-9988-7766',
-                    clientName: '박지민',
-                    fileSize: 1890000,
-                    durationSeconds: 118,
-                    receivedAt: new Date(now - 1000 * 60 * 2).toISOString(),
-                    notes: '홈페이지 의뢰 신청 후 첫 확인 통화 (초기 접수)',
-                    callRecordType: null, // 미분류
-                    callCategory: CALL_CATEGORY.UNKNOWN
                 }
             ];
 
@@ -554,7 +750,7 @@ export function createVoiceCallRouter(deps = {}) {
             for (const s of samples) {
                 const fakeHash = crypto.createHash('sha256').update(s.originalFileName + now).digest('hex');
                 await voiceCallRepository.create({
-                    intakeSource: 'browser_upload',
+                    intakeSource: AUDIO_INTAKE_SOURCE.BROWSER_UPLOAD,
                     originalFileName: s.originalFileName,
                     callerPhoneNumber: s.callerPhoneNumber,
                     clientName: s.clientName,
@@ -586,25 +782,25 @@ export function createVoiceCallRouter(deps = {}) {
             });
         } catch (err) {
             console.error('Error seeding sample calls:', err);
-            res.status(500).json({ error: '샘플 통화 생성 실패: ' + err.message });
+            res.status(err.status || 500).json({ error: '샘플 통화 생성 실패' });
         }
     });
 
-    // 9. POST /api/voice-calls/:id/analyze - AI 분석 실행 (VOICE_RECORDING_AI_ACCESS 전용 보호)
-    router.post('/:id/analyze', voiceAiGuard, (req, res) => {
+    router.post('/:id/analyze', voiceAiGuard, reviewGuard, (req, res) => {
         try {
+            if (!isValidId(req.params.id)) {
+                return res.status(400).json({ error: { code: 'INVALID_ID_FORMAT', message: '잘못된 식별자 형식입니다.' } });
+            }
             const call = voiceCallRepository.findById(req.params.id);
-            if (!call) {
+            if (!call || !isCallWithinEffectiveScope(req.auth, call, 'review', req.voiceEffectiveScope)) {
                 return res.status(404).json({ error: '통화 녹음 정보를 찾을 수 없습니다.' });
             }
-            if (typeof auditLogger === 'function') {
-                auditLogger({
-                    actorUserId: req.auth?.id || 'unknown',
-                    targetId: req.params.id,
-                    action: 'VOICE_AI_ANALYSIS_STARTED',
-                    result: 'SUCCESS'
-                });
-            }
+            recordAudit({
+                actorUserId: req.auth?.id || 'unknown',
+                targetId: req.params.id,
+                action: 'VOICE_AI_ANALYSIS_STARTED',
+                result: 'SUCCESS'
+            });
             res.json({
                 success: true,
                 message: 'AI 분석 요청이 성공적으로 접수되었습니다.',
@@ -612,25 +808,25 @@ export function createVoiceCallRouter(deps = {}) {
                 status: 'queued'
             });
         } catch (err) {
-            res.status(500).json({ error: 'AI 분석 실행 실패: ' + err.message });
+            res.status(500).json({ error: 'AI 분석 실행 실패' });
         }
     });
 
-    // 10. GET /api/voice-calls/:id/analysis - AI 분석 결과 조회 (VOICE_RECORDING_AI_ACCESS 전용 보호)
-    router.get('/:id/analysis', voiceAiGuard, (req, res) => {
+    router.get('/:id/analysis', voiceAiGuard, readGuard, (req, res) => {
         try {
+            if (!isValidId(req.params.id)) {
+                return res.status(400).json({ error: { code: 'INVALID_ID_FORMAT', message: '잘못된 식별자 형식입니다.' } });
+            }
             const call = voiceCallRepository.findById(req.params.id);
-            if (!call) {
+            if (!call || !isCallWithinEffectiveScope(req.auth, call, 'read', req.voiceEffectiveScope)) {
                 return res.status(404).json({ error: '통화 녹음 정보를 찾을 수 없습니다.' });
             }
-            if (typeof auditLogger === 'function') {
-                auditLogger({
-                    actorUserId: req.auth?.id || 'unknown',
-                    targetId: req.params.id,
-                    action: 'VOICE_AI_RESULT_VIEWED',
-                    result: 'SUCCESS'
-                });
-            }
+            recordAudit({
+                actorUserId: req.auth?.id || 'unknown',
+                targetId: req.params.id,
+                action: 'VOICE_AI_RESULT_VIEWED',
+                result: 'SUCCESS'
+            });
             res.json({
                 success: true,
                 callId: req.params.id,
@@ -639,25 +835,25 @@ export function createVoiceCallRouter(deps = {}) {
                 analyzedAt: call.updatedAt || call.receivedAt
             });
         } catch (err) {
-            res.status(500).json({ error: 'AI 분석 결과 조회 실패: ' + err.message });
+            res.status(500).json({ error: 'AI 분석 결과 조회 실패' });
         }
     });
 
-    // 11. GET /api/voice-calls/:id/analysis/download - AI 분석 결과 다운로드 (VOICE_RECORDING_AI_ACCESS 전용 보호)
-    router.get('/:id/analysis/download', voiceAiGuard, (req, res) => {
+    router.get('/:id/analysis/download', voiceAiGuard, readGuard, (req, res) => {
         try {
+            if (!isValidId(req.params.id)) {
+                return res.status(400).json({ error: { code: 'INVALID_ID_FORMAT', message: '잘못된 식별자 형식입니다.' } });
+            }
             const call = voiceCallRepository.findById(req.params.id);
-            if (!call) {
+            if (!call || !isCallWithinEffectiveScope(req.auth, call, 'read', req.voiceEffectiveScope)) {
                 return res.status(404).json({ error: '통화 녹음 정보를 찾을 수 없습니다.' });
             }
-            if (typeof auditLogger === 'function') {
-                auditLogger({
-                    actorUserId: req.auth?.id || 'unknown',
-                    targetId: req.params.id,
-                    action: 'VOICE_AI_RESULT_DOWNLOADED',
-                    result: 'SUCCESS'
-                });
-            }
+            recordAudit({
+                actorUserId: req.auth?.id || 'unknown',
+                targetId: req.params.id,
+                action: 'VOICE_AI_RESULT_DOWNLOADED',
+                result: 'SUCCESS'
+            });
             res.setHeader('Content-Type', 'application/json');
             res.setHeader('Content-Disposition', `attachment; filename="analysis_${req.params.id}.json"`);
             res.json({
@@ -667,7 +863,7 @@ export function createVoiceCallRouter(deps = {}) {
                 analyzedAt: call.updatedAt || call.receivedAt
             });
         } catch (err) {
-            res.status(500).json({ error: 'AI 분석 결과 다운로드 실패: ' + err.message });
+            res.status(500).json({ error: 'AI 분석 결과 다운로드 실패' });
         }
     });
 

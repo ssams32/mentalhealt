@@ -15,7 +15,6 @@ import ReferralDashboardV2 from './components/referrals/ReferralDashboardV2';
 
 import SuicideAttemptersPage from './components/suicideAttempters/SuicideAttemptersPage';
 
-import { AgentChat } from './components/agent/AgentChat';
 import InactivityTimer from './components/auth/InactivityTimer';
 import Toast from './components/common/Toast';
 import HomePage from './components/home/HomePage';
@@ -118,10 +117,7 @@ function App() {
     const [scannedQrToken, setScannedQrToken] = useState(() => qrTokenFromSearch(window.location.search));
     const [selectedTeam, setSelectedTeam] = useState<Team | 'all'>('all');
 
-    // 토스트 메시지 상태와 핸들러 추가
     const [toastMessage, setToastMessage] = useState('');
-    const [isAgentOpen, setIsAgentOpen] = useState(false);
-    // Pending transfer from 자살시도자 → 의뢰대장
     const [pendingTransfer, setPendingTransfer] = useState<Partial<Omit<Referral, 'refNo' | 'clientId'>> | null>(null);
 
     // [State Separation] Website referrals, voice AI calls, online surveys
@@ -1120,7 +1116,6 @@ function App() {
                         setActivePage('referrals');
                     }}
                     onLogout={handleLogout}
-                    onToggleAgent={() => setIsAgentOpen(prev => !prev)}
                     pendingCount={visibleWebsiteReferralItems.length}
                     voicePendingCount={voicePendingCount}
                     surveyPendingCount={surveyPendingCount}
@@ -1169,12 +1164,6 @@ function App() {
                         {renderPage()}
                     </Suspense>
                 </main>
-                <AgentChat
-                    isOpen={isAgentOpen}
-                    onClose={() => setIsAgentOpen(false)}
-                    currentUser={currentUser}
-                    showToast={showToast}
-                />
                 <Toast message={toastMessage} onClose={handleToastClose} />
             </div>
         </ErrorBoundary>

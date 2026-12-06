@@ -15,6 +15,7 @@ import { SessionRepository } from './server/auth/sessionRepository.js';
 import { AuthService } from './server/auth/authService.js';
 import { createAuthMiddleware } from './server/auth/authMiddleware.js';
 import { createAuthRouter } from './server/auth/authRouter.js';
+import { verifyStateChangingOrigin } from './server/auth/csrfProtection.js';
 import { hashPassword, verifyPassword, withHashedPassword } from './server/auth/passwordHash.js';
 import { createCorsOptions } from './server/config/corsPolicy.js';
 import { getEffectiveVoiceCapabilities, hasOnlineSurveyAccess } from './server/permissions/voiceCapabilities.js';
@@ -160,9 +161,8 @@ app.use(compression({
         return compression.filter(req, res);
     }
 }));
-// [보안 하드닝] Track A1: 명시적 Origin Allowlist 기반 CORS 정책 (임의 origin 반사 제거)
 app.use(cors(createCorsOptions()));
-// [개선] bodyParser deprecated -> express 내장 미들웨어 사용
+app.use('/api', verifyStateChangingOrigin);
 app.use(express.json({ limit: '50mb' }));
 
 const SERVER_ERROR_MESSAGE = '서버에서 처리하지 못했습니다. 잠시 후 다시 시도하고, 계속되면 관리자에게 알려 주세요.';
@@ -187,7 +187,6 @@ app.use((req, res, next) => {
     };
     next();
 });
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 // Serve built frontend (Priority: root dist > upload/imhc/dist)
 const FRONTEND_DIST = process.env.FRONTEND_DIST ||
@@ -361,9 +360,14 @@ const TEAM_CODES = {
 const PRE_SAVE_BACKUP_MIN_INTERVAL_MS = 60 * 1000;
 const lastPreSaveBackupAt = {};
 
-const createBackup = async (filename) => {
+const createBackup = async (filename, { force = false } = {}) => {
+    const sourcePath = path.join(DATA_DIR, `${filename}.json`);
+    if (!fs.existsSync(sourcePath)) {
+        return;
+    }
+
     const nowMs = Date.now();
-    if (lastPreSaveBackupAt[filename] && nowMs - lastPreSaveBackupAt[filename] < PRE_SAVE_BACKUP_MIN_INTERVAL_MS) {
+    if (!force && lastPreSaveBackupAt[filename] && nowMs - lastPreSaveBackupAt[filename] < PRE_SAVE_BACKUP_MIN_INTERVAL_MS) {
         return;
     }
     lastPreSaveBackupAt[filename] = nowMs;
@@ -372,23 +376,20 @@ const createBackup = async (filename) => {
         fs.mkdirSync(backupDir, { recursive: true });
     }
 
-    const sourcePath = path.join(DATA_DIR, `${filename}.json`);
     const backupPath = path.join(backupDir, `${filename}_${Date.now()}.json.bak`);
 
-    if (fs.existsSync(sourcePath)) {
-        try {
-            await fs.promises.copyFile(sourcePath, backupPath);
-            const parentDir = path.join(DATA_DIR, 'backups');
-            const folders = fs.readdirSync(parentDir).sort();
-            if (folders.length > 7) {
-                for (let i = 0; i < folders.length - 7; i++) {
-                    const oldDir = path.join(parentDir, folders[i]);
-                    fs.rmSync(oldDir, { recursive: true, force: true });
-                }
+    try {
+        await fs.promises.copyFile(sourcePath, backupPath);
+        const parentDir = path.join(DATA_DIR, 'backups');
+        const folders = fs.readdirSync(parentDir).sort();
+        if (folders.length > 7) {
+            for (let i = 0; i < folders.length - 7; i++) {
+                const oldDir = path.join(parentDir, folders[i]);
+                fs.rmSync(oldDir, { recursive: true, force: true });
             }
-        } catch (e) {
-            console.error(`Backup failed for ${filename}:`, e);
         }
+    } catch (e) {
+        console.error(`Backup failed for ${filename}:`, e);
     }
 };
 
@@ -407,7 +408,15 @@ const persistData = async (filename, data) => {
 
     const currentLock = fileLocks[filename];
     const writeOperation = async () => {
-        if (filename.startsWith('Budget') || filename.startsWith('Asset_') || filename === 'Referrals' || filename === 'SuicideAttempters' || filename === 'Users') {
+        if (
+            filename.startsWith('Budget') ||
+            filename.startsWith('Asset_') ||
+            filename === 'Referrals' ||
+            filename === 'SuicideAttempters' ||
+            filename === 'Users' ||
+            filename === 'GlobalCaseAnalysis' ||
+            filename === 'CaseAnalysisSavedResults'
+        ) {
             try {
                 await createBackup(filename);
             } catch (e) {
@@ -770,7 +779,9 @@ const voiceCallRouter = createVoiceCallRouter({
     joyCallIncomingDir: process.env.JOYCALL_INCOMING_DIR || (privateAudioDir ? path.resolve(privateAudioDir, '..', 'incoming-voice') : null),
     getData,
     persistData,
-    auditLogger: voiceAuditLogger
+    auditLogger: voiceAuditLogger,
+    voiceAccessAuthorizer,
+    voiceSystemEnabled: Boolean(voiceAccessConfig.enabled && voiceAccessValidation.valid)
 });
 
 app.use('/api/voice-calls', audioStreamingRouter);
@@ -1021,7 +1032,7 @@ app.use('/api/notifications', notificationRouter);
 app.use('/api/case-meeting-reports', createCaseMeetingReports({ getData, persistData, requireAuth }).router);
 
 // 백업 대상 지정/실행 (대상은 BACKUP_TARGET_N_* 환경변수로만 등록됨)
-const backupService = createBackupService({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR });
+const backupService = createBackupService({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, privateAudioDir });
 app.use('/api/backup', createBackupRouter({ backupService, requireAdmin }));
 
 // Stage 1: JSON 자산관리 API (기존 /api/pcassets와 별개 경로, 기존 라우트 미변경)
@@ -2943,6 +2954,25 @@ function calculateInterventionActualForMemberMonth(member, month) {
     return fallbackCount;
 }
 
+const requireAnalysisEditor = requireRole(['admin', 'manager']);
+
+const resolveAnalysisUserContext = (req) => {
+    const users = getData('Users', []);
+    const user = users.find(u => u && u.id === req.auth?.id) || req.auth || {};
+    const role = String(user.role || 'user').toLowerCase();
+    const userTeam = user.team || '';
+    const settings = getOrgSettings();
+    const isUnrestricted = role === 'admin' || role === 'manager';
+    const scopeKey = isUnrestricted ? 'all' : `team:${userTeam || 'none'}`;
+    return { users, role, userTeam, settings, isUnrestricted, scopeKey };
+};
+
+const filterCaseAnalysisDataForReq = (data, req) => {
+    if (!data) return data;
+    const { users, role, userTeam, settings } = resolveAnalysisUserContext(req);
+    return filterAnalysisForUser(data, { role, userTeam, users, settings });
+};
+
 // ISP ACHIEVEMENT YEARLY ANALYTICS
 app.get('/api/analysis/isp-achievement-yearly', requireAuth, (req, res) => {
     const startTotal = performance.now();
@@ -2957,9 +2987,11 @@ app.get('/api/analysis/isp-achievement-yearly', requireAuth, (req, res) => {
         return res.json({ success: true, data: {} });
     }
 
-    const analysisData = analysisBlob.memberPerformance ? analysisBlob : analysisBlob.data;
-    const version = getAnalysisVersion(analysisData);
-    const cacheKey = `isp-yearly:${year}:${version}:${detailLevel}:${ISP_POLICY_VERSION}`;
+    const rawAnalysisData = analysisBlob.memberPerformance ? analysisBlob : analysisBlob.data;
+    const { scopeKey } = resolveAnalysisUserContext(req);
+    const analysisData = filterCaseAnalysisDataForReq(rawAnalysisData, req);
+    const version = getAnalysisVersion(rawAnalysisData);
+    const cacheKey = `isp-yearly:${year}:${version}:${detailLevel}:${ISP_POLICY_VERSION}:${scopeKey}`;
 
     // --- CACHE HIT ---
     if (ispAchievementCache.has(cacheKey)) {
@@ -3201,19 +3233,7 @@ app.get('/api/analysis/current', requireAuth, (req, res) => {
         let data = getData('GlobalCaseAnalysis', null);
         if (!data) return res.json({ success: true, data: null });
 
-        const users = getData('Users', []);
-        const user = users.find(u => u.id === req.auth?.id) || req.auth || {};
-        const role = user.role || 'user';
-        const userTeam = user.team;
-
-        if (role === 'user' && userTeam) {
-            data = filterAnalysisForUser(data, {
-                role,
-                userTeam,
-                users,
-                settings: getOrgSettings(),
-            });
-        }
+        data = filterCaseAnalysisDataForReq(data, req);
 
         res.json({ success: true, data });
     } catch (err) {
@@ -3222,7 +3242,7 @@ app.get('/api/analysis/current', requireAuth, (req, res) => {
     }
 });
 
-app.post('/api/analysis/current', requireAuth, async (req, res) => {
+app.post('/api/analysis/current', requireAuth, requireAnalysisEditor, async (req, res) => {
     const existing = getData('GlobalCaseAnalysis', null);
     const merged = mergeAnalysisComments(existing, req.body.data);
     await persistData('GlobalCaseAnalysis', merged);
@@ -4110,11 +4130,15 @@ app.get('/api/logs', requireAdmin, (req, res) => {
 });
 
 app.get('/api/analysis-results', requireAuth, (req, res) => {
-    const list = normalizeSavedAnalysisList(getData(CASE_ANALYSIS_FILE, []));
+    const list = normalizeSavedAnalysisList(getData(CASE_ANALYSIS_FILE, []))
+        .map(item => ({
+            ...item,
+            data: filterCaseAnalysisDataForReq(item.data, req),
+        }));
     res.json(list);
 });
 
-app.post('/api/analysis-results', requireAuth, async (req, res) => {
+app.post('/api/analysis-results', requireAuth, requireAnalysisEditor, async (req, res) => {
     const { name, data } = req.body || {};
     if (!name || !data) {
         return res.status(400).json({ success: false, error: 'name and data are required' });
@@ -4156,16 +4180,22 @@ app.get('/api/analysis-results/:id', requireAuth, (req, res) => {
     if (!found) {
         return res.status(404).json({ success: false, error: 'Saved analysis not found' });
     }
-    res.json({ success: true, name: found.name, data: found.data });
+    res.json({ success: true, name: found.name, data: filterCaseAnalysisDataForReq(found.data, req) });
 });
 
-app.delete('/api/analysis-results/:id', requireAuth, async (req, res) => {
+app.delete('/api/analysis-results/:id', requireAuth, requireAnalysisEditor, async (req, res) => {
     const { id } = req.params;
     const source = normalizeSavedAnalysisList(getData(CASE_ANALYSIS_FILE, []));
     const next = source.filter(item => item?.id !== id);
 
     if (next.length === source.length) {
         return res.status(404).json({ success: false, error: 'Saved analysis not found' });
+    }
+
+    try {
+        await createBackup(CASE_ANALYSIS_FILE, { force: true });
+    } catch (e) {
+        console.error(`Pre-delete backup failed for ${CASE_ANALYSIS_FILE}:`, e);
     }
 
     const saved = await persistData(CASE_ANALYSIS_FILE, next);
@@ -4385,7 +4415,11 @@ app.get('/api/analysis/isp-achievement', requireAuth, (req, res) => {
     const { month } = req.query; // YYYY-MM
     if (!month) return res.status(400).json({ success: false, error: "Month is required (YYYY-MM)" });
 
-    const clients = getData('clients', []);
+    const { isUnrestricted, userTeam, settings } = resolveAnalysisUserContext(req);
+    const rawClients = getData('clients', []);
+    const clients = isUnrestricted
+        ? rawClients
+        : rawClients.filter(c => c && userTeam && inTeam(c.team || c.department, userTeam, settings));
     const counselingRecords = getData('counseling_records', []);
 
     // Get year and month info for duration calculation

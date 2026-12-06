@@ -26,7 +26,7 @@ const {
 describe('releaseNotes data and single source of truth', () => {
     it('exports a valid semver APP_VERSION matching the latest release note', () => {
         assert.match(APP_VERSION, /^\d+\.\d+\.\d+$/);
-        assert.equal(APP_VERSION, '3.3.1');
+        assert.equal(APP_VERSION, '3.3.2');
         assert.ok(Array.isArray(RELEASE_NOTES) && RELEASE_NOTES.length > 0);
         assert.equal(RELEASE_NOTES[0].version, APP_VERSION);
         assert.deepEqual(getLatestReleaseNote(), RELEASE_NOTES[0]);

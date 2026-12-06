@@ -54,8 +54,8 @@ const dummyReferrals = [
         "criLevel": "b",
         "team": "회복팀",
         "subTeam": "회복팀",
-        "assignee": "김준삼",
-        "counselor": "김준삼",
+        "assignee": "김담당",
+        "counselor": "김담당",
         "closureStatus": "미종결",
         "registrationStatus": "등록",
         "version": 1
@@ -77,8 +77,8 @@ const dummyReferrals = [
         "criLevel": "c",
         "team": "증진팀",
         "subTeam": "증진팀",
-        "assignee": "송사랑",
-        "counselor": "송사랑",
+        "assignee": "이담당",
+        "counselor": "이담당",
         "closureStatus": "미종결",
         "registrationStatus": "등록",
         "version": 1

@@ -15,6 +15,7 @@ import KeyStatsPanel from './KeyStatsPanel';
 import SeptemberWebsiteReferralBanner from './SeptemberWebsiteReferralBanner';
 import ReleaseNotesCard from './ReleaseNotesCard';
 import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from '../../utils/homeReferralVisibility';
+import { deduplicateReferrals } from '../../utils/clientIdentity';
 
 interface HomePageProps {
     referrals: Referral[];
@@ -99,28 +100,9 @@ const HomePage: React.FC<HomePageProps> = ({
         onImportReferral(pending);
     };
 
-    // Statistics (중복 제거 적용하여 대시보드/보고서와 정합성 통일)
     const stats = useMemo(() => {
-        // 중복 제거 로직
-        const seen = new Set();
-        const uniqueReferrals = referrals
-            .filter(r => {
-                const key = r.clientId || `${r.refNo}_${r.name}_${r.requestDate}`;
-                if (!key || key.startsWith('NO ID')) return true;
-                if (seen.has(key)) return false;
-                seen.add(key);
-                return true;
-            });
-
-        // 미등록 대상자 중복 제거
-        const seenUnregistered = new Set();
-        const uniqueUnregistered = unregistered.filter(r => {
-            const key = r.clientId || `${r.refNo}_${r.name}_${r.requestDate}`;
-            if (!key || key.startsWith('NO ID')) return true;
-            if (seenUnregistered.has(key)) return false;
-            seenUnregistered.add(key);
-            return true;
-        });
+        const uniqueReferrals = deduplicateReferrals(referrals);
+        const uniqueUnregistered = deduplicateReferrals(unregistered);
 
         // 자살시도자 중복 제거 (uid 기준)
         const seenSuicide = new Set();

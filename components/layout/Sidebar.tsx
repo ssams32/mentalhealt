@@ -12,7 +12,6 @@ import {
     PieChart,
     UserCog,
     LogOut,
-    Bot,
     Calculator,
     FileText,
     Calendar,
@@ -45,7 +44,6 @@ interface SidebarProps {
     setActivePage: (page: Page) => void;
     onNavigateToReferral?: (referralId: string) => void;
     onLogout: () => void;
-    onToggleAgent: () => void;
     sessionTime?: number;
     pendingCount?: number;
     voicePendingCount?: number;
@@ -73,7 +71,7 @@ const PAGE_ICONS: Record<Page, React.ElementType> = {
 
 const AdminIcon = PAGE_ICONS.accounts;
 
-const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePage, onNavigateToReferral, onLogout, onToggleAgent, sessionTime, pendingCount, voicePendingCount, surveyPendingCount = 0 }) => {
+const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePage, onNavigateToReferral, onLogout, sessionTime, pendingCount, voicePendingCount, surveyPendingCount = 0 }) => {
     const isCollapsed = false; // 항상 확장된 상태 유지
 
     // Helper to format time
