@@ -31,7 +31,8 @@ async function serve() {
         persistData: async (name, value) => { tables[name] = value; },
     }));
     const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
-    const base = `http://127.0.0.1:${server.address().port}/api/software`;
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const base = `${origin}/api/software`;
     const call = async (as, method, route, body, headers = {}) => {
         actor = as;
         const res = await fetch(base + route, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined });
@@ -42,9 +43,9 @@ async function serve() {
     const license = async (input, as = 'admin') => (await call(as, 'POST', '/licenses', { kind: 'OFFICE', name: 'MS 오피스', ...input })).json.data;
     const pc = async (name, input = {}) => (await call('admin', 'POST', '/pcs', { name, ...input })).json.data;
     const install = async (licenseId, pcId, input = {}) => (await call('admin', 'POST', '/installs', { licenseId, pcId, ...input })).json.data;
-    const helperToken = async (query, as = 'staff') => /\$token = '([A-Za-z0-9_-]+)'/.exec((await call(as, 'GET', `/helper?base=${encodeURIComponent(CENTRE)}&${query}`)).text)[1];
+    const helperToken = async (query, as = 'staff') => /\$token = '([A-Za-z0-9_-]+)'/.exec((await call(as, 'GET', `/helper${query ? `?${query}` : ''}`)).text)[1];
     const helperReport = (token, report) => call(NOBODY, 'POST', '/pcs/helper-report', report, token ? { 'X-Helper-Token': token } : {});
-    return { call, tables, clock, license, pc, install, helperToken, helperReport, close: () => server.close() };
+    return { origin, call, tables, clock, license, pc, install, helperToken, helperReport, close: () => server.close() };
 }
 
 const withApi = (run) => async () => {
@@ -167,17 +168,19 @@ describe('a member of staff reporting their own computer', () => {
         assert.ok(!Number.isNaN(Date.parse(saved.detectedAt)));
     }));
 
-    it('fills in a computer already in the ledger without wiping what someone typed', withApi(async (api) => {
-        const pc = await api.pc('PC-01', { userName: '박직원', cpu: 'i5-12400', memory: '16GB', graphics: '옛 그래픽' });
-        const res = await api.call('staff', 'POST', '/pcs/self-report', { pcId: pc.id, ...SEEN });
+    it('fills in a computer owned by that staff member without wiping what someone typed, and blocks tampering with another user\'s computer', withApi(async (api) => {
+        const ownPc = await api.pc('PC-01', { userName: '김직원', cpu: 'i5-12400', memory: '16GB', graphics: '옛 그래픽' });
+        const otherPc = await api.pc('PC-OTHER', { userName: '박직원', cpu: 'i7-12700', memory: '32GB', graphics: '다른 그래픽' });
+        const res = await api.call('staff', 'POST', '/pcs/self-report', { pcId: ownPc.id, ...SEEN });
         assert.equal(res.status, 200);
-        const saved = api.tables.Software_Pcs[0];
-        assert.deepEqual([saved.name, saved.userName, saved.cpu, saved.memory, saved.os, saved.graphics], ['PC-01', '박직원', 'i5-12400', '16GB', 'Windows 10 또는 11', 'Intel(R) UHD Graphics 730']);
-        assert.equal(api.tables.Software_Pcs.length, 1);
+        const saved = api.tables.Software_Pcs.find(p => p.id === ownPc.id);
+        assert.deepEqual([saved.name, saved.userName, saved.cpu, saved.memory, saved.os, saved.graphics], ['PC-01', '김직원', 'i5-12400', '16GB', 'Windows 10 또는 11', 'Intel(R) UHD Graphics 730']);
+        assert.equal((await api.call('staff', 'POST', '/pcs/self-report', { pcId: otherPc.id, ...SEEN })).status, 403);
+        assert.equal((await api.call('lead', 'POST', '/pcs/self-report', { pcId: otherPc.id, ...SEEN })).status, 200);
     }));
 
     it('takes the memory size the member of staff picked, and keeps the old one when they pick nothing', withApi(async (api) => {
-        const pc = await api.pc('PC-01', { memory: '8GB' });
+        const pc = await api.pc('PC-01', { userName: '김직원', memory: '8GB' });
         await api.call('staff', 'POST', '/pcs/self-report', { pcId: pc.id, ...SEEN, memory: '' });
         assert.equal(api.tables.Software_Pcs[0].memory, '8GB');
         await api.call('staff', 'POST', '/pcs/self-report', { pcId: pc.id, ...SEEN, memory: ' 16GB ' });
@@ -211,11 +214,13 @@ describe('a member of staff reporting their own computer', () => {
 
     it('leaves the installs alone when no software list is sent, and those of other computers always', withApi(async (api) => {
         const office = await api.license({ kind: 'OFFICE', name: 'MS 오피스' });
-        const mine = await api.pc('PC-01');
-        const other = await api.pc('PC-02');
+        const mine = await api.pc('PC-01', { userName: '김직원' });
+        const other = await api.pc('PC-02', { userName: '박직원' });
         await api.install(office.id, mine.id);
         await api.install(office.id, other.id);
         await api.call('staff', 'POST', '/pcs/self-report', { pcId: mine.id, ...SEEN });
+        assert.equal(api.tables.Software_Installs.length, 2);
+        assert.equal((await api.call('staff', 'POST', '/pcs/self-report', { pcId: other.id, ...SEEN, software: { [office.id]: false } })).status, 403);
         assert.equal(api.tables.Software_Installs.length, 2);
         await api.call('staff', 'POST', '/pcs/self-report', { pcId: mine.id, ...SEEN, software: { [office.id]: false } });
         assert.deepEqual(api.tables.Software_Installs.map(i => i.pcId), [other.id]);
@@ -285,21 +290,22 @@ describe('what is installed on which computer', () => {
 });
 
 describe('the helper file that reads a whole computer', () => {
-    it('is handed to a signed-in member of staff with the centre address and a one-time code', withApi(async (api) => {
-        const res = await api.call('staff', 'GET', `/helper?base=${encodeURIComponent(CENTRE)}&name=${encodeURIComponent('김직원 PC')}`);
+    it('is handed to a signed-in member of staff with the server\'s own verified address and a one-time code', withApi(async (api) => {
+        const res = await api.call('staff', 'GET', `/helper?name=${encodeURIComponent('김직원 PC')}`);
         assert.equal(res.status, 200);
         assert.match(res.headers.get('content-disposition'), /attachment; filename="pc-spec-helper\.bat"/);
-        assert.match(res.text, /\$base = 'http:\/\/192\.168\.0\.10:3000'/);
+        assert.ok(res.text.includes(`$base = '${api.origin}'`));
         assert.match(res.text, /\$token = '[A-Za-z0-9_-]{32}'/);
-        assert.equal((await api.call(NOBODY, 'GET', `/helper?base=${encodeURIComponent(CENTRE)}`)).status, 401);
+        assert.equal((await api.call(NOBODY, 'GET', '/helper')).status, 401);
     }));
 
-    it('refuses an address or a computer that does not belong in the file', withApi(async (api) => {
+    it('refuses ?base= injection or a computer that does not belong to the caller', withApi(async (api) => {
+        const otherPc = await api.pc('PC-OTHER', { userName: '박직원' });
         const status = async query => (await api.call('staff', 'GET', `/helper?${query}`)).status;
-        assert.equal(await status(`base=${encodeURIComponent(`http://x' ; del *`)}`), 400);
-        assert.equal(await status(`base=${encodeURIComponent('ftp://192.168.0.10')}`), 400);
-        assert.equal(await status(''), 400);
-        assert.equal(await status(`base=${encodeURIComponent(CENTRE)}&pcId=nope`), 404);
+        assert.equal(await status(`base=${encodeURIComponent('https://attacker.example.com')}`), 400);
+        assert.equal(await status(`base=${encodeURIComponent(CENTRE)}`), 400);
+        assert.equal(await status('pcId=nope'), 404);
+        assert.equal(await status(`pcId=${otherPc.id}`), 403);
     }));
 
     it('fills the ledger with what it read: name, model, system, processor, memory, disks, graphics', withApi(async (api) => {
@@ -328,7 +334,7 @@ describe('the helper file that reads a whole computer', () => {
         const office = await api.license({ kind: 'OFFICE', name: 'MS 오피스', version: '2019' });
         const v3 = await api.license({ kind: 'ANTIVIRUS', name: 'V3' });
         const other = await api.license({ kind: 'OTHER', name: '포토샵' });
-        const pc = await api.pc('PC-01');
+        const pc = await api.pc('PC-01', { userName: '김직원' });
         await api.install(other.id, pc.id);
         await api.install(hwp.id, pc.id);
         const res = await api.helperReport(await api.helperToken(`pcId=${pc.id}`), READ);

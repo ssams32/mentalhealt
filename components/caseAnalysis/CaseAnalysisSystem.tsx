@@ -241,7 +241,7 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                 // 일반상담(category 'general')은 '일반상담 분석' 탭에서만 집계한다.
                 // category가 없는 레거시 세션은 개별/자원조정으로 간주한다.
                 const validSessions = inRangeSessions.filter(s => s.category !== 'general');
-                const newTypes = { inOffice: 0, visit: 0, online: 0, emergency: 0, phone: 0 };
+                const newTypes = { inOffice: 0, visit: 0, online: 0, emergency: 0, phone: 0, message: 0, other: 0 };
                 validSessions.forEach(s => {
                     const type = s.type as keyof typeof newTypes;
                     if (newTypes[type] !== undefined) newTypes[type]++;
@@ -250,12 +250,10 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
 
                 return {
                     ...c,
-                    types: { ...newTypes, message: 0, other: 0 },
+                    types: newTypes,
                     totalSessions: total,
                     totalEmergency: newTypes.emergency,
-                    // 서비스 초기 집계와 동일: 개별+자원조정의 유형 판정 세션 수(응급 포함)
                     totalGeneral: total,
-                    // allSessions는 일반상담 탭·요약 카드가 category로 나눠 쓰므로 전 category를 유지한다
                     allSessions: inRangeSessions,
                     faceToFaceSessions: (c.faceToFaceSessions || []).filter(s => isDateInRange(s.date))
                 };
@@ -263,22 +261,55 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
 
         const safeMemberPerf = Array.isArray(analysisResult.memberPerformance) ? analysisResult.memberPerformance : [];
         const filteredMemberPerformance = safeMemberPerf.filter(filterBySelection);
-        // Note: Detailed filtering for members omitted for performance/complexity balance as per previous logic
 
         const safeISP = Array.isArray(analysisResult.ispExpiringMembers) ? analysisResult.ispExpiringMembers : [];
         const filteredISP = safeISP.filter(filterBySelection).filter(item => isDateInRange(item.date));
+
+        const filterIspPlan = (plan: any): boolean => {
+            if (!plan) return false;
+            const manager = plan.caseManager || plan.counselorName || plan.mainCounselor || plan.registrant || '';
+            const counselorInfo = manager ? safeCounselorPerf.find(c => c.counselorName === manager) : undefined;
+            const department = counselorInfo ? counselorInfo.department : (plan.department || '');
+            const deptAllowed = !userAllowedDepts || (department ? userAllowedDepts.includes(department) : false);
+            if (!deptAllowed) return false;
+            if (department && !selectedDepartments.includes(department)) return false;
+            if (manager && !selectedCounselors.includes(manager)) return false;
+            return Boolean(department || manager);
+        };
+
+        const filterBriefingMember = (member: any): boolean => {
+            if (!member) return false;
+            const mainCounselor = member.mainCounselor || member.counselorName || '';
+            const counselorInfo = mainCounselor ? safeCounselorPerf.find(c => c.counselorName === mainCounselor) : undefined;
+            const department = counselorInfo ? counselorInfo.department : (member.department || '');
+            if (userAllowedDepts) {
+                const inMainDept = Boolean(department && userAllowedDepts.includes(department));
+                const coCounselors: string[] = Array.isArray(member.coCounselors) ? member.coCounselors : [];
+                const inCoDept = coCounselors.some(co => {
+                    const coInfo = safeCounselorPerf.find(c => c.counselorName === co);
+                    return Boolean(coInfo && userAllowedDepts.includes(coInfo.department));
+                });
+                if (!inMainDept && !inCoDept) return false;
+            }
+            if (department && !selectedDepartments.includes(department)) return false;
+            if (mainCounselor && !selectedCounselors.includes(mainCounselor)) return false;
+            return Boolean(department || mainCounselor);
+        };
+
+        const filteredIspPlans = (analysisResult?.ispPlans || []).filter(filterIspPlan);
+        const filteredBriefingMembers = (analysisResult?.briefingMembers || []).filter(filterBriefingMember);
 
         return {
             counselorPerformance: filteredCounselorPerformance,
             memberPerformance: filteredMemberPerformance,
             ispExpiringMembers: filteredISP,
-            ispPlans: analysisResult?.ispPlans || [],
-            briefingMembers: analysisResult?.briefingMembers || [],
+            ispPlans: filteredIspPlans,
+            briefingMembers: filteredBriefingMembers,
             briefingComments: analysisResult?.briefingComments || {},
             deregisteredRegNos: analysisResult?.deregisteredRegNos || [],
             diagnostics: analysisResult?.diagnostics
         };
-    }, [analysisResult, selectedDepartments, selectedCounselors, dateRange]);
+    }, [analysisResult, selectedDepartments, selectedCounselors, dateRange, userAllowedDepts]);
 
 
     return (

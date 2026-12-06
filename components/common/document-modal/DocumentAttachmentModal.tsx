@@ -16,6 +16,8 @@ interface DocumentAttachmentModalProps {
     currentUser: { name: string };
     onUpdateAttachments: (attachments: Attachment[]) => void;
     initialAttachments: Attachment[];
+    initialNotes?: Note[];
+    onUpdateNotes?: (notes: Note[]) => Promise<unknown> | void;
     folderType?: 'referral' | 'suicideAttempter';
     referralName?: string;
 }
@@ -27,17 +29,21 @@ const DocumentAttachmentModal: React.FC<DocumentAttachmentModalProps> = ({
     currentUser,
     onUpdateAttachments,
     initialAttachments = [],
+    initialNotes = [],
+    onUpdateNotes,
     folderType = 'referral',
     referralName
 }) => {
     const [activeTab, setActiveTab] = useState<'upload' | 'preview' | 'notes'>('upload');
     const [attachments, setAttachments] = useState<Attachment[]>(initialAttachments);
 
-    // Update attachments when initialAttachments changes
     useEffect(() => {
         setAttachments(initialAttachments);
     }, [initialAttachments]);
-    const [notes, setNotes] = useState<Note[]>([]);
+    const [notes, setNotes] = useState<Note[]>(initialNotes);
+    useEffect(() => {
+        setNotes(initialNotes);
+    }, [initialNotes]);
     const [newNote, setNewNote] = useState('');
     const [selectedFile, setSelectedFile] = useState<Attachment | null>(null);
     const [ocrText, setOcrText] = useState<string>('');
@@ -267,22 +273,45 @@ const DocumentAttachmentModal: React.FC<DocumentAttachmentModalProps> = ({
         }
     };
 
-    const handleDeleteAttachment = async (fileId: string) => {
-        if (window.confirm('정말 삭제하시겠습니까? (Google Drive에서도 삭제됩니다)')) {
-            try {
-                // Call backend to delete from Drive
-                const result = await runGAS('deleteFile', fileId);
+    const resolveFolderAndFileId = (file: Attachment | undefined, fallbackFileId: string): { folder: string; targetFileId: string } => {
+        if (file?.url && file.url.startsWith('/attachments/')) {
+            const parts = file.url.split('/');
+            if (parts.length >= 4) {
+                return {
+                    folder: decodeURIComponent(parts[2]),
+                    targetFileId: decodeURIComponent(parts[3].split('?')[0]),
+                };
+            }
+        }
+        const rawFolder = referralId || (folderType === 'suicideAttempter' ? 'new-sa' : 'default');
+        const safeFolder = rawFolder.replace(/[^a-z0-9가-힣._-]/gi, '_');
+        return {
+            folder: safeFolder,
+            targetFileId: decodeURIComponent(fallbackFileId),
+        };
+    };
 
-                if (result.status === 'success') {
-                    setAttachments(prev => prev.filter(f => f.id !== fileId));
-                    // Update parent if callback provided
+    const handleDeleteAttachment = async (fileId: string) => {
+        if (window.confirm('정말 삭제하시겠습니까?')) {
+            try {
+                const targetFile = attachments.find(f => f.id === fileId);
+                const { folder, targetFileId } = resolveFolderAndFileId(targetFile, fileId);
+                const result = await apiClient.deleteFile(folder, targetFileId);
+
+                if (result?.success === true || result?.status === 'success') {
+                    const updated = attachments.filter(f => f.id !== fileId);
+                    setAttachments(updated);
                     if (onUpdateAttachments) {
-                        onUpdateAttachments(attachments.filter(f => f.id !== fileId));
+                        onUpdateAttachments(updated);
+                    }
+                    if (selectedFile?.id === fileId) {
+                        setSelectedFile(null);
                     }
                     setToastMessage('파일이 삭제되었습니다.');
                 } else {
-                    console.error('Delete failed:', result.message);
-                    alert(`삭제 실패: ${result.message}`);
+                    const msg = result?.message || result?.error || '서버 응답 오류';
+                    console.error('Delete failed:', msg);
+                    alert(`삭제 실패: ${msg}`);
                 }
             } catch (error) {
                 console.error('Delete error:', error);
@@ -313,13 +342,12 @@ const DocumentAttachmentModal: React.FC<DocumentAttachmentModalProps> = ({
         */
     };
 
-    // Note Handler
     const handleSaveNote = async () => {
         if (!newNote.trim()) return;
 
         const note: Note = {
-            id: Math.random().toString(36).substr(2, 9),
-            content: newNote,
+            id: Math.random().toString(36).slice(2, 11),
+            content: newNote.trim(),
             author: currentUser.name,
             createdAt: new Date().toLocaleString('ko-KR', {
                 year: 'numeric', month: '2-digit', day: '2-digit',
@@ -327,31 +355,54 @@ const DocumentAttachmentModal: React.FC<DocumentAttachmentModalProps> = ({
             }).replace(/\. /g, '.').replace(',', '')
         };
 
-        // Save to backend
-        if (referralId) {
-            await runGAS('saveNotes', referralId, [note]);
-        }
+        const mergedNotes = [...notes, note];
 
-        setNotes(prev => [note, ...prev]);
-        setNewNote('');
-        setToastMessage('노트가 저장되었습니다.');
+        try {
+            if (onUpdateNotes) {
+                await onUpdateNotes(mergedNotes);
+            } else if (folderType === 'referral' && referralId && referralId !== 'default') {
+                const currentRef = await apiClient.getReferral(referralId);
+                const existingNotes = Array.isArray(currentRef?.notes) ? currentRef.notes : notes;
+                const nextNotes = [...existingNotes, note];
+                await apiClient.saveNotes(currentRef?.refNo || referralId, nextNotes, currentRef?.referralId, undefined, currentRef?.version);
+                setNotes(nextNotes);
+                setNewNote('');
+                setToastMessage('노트가 저장되었습니다.');
+                return;
+            }
+
+            setNotes(mergedNotes);
+            setNewNote('');
+            setToastMessage('노트가 저장되었습니다.');
+        } catch (error) {
+            console.error('Note save error:', error);
+            alert('노트 저장에 실패했습니다. 다시 시도해 주세요.');
+        }
     };
 
-    // Download Handler
     const handleDownload = (file: Attachment) => {
-        if (file.type.startsWith('image/')) {
+        const downloadSource = file.content || file.url;
+        if (!downloadSource) {
+            alert('다운로드할 파일 경로가 없습니다.');
+            return;
+        }
+        if (file.content && file.type.startsWith('image/')) {
             const pdf = new jsPDF();
-            const imgProps = pdf.getImageProperties(file.content!);
+            const imgProps = pdf.getImageProperties(file.content);
             const pdfWidth = pdf.internal.pageSize.getWidth();
             const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
-            pdf.addImage(file.content!, 'JPEG', 0, 0, pdfWidth, pdfHeight);
+            pdf.addImage(file.content, 'JPEG', 0, 0, pdfWidth, pdfHeight);
             pdf.save(`${file.name.split('.')[0]}.pdf`);
         } else {
-            // For other files, create a link and click it
             const link = document.createElement('a');
-            link.href = file.content!;
+            const href = (!file.content && file.url && file.url.startsWith('/attachments/'))
+                ? `${file.url}${file.url.includes('?') ? '&' : '?'}download=true`
+                : downloadSource;
+            link.href = href;
             link.download = file.name;
+            document.body.appendChild(link);
             link.click();
+            document.body.removeChild(link);
         }
     };
 

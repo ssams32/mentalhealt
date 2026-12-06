@@ -163,6 +163,7 @@ export function createExternalApiRouter(deps) {
         config = engineConfig.loadEngineConfig({
           getData: deps.getData,
           persistData: deps.persistData,
+          dataDir: deps.dataDir,
         });
       } catch (loadErr) {
         if (
@@ -255,9 +256,9 @@ export function createExternalApiRouter(deps) {
       const saved = await engineConfig.saveEngineSettings(patch, actorUserId, {
         getData: deps.getData,
         persistData: deps.persistData,
+        dataDir: deps.dataDir,
       });
 
-      // 감사 로그
       if (typeof auditLogger === "function") {
         await auditLogger({
           action: "EXTERNAL_API_CONFIG_CHANGED",
@@ -267,7 +268,10 @@ export function createExternalApiRouter(deps) {
         });
       }
 
-      // 스케줄러 설정 동기화
+      if (typeof deps.reloadApiKey === "function") {
+        await deps.reloadApiKey();
+      }
+
       if (pollScheduler) {
         pollScheduler.updateConfig(saved);
       }

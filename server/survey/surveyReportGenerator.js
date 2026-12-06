@@ -493,7 +493,7 @@ export class SurveyReportGenerator {
         // Summary Note
         doc.setFontSize(8);
         doc.setTextColor(100, 116, 139);
-        doc.text('※ 세부 문항 응답 및 척도별 상세 분석 결과는 2페이지와 3페이지에 수록되어 있습니다.', 24, 230);
+        doc.text('※ 세부 문항 응답 및 척도별 상세 분석 결과는 2~4페이지에 수록되어 있습니다.', 24, 230);
         doc.text('※ 민감정보 수집에 미동의한 경우 문항 응답 및 점수를 출력하지 않고 기초 상담으로 전환됩니다.', 24, 236);
         doc.text('※ 검사하지 않은 척도는 0점으로 왜곡하지 않고 [검사 미실시]로 정확히 기록 관리합니다.', 24, 242);
         doc.text('※ 본 선별 결과지는 의학적 진단이 아니며 전문 인력의 초기 상담 및 면담용 보조자료로 활용됩니다.', 24, 248);
@@ -728,18 +728,38 @@ export class SurveyReportGenerator {
         let nextY = 40;
         nextY = renderScaleDetail(nextY, '우울 건강선별도구 (PHQ-9)', phqData, 27);
         nextY = renderScaleDetail(nextY, '불안 선별도구 (GAD-7)', gadData, 21);
-        nextY = renderScaleDetail(nextY, '불면증 심각도 척도 (ISI-K)', isiData, 28);
-        nextY = renderCape15Detail(nextY, '정신병리 선별 척도 (CAPE-15)', capeData);
-        renderCesdDetail(nextY, '우울 역학 척도 (CES-D)', cesdData);
+        renderScaleDetail(nextY, '불면증 심각도 척도 (ISI-K)', isiData, 28);
 
-        // Page 2 Footer
         doc.setFontSize(7.5);
         doc.setTextColor(148, 163, 184);
         doc.text(`발급기관: ${this.institutionName} (${this.centerEnglish}) | [2 / 4 페이지]`, 18, 275);
 
-        // =========================================================================
-        // PAGE 3: BEPSI-K, SBQ-R 상세 및 안전 고지문
-        // =========================================================================
+        doc.addPage();
+        doc.setFont('NotoSansKR', 'normal');
+        doc.setDrawColor(44, 62, 80);
+        doc.setLineWidth(0.8);
+        doc.rect(12, 12, 186, 273);
+
+        doc.setFillColor(30, 58, 138);
+        doc.rect(13, 13, 184, 14, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(11);
+        doc.text(`${this.institutionName} | 온라인 선별검진 세부 결과 (정신병리·우울역학)`, 18, 22);
+
+        doc.setTextColor(71, 85, 105);
+        doc.setFontSize(8.5);
+        doc.text(`의뢰접수번호: ${refNo}   |   접수일자: ${submittedDateStr}   |   내담자: ${contact.clientName || '-'}`, 18, 33);
+        doc.setDrawColor(226, 232, 240);
+        doc.line(18, 36, 192, 36);
+
+        let page3Y = 40;
+        page3Y = renderCape15Detail(page3Y, '정신병리 선별 척도 (CAPE-15)', capeData);
+        renderCesdDetail(page3Y, '우울 역학 척도 (CES-D)', cesdData);
+
+        doc.setFontSize(7.5);
+        doc.setTextColor(148, 163, 184);
+        doc.text(`발급기관: ${this.institutionName} (${this.centerEnglish}) | [3 / 4 페이지]`, 18, 275);
+
         doc.addPage();
         doc.setFont('NotoSansKR', 'normal');
         doc.setDrawColor(44, 62, 80);

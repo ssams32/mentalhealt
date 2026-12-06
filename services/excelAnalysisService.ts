@@ -440,16 +440,13 @@ export const analyzeAllFiles = async (
         const isoDate = parseExcelDateKey(dateRaw);
         const date = isoDate ? parseDate(isoDate) : null;
 
-        // 부재(노쇼) 여부 판정
         const absentStr = String(absentRaw || '').trim().toLowerCase();
-        const isAbsent = absentStr === 'y' || absentStr.includes('부재');
+        const typeStr = String(typeRaw || '').toLowerCase();
+        const isAbsent = absentStr === 'y' || absentStr.includes('부재') || typeStr.includes('부재');
 
-        // 응급 여부 판정 ('응급'/'비응급' 텍스트 또는 'y')
         const emergStr = String(emergencyRaw || '').trim().toLowerCase();
         const isEmergency = emergStr === 'y' || (emergStr.includes('응급') && !emergStr.includes('비응급'));
 
-        // 상담형태 (내소, 방문, 온라인, 전화)
-        const typeStr = String(typeRaw || '').toLowerCase();
         const isInOffice = typeStr.includes('내소');
         const isVisit = typeStr.includes('방문') || typeStr.includes('대면') || typeStr.includes('출장') || typeStr.includes('현장');
         const isOnline = typeStr.includes('온라인');
@@ -546,11 +543,11 @@ export const analyzeAllFiles = async (
                 diag.dropTypeUnknown++;
             }
 
-            // MemberPerformance 집계 (회원/월별 탭용)
-            if (memberNameStr && date) {
+            if (!isAbsent && memberNameStr && date) {
                 const regNo = normalizeMemberRegistrationNo(regNoRaw);
-                if (!memberPerformanceMap[memberNameStr]) {
-                    memberPerformanceMap[memberNameStr] = {
+                const memberKey = regNo ? `reg:${regNo}` : `name:${normalizePersonName(memberNameStr) || memberNameStr}`;
+                if (!memberPerformanceMap[memberKey]) {
+                    memberPerformanceMap[memberKey] = {
                         memberName: memberNameStr,
                         registrationNo: regNo,
                         department: '',
@@ -561,7 +558,7 @@ export const analyzeAllFiles = async (
                     } as any;
                 }
 
-                const memberStat = memberPerformanceMap[memberNameStr] as any;
+                const memberStat = memberPerformanceMap[memberKey] as any;
                 if (!memberStat.registrationNo && regNo) {
                     memberStat.registrationNo = regNo;
                 }
@@ -587,9 +584,11 @@ export const analyzeAllFiles = async (
 
                 if (finalType) {
                     memberStat.detailedSessions.push({
+                        year: date.getFullYear(),
+                        date: isoDate,
                         month,
                         category: row._category as 'individual' | 'resource',
-                        type: finalType
+                        type: finalType,
                     });
                 }
             }

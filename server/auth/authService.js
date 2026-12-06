@@ -5,6 +5,7 @@
  */
 
 import { hashPassword, isPasswordHash, verifyPassword } from './passwordHash.js';
+import { extractLoginAccountName } from './loginThrottle.js';
 
 export class AuthService {
     constructor(sessionRepository, getUsersFn, storePasswordHashFn) {
@@ -15,13 +16,13 @@ export class AuthService {
 
     _sanitizeUser(user) {
         if (!user) return null;
-        // Strip password and any sensitive internals
         const { password, ...safeUser } = user;
+        const rawRole = safeUser.role || 'user';
         return {
             id: safeUser.id,
             username: safeUser.username || safeUser.id,
             name: safeUser.name,
-            role: safeUser.role || 'user',
+            role: rawRole === 'staff' ? 'user' : rawRole,
             team: safeUser.team,
             status: safeUser.status || 'active',
             permissions: safeUser.permissions || null,
@@ -41,9 +42,7 @@ export class AuthService {
             throw err;
         }
 
-        const trimmedUser = username.trim();
-        // Handle input format like email 'username@domain.com'
-        const normalized = trimmedUser.includes('@') ? trimmedUser.split('@')[0] : trimmedUser;
+        const normalized = extractLoginAccountName(username);
 
         const users = this.getUsers();
         const user = users.find(u => 

@@ -16,9 +16,22 @@ const MULTI_VALUE_FIELDS = new Set(['address', 'reason']);
 const MAX_FOLLOWING_LINES = 10;
 const REQUIRED_FOR_REVIEW = ['name', 'phone', 'age', 'gender', 'address', 'agency', 'reason'];
 
+const HIGH_PRIORITY_LABELS = new Set([
+    '대상자성명',
+    '대상자명',
+    '내담자명',
+    '대상자',
+    '내담자',
+    '대상자연락처',
+    '대상자휴대폰',
+    '본인연락처',
+]);
+
 const LABELS = [
-    ...Object.entries(FIELD_LABELS).flatMap(([field, labels]) => labels.map(label => ({ field, label }))),
-    ...STOP_LABELS.map(label => ({ field: null, label })),
+    ...Object.entries(FIELD_LABELS).flatMap(([field, labels]) =>
+        labels.map(label => ({ field, label, priority: HIGH_PRIORITY_LABELS.has(label) ? 2 : 1 }))
+    ),
+    ...STOP_LABELS.map(label => ({ field: null, label, priority: 1 })),
 ]
     .sort((a, b) => b.label.length - a.label.length)
     .map(entry => ({ ...entry, pattern: new RegExp([...entry.label].join('\\s*'), 'y') }));
@@ -53,7 +66,7 @@ function cellSegments(cell) {
     if (lead) segments.push({ field: undefined, rest: lead });
     marks.forEach((mark, k) => {
         const rest = cell.slice(mark.end, marks[k + 1]?.start ?? cell.length).replace(/^\s*[:：]?\s*/, '').replace(/[\s,;/]+$/, '');
-        segments.push({ field: mark.field, isLabel: true, rest });
+        segments.push({ field: mark.field, priority: mark.priority ?? 1, isLabel: true, rest });
     });
     return segments;
 }
@@ -172,17 +185,22 @@ export function classifyReferralPath(agency) {
 export function extractReferral({ documents, receivedAt }) {
     const fields = {};
     const evidence = {};
+    const priorities = {};
     for (const { source, text } of documents) {
         const lines = tokenize(text || '');
         lines.forEach((line, lineIndex) => line.items.forEach((item, itemIndex) => {
             if (!item.isLabel || !item.field) return;
             const found = valueFor(lines, lineIndex, itemIndex, item.field);
             if (!found) return;
+            const itemPriority = item.priority ?? 1;
             const sourceText = maskRrn(lines.slice(lineIndex, found.lastLine + 1).map(l => l.raw).join('\n')).slice(0, 300);
             for (const [field, value] of Object.entries(NORMALIZERS[item.field](found.value))) {
-                if (value === undefined || fields[field] !== undefined) continue;
+                if (value === undefined) continue;
+                const currentPriority = priorities[field] ?? 0;
+                if (fields[field] !== undefined && itemPriority <= currentPriority) continue;
                 fields[field] = typeof value === 'string' ? maskRrn(value) : value;
                 evidence[field] = { source, text: sourceText };
+                priorities[field] = itemPriority;
             }
         }));
     }

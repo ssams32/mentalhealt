@@ -8,8 +8,11 @@ const batchPart = file.slice(0, file.lastIndexOf(MARKER));
 const scriptPart = file.slice(file.lastIndexOf(MARKER));
 
 describe('the MHIS fill helper file', () => {
-    it('is a batch file Windows can run whatever its language, ending every line with CRLF', () => {
+    it('is a batch file Windows can run whatever its language, ending every line with CRLF and reading path via __SELF', () => {
         assert.ok(file.startsWith('@echo off\r\n'));
+        assert.match(batchPart, /set "__SELF=%~f0"\r\n/);
+        assert.ok(!batchPart.includes("'%~f0'"));
+        assert.match(batchPart, /ReadAllText\(\$env:__SELF,\s*\[Text\.Encoding\]::UTF8\)/);
         assert.match(batchPart, /^[\x00-\x7F]*$/);
         assert.ok(!/[^\r]\n/.test(file));
         assert.equal(file.split(MARKER).length, 3);

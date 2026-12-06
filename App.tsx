@@ -470,6 +470,19 @@ function App() {
         setToastMessage(message);
     }, []);
 
+    const [visitedTools, setVisitedTools] = useState<{ genogram: boolean; mseAssistant: boolean }>({
+        genogram: false,
+        mseAssistant: false,
+    });
+
+    useEffect(() => {
+        if (activePage === 'genogram') {
+            setVisitedTools(prev => prev.genogram ? prev : { ...prev, genogram: true });
+        } else if (activePage === 'mseAssistant') {
+            setVisitedTools(prev => prev.mseAssistant ? prev : { ...prev, mseAssistant: true });
+        }
+    }, [activePage]);
+
     const clearClientSessionData = useCallback(() => {
         clearBrowserStoredClientData();
         setReferrals([]);
@@ -479,6 +492,9 @@ function App() {
         setWebsiteReferralItems([]);
         setPendingTransfer(null);
         setIsOfflineFallback(false);
+        setSurveyPendingCount(0);
+        setVoicePendingCount(0);
+        setVisitedTools({ genogram: false, mseAssistant: false });
     }, []);
 
     const handleToastClose = useCallback(() => {
@@ -688,17 +704,21 @@ function App() {
             };
 
 
-            let savedReferral = newReferral;
+            let savedReferral: SuicideAttempterReferral = newReferral as SuicideAttempterReferral;
+            let uidReassigned = false;
             if (apiClient.isAvailable()) {
                 const created = await apiClient.createSuicideAttempter(sanitizedReferral);
-                if (created?.record?.uid && created.record.uid !== newReferral.uid) {
-                    savedReferral = { ...newReferral, uid: created.record.uid };
-                    showToast(`일련번호 ${newReferral.uid}가 이미 사용 중이라 ${created.record.uid}로 등록했습니다.`);
+                if (created?.record) {
+                    uidReassigned = Boolean(created.record.uid && created.record.uid !== newReferral.uid);
+                    savedReferral = { ...newReferral, ...created.record };
+                    if (uidReassigned) {
+                        showToast(`일련번호 ${newReferral.uid}가 이미 사용 중이라 ${created.record.uid}로 등록했습니다.`);
+                    }
                 }
             }
 
             setSuicideAttempterReferrals(prev => [savedReferral, ...prev]);
-            if (savedReferral === newReferral) showToast('신규 자살시도자가 등록되었습니다.');
+            if (!uidReassigned) showToast('신규 자살시도자가 등록되었습니다.');
             return savedReferral;
         } catch (error) {
             console.error('[App] handleAddNewSAReferral error:', error);
@@ -820,6 +840,7 @@ function App() {
     }, [currentUser, showToast]);
 
     const handleUpdateSAReferral = useCallback(async (updatedReferral: SuicideAttempterReferral): Promise<SuicideAttempterReferral> => {
+        let savedRecord: SuicideAttempterReferral = updatedReferral;
         try {
             if (apiClient.isAvailable()) {
                 const sanitizedReferral = {
@@ -829,7 +850,10 @@ function App() {
                         return rest;
                     }) || []
                 };
-                await apiClient.updateSuicideAttempter(sanitizedReferral);
+                const res = await apiClient.updateSuicideAttempter(sanitizedReferral);
+                if (res?.record) {
+                    savedRecord = { ...updatedReferral, ...res.record };
+                }
             }
         } catch (error) {
             console.error('[App] handleUpdateSAReferral error:', error);
@@ -837,24 +861,26 @@ function App() {
             throw error;
         }
 
-        setSuicideAttempterReferrals(prev => prev.map(r => r.uid === updatedReferral.uid ? updatedReferral : r));
+        setSuicideAttempterReferrals(prev => prev.map(r => r.uid === savedRecord.uid ? savedRecord : r));
 
-        return updatedReferral;
+        return savedRecord;
     }, [currentUser, showToast]);
 
-    const handleDeleteSAReferral = useCallback(async (uid: string) => {
-        if (window.confirm('정말로 이 정보를 삭제하시겠습니까?')) {
-            try {
-                // Updated to use SheetsService instead of Supabase
-                if (apiClient.isAvailable()) {
-                    await apiClient.deleteSuicideAttempter(uid);
-                }
-                setSuicideAttempterReferrals(prev => prev.filter(r => r.uid !== uid));
-                showToast('자살시도자 정보가 삭제되었습니다.');
-            } catch (error) {
-                console.error('Delete error:', error);
-                showToast(`삭제 실패: ${error}`);
+    const handleDeleteSAReferral = useCallback(async (uid: string): Promise<boolean> => {
+        if (!window.confirm('정말로 이 정보를 삭제하시겠습니까?')) {
+            return false;
+        }
+        try {
+            if (apiClient.isAvailable()) {
+                await apiClient.deleteSuicideAttempter(uid);
             }
+            setSuicideAttempterReferrals(prev => prev.filter(r => r.uid !== uid));
+            showToast('자살시도자 정보가 삭제되었습니다.');
+            return true;
+        } catch (error) {
+            console.error('Delete error:', error);
+            showToast(`삭제 실패: ${error}`);
+            throw error;
         }
     }, [showToast]);
 
@@ -1063,23 +1089,8 @@ function App() {
             case 'antiGravity':
                 return <AntiGravityDashboard />;
             case 'genogram':
-                return (
-                    <iframe
-                        src="/TalkFile.html"
-                        title="가계도 보조도구"
-                        className="w-full h-full border-0"
-                        sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
-                    />
-                );
             case 'mseAssistant':
-                return (
-                    <iframe
-                        src="/mse/index.html"
-                        title="MSE 보조도구"
-                        className="w-full h-full border-0"
-                        sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
-                    />
-                );
+                return null;
             default:
                 return <HomePage
                     referrals={referrals}
@@ -1163,6 +1174,24 @@ function App() {
                     <Suspense fallback={<div className="p-10 text-sm font-bold text-slate-400">화면을 불러오는 중...</div>}>
                         {renderPage()}
                     </Suspense>
+                    {visitedTools.genogram && (
+                        <iframe
+                            src="/TalkFile.html"
+                            title="가계도 보조도구"
+                            hidden={activePage !== 'genogram'}
+                            className={activePage === 'genogram' ? 'w-full h-full border-0 flex-1' : 'hidden'}
+                            sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
+                        />
+                    )}
+                    {visitedTools.mseAssistant && (
+                        <iframe
+                            src="/mse/index.html"
+                            title="MSE 보조도구"
+                            hidden={activePage !== 'mseAssistant'}
+                            className={activePage === 'mseAssistant' ? 'w-full h-full border-0 flex-1' : 'hidden'}
+                            sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
+                        />
+                    )}
                 </main>
                 <Toast message={toastMessage} onClose={handleToastClose} />
             </div>

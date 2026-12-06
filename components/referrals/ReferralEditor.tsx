@@ -165,30 +165,37 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
     const keepDraftOnReloadRef = useRef(false);
     const [reloadToken, setReloadToken] = useState(0);
 
-    // [NEW] Ref to track latest formData for cleanup save
     const latestFormDataRef = useRef<Partial<Referral>>({});
+    const lastSyncedNotesJsonRef = useRef<string>('[]');
     useEffect(() => {
         latestFormDataRef.current = formData;
     }, [formData]);
 
-    // 모달이 열리거나 편집 데이터가 변경될 때 폼 데이터를 초기화하는 Hook
     useEffect(() => {
-        // [MODIFIED] Use ID-based check to ensure fresh initialization for every new external referral import
         const initId = referralData?.refNo || (referralData as any)?.externalIdx || (referralData as any)?.id || (referralData ? 'external_prefill' : 'new_blank');
         if (lastInitializedRef.current === initId) {
-            // [CRITICAL] 같은 의뢰이지만 부모/서버에서 version 또는 notes가 갱신된 경우:
-            // 사용자가 타이핑 중인 입력값(formData)은 보존하고 version과 서버 필드만 안전하게 동기화!
             if (referralData && referralData.version !== undefined && referralData.version !== formData.version) {
-                setFormData(prev => ({
-                    ...prev,
-                    version: referralData.version,
-                    notes: (referralData.notes && referralData.notes.length > (prev.notes?.length || 0)) ? referralData.notes : prev.notes,
-                    updatedAt: referralData.updatedAt
-                }));
+                const incomingNotes = referralData.notes;
+                setFormData(prev => {
+                    const localNotesJson = JSON.stringify(prev.notes || []);
+                    const hasLocalUnsavedNotes = localNotesJson !== lastSyncedNotesJsonRef.current;
+                    const nextNotes = (!hasLocalUnsavedNotes && Array.isArray(incomingNotes)) ? incomingNotes : prev.notes;
+                    if (!hasLocalUnsavedNotes && Array.isArray(incomingNotes)) {
+                        lastSyncedNotesJsonRef.current = JSON.stringify(incomingNotes);
+                    }
+                    return {
+                        ...prev,
+                        version: referralData.version,
+                        notes: nextNotes,
+                        updatedAt: referralData.updatedAt
+                    };
+                });
+                const currentLatestNotesJson = JSON.stringify(latestFormDataRef.current.notes || []);
+                const hasLatestUnsavedNotes = currentLatestNotesJson !== lastSyncedNotesJsonRef.current;
                 latestFormDataRef.current = {
                     ...latestFormDataRef.current,
                     version: referralData.version,
-                    notes: (referralData.notes && referralData.notes.length > (latestFormDataRef.current.notes?.length || 0)) ? referralData.notes : latestFormDataRef.current.notes,
+                    notes: (!hasLatestUnsavedNotes && Array.isArray(incomingNotes)) ? incomingNotes : latestFormDataRef.current.notes,
                     updatedAt: referralData.updatedAt
                 };
             }
@@ -253,6 +260,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             const configuredTeams = getTeams();
             const defaultTeam = (currentUser?.team && configuredTeams.includes(currentUser.team) ? currentUser.team : configuredTeams[0]) as Team;
 
+            const resolvedInitialNotes = (referralData.notes && referralData.notes.length > 0) ? referralData.notes : initialNotes;
+            lastSyncedNotesJsonRef.current = JSON.stringify(resolvedInitialNotes || []);
             setFormData({
                 requestDate: referralData.requestDate || (referralData.externalReceivedAt ? String(referralData.externalReceivedAt).split('T')[0].split(' ')[0] : todayKST()),
                 team: defaultTeam,
@@ -265,10 +274,10 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 isWebsiteReferral: isMarkedNew,
                 criLevel: 'c',
                 attachments: [],
-                ...referralData, // spread incoming data
+                ...referralData,
                 gender: validGender as any,
                 age: validAge as any,
-                notes: (referralData.notes && referralData.notes.length > 0) ? referralData.notes : initialNotes,
+                notes: resolvedInitialNotes,
                 requestAgency: referralData.requestAgency || referralData.agency || '',
                 requesterName: referralData.requesterName || (referralData as any).requestorName || '',
                 requestorName: referralData.requesterName || (referralData as any).requestorName || '',
@@ -282,6 +291,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 setTimeout(() => setIsGeneratingImage(true), 1000);
             }
         } else if (!isEditing) {
+            lastSyncedNotesJsonRef.current = '[]';
             const configuredTeams = getTeams();
             const defaultTeam = (currentUser?.team && configuredTeams.includes(currentUser.team) ? currentUser.team : configuredTeams[0]) as Team;
             setFormData({
@@ -373,21 +383,27 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         isSavingRef.current = true;
         setSaveStatus('saving');
         try {
-            // Call the onSubmit function strictly for background syncing
+            const sentNotesJson = JSON.stringify(dataToSave.notes || []);
             const saved = await onSubmit(dataToSave, dataToSave.refNo, { autoSave: true });
 
-            // [CRITICAL] 최신 버전 및 서버 상태 즉각 동기화
             if (saved && saved.version !== undefined) {
-                setFormData(prev => ({
-                    ...prev,
-                    version: saved.version,
-                    notes: saved.notes || prev.notes,
-                    updatedAt: saved.updatedAt
-                }));
+                const serverNotes = saved.notes || dataToSave.notes || [];
+                lastSyncedNotesJsonRef.current = JSON.stringify(serverNotes);
+                setFormData(prev => {
+                    const prevNotesJson = JSON.stringify(prev.notes || []);
+                    const nextNotes = prevNotesJson === sentNotesJson ? (saved.notes || prev.notes) : prev.notes;
+                    return {
+                        ...prev,
+                        version: saved.version,
+                        notes: nextNotes,
+                        updatedAt: saved.updatedAt
+                    };
+                });
+                const latestNotesJson = JSON.stringify(latestFormDataRef.current.notes || []);
                 latestFormDataRef.current = {
                     ...latestFormDataRef.current,
                     version: saved.version,
-                    notes: saved.notes || latestFormDataRef.current.notes,
+                    notes: latestNotesJson === sentNotesJson ? (saved.notes || latestFormDataRef.current.notes) : latestFormDataRef.current.notes,
                     updatedAt: saved.updatedAt
                 };
             }
@@ -536,8 +552,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             if (file.url && file.url.startsWith('/attachments/')) {
                 const parts = file.url.split('/');
                 if (parts.length >= 4) {
-                    folder = parts[2];
-                    fileId = parts[3];
+                    folder = decodeURIComponent(parts[2]);
+                    fileId = decodeURIComponent(parts[3].split('?')[0]);
                 }
             }
 
@@ -724,8 +740,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             if (file.url && file.url.startsWith('/attachments/')) {
                 const parts = file.url.split('/');
                 if (parts.length >= 4) {
-                    folder = parts[2];
-                    fileId = parts[3];
+                    folder = decodeURIComponent(parts[2]);
+                    fileId = decodeURIComponent(parts[3].split('?')[0]);
                 }
             }
 

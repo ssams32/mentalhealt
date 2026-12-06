@@ -12,7 +12,7 @@ interface SuicideAttempterFormModalProps {
     isEditing: boolean;
     onClose: () => void;
     onSubmit: (referral: any) => void;
-    onDelete?: (uid: string) => void;
+    onDelete?: (uid: string) => Promise<boolean> | void;
     referralData?: SuicideAttempterReferral | null;
     allReferrals: SuicideAttempterReferral[];
     currentUser: User;
@@ -237,7 +237,11 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
         if (onDelete && formData.uid && !isDeleting) {
             setIsDeleting(true);
             try {
-                await onDelete(formData.uid);
+                const deleted = await onDelete(formData.uid);
+                if (deleted === false) {
+                    setIsDeleting(false);
+                    return;
+                }
                 if (!isEditing) sessionStorage.removeItem('pending_sa_registration');
                 onClose();
             } catch (err) {
@@ -331,6 +335,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                     취소
                                 </button>
                                 <button
+                                    type="button"
                                     onClick={(e) => {
                                         e.preventDefault();
                                         const form = e.currentTarget.closest('div')?.parentElement?.parentElement?.nextElementSibling as HTMLFormElement;
@@ -344,7 +349,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                 </button>
                             </div>
 
-                            <button onClick={handleModalClose} className="p-2 hover:bg-slate-100 rounded-full transition-colors shrink-0">
+                            <button type="button" onClick={handleModalClose} className="p-2 hover:bg-slate-100 rounded-full transition-colors shrink-0">
                                 <XIcon className="inline-block w-[1em] h-[1em] text-slate-400 text-xl" />
                             </button>
                         </div>
@@ -549,7 +554,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                                         {editingNoteId === note.id ? (
                                                             <div className="space-y-2">
                                                                 <textarea value={editedNoteContent} onChange={(e) => setEditedNoteContent(e.target.value)} className="w-full p-2 text-sm border border-blue-300 rounded" rows={2} />
-                                                                <div className="flex justify-end gap-1"><button onClick={handleEditCancel} className="text-xs bg-slate-200 px-2 py-1 rounded">취소</button><button onClick={handleEditSave} className="text-xs bg-blue-500 text-white px-2 py-1 rounded">저장</button></div>
+                                                                <div className="flex justify-end gap-1"><button type="button" onClick={handleEditCancel} className="text-xs bg-slate-200 px-2 py-1 rounded">취소</button><button type="button" onClick={handleEditSave} className="text-xs bg-blue-500 text-white px-2 py-1 rounded">저장</button></div>
                                                             </div>
                                                         ) : (
                                                             <p className="text-slate-700 whitespace-pre-line text-xs">{note.content}</p>
@@ -596,7 +601,6 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
 
                     </form>
 
-                    {/* Attachment Modal */}
                     {isAttachmentModalOpen && (
                         <DocumentAttachmentModal
                             isOpen={isAttachmentModalOpen}
@@ -605,6 +609,8 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                             currentUser={currentUser}
                             onUpdateAttachments={(updated) => handleUpdateAttachments(formData.uid || 'new-sa', updated)}
                             initialAttachments={formData.attachments || []}
+                            initialNotes={formData.notes || []}
+                            onUpdateNotes={(updated) => setFormData(prev => ({ ...prev, notes: updated }))}
                             folderType="suicideAttempter"
                             referralName={formData.name}
                         />

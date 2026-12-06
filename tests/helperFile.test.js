@@ -15,8 +15,10 @@ describe('the helper batch file', () => {
         assert.ok(!/[^\r]\n/.test(file), 'every line must end with CRLF');
     });
 
-    it('hands the rest of itself, read as UTF-8, to PowerShell and then waits for a key', () => {
-        assert.match(batchPart, /powershell -NoProfile -ExecutionPolicy Bypass -Command "[^"\r\n]*ReadAllText\('%~f0',\s*\[Text\.Encoding\]::UTF8\)[^"\r\n]*LastIndexOf\('#PSBEGIN'\)[^"\r\n]*"\r\n/);
+    it('hands the rest of itself, read as UTF-8 via __SELF env var, to PowerShell and then waits for a key', () => {
+        assert.match(batchPart, /set "__SELF=%~f0"\r\n/);
+        assert.ok(!batchPart.includes("'%~f0'"));
+        assert.match(batchPart, /powershell -NoProfile -ExecutionPolicy Bypass -Command "[^"\r\n]*ReadAllText\(\$env:__SELF,\s*\[Text\.Encoding\]::UTF8\)[^"\r\n]*LastIndexOf\('#PSBEGIN'\)[^"\r\n]*"\r\n/);
         assert.match(batchPart, /\r\npause\r\nexit \/b\r\n$/);
         assert.equal(scriptPart.split(MARKER).length, 2);
     });

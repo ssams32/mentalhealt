@@ -541,15 +541,32 @@ describe("payloadValidator", () => {
     assert.strictEqual(result.status, "valid");
   });
 
-  test("validateReferralItem quarantines invalid field types", () => {
-    const result = validator.validateReferralItem({
+  test("validateReferralItem quarantines invalid field types and accepts integer age", () => {
+    const invalidName = validator.validateReferralItem({
       externalId: "REF-001",
       receivedAt: "2024-01-01T00:00:00Z",
       name: "Test",
-      age: 123, // should be string
+      address: 123,
     });
-    assert.strictEqual(result.status, "quarantined");
-    assert.ok(result.reason.includes("타입 불일치"));
+    assert.strictEqual(invalidName.status, "quarantined");
+    assert.ok(invalidName.reason.includes("타입 불일치"));
+
+    const invalidAge = validator.validateReferralItem({
+      externalId: "REF-001",
+      receivedAt: "2024-01-01T00:00:00Z",
+      name: "Test",
+      age: "서른살",
+    });
+    assert.strictEqual(invalidAge.status, "quarantined");
+
+    const numericAge = validator.validateReferralItem({
+      externalId: "REF-001",
+      receivedAt: "2024-01-01T00:00:00Z",
+      name: "Test",
+      age: 35,
+    });
+    assert.strictEqual(numericAge.status, "valid");
+    assert.strictEqual(numericAge.normalized.age, "35");
   });
 
   test("validateReferralItem quarantines length overflow", () => {

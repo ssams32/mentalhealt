@@ -1,6 +1,6 @@
 import { deduplicateReferrals, findSuspectedDuplicates, getReferralKey, isPlaceholderRefNo } from '../../utils/clientIdentity';
 import { confirmLeaveWithUnsavedChanges } from '../../utils/unsavedChanges';
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { Referral, User, Team, Attachment } from '../../types';
 import { CRI_LEVELS } from '../../constants';
 import { getTeams, getTeamCode, getSubTeamParent } from '../../services/orgConfig';
@@ -97,6 +97,10 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
     const [referralPathFilter, setReferralPathFilter] = useState('all');
     const [viewMode, setViewMode] = useState<'standard' | 'unregistered' | 'trash'>('standard');
     const [selectedRefNos, setSelectedRefNos] = useState<Set<string>>(new Set());
+    const unregisteredRef = useRef<Referral[]>(unregisteredCandidates);
+    useEffect(() => {
+        unregisteredRef.current = unregisteredCandidates;
+    }, [unregisteredCandidates]);
 
     // [의뢰관리 정책] 모든 실무 직원이 전체팀 및 타 부서 필터를 자유롭게 선택하여 조회 가능
     const canSelectTeam = true;
@@ -300,11 +304,18 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                 }
             } else {
                 try {
-                    await apiClient.updateUnregistered(updated);
-                    setUnregisteredCandidates(prev => prev.map(c => c.refNo === refNo ? updated : c));
-                } catch (e) {
+                    const latestCandidate = unregisteredRef.current.find(c => c.refNo === refNo) || target;
+                    const targetId = latestCandidate.referralId || latestCandidate.refNo || latestCandidate.clientId || refNo;
+                    const res = await apiClient.patchUnregistered(targetId, {
+                        [field]: value,
+                        ...(latestCandidate.version !== undefined ? { version: latestCandidate.version } : {}),
+                    });
+                    const savedRecord = res?.data || res?.record || updated;
+                    unregisteredRef.current = unregisteredRef.current.map(c => c.refNo === refNo ? savedRecord : c);
+                    setUnregisteredCandidates(prev => prev.map(c => c.refNo === refNo ? savedRecord : c));
+                } catch (e: any) {
                     console.error("Failed to update unregistered candidate", e);
-                    showToast('미등록 대상자 정보 저장에 실패했습니다.');
+                    showToast(e?.status === 409 ? '다른 직원이 먼저 수정한 항목입니다. 새로고침 후 다시 시도해주세요.' : '미등록 대상자 정보 저장에 실패했습니다.');
                 }
             }
         }
@@ -336,22 +347,34 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                 isIdGenerated = true;
             }
 
+            const generatedReferralId = referral.referralId || `ref_unreg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
             const updatedReferral: Referral = {
                 ...referral,
+                referralId: generatedReferralId,
                 refNo: finalRefNo,
                 clientId: referral.clientId || `C${Date.now()}`,
                 isUnregistered: true
             };
 
-            if (isIdGenerated) {
-                await apiClient.createReferral(updatedReferral);
-            } else {
-                await apiClient.updateReferral(updatedReferral);
-            }
+            const res = isIdGenerated
+                ? await apiClient.createReferral(updatedReferral)
+                : await apiClient.updateReferral(updatedReferral);
+            const savedReferral: Referral = res?.data || updatedReferral;
 
-            setAllReferrals(prev => {
-                return prev.map(r => r.clientId === referral.clientId ? updatedReferral : r);
-            });
+            const isSameTargetReferral = (candidate: Referral) => {
+                if (referral.referralId && candidate.referralId) {
+                    return candidate.referralId === referral.referralId;
+                }
+                if (referral.refNo && candidate.refNo) {
+                    return candidate.refNo === referral.refNo;
+                }
+                if (referral.clientId && candidate.clientId) {
+                    return candidate.clientId === referral.clientId;
+                }
+                return candidate === referral;
+            };
+
+            setAllReferrals(prev => prev.map(r => isSameTargetReferral(r) ? savedReferral : r));
 
             alert(`'${referral.name}'님이 미등록 대장(모니터링)으로 이동되었습니다.${isIdGenerated ? `\n(ID가 없어 ${finalRefNo} 번호를 자동 발급했습니다.)` : ''}`);
         } catch (error: any) {
@@ -989,10 +1012,13 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                     isEditing={true}
                     isOpen={isEditModalOpen}
                     onClose={() => setIsEditModalOpen(false)}
-                    onSubmit={async (updated) => {
+                    onSubmit={async (updated, originalRefNo, saveOptions) => {
                         try {
-                            await onUpdateReferral(updated);
-                            setIsEditModalOpen(false);
+                            const result = await onUpdateReferral(updated, originalRefNo, { silent: !!saveOptions?.autoSave });
+                            if (!saveOptions?.autoSave) {
+                                setIsEditModalOpen(false);
+                            }
+                            return result;
                         } catch (e) { 
                             console.error('Failed to update referral in modal:', e);
                             throw e;

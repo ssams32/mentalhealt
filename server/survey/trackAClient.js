@@ -8,6 +8,7 @@
 import crypto from 'crypto';
 import { TrackAIntegrationError } from './surveyErrors.js';
 import { TRACK_A_FAILURE_CATEGORIES } from './surveyConstants.js';
+import { resolveSafeOutboundUrl } from '../security/outboundUrlValidator.js';
 
 export class TrackAClient {
     /**
@@ -35,6 +36,8 @@ export class TrackAClient {
         this.timeoutMs = Number(config.timeoutMs) || 10000;
         this.defaultLeaseSeconds = Number(config.defaultLeaseSeconds) || 300;
         this.vercelBypassSecret = (config.vercelBypassSecret || process.env.VERCEL_AUTOMATION_BYPASS_SECRET || '').trim();
+        this.mode = config.mode || (this.baseUrl.startsWith('https://') ? 'production' : 'mock');
+        this.lookup = config.lookup;
         this._authFingerprintLogged = false;
 
         // Security check: enforce HTTPS in production
@@ -74,11 +77,17 @@ export class TrackAClient {
         }
 
         try {
+            await resolveSafeOutboundUrl(url, {
+                mode: this.mode,
+                ...(this.lookup ? { lookup: this.lookup } : {}),
+                label: 'TRACK_A_BASE_URL'
+            });
             const resp = await fetch(url, {
                 method,
                 headers,
                 body: body ? JSON.stringify(body) : undefined,
-                signal: controller.signal
+                signal: controller.signal,
+                redirect: 'error'
             });
 
             clearTimeout(timer);

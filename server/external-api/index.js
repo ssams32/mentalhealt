@@ -91,7 +91,7 @@ export async function createExternalApiEngine(deps) {
       if (config.mode === "mock") {
         const mockApiKey =
           process.env.HOMEPAGE_API_KEY || (keyInfo ? keyInfo.key : MOCK_API_KEY);
-        const baseClient = new HomepageClient({
+        client = new HomepageClient({
           baseUrl: config.baseUrl || "http://localhost:9999",
           apiKey: mockApiKey,
           apiKeyHeader: config.apiKeyHeader,
@@ -101,21 +101,6 @@ export async function createExternalApiEngine(deps) {
           timeoutMs: config.requestTimeoutMs,
           maxBatchSize: config.maxBatchSize,
         });
-        const originalAcknowledgeItem = baseClient.acknowledgeItem.bind(baseClient);
-        baseClient.acknowledgeItem = async function (externalId, { requestId }) {
-          const kind = externalId.includes("REF") ? "referral" : "assessment";
-          const safeId = baseClient._sanitizeId(externalId);
-          const ackPath =
-            kind === "referral"
-              ? ENDPOINT_PATHS.ACK_REFERRAL(safeId)
-              : ENDPOINT_PATHS.ACK_ASSESSMENT(safeId);
-          return baseClient._request(ackPath, {
-            method: "POST",
-            body: { requestId },
-            externalId,
-          });
-        };
-        client = baseClient;
         keyFingerprint = keyInfo
           ? computeAuthFingerprint(keyInfo.key)
           : process.env.HOMEPAGE_API_KEY
@@ -207,36 +192,20 @@ export async function createExternalApiEngine(deps) {
     if (currentConfig.mode === "mock") {
       const activeKey =
         process.env.HOMEPAGE_API_KEY || (keyInfo ? keyInfo.key : MOCK_API_KEY);
-      if (client) {
-        client.apiKey = activeKey;
-      } else {
-        const baseClient = new HomepageClient({
-          baseUrl: currentConfig.baseUrl || "http://localhost:9999",
-          apiKey: activeKey,
-          apiKeyHeader: currentConfig.apiKeyHeader,
-          authScheme: currentConfig.authScheme,
-          orgId: currentConfig.orgId || "mock-org",
-          orgIdPlacement: currentConfig.orgIdPlacement,
-          timeoutMs: currentConfig.requestTimeoutMs,
-          maxBatchSize: currentConfig.maxBatchSize,
-        });
-        const originalAcknowledgeItem = baseClient.acknowledgeItem.bind(baseClient);
-        baseClient.acknowledgeItem = async function (externalId, { requestId }) {
-          const kind = externalId.includes("REF") ? "referral" : "assessment";
-          const safeId = baseClient._sanitizeId(externalId);
-          const ackPath =
-            kind === "referral"
-              ? ENDPOINT_PATHS.ACK_REFERRAL(safeId)
-              : ENDPOINT_PATHS.ACK_ASSESSMENT(safeId);
-          return baseClient._request(ackPath, {
-            method: "POST",
-            body: { requestId },
-            externalId,
-          });
-        };
-        client = baseClient;
-        engineService.updateClient(client);
-      }
+      client = new HomepageClient({
+        baseUrl: currentConfig.baseUrl || "http://localhost:9999",
+        apiKey: activeKey,
+        apiKeyHeader: currentConfig.apiKeyHeader,
+        authScheme: currentConfig.authScheme,
+        orgId: currentConfig.orgId || "mock-org",
+        orgIdPlacement: currentConfig.orgIdPlacement,
+        timeoutMs: currentConfig.requestTimeoutMs,
+        maxBatchSize: currentConfig.maxBatchSize,
+      });
+      Object.assign(engineService.config, currentConfig, {
+        enabled: currentConfig.enabled !== false,
+      });
+      engineService.updateClient(client);
       keyFingerprint = keyInfo
         ? computeAuthFingerprint(keyInfo.key)
         : process.env.HOMEPAGE_API_KEY
@@ -257,11 +226,14 @@ export async function createExternalApiEngine(deps) {
         keyFingerprint = computeAuthFingerprint(keyInfo.key);
         currentConfig.enabled = true;
         currentConfig.disabledReason = null;
+        Object.assign(engineService.config, currentConfig, { enabled: true });
         engineService.updateClient(client);
         engineService.config.enabled = true;
         if (pollScheduler && currentConfig.pollEnabled) {
           pollScheduler.stop();
           pollScheduler.start();
+        } else if (pollScheduler) {
+          pollScheduler.stop();
         }
       } else {
         client = null;

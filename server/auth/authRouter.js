@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { parseSessionCookie } from './authMiddleware.js';
 import { verifyStateChangingOrigin } from './csrfProtection.js';
 import { isPasswordChangeRecommended } from './passwordPolicy.js';
-import { createLoginThrottle } from './loginThrottle.js';
+import { createLoginThrottle, normalizeLoginThrottleKey } from './loginThrottle.js';
 
 /**
  * server/auth/authRouter.js
@@ -59,8 +59,9 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
                 });
             }
 
-            const account = String(username).trim().toLowerCase();
-            const lockedForMs = loginThrottle.lockedForMs(account);
+            const account = normalizeLoginThrottleKey(username);
+            const clientIp = req.ip || req.socket?.remoteAddress || '';
+            const lockedForMs = loginThrottle.lockedForMs(account, clientIp);
             if (lockedForMs > 0) {
                 return res.status(429).json({
                     error: {
@@ -105,7 +106,7 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
                 ({ token, user } = await authService.login(username, password));
             } catch (err) {
                 if (err.status === 401) {
-                    const { locked, remaining } = loginThrottle.recordFailure(account);
+                    const { locked, remaining } = loginThrottle.recordFailure(account, clientIp);
                     await recordAccess(account, '로그인 실패', locked ? '5회 실패로 5분 잠금' : `남은 시도 ${remaining}회`);
                     if (locked) err.message = '로그인에 5회 실패해 5분간 잠겼습니다. 잠시 뒤 다시 시도해 주세요.';
                 }

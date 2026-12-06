@@ -79,7 +79,8 @@ const SoftwarePcPanel: React.FC<Props> = ({ pcs, licenses, installs, today, canW
         const changed = [sent.addedCount ? `소프트웨어 ${sent.addedCount}개를 추가` : '', sent.removedCount ? `${sent.removedCount}개를 뺌` : ''].filter(Boolean).join(', ');
         return `"${sent.data.name}"에 사양을 넣었습니다.${changed ? ` (${changed})` : ''} CPU 이름·저장장치는 브라우저가 알려 주지 않아 ${canWrite ? '"고치기"에서 직접 적어 주세요.' : '관리자나 팀장이 직접 적어야 합니다.'}`;
     });
-    const helperLink = report ? `/api/software/helper?${new URLSearchParams({ base: window.location.origin, ...(report.pcId ? { pcId: report.pcId } : { name: report.name.trim() }) })}` : '';
+    const helperQuery = report ? new URLSearchParams(report.pcId ? { pcId: report.pcId } : { name: report.name.trim() }).toString() : '';
+    const helperLink = report ? `/api/software/helper${helperQuery ? `?${helperQuery}` : ''}` : '';
     const remove = (pc: SoftwarePc) => {
         if (!window.confirm(`"${pc.name}"을(를) PC 대장에서 뺄까요? 이 PC의 설치 기록도 함께 지워집니다.`)) return;
         run(async () => { await softwareApi(`/pcs/${pc.id}`, 'DELETE'); setSelectedId(null); return `"${pc.name}"을(를) 뺐습니다.`; });
@@ -136,7 +137,9 @@ const SoftwarePcPanel: React.FC<Props> = ({ pcs, licenses, installs, today, canW
                             <label className="text-xs font-semibold text-slate-700">어느 PC인가요?
                                 <select aria-label="어느 PC인가요" value={report.pcId} onChange={(e) => setReport({ ...report, pcId: e.target.value, memory: memoryOf(e.target.value), software: softwareOn(e.target.value, report.specs) })} className="mt-1 block px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white">
                                     <option value={NEW_PC}>새 PC로 등록</option>
-                                    {rows.map(row => <option key={row.pc.id} value={row.pc.id}>{row.pc.name}{row.pc.userName ? ` (${row.pc.userName})` : ''}</option>)}
+                                    {rows
+                                        .filter(row => canWrite || Boolean(myName && row.pc.userName && row.pc.userName.trim().toLowerCase() === myName.trim().toLowerCase()))
+                                        .map(row => <option key={row.pc.id} value={row.pc.id}>{row.pc.name}{row.pc.userName ? ` (${row.pc.userName})` : ''}</option>)}
                                 </select>
                             </label>
                             {report.pcId === NEW_PC && (

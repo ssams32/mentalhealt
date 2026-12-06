@@ -117,12 +117,10 @@ function validateReferralItem(raw, normalized) {
     };
   }
 
-  // 타입 불일치 검사 (문자열이어야 하는 필드들)
   const stringFields = [
     "name",
     "phone",
     "gender",
-    "age",
     "birthDate",
     "address",
     "problem",
@@ -141,6 +139,29 @@ function validateReferralItem(raw, normalized) {
         reason: `필드 타입 불일치: ${field}은 문자열이어야 함`,
       };
     }
+  }
+
+  if (normalized.age !== undefined && normalized.age !== null && normalized.age !== "") {
+    const rawAge = normalized.age;
+    let parsedAge = NaN;
+    if (typeof rawAge === "number") {
+      if (Number.isFinite(rawAge) && Number.isInteger(rawAge)) {
+        parsedAge = rawAge;
+      }
+    } else if (typeof rawAge === "string") {
+      const trimmedAge = rawAge.trim();
+      if (/^\d+$/.test(trimmedAge)) {
+        parsedAge = Number(trimmedAge);
+      }
+    }
+    if (!Number.isInteger(parsedAge) || parsedAge < 0 || parsedAge > 150) {
+      return {
+        status: "quarantined",
+        normalized,
+        reason: "필드 타입 불일치: age는 유한한 정수(숫자 또는 숫자 문자열)여야 함",
+      };
+    }
+    normalized.age = String(parsedAge);
   }
 
   // 길이 초과 검사

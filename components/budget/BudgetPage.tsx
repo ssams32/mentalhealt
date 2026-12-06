@@ -11,7 +11,17 @@ import { getBudgetDocLabels, isResolutionDocType, resolveItemExecution } from '.
 import { safeLocalStorage } from '../../utils/safeLocalStorage';
 import sampleBudgetHierarchy from './sampleBudgetHierarchy.json';
 import { matchManualEntriesToProposals, buildManualEntryFromProposal, isProposalEntered } from './proposalMatch';
-import { moveNode, rollupAmount, balanceAndRatio, resolveOwnAmount, withZeroAmounts } from './budgetTree';
+import {
+    moveNode,
+    rollupAmount,
+    balanceAndRatio,
+    resolveOwnAmount,
+    withZeroAmounts,
+    findDepartmentOfNode,
+    collectSubtreeItemNames,
+    syncHierarchyTreeWithPlans,
+    migratePlansOnRename,
+} from './budgetTree';
 import type { DropPosition } from './budgetTree';
 import { reconcileBudget } from './reconcile';
 import type { ReconcilePlan } from './reconcile';
@@ -92,6 +102,7 @@ interface BudgetPlan {
     manualEntries: ManualEntry[];
     order?: number;
     year?: number;
+    version?: number;
 }
 
 // 예산 연도·키 정규화 로직은 components/budget/budgetYear.ts에 있다.
@@ -341,8 +352,24 @@ function ManualEntryModal({
     const [isAutoSaving, setIsAutoSaving] = useState(false);
     const [lastSaved, setLastSaved] = useState<Date | null>(null);
     const autoSaveTimerRef = useRef<NodeJS.Timeout | null>(null);
+    const isCancelledRef = useRef(false);
+    const baselineSerializedRef = useRef<string>('[]');
     const latestEntriesRef = useRef(localEntries);
     useEffect(() => { latestEntriesRef.current = localEntries; }, [localEntries]);
+
+    const serializeEntriesForDirtyCheck = (list: ManualEntry[]) =>
+        JSON.stringify(
+            list
+                .filter(e => !e.isPlaceholder || e.amount !== 0 || (e.description || '').trim() !== '')
+                .map(e => ({
+                    id: e.id,
+                    date: e.date || '',
+                    writer: e.writer || '',
+                    amount: Number(e.amount) || 0,
+                    description: (e.description || '').trim(),
+                    approvalNo: e.approvalNo ?? '',
+                }))
+        );
 
     const [searchTerm, setSearchTerm] = useState('');
     const [startDate, setStartDate] = useState('');
@@ -434,7 +461,10 @@ function ManualEntryModal({
 
     useEffect(() => {
         if (isOpen && !initialLoadDone.current) {
-            setLocalEntries(padEntries(entries.map(e => ({ ...e }))));
+            const padded = padEntries(entries.map(e => ({ ...e })));
+            setLocalEntries(padded);
+            baselineSerializedRef.current = serializeEntriesForDirtyCheck(padded);
+            isCancelledRef.current = false;
             setSearchTerm('');
             setStartDate('');
             setEndDate('');
@@ -504,11 +534,17 @@ function ManualEntryModal({
     };
 
     const performSave = async (silent = false) => {
+        if (autoSaveTimerRef.current) {
+            clearTimeout(autoSaveTimerRef.current);
+            autoSaveTimerRef.current = null;
+        }
         if (!silent) setIsSavingLocal(true);
         else setIsAutoSaving(true);
 
         try {
-            await onSave(localEntries);
+            const snapshot = latestEntriesRef.current;
+            await onSave(snapshot);
+            baselineSerializedRef.current = serializeEntriesForDirtyCheck(snapshot);
             setLastSaved(new Date());
             if (!silent) onClose();
         } catch (error) {
@@ -528,39 +564,51 @@ function ManualEntryModal({
         return performSave(false);
     };
 
-    const handleCloseWithSave = async () => {
+    const handleCancel = () => {
+        isCancelledRef.current = true;
         if (autoSaveTimerRef.current) {
-            console.log("[ManualEntryModal] Closing: Triggering pending save");
+            clearTimeout(autoSaveTimerRef.current);
+            autoSaveTimerRef.current = null;
+        }
+        onClose();
+    };
+
+    const handleCloseWithSave = async () => {
+        if (autoSaveTimerRef.current && !isCancelledRef.current) {
             await performSave(true);
         }
         onClose();
     };
 
-    // Auto-save logic
     useEffect(() => {
         if (singleEntryMode) return;
         if (!isOpen || localEntries.length === 0) return;
 
-        // Skip initial load save
-        const isInitial = entries.length === localEntries.filter(e => !e.isPlaceholder).length;
-        if (isInitial && !lastSaved) return;
+        const isDirty = serializeEntriesForDirtyCheck(localEntries) !== baselineSerializedRef.current;
+        if (!isDirty) {
+            if (autoSaveTimerRef.current) {
+                clearTimeout(autoSaveTimerRef.current);
+                autoSaveTimerRef.current = null;
+            }
+            return;
+        }
 
         if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
 
         autoSaveTimerRef.current = setTimeout(() => {
             performSave(true);
-        }, 2000); // 2 second debounce
+        }, 2000);
 
         return () => {
             if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
         };
     }, [localEntries, isOpen]);
 
-    // Cleanup on unmount
     useEffect(() => {
         return () => {
-            if (autoSaveTimerRef.current) {
-                console.log("[ManualEntryModal] Unmount: Triggering pending save");
+            if (autoSaveTimerRef.current && !isCancelledRef.current) {
+                clearTimeout(autoSaveTimerRef.current);
+                autoSaveTimerRef.current = null;
                 onSave(latestEntriesRef.current);
             }
         };
@@ -810,7 +858,7 @@ function ManualEntryModal({
                     </div>
 
                     <div className="flex gap-3">
-                        <HButton onClick={onClose} variant="ghost" className="font-bold text-gray-500" disabled={isSavingLocal}>취소</HButton>
+                        <HButton onClick={handleCancel} variant="ghost" className="font-bold text-gray-500" disabled={isSavingLocal}>취소</HButton>
                         <HButton onClick={handleSave} variant="primary" className="bg-black hover:bg-gray-800 shadow-lg px-8" disabled={isSavingLocal || isAutoSaving}>
                             {isSavingLocal ? (
                                 <>
@@ -936,16 +984,24 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
                     if (!isMounted) return;
 
-                    if (loadedTransactions && loadedTransactions.length > 0) {
+                    if (Array.isArray(loadedTransactions)) {
                         setTransactions(loadedTransactions);
-                        safeLocalStorage.setItem('budget_transactions', JSON.stringify(loadedTransactions));
+                        if (loadedTransactions.length > 0) {
+                            safeLocalStorage.setItem('budget_transactions', JSON.stringify(loadedTransactions));
+                        } else {
+                            safeLocalStorage.removeItem('budget_transactions');
+                        }
                     } else {
                         const saved = safeLocalStorage.getItem('budget_transactions');
                         if (saved) setTransactions(JSON.parse(saved));
                     }
 
-                    if (metadata && metadata.uploadDate) {
-                        setUploadDate(`${metadata.uploadDate} (업로더: ${metadata.uploader || '미상'})`);
+                    if (metadata) {
+                        if (metadata.uploadDate) {
+                            setUploadDate(`${metadata.uploadDate} (업로더: ${metadata.uploader || '미상'})`);
+                        } else {
+                            setUploadDate(null);
+                        }
                         if (metadata.customEmojis) {
                             try { setCustomEmojis(JSON.parse(metadata.customEmojis)); } catch (e) { }
                         }
@@ -954,8 +1010,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         }
                     }
 
-                    if (loadedPlans && Object.keys(loadedPlans).length > 0) {
-                        // 옛 키(연도 없음)는 2026년 키로 이전한다
+                    if (loadedPlans && typeof loadedPlans === 'object') {
                         const { map: normalized, changed } = migrateBudgetPlansMap(loadedPlans);
                         setBudgetPlans(normalized);
                         safeLocalStorage.setItem('budget_plans', JSON.stringify(normalized));
@@ -1070,89 +1125,17 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         if (!plans) return;
 
         setHierarchyData(prev => {
-            const next = Array.isArray(prev) ? JSON.parse(JSON.stringify(prev)) : [];
-            let changed = false;
-
-            // 1. Create a set of valid keys currently present in plans (연도와 무관하게 부서_과목으로 비교)
-            const validBaseKeys = new Set(Object.keys(plans).map(stripYearFromKey));
-
-            // 2. Add or Update items from plans
-            Object.values(plans).forEach(plan => {
-                if (!plan.department || !plan.budgetItem) return;
-
-                const dept = plan.department;
-                const itemName = plan.budgetItem;
-                const normalizedItemName = normalizeBudgetItem(itemName);
-                const targetDeptNorm = normalizeDepartmentName(dept, configuredTeams);
-
-                let root = next.find((r: any) => normalizeDepartmentName(r.name, configuredTeams) === targetDeptNorm);
-                if (!root) {
-                    root = {
-                        id: `root-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-                        name: dept,
-                        type: 'root',
-                        amount: 0,
-                        children: []
-                    };
-                    next.push(root);
-                    changed = true;
-                }
-
-                if (!root.children) root.children = [];
-                let mok = root.children.find((c: any) => normalizeBudgetItem(c.name) === normalizedItemName);
-                if (!mok) {
-                    mok = {
-                        id: `mok-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-                        name: itemName,
-                        type: 'mok',
-                        amount: getPlanYear(plan) === LEGACY_PLAN_YEAR ? (plan.budgetAmount || 0) : 0,
-                        children: []
-                    };
-                    root.children.push(mok);
-                    changed = true;
-                } else {
-                    if (getPlanYear(plan) === LEGACY_PLAN_YEAR && plan.budgetAmount && (!mok.children || mok.children.length === 0)) {
-                        if (mok.amount !== plan.budgetAmount) {
-                            mok.amount = plan.budgetAmount;
-                            changed = true;
-                        }
-                    }
-                }
+            const { tree, changed } = syncHierarchyTreeWithPlans(prev, plans, {
+                normalizeDept: (name) => normalizeDepartmentName(name, configuredTeams),
+                normalizeItem: normalizeBudgetItem,
+                toBaseKey: toBudgetKeyNoYear,
+                stripYear: stripYearFromKey,
+                getPlanYear,
+                legacyYear: LEGACY_PLAN_YEAR,
             });
-
-            // 3. Cleanup: Remove items that are no longer in plans
-            next.forEach((root: any) => {
-                if (root.children && Array.isArray(root.children)) {
-                    const initialLength = root.children.length;
-                    
-                    // Filter children: Keep if key is valid OR if it has sub-children (to prevent accidental data loss)
-                    root.children = root.children.filter((child: any) => {
-                        const baseKey = toBudgetKeyNoYear(root.name, child.name);
-                        const hasPlans = validBaseKeys.has(baseKey);
-                        const hasDetails = child.children && child.children.length > 0;
-                        return hasPlans || hasDetails;
-                    });
-
-                    if (root.children.length !== initialLength) {
-                        changed = true;
-                    }
-                }
-            });
-
             if (changed) {
-                const calculateSummary = (items: BudgetItem[]): BudgetItem[] => {
-                    return items.map(item => {
-                        if (item.children && item.children.length > 0) {
-                            const updatedChildren = calculateSummary(item.children);
-                            const totalAmount = updatedChildren.reduce((sum, child) => sum + child.amount, 0);
-                            return { ...item, children: updatedChildren, amount: totalAmount };
-                        }
-                        return item;
-                    });
-                };
-                const results = calculateSummary(next);
-                safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(results));
-                return results;
+                safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(tree));
+                return tree;
             }
             return prev;
         });
@@ -1225,8 +1208,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         let attempt = 0;
         
         try {
-            const key = resolvePlanKey(budgetPlans, year, department, budgetItem);
-            const currentPlan = budgetPlans[key] || {
+            const key = resolvePlanKey(budgetPlansRef.current, year, department, budgetItem);
+            const currentPlan = budgetPlansRef.current[key] || {
                 department,
                 budgetItem,
                 categoryGroup: '미지정',
@@ -1240,9 +1223,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 year
             };
 
+            const expectedVersion = currentPlan.version;
             const newPlan = { ...currentPlan, year, [field]: value };
-            
-            // 1. Immediate Local State Update
+
             setBudgetPlans(prev => {
                 const updated = { ...prev, [key]: newPlan };
                 safeLocalStorage.setItem('budget_plans', JSON.stringify(updated));
@@ -1250,32 +1233,48 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 return updated;
             });
 
-            // 2. Sequential Server Save with Retry
             const saveToServer = async () => {
                 if (!apiClient.isAvailable()) return;
-                
+
                 while (attempt < retryLimit) {
                     try {
-                        const latestPlans = { ...budgetPlansRef.current, [key]: newPlan };
-                        await apiClient.saveBudgetPlans(latestPlans);
-                        return; // Success!
-                    } catch (e) {
+                        const res = await apiClient.patchBudgetPlan(key, newPlan, expectedVersion);
+                        if (res?.plan) {
+                            setBudgetPlans(prev => {
+                                const updated = { ...prev, [key]: res.plan };
+                                safeLocalStorage.setItem('budget_plans', JSON.stringify(updated));
+                                budgetPlansRef.current = updated;
+                                return updated;
+                            });
+                        }
+                        return;
+                    } catch (e: any) {
+                        if (e?.status === 409) {
+                            const refreshed = await apiClient.getBudgetPlans().catch(() => null);
+                            if (refreshed) {
+                                const { map: normalized } = migrateBudgetPlansMap<BudgetPlan>(refreshed);
+                                setBudgetPlans(normalized);
+                                safeLocalStorage.setItem('budget_plans', JSON.stringify(normalized));
+                                budgetPlansRef.current = normalized;
+                            }
+                            throw e;
+                        }
                         attempt++;
-                        console.warn(`Save attempt ${attempt} failed. Retrying...`, e);
                         if (attempt >= retryLimit) throw e;
-                        await new Promise(resolve => setTimeout(resolve, 1000 * attempt)); // Exponential backoff
+                        await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
                     }
                 }
             };
 
             await saveToServer();
-            
-            // Ensure "Saving" message stays long enough for user to see
             await new Promise(resolve => setTimeout(resolve, 800));
-            
-        } catch (e) {
+        } catch (e: any) {
             console.error('Failed to save budget plans after retries', e);
-            showToast('서버 저장 실패: 인터넷 연결을 확인해주세요. (로컬에는 저장됨)');
+            if (e?.status === 409) {
+                showToast('다른 직원이 먼저 수정한 예산 계획입니다. 최신 데이터로 새로고침했습니다.');
+            } else {
+                showToast('서버 저장 실패: 인터넷 연결을 확인해주세요. (로컬에는 저장됨)');
+            }
             throw e;
         } finally {
             setIsSaving(false);
@@ -1437,11 +1436,15 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     };
 
     const handleAddHierarchyRow = (parentId: string, type: 'hang' | 'mok' | 'semok' | 'detail') => {
+        if (type === 'detail') {
+            showToast('예산 항목은 최대 3단계(부서 > 항/어미 > 새끼)까지만 추가할 수 있습니다.');
+            return;
+        }
         setHierarchyData(prev => {
             const next = JSON.parse(JSON.stringify(prev));
             const newItem: BudgetItem = {
                 id: `${type}-${Date.now()}`,
-                name: type === 'hang' ? '새 항' : type === 'mok' ? '새 목' : type === 'semok' ? '새 세목' : '새 세부내역',
+                name: type === 'hang' ? '새 항' : type === 'mok' ? '새 목' : '새 세목',
                 amount: 0,
                 type,
                 children: []
@@ -1450,6 +1453,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             const addToParent = (items: BudgetItem[]): boolean => {
                 for (let i = 0; i < items.length; i++) {
                     if (items[i].id === parentId) {
+                        if (items[i].type === 'semok' || items[i].type === 'detail') return false;
                         if (!items[i].children) items[i].children = [];
                         items[i].children!.push(newItem);
                         return true;
@@ -1459,19 +1463,31 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 return false;
             };
 
+            let added = false;
             if (parentId === 'root') {
-                // If adding a team (root), we don't usually do this manually in this UI, 
-                // but if we did:
                 newItem.type = 'root';
                 next.push(newItem);
+                added = true;
             } else {
-                addToParent(next);
+                added = addToParent(next);
             }
+            if (!added) return prev;
 
             setUndoStack(prevStack => [{ action: 'Add Row', data: prev, timestamp: Date.now() }, ...prevStack].slice(0, 20));
             setRedoStack([]);
             return next;
         });
+    };
+
+    const findHierarchyNode = (items: BudgetItem[], targetId: string): BudgetItem | null => {
+        for (const item of items) {
+            if (item.id === targetId) return item;
+            if (item.children) {
+                const found = findHierarchyNode(item.children, targetId);
+                if (found) return found;
+            }
+        }
+        return null;
     };
 
     const handleUpdateHierarchyItem = (id: string, field: keyof BudgetItem, value: any) => {
@@ -1480,7 +1496,6 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 const deptId = id.replace('loose-', '');
                 setCustomGroupNames(prev => ({ ...prev, [deptId]: value }));
                 
-                // Save to server immediately if possible
                 if (apiClient.isAvailable()) {
                     apiClient.saveBudgetMetadata({
                         uploadDate: uploadDate?.split(' (')[0] || new Date().toLocaleString('ko-KR'),
@@ -1494,12 +1509,52 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             return;
         }
 
+        if (field === 'name') {
+            const newName = String(value || '').trim();
+            const targetNode = findHierarchyNode(hierarchyData, id);
+            const deptRoot = findDepartmentOfNode(hierarchyData, id);
+            if (targetNode && deptRoot && newName && newName !== targetNode.name) {
+                const isRootRename = targetNode.type === 'root';
+                const isItemRename = targetNode.type !== 'root' && targetNode.type !== 'hang';
+                if (isRootRename || isItemRename) {
+                    const migration = migratePlansOnRename<BudgetPlan>(
+                        budgetPlansRef.current,
+                        isRootRename
+                            ? { oldDepartment: deptRoot.name, newDepartment: newName }
+                            : {
+                                oldDepartment: deptRoot.name,
+                                newDepartment: deptRoot.name,
+                                oldItemName: targetNode.originalName || targetNode.name,
+                                newItemName: newName,
+                            },
+                        {
+                            normalizeDept: (n) => normalizeDepartmentName(n, configuredTeams),
+                            normalizeItem: normalizeBudgetItem,
+                            toPlanKey: toBudgetKey,
+                            getPlanYear,
+                        }
+                    );
+                    if (migration.changed) {
+                        setBudgetPlans(migration.plans);
+                        budgetPlansRef.current = migration.plans;
+                        safeLocalStorage.setItem('budget_plans', JSON.stringify(migration.plans));
+                        if (apiClient.isAvailable()) {
+                            apiClient.saveBudgetPlans(migration.plans).catch(err => console.error('Failed to migrate renamed budget plans', err));
+                        }
+                    }
+                }
+            }
+        }
+
         setHierarchyData(prev => {
             const next = JSON.parse(JSON.stringify(prev));
             const updateInItems = (items: BudgetItem[]): boolean => {
                 for (let i = 0; i < items.length; i++) {
                     if (items[i].id === id) {
                         (items[i] as any)[field] = value;
+                        if (field === 'name') {
+                            items[i].originalName = value;
+                        }
                         return true;
                     }
                     if (items[i].children && updateInItems(items[i].children!)) return true;
@@ -1588,9 +1643,52 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         const sourceId = e.dataTransfer.getData('text/plain');
         if (!sourceId || sourceId === targetId) return;
 
+        const oldDeptRoot = findDepartmentOfNode(hierarchyData, sourceId);
+        const movedSubtreeBefore = findHierarchyNode(hierarchyData, sourceId);
         const result = moveNode(hierarchyData, sourceId, targetId, position);
         showToast(result.message);
         if (!result.ok) return;
+
+        const newDeptRoot = findDepartmentOfNode(result.tree, sourceId);
+        if (
+            oldDeptRoot &&
+            newDeptRoot &&
+            movedSubtreeBefore &&
+            normalizeDepartmentName(oldDeptRoot.name, configuredTeams) !== normalizeDepartmentName(newDeptRoot.name, configuredTeams)
+        ) {
+            const itemNames = collectSubtreeItemNames(movedSubtreeBefore);
+            let workingPlans = budgetPlansRef.current;
+            let anyPlanChanged = false;
+            for (const itemName of itemNames) {
+                const migration = migratePlansOnRename<BudgetPlan>(
+                    workingPlans,
+                    {
+                        oldDepartment: oldDeptRoot.name,
+                        newDepartment: newDeptRoot.name,
+                        oldItemName: itemName,
+                        newItemName: itemName,
+                    },
+                    {
+                        normalizeDept: (n) => normalizeDepartmentName(n, configuredTeams),
+                        normalizeItem: normalizeBudgetItem,
+                        toPlanKey: toBudgetKey,
+                        getPlanYear,
+                    }
+                );
+                if (migration.changed) {
+                    workingPlans = migration.plans;
+                    anyPlanChanged = true;
+                }
+            }
+            if (anyPlanChanged) {
+                setBudgetPlans(workingPlans);
+                budgetPlansRef.current = workingPlans;
+                safeLocalStorage.setItem('budget_plans', JSON.stringify(workingPlans));
+                if (apiClient.isAvailable()) {
+                    apiClient.saveBudgetPlans(workingPlans).catch(err => console.error('Failed to migrate moved budget plans', err));
+                }
+            }
+        }
 
         setHierarchyData(result.tree);
         setUndoStack(ps => [{ action: 'Move Item', data: hierarchyData, timestamp: Date.now() }, ...ps].slice(0, 20));
@@ -1897,6 +1995,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             const { merged, replacedYears, keptCount } = mergeTransactionsByYear(transactions, newTransactions, getTransactionYear);
 
             setTransactions(merged);
+            safeLocalStorage.setItem('budget_transactions', JSON.stringify(merged));
             const uploadDate = new Date().toLocaleString('ko-KR');
             setUploadDate(`${uploadDate} (업로더: ${currentUser.name})`);
 
@@ -1906,7 +2005,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     apiClient.saveBudgetMetadata({
                         uploadDate: uploadDate,
                         uploader: currentUser.name,
-                        recordCount: merged.length
+                        recordCount: merged.length,
+                        customEmojis: JSON.stringify(customEmojis),
+                        customGroupNames: JSON.stringify(customGroupNames),
                     })
                 ]);
             }
@@ -2013,7 +2114,12 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
         let data = allData.filter(t => {
             if (getTransactionYear(t) !== selectedYear) return false;
-            if (filter.department?.length && !filter.department.includes(t.department)) return false;
+            if (
+                filter.department?.length &&
+                !filter.department.some(dept => normalizeDepartmentName(dept, configuredTeams) === normalizeDepartmentName(t.department, configuredTeams))
+            ) {
+                return false;
+            }
             if (filter.startDate && t.date < filter.startDate) return false;
             if (filter.endDate && t.date > filter.endDate) return false;
             if (filter.budgetItem?.length && !filter.budgetItem.includes(normalizeBudgetItem(t.budgetItem))) return false;
@@ -2114,7 +2220,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
             const childAmounts: number[] = (processedChildren || []).map((c: any) => c.amount);
             const rolledAmount = rollupAmount(ownAmount, childAmounts);
-            const isAmountDerivedFromChildren = rolledAmount !== ownAmount || childAmounts.some(amount => amount !== 0);
+            const isAmountDerivedFromChildren = childAmounts.length > 0;
 
             return {
                 ...item,
@@ -2370,17 +2476,29 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             )}
                         </div>
 
-                        {canEditBudget && transactions.length > 0 && (
+                        {canEditBudget && yearTransactions.length > 0 && (
                             <button
                                 onClick={async () => {
-                                    if (confirm('모든 예산 내역을 초기화하시겠습니까?\n이 작업은 되돌릴 수 없습니다.')) {
-                                        setTransactions([]);
-                                        setUploadDate(null);
-                                        if (apiClient.isAvailable()) {
-                                            await apiClient.saveBudgetTransactions([]);
-                                            await apiClient.saveBudgetMetadata({ uploadDate: '', uploader: '', recordCount: 0 });
+                                    if (confirm(`${selectedYear}년 예산 내역(${yearTransactions.length}건)을 초기화하시겠습니까?\n다른 연도 내역은 유지되며, 이 작업은 되돌릴 수 없습니다.`)) {
+                                        const remaining = transactions.filter(t => getTransactionYear(t) !== selectedYear);
+                                        setTransactions(remaining);
+                                        if (remaining.length > 0) {
+                                            safeLocalStorage.setItem('budget_transactions', JSON.stringify(remaining));
+                                        } else {
+                                            safeLocalStorage.removeItem('budget_transactions');
+                                            setUploadDate(null);
                                         }
-                                        showToast('초기화되었습니다.');
+                                        if (apiClient.isAvailable()) {
+                                            await apiClient.saveBudgetTransactions(remaining);
+                                            await apiClient.saveBudgetMetadata({
+                                                uploadDate: remaining.length > 0 ? (uploadDate?.split(' (')[0] || '') : '',
+                                                uploader: remaining.length > 0 ? currentUser.name : '',
+                                                recordCount: remaining.length,
+                                                customEmojis: JSON.stringify(customEmojis),
+                                                customGroupNames: JSON.stringify(customGroupNames),
+                                            });
+                                        }
+                                        showToast(`${selectedYear}년 내역이 초기화되었습니다.`);
                                     }
                                 }}
                                 className="px-3 py-2 md:px-4 md:py-3 bg-red-50 text-red-600 text-[10px] md:text-xs font-bold rounded-lg hover:bg-red-100 transition-all flex items-center gap-1.5"
@@ -2796,9 +2914,11 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                                     placeholder={row.type === 'root' ? '부서명' : '항목명'}
                                                                                 />
 
-                                                                                <button onClick={() => handleAddHierarchyRow(row.id, row.type === 'root' ? 'hang' : row.type === 'hang' ? 'mok' : row.type === 'mok' ? 'semok' : 'detail')} className="p-1 text-green-600 hover:bg-green-50 rounded" title="하위 항목 추가">
-                                                                                    <Plus size={14} />
-                                                                                </button>
+                                                                                {row.type !== 'semok' && row.type !== 'detail' && (
+                                                                                    <button onClick={() => handleAddHierarchyRow(row.id, row.type === 'root' ? 'hang' : row.type === 'hang' ? 'mok' : 'semok')} className="p-1 text-green-600 hover:bg-green-50 rounded" title="하위 항목 추가">
+                                                                                        <Plus size={14} />
+                                                                                    </button>
+                                                                                )}
                                                                                 <button onClick={() => handleDeleteHierarchyItem(row.id)} className="p-1 text-red-600 hover:bg-red-50 rounded" title="삭제">
                                                                                     <Trash2 size={14} />
                                                                                 </button>
@@ -3005,9 +3125,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                         <td className="px-4 py-3 font-bold text-gray-800 border-r border-transparent group-hover:border-blue-100">
                                                             <div className="flex items-center gap-2">
                                                                 <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center text-[10px] font-black text-gray-500">
-                                                                    {t.writer.charAt(0)}
+                                                                    {(t.writer || '?').charAt(0)}
                                                                 </div>
-                                                                {t.writer}
+                                                                {t.writer || '-'}
                                                             </div>
                                                         </td>
                                                         <td className="px-4 py-3 text-gray-900 border-r border-transparent group-hover:border-blue-100">
@@ -3050,10 +3170,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                             <div className="flex justify-between items-start border-b border-gray-50 pb-2">
                                                 <div className="flex items-center gap-2">
                                                     <div className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-xs font-black text-gray-500">
-                                                        {t.writer.charAt(0)}
+                                                        {(t.writer || '?').charAt(0)}
                                                     </div>
                                                     <div>
-                                                        <p className="text-xs font-bold text-gray-900">{t.writer}</p>
+                                                        <p className="text-xs font-bold text-gray-900">{t.writer || '-'}</p>
                                                         <p className="text-[10px] text-gray-400 font-mono">{t.date}</p>
                                                     </div>
                                                 </div>
@@ -3131,55 +3251,61 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         )
                     }
 
-                    {/* Emoji Edit Modal */}
-                    {
-                        emojiModal && (
-                            <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[100] animate-fade-in">
-                                <div className="bg-white rounded-2xl shadow-2xl w-96 overflow-hidden transform transition-all scale-100">
-                                    <div className="p-5 bg-black text-white flex justify-between items-center">
-                                        <h3 className="font-bold text-lg">이모지 변경</h3>
-                                        <button onClick={() => setEmojiModal(null)} className="text-gray-400 hover:text-white transition-colors">
-                                            <X size={20} />
-                                        </button>
-                                    </div>
-                                    <div className="p-6">
-                                        <p className="text-sm text-gray-500 mb-4 font-bold break-keep">
-                                            '{emojiModal.item}'의 이모지를 설정하세요.
-                                        </p>
-                                        <div className="flex gap-2">
-                                            <input
-                                                type="text"
-                                                defaultValue={emojiModal.currentEmoji}
-                                                className="flex-1 bg-gray-100 border-none rounded-lg px-4 py-3 text-2xl text-center focus:ring-2 focus:ring-black outline-none"
-                                                id="emojiInput"
-                                                onKeyDown={(e) => {
-                                                    if (e.key === 'Enter') {
-                                                        const val = e.currentTarget.value.trim();
-                                                        if (val) handleEmojiSave(emojiModal.item, val);
-                                                    }
-                                                }}
-                                                autoFocus
-                                            />
+                    {emojiModal && (
+                        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[100] animate-fade-in">
+                            <div className="bg-white rounded-2xl shadow-2xl w-96 overflow-hidden transform transition-all scale-100">
+                                <div className="p-5 bg-black text-white flex justify-between items-center">
+                                    <h3 className="font-bold text-lg">아이콘 변경</h3>
+                                    <button type="button" onClick={() => setEmojiModal(null)} className="text-gray-400 hover:text-white transition-colors">
+                                        <X size={20} />
+                                    </button>
+                                </div>
+                                <div className="p-6">
+                                    <p className="text-sm text-gray-500 mb-4 font-bold break-keep">
+                                        '{emojiModal.item}'의 이모지를 선택하거나 직접 입력하세요.
+                                    </p>
+                                    <div className="grid grid-cols-6 gap-2 mb-4 max-h-48 overflow-y-auto p-1">
+                                        {['📁', '💰', '💸', '💵', '🏦', '👷', '👨‍🏫', '🤝', '🛡️', '✏️', '📎', '🖨️', '📚', '📰', '📮', '📞', '🧾', '⚡', '🏠', '🧹', '🛠️', '⛽', '🚗', '🍚', '☕', '🍽️', '🌙', '💧', '🍓', '🍒', '📢', '🎓', '🚆', '🍏'].map(emoji => (
                                             <button
-                                                onClick={() => {
-                                                    const input = document.getElementById('emojiInput') as HTMLInputElement;
-                                                    if (input && input.value.trim()) {
-                                                        handleEmojiSave(emojiModal.item, input.value.trim());
-                                                    }
-                                                }}
-                                                className="bg-black text-white rounded-lg px-6 py-3 font-bold hover:bg-gray-800 transition-colors whitespace-nowrap"
+                                                type="button"
+                                                key={emoji}
+                                                onClick={() => handleEmojiSave(emojiModal.item, emoji)}
+                                                className={`text-xl p-2 rounded-xl transition-all hover:bg-blue-50 hover:scale-110 active:scale-95 ${emojiModal.currentEmoji === emoji ? 'bg-blue-100 ring-2 ring-blue-500' : 'bg-gray-50'}`}
                                             >
-                                                저장
+                                                {emoji}
                                             </button>
-                                        </div>
-                                        <p className="text-xs text-gray-400 mt-4 text-center">
-                                            Win + . 키를 눌러 이모지 패널을 여세요.
-                                        </p>
+                                        ))}
+                                    </div>
+                                    <div className="flex gap-2">
+                                        <input
+                                            type="text"
+                                            defaultValue={emojiModal.currentEmoji}
+                                            className="flex-1 bg-gray-100 border-none rounded-lg px-4 py-3 text-2xl text-center focus:ring-2 focus:ring-black outline-none"
+                                            id="emojiInput"
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                    const val = e.currentTarget.value.trim();
+                                                    if (val) handleEmojiSave(emojiModal.item, val);
+                                                }
+                                            }}
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const input = document.getElementById('emojiInput') as HTMLInputElement;
+                                                if (input && input.value.trim()) {
+                                                    handleEmojiSave(emojiModal.item, input.value.trim());
+                                                }
+                                            }}
+                                            className="bg-black text-white rounded-lg px-6 py-3 font-bold hover:bg-gray-800 transition-colors whitespace-nowrap"
+                                        >
+                                            저장
+                                        </button>
                                     </div>
                                 </div>
                             </div>
-                        )
-                    }
+                        </div>
+                    )}
 
                     {/* Item Selection Modal */}
                     {
@@ -3355,40 +3481,6 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         )
                     }
 
-                    {/* Emoji Selector Modal */}
-                    {emojiModal && (
-                        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] backdrop-blur-sm animate-in fade-in duration-200">
-                            <div className="bg-white rounded-2xl p-6 w-[360px] shadow-2xl border border-gray-100 animate-in zoom-in-95 duration-200">
-                                <div className="flex items-center justify-between mb-6">
-                                    <h3 className="text-lg font-black text-gray-800">아이콘 변경</h3>
-                                    <button onClick={() => setEmojiModal(null)} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
-                                        <X size={20} className="text-gray-400" />
-                                    </button>
-                                </div>
-                                
-                                <div className="mb-6 p-4 bg-gray-50 rounded-xl flex flex-col items-center justify-center border border-dashed border-gray-200">
-                                    <div className="text-4xl mb-2">{emojiModal.currentEmoji}</div>
-                                    <div className="text-xs font-bold text-gray-400">{emojiModal.item}</div>
-                                </div>
-
-                                <div className="grid grid-cols-5 gap-3 mb-6">
-                                    {['📁', '💰', '💸', '💵', '🏦', '👷', '👨‍🏫', '🤝', '🛡️', '✏️', '📎', '🖨️', '📚', '📰', '📮', '📞', '🧾', '⚡', '🏠', '🧹', '🛠️', '⛽', '🚗', '🍚', '☕', '🍽️', '🌙', '💧', '🍓', '🍒', '📢', '🎓', '🚆', '🍏'].map(emoji => (
-                                        <button
-                                            key={emoji}
-                                            onClick={() => handleEmojiSave(emojiModal.item, emoji)}
-                                            className={`text-2xl p-2 rounded-xl transition-all hover:bg-blue-50 hover:scale-110 active:scale-95 ${emojiModal.currentEmoji === emoji ? 'bg-blue-100 ring-2 ring-blue-500' : 'bg-gray-50'}`}
-                                        >
-                                            {emoji}
-                                        </button>
-                                    ))}
-                                </div>
-
-                                <div className="flex justify-end">
-                                    <HButton variant="ghost" onClick={() => setEmojiModal(null)} className="mr-2">취소</HButton>
-                                </div>
-                            </div>
-                        </div>
-                    )}
                 </div >
         </div >
     );

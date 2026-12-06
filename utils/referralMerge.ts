@@ -4,24 +4,48 @@ const IGNORED_FIELDS = new Set(['version', 'updatedAt', 'lastModifiedBy', 'lates
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-const mergeNotes = (base: ReferralNote[] = [], mine: ReferralNote[] = [], theirs: ReferralNote[] = []) => {
+const mergeNotes = (
+    base: ReferralNote[] = [],
+    mine: ReferralNote[] = [],
+    theirs: ReferralNote[] = []
+): { mergedNotes: ReferralNote[]; conflict: boolean } => {
+    for (const orig of base) {
+        const myNote = mine.find(n => n.id === orig.id) ?? null;
+        const theirNote = theirs.find(n => n.id === orig.id) ?? null;
+        const changedByMe = !same(myNote, orig);
+        const changedByThem = !same(theirNote, orig);
+        if (changedByMe && changedByThem && !same(myNote, theirNote)) {
+            return { mergedNotes: [], conflict: true };
+        }
+    }
+
     const inBase = (id: string) => base.some(n => n.id === id);
+    for (const myAdded of mine) {
+        if (!inBase(myAdded.id)) {
+            const theirSameId = theirs.find(t => t.id === myAdded.id);
+            if (theirSameId && !same(myAdded, theirSameId)) {
+                return { mergedNotes: [], conflict: true };
+            }
+        }
+    }
+
     const addedByMe = mine.filter(n => !inBase(n.id) && !theirs.some(t => t.id === n.id));
-    const removedByMe = new Set(base.filter(n => !mine.some(m => m.id === n.id)).map(n => n.id));
-    const kept = theirs.filter(n => !removedByMe.has(n.id)).map(t => {
-        const editedByMe = mine.find(m => m.id === t.id);
-        const original = base.find(b => b.id === t.id);
-        return editedByMe && original && !same(editedByMe, original) ? editedByMe : t;
-    });
-    return [...addedByMe, ...kept];
+    const removedByMe = new Set(
+        base
+            .filter(orig => !mine.some(m => m.id === orig.id) && same(theirs.find(t => t.id === orig.id) ?? null, orig))
+            .map(n => n.id)
+    );
+    const kept = theirs
+        .filter(n => !removedByMe.has(n.id))
+        .map(t => {
+            const editedByMe = mine.find(m => m.id === t.id);
+            const original = base.find(b => b.id === t.id);
+            return editedByMe && original && !same(editedByMe, original) ? editedByMe : t;
+        });
+
+    return { mergedNotes: [...addedByMe, ...kept], conflict: false };
 };
 
-/**
- * Three-way merge after a version conflict. `base` is the copy this user started editing, `mine` is what they
- * tried to save, `theirs` is the latest server copy. Fields only this user changed are applied on top of
- * `theirs`; notes from both sides are combined. Returns the conflicting field names when both sides changed
- * the same field, in which case no merge is produced.
- */
 export function mergeReferralEdits(base: Referral, mine: Referral, theirs: Referral): { merged?: Referral; conflicts: string[] } {
     const merged: Record<string, unknown> = { ...theirs };
     const conflicts: string[] = [];
@@ -35,8 +59,12 @@ export function mergeReferralEdits(base: Referral, mine: Referral, theirs: Refer
         }
         merged[key] = mineValue;
     }
+    const notesOutcome = mergeNotes(base.notes, mine.notes, theirs.notes);
+    if (notesOutcome.conflict) {
+        conflicts.push('notes');
+    }
     if (conflicts.length) return { conflicts };
-    merged.notes = mergeNotes(base.notes, mine.notes, theirs.notes);
+    merged.notes = notesOutcome.mergedNotes;
     merged.version = theirs.version;
     return { merged: merged as unknown as Referral, conflicts };
 }

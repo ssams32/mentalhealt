@@ -21,4 +21,4 @@ export const ACTION_LABEL: Record<MhisAction, string> = {
     manual: '직접 입력 (여기서 멈춤)',
 };
 
-export const helperLink = () => `/api/mhis/helper?${new URLSearchParams({ base: window.location.origin })}`;
+export const helperLink = () => '/api/mhis/helper';

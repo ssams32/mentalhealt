@@ -1,14 +1,17 @@
 import fs from 'fs';
 
+const SAFE_BASE = /^https?:\/\/([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:]+\])(:\d{1,5})?$/;
+const SAFE_CODE = /^[A-Za-z0-9_-]+$/;
 const SCRIPT_MARKER = '#PSBEGIN';
 
-/** The C# part of the helper: a small always-on-top window that types one prepared job into MHIS on F8/F9. */
 export const MHIS_HELPER_CSHARP = fs.readFileSync(new URL('./MhisFillApp.cs', import.meta.url), 'utf8').replace(/\r\n/g, '\n').trimEnd();
 
 const BATCH_LINES = [
     '@echo off',
+    'setlocal',
+    'set "__SELF=%~f0"',
     'title MHIS fill helper',
-    `powershell -NoProfile -ExecutionPolicy Bypass -Command "$f = [IO.File]::ReadAllText('%~f0', [Text.Encoding]::UTF8); Invoke-Expression $f.Substring($f.LastIndexOf('${SCRIPT_MARKER}'))"`,
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "$f = [IO.File]::ReadAllText($env:__SELF, [Text.Encoding]::UTF8); Invoke-Expression $f.Substring($f.LastIndexOf('${SCRIPT_MARKER}'))"`,
     'exit /b',
 ];
 
@@ -37,5 +40,8 @@ const scriptLines = (base, code) => [
  * validated: they are written into the file as they are.
  */
 export function mhisHelperBatch({ base, code }) {
+    if (!SAFE_BASE.test(String(base || '')) || !SAFE_CODE.test(String(code || ''))) {
+        throw new Error('Invalid mhisHelperBatch parameters');
+    }
     return [...BATCH_LINES, ...scriptLines(base, code), ''].join('\r\n');
 }

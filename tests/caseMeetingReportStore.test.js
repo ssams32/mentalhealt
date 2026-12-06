@@ -67,7 +67,7 @@ describe('case meeting report store', () => {
                 junk: true,
             });
             const { report } = (await api.call('GET', '/2026-09')).json;
-            assert.deepEqual(Object.keys(report).sort(), ['caseManagement', 'emergencyExcluded', 'emergencyNotes', 'emergencyRefNos', 'overview', 'updatedAt', 'updatedBy']);
+            assert.deepEqual(Object.keys(report).sort(), ['caseManagement', 'emergencyExcluded', 'emergencyNotes', 'emergencyRefNos', 'overview', 'updatedAt', 'updatedBy', 'version']);
             assert.deepEqual(report.overview, { regularMeetings: '', advisoryMeetings: '', place: '프로그램실', attendees: '', method: '' });
             assert.deepEqual(report.caseManagement.adult.ages, [1, null, null, 7, null, null]);
             assert.equal(report.caseManagement.adult.phone, 12);
@@ -102,5 +102,30 @@ describe('case meeting report store', () => {
             assert.equal((await closed.call('GET', '/2026-09')).status, 401);
             assert.equal((await closed.call('PUT', '/2026-09', { overview })).status, 401);
         } finally { closed.close(); }
+    });
+
+    it('enforces version conflict check on PUT and supports partial PATCH', async () => {
+        const api = await serve();
+        try {
+            const first = await api.call('PUT', '/2026-09', { overview: { ...overview, place: '1차 장소' } });
+            assert.equal(first.status, 200);
+            assert.equal(first.json.report.version, 1);
+
+            const patched = await api.call('PATCH', '/2026-09', {
+                version: 1,
+                emergencyNotes: { 'R-100': { intervention: '전화개입', action: '안정화', remark: '', police: true } },
+            });
+            assert.equal(patched.status, 200);
+            assert.equal(patched.json.report.version, 2);
+            assert.equal(patched.json.report.overview.place, '1차 장소');
+            assert.equal(patched.json.report.emergencyNotes['R-100'].intervention, '전화개입');
+
+            const stalePut = await api.call('PUT', '/2026-09', {
+                version: 1,
+                overview: { ...overview, place: '구버전 덮어쓰기' },
+            });
+            assert.equal(stalePut.status, 409);
+            assert.equal(stalePut.json.code, 'VERSION_CONFLICT');
+        } finally { api.close(); }
     });
 });

@@ -8,8 +8,18 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { STORAGE_RECONCILIATION_CHECKS } from './privateAudioStorageConstants.js';
-import { isSafePrivateStorageKey } from './privateAudioStorageKey.js';
+import { isSafePrivateStorageKey, resolveAndValidatePath } from './privateAudioStorageKey.js';
 import { PROCESSING_STATUS } from '../voice-calls/voiceCallConstants.js';
+
+function computeFileSha256Stream(filePath) {
+    return new Promise((resolve, reject) => {
+        const hash = crypto.createHash('sha256');
+        const stream = fs.createReadStream(filePath);
+        stream.on('data', (chunk) => hash.update(chunk));
+        stream.on('error', reject);
+        stream.on('end', () => resolve(hash.digest('hex').toLowerCase()));
+    });
+}
 
 export class PrivateAudioReconciliationService {
     /**
@@ -137,8 +147,7 @@ export class PrivateAudioReconciliationService {
                     });
                 } else {
                     try {
-                        const lstat = fs.lstatSync(diskPath);
-                        // Check 6: STORAGE_FILE_IS_SYMLINK
+                        const lstat = await fs.promises.lstat(diskPath);
                         if (lstat.isSymbolicLink()) {
                             issues.push({
                                 checkCode: STORAGE_RECONCILIATION_CHECKS.STORAGE_FILE_IS_SYMLINK,
@@ -149,7 +158,6 @@ export class PrivateAudioReconciliationService {
                                 safeMessage: '영구 저장소 오디오 파일이 허용되지 않은 심볼릭 링크입니다.'
                             });
                         }
-                        // Check 7: STORAGE_FILE_NOT_REGULAR
                         if (!lstat.isFile()) {
                             issues.push({
                                 checkCode: STORAGE_RECONCILIATION_CHECKS.STORAGE_FILE_NOT_REGULAR,
@@ -160,7 +168,6 @@ export class PrivateAudioReconciliationService {
                                 safeMessage: '영구 저장소의 대상이 일반 파일이 아닙니다.'
                             });
                         }
-                        // Check 4: STORAGE_SIZE_MISMATCH
                         if (call.fileSize !== undefined && lstat.size !== Number(call.fileSize)) {
                             issues.push({
                                 checkCode: STORAGE_RECONCILIATION_CHECKS.STORAGE_SIZE_MISMATCH,
@@ -171,9 +178,8 @@ export class PrivateAudioReconciliationService {
                                 safeMessage: '디스크에 존재하는 영구 오디오 파일의 크기가 레코드 메타데이터와 불일치합니다.'
                             });
                         }
-                        // Check 3: STORAGE_HASH_MISMATCH
                         if (call.contentHash) {
-                            const actualHash = crypto.createHash('sha256').update(fs.readFileSync(diskPath)).digest('hex').toLowerCase();
+                            const actualHash = await computeFileSha256Stream(diskPath);
                             if (actualHash !== call.contentHash.toLowerCase().trim()) {
                                 issues.push({
                                     checkCode: STORAGE_RECONCILIATION_CHECKS.STORAGE_HASH_MISMATCH,

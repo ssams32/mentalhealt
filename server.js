@@ -32,12 +32,13 @@ import {
     createAudioStreamingRouter
 } from './server/audio-streaming/index.js';
 
-// --- Track A10.5: Restricted Voice Access Gate ---
 import {
     parseVoiceAccessConfig,
     validateVoiceAccessConfig,
     VoiceAccessRepository,
-    VoiceAccessAuthorizer
+    VoiceAccessAuthorizer,
+    GRANT_STATUS,
+    buildDefaultGrantForUser,
 } from './server/voice-access/index.js';
 
 // --- Track B: Internal Survey Administration & Import ---
@@ -79,8 +80,8 @@ import { createAssetRouter, createPhotoStore } from './server/assets/index.js';
 import { createSoftwareRouter } from './server/software/softwareRouter.js';
 import { createMhisRouter } from './server/mhis/mhisRouter.js';
 import { inTeam } from './server/referrals/teamFilter.js';
-import { setBranchTeamSource } from './server/permissions/canonicalDepartment.js';
-import { TEAM_NAME_FIELDS, renameTeamsIn, teamRenamesOf } from './server/settings/teamRename.js';
+import { setBranchTeamSource, setOrgSettingsSource } from './server/permissions/canonicalDepartment.js';
+import { TEAM_NAME_FIELDS, renameTeamsIn, teamRenamesOf, renameSettingsFields, renameIntakeAssignmentSettings } from './server/settings/teamRename.js';
 import { withReportGroups, reportGroupsError } from './server/settings/reportGroups.js';
 
 
@@ -283,12 +284,27 @@ if (!fs.existsSync(usersJsonPath) && fs.existsSync(rootUsersJsonPath) && surveyT
 // 💾 IN-MEMORY CACHE & ASYNC PERSISTENCE
 // ==========================================
 
-const memoryCache = {}; // In-memory single source of truth
-const saveQueue = {}; // Queue for async file writes
+const memoryCache = {};
+const committedSnapshots = {};
+const saveQueue = {};
 
-// Helper: Get data synchronously from memory cache
+const restoreValueInPlace = (target, snapshot) => {
+    if (!target || typeof target !== 'object' || !snapshot || typeof snapshot !== 'object') return;
+    if (Array.isArray(target) && Array.isArray(snapshot)) {
+        target.length = 0;
+        for (let i = 0; i < snapshot.length; i++) {
+            target.push(snapshot[i]);
+        }
+    } else if (!Array.isArray(target) && !Array.isArray(snapshot)) {
+        for (const k of Object.keys(target)) {
+            delete target[k];
+        }
+        Object.assign(target, snapshot);
+    }
+};
+
 const getData = (filename, defaultValue = []) => {
-    if (memoryCache[filename]) {
+    if (Object.prototype.hasOwnProperty.call(memoryCache, filename)) {
         return memoryCache[filename];
     }
 
@@ -302,15 +318,17 @@ const getData = (filename, defaultValue = []) => {
                      throw new Error(`Data Corruption Detected in ${filename}.json (empty file). Restore from backups before continuing.`);
                  }
                  console.warn(`⚠️ [SERVER] ${filename}.json is empty on disk.`);
-                 memoryCache[filename] = defaultValue;
+                 const fallbackClone = structuredClone(defaultValue);
+                 committedSnapshots[filename] = structuredClone(fallbackClone);
+                 memoryCache[filename] = fallbackClone;
                  return memoryCache[filename];
             }
             const data = JSON.parse(content);
+            committedSnapshots[filename] = structuredClone(data);
             memoryCache[filename] = data;
 
             if (Array.isArray(data) && data.length > 0) {
                 const lastItem = data[data.length - 1];
-                const firstItem = data[0];
                 console.log(`✅ [LOAD] ${filename}.json: ${data.length} items loaded.`);
                 if (lastItem.requestDate && lastItem.requestDate.includes('2026-05')) {
                     console.log('✅ [CONFIRMED] Latest May data is present in the loaded file.');
@@ -324,7 +342,7 @@ const getData = (filename, defaultValue = []) => {
         }
     }
 
-    memoryCache[filename] = defaultValue;
+    memoryCache[filename] = structuredClone(defaultValue);
     return memoryCache[filename];
 };
 
@@ -396,10 +414,10 @@ const createBackup = async (filename, { force = false } = {}) => {
 // Queue state for serializing file writes safely
 const fileLocks = {};
 
-// Helper: Persist data safely to disk (Atomic write: temp file -> JSON verify -> rename)
-// Returns a Promise that resolves ONLY when data is successfully flushed to disk.
 const persistData = async (filename, data) => {
-    const previousCache = memoryCache[filename];
+    const incomingSnapshot = structuredClone(data);
+    const hasCommitted = Object.prototype.hasOwnProperty.call(committedSnapshots, filename);
+    const rollbackSnapshot = hasCommitted ? structuredClone(committedSnapshots[filename]) : undefined;
     memoryCache[filename] = data;
 
     if (!fileLocks[filename]) {
@@ -424,7 +442,7 @@ const persistData = async (filename, data) => {
             }
         }
         const filePath = path.join(DATA_DIR, `${filename}.json`);
-        const dataToSave = JSON.stringify(data, null, 2);
+        const dataToSave = JSON.stringify(incomingSnapshot, null, 2);
         let retries = 3;
         let lastErr = null;
 
@@ -438,12 +456,12 @@ const persistData = async (filename, data) => {
                 } finally {
                     await fh.close();
                 }
-                // Verify temp file is not empty and valid JSON
                 const written = await fs.promises.readFile(tempPath, 'utf8');
                 if (!written || written.length === 0) throw new Error("Empty file write detected");
-                JSON.parse(written); // verify JSON integrity
+                JSON.parse(written);
                 await fs.promises.rename(tempPath, filePath);
-                memoryCache[filename] = data;
+                committedSnapshots[filename] = structuredClone(incomingSnapshot);
+                memoryCache[filename] = structuredClone(incomingSnapshot);
                 return true;
             } catch (e) {
                 lastErr = e;
@@ -456,8 +474,11 @@ const persistData = async (filename, data) => {
                 }
             }
         }
-        if (memoryCache[filename] === data) {
-            memoryCache[filename] = previousCache;
+        if (hasCommitted) {
+            restoreValueInPlace(data, structuredClone(rollbackSnapshot));
+            memoryCache[filename] = structuredClone(rollbackSnapshot);
+        } else {
+            delete memoryCache[filename];
         }
         throw lastErr || new Error(`Failed to persist ${filename} after ${retries} attempts`);
     };
@@ -705,20 +726,74 @@ const privateAudioAccessService = new PrivateAudioAccessService({
 });
 const audioStreamingAuditSink = new AuditEventSink();
 
-// ==========================================
-// 🔒 TRACK A10.5: RESTRICTED VOICE ACCESS GATE
-// ==========================================
 const voiceAccessConfig = parseVoiceAccessConfig(process.env);
 const voiceAccessValidation = validateVoiceAccessConfig(voiceAccessConfig);
+const voiceAccessSyncRepo = new VoiceAccessRepository({
+    dataDir: voiceAccessConfig.dataDir || path.join(DATA_DIR, 'voice-access')
+});
+
+const hasVoiceAiAccess = (user) => {
+    if (!user) return false;
+    const perms = user.permissions;
+    if (Array.isArray(perms)) return perms.includes('VOICE_RECORDING_AI_ACCESS');
+    if (perms && typeof perms === 'object') return perms.VOICE_RECORDING_AI_ACCESS === true;
+    return false;
+};
+
+const syncVoiceAccessGrantForUser = async (targetUser, granted, actorUserId = 'system') => {
+    if (!targetUser || !targetUser.id) return;
+    try {
+        const activeGrant = await voiceAccessSyncRepo.findActiveByUserId(targetUser.id, { includeExpired: true });
+        if (granted) {
+            const desired = buildDefaultGrantForUser(targetUser, actorUserId);
+            if (activeGrant) {
+                await voiceAccessSyncRepo.saveGrantAtomic(
+                    {
+                        ...activeGrant,
+                        status: GRANT_STATUS.ACTIVE,
+                        capabilities: desired.capabilities,
+                        scope: desired.scope,
+                        expiresAt: null,
+                        reason: 'Synchronized voice access permission',
+                    },
+                    { expectedVersion: activeGrant.version }
+                );
+            } else {
+                const existingById = await voiceAccessSyncRepo.findById(desired.id);
+                if (existingById) {
+                    await voiceAccessSyncRepo.saveGrantAtomic(
+                        {
+                            ...existingById,
+                            ...desired,
+                            version: existingById.version,
+                        },
+                        { expectedVersion: existingById.version }
+                    );
+                } else {
+                    await voiceAccessSyncRepo.saveGrantAtomic(desired);
+                }
+            }
+        } else if (activeGrant) {
+            await voiceAccessSyncRepo.saveGrantAtomic(
+                {
+                    ...activeGrant,
+                    status: GRANT_STATUS.REVOKED,
+                    reason: 'Synchronized voice access revocation',
+                },
+                { expectedVersion: activeGrant.version }
+            );
+        }
+    } catch (syncErr) {
+        console.error('[VOICE_ACCESS_SYNC] Failed to sync VoiceSystemAccessGrants:', syncErr.message);
+    }
+};
 
 let voiceAccessAuthorizer = null;
 if (voiceAccessConfig.enabled && voiceAccessValidation.valid) {
-    const voiceAccessRepo = new VoiceAccessRepository({
-        dataDir: voiceAccessConfig.dataDir
-    });
     voiceAccessAuthorizer = new VoiceAccessAuthorizer({
-        repository: voiceAccessRepo,
-        mode: voiceAccessConfig.mode
+        repository: voiceAccessSyncRepo,
+        mode: voiceAccessConfig.mode,
+        userLookup: (uid) => getData('Users', []).find(u => u && String(u.id) === String(uid)) || null,
     });
 }
 
@@ -1243,6 +1318,7 @@ const getOrgSettings = () => {
 };
 
 setBranchTeamSource(() => getOrgSettings().subTeamParent);
+setOrgSettingsSource(() => getOrgSettings());
 
 // refNo용 팀 코드 조회: 설정 → 레거시 TEAM_CODES 맵 → 'ET'
 // (시드된 설정의 팀/코드가 기존 TEAM_CODES와 동일하므로 기존 동작과 100% 동일)
@@ -1324,10 +1400,38 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
         }
         if (body.teams !== undefined) body.teams = body.teams.map(t => ({ name: t.name.trim(), code: t.code.trim(), ...(t.report !== undefined && { report: t.report }) }));
         if (body.subTeams !== undefined) body.subTeams = body.subTeams.map(row => String((row && typeof row === 'object' ? row.name : row) || '').trim()).filter(Boolean);
-        const merged = { ...current, ...body, setupCompleted: true };
-        const tables = Object.fromEntries(Object.keys(TEAM_NAME_FIELDS).map(table => [table, getData(table, [])]));
-        const { changed, counts } = renameTeamsIn(tables, renames, merged.subTeamParent);
-        for (const [table, rows] of Object.entries(changed)) await persistData(table, rows);
+        const merged = renameSettingsFields({ ...current, ...body, setupCompleted: true }, renames);
+        const counts = {};
+        if (renames.teams.length > 0 || renames.subTeams.length > 0) {
+            await mutateReferrals({
+                opType: 'TEAM_RENAME',
+                actorUserId: req.auth?.id || 'admin',
+            }, async (refs) => {
+                const refResult = renameTeamsIn({ Referrals: refs }, renames, merged.subTeamParent);
+                if (refResult.changed.Referrals) {
+                    restoreCacheInPlace(refs, refResult.changed.Referrals);
+                    counts.Referrals = refResult.counts.Referrals;
+                }
+            });
+
+            const otherTables = Object.fromEntries(
+                Object.keys(TEAM_NAME_FIELDS)
+                    .filter(table => table !== 'Referrals')
+                    .map(table => [table, getData(table, [])])
+            );
+            const { changed: otherChanged, counts: otherCounts } = renameTeamsIn(otherTables, renames, merged.subTeamParent);
+            Object.assign(counts, otherCounts);
+            for (const [table, rows] of Object.entries(otherChanged)) {
+                await persistData(table, rows);
+            }
+
+            const rawIntake = getData('IntakeAssignmentSettings', null);
+            const intakeRenamed = renameIntakeAssignmentSettings(rawIntake, renames);
+            if (intakeRenamed.changed) {
+                await persistData('IntakeAssignmentSettings', intakeRenamed.settings);
+                counts.IntakeAssignmentSettings = 1;
+            }
+        }
         await persistData('Settings', merged);
         res.json({ success: true, settings: withReportGroups(merged), renamed: counts });
     } catch (e) {
@@ -1392,16 +1496,17 @@ app.post('/api/setup', optionalAuth, async (req, res) => {
     }
 });
 
-// [P0-D2] 최초 관리자 bootstrap은 POST /api/auth/login 내부로 이관됨.
-// 이 라우트는 순수 조회만 수행한다.
+const ALLOWED_USER_ROLES = ['admin', 'staff', 'user', 'manager'];
+const normalizeUserRole = (role) => (!role || role === 'staff') ? 'user' : role;
+
 app.get('/api/users', requireAuth, (req, res) => {
     const users = getData('Users', []);
-    // [Track A1 Security] Strip password before returning user list to clients
-    const safeUsers = users.map(({ password, ...u }) => u);
+    const safeUsers = users.map(({ password, ...u }) => ({
+        ...u,
+        role: normalizeUserRole(u.role),
+    }));
     res.json(safeUsers);
 });
-
-const ALLOWED_USER_ROLES = ['admin', 'staff', 'user', 'manager'];
 
 const isLastActiveAdmin = (users, user) =>
     user?.role === 'admin' && (user.status || 'active') === 'active'
@@ -1421,7 +1526,7 @@ app.post('/api/users', requireAdmin, async (req, res) => {
     }
     users.push(withHashedPassword({
         ...newUser,
-        role: newUser.role || 'user',
+        role: normalizeUserRole(newUser.role),
         status: newUser.status || 'active',
         createdDate: newUser.createdDate || new Date().toISOString().split('T')[0]
     }));
@@ -1435,16 +1540,35 @@ app.put('/api/users', requireAdmin, async (req, res) => {
         const users = getData('Users', []);
         const index = users.findIndex(u => u.id === updatedUser.id);
         if (index !== -1) {
+            const prevUser = users[index];
             const { password: _ignoredPassword, ...changes } = updatedUser;
             if (changes.role !== undefined && !ALLOWED_USER_ROLES.includes(changes.role)) {
                 return res.status(400).json({ success: false, error: "역할은 직원·매니저·관리자 중 하나여야 합니다." });
             }
-            const merged = { ...users[index], ...changes, id: users[index].id };
-            if (isLastActiveAdmin(users, users[index]) && (merged.role !== 'admin' || (merged.status && merged.status !== 'active'))) {
+            if (changes.role !== undefined) {
+                changes.role = normalizeUserRole(changes.role);
+            }
+            const merged = { ...prevUser, ...changes, id: prevUser.id, role: normalizeUserRole(changes.role !== undefined ? changes.role : prevUser.role) };
+            if (isLastActiveAdmin(users, prevUser) && (merged.role !== 'admin' || (merged.status && merged.status !== 'active'))) {
                 return res.status(409).json({ success: false, error: "마지막 관리자 계정은 역할을 바꾸거나 비활성화할 수 없습니다." });
             }
             users[index] = merged;
             await persistData('Users', users);
+            const roleChanged = normalizeUserRole(prevUser.role) !== merged.role;
+            const statusChanged = (prevUser.status || 'active') !== (merged.status || 'active');
+            const teamChanged = (prevUser.team || '') !== (merged.team || '');
+            if (roleChanged || statusChanged) {
+                await sessionRepository.revokeSessionsByUserId(prevUser.id);
+            }
+            const prevHadVoice = hasVoiceAiAccess(prevUser);
+            const nextHadVoice = hasVoiceAiAccess(merged);
+            if ((merged.status || 'active') !== 'active') {
+                await syncVoiceAccessGrantForUser(merged, false, req.auth?.id || 'admin');
+            } else if (prevHadVoice !== nextHadVoice) {
+                await syncVoiceAccessGrantForUser(merged, nextHadVoice, req.auth?.id || 'admin');
+            } else if ((roleChanged || teamChanged) && nextHadVoice) {
+                await syncVoiceAccessGrantForUser(merged, true, req.auth?.id || 'admin');
+            }
             const { password: _omit, ...safeUser } = merged;
             return res.json({ success: true, user: safeUser });
         }
@@ -1549,6 +1673,7 @@ app.patch('/api/users/:id/voice-access', requireAuth, async (req, res) => {
         ];
 
         await persistData('Users', updatedUsers);
+        await syncVoiceAccessGrantForUser(updatedUser, granted, req.auth.id);
 
         const auditAction = granted ? 'VOICE_AI_PERMISSION_GRANTED' : 'VOICE_AI_PERMISSION_REVOKED';
         voiceAuditLogger({
@@ -1716,27 +1841,24 @@ app.delete('/api/users/:id', requireAuth, async (req, res) => {
     }
     const filteredUsers = users.filter(u => u.id !== userId);
     await persistData('Users', filteredUsers);
+    await sessionRepository.revokeSessionsByUserId(userId);
+    await syncVoiceAccessGrantForUser({ id: userId }, false, req.auth?.id || 'admin');
     res.json({ success: true });
 });
 
-// REFERRALS
+const isOnlineSurveyRecord = (r) => {
+    if (!r) return false;
+    const src = String(r.source || r.sourceType || '').toUpperCase();
+    return src === 'ONLINE_SURVEY' || Boolean(r.sourceSubmissionId) || Boolean(r.sourceSurveyId);
+};
+
+const isUnregisteredSurveyDraft = (r) => isOnlineSurveyRecord(r)
+    && !r.linkedSurveyId && r.referralStatus !== 'REGISTERED' && r.registrationStatus !== '등록';
+
 app.get('/api/referrals', requireAuth, (req, res) => {
     try {
         let referrals = getData('Referrals', []);
         const { team, closureStatus, registrationStatus, view, source, includeOnlineSurveys } = req.query;
-
-        // [Track B P0-1: Online Survey Separation]
-        // ONLINE_SURVEY records are excluded from general referral list by default.
-        const isOnlineSurveyRecord = (r) => {
-            if (!r) return false;
-            const src = String(r.source || r.sourceType || '').toUpperCase();
-            return src === 'ONLINE_SURVEY' || Boolean(r.sourceSubmissionId) || Boolean(r.sourceSurveyId);
-        };
-
-        // Survey records that staff registered into the ledger belong in the list; only the automatic drafts
-        // created by the 2026-09 import pipeline (never registered by staff) stay on the survey screen.
-        const isUnregisteredSurveyDraft = (r) => isOnlineSurveyRecord(r)
-            && !r.linkedSurveyId && r.referralStatus !== 'REGISTERED' && r.registrationStatus !== '등록';
 
         const requestedSource = String(source || '').toUpperCase();
         if (requestedSource === 'ONLINE_SURVEY') {
@@ -1830,7 +1952,6 @@ app.get('/api/referrals', requireAuth, (req, res) => {
     }
 });
 
-// Direct URL/ID access preserves full record access regardless of list exclusion
 app.get('/api/referrals/:id', requireAuth, (req, res) => {
     try {
         const { id } = req.params;
@@ -1838,6 +1959,26 @@ app.get('/api/referrals/:id', requireAuth, (req, res) => {
         const target = referrals.find(r => r && (r.referralId === id || r.refNo === id || r.clientId === id || r.sourceSubmissionId === id));
         if (!target) {
             return res.status(404).json({ success: false, error: 'Referral not found' });
+        }
+        if (isUnregisteredSurveyDraft(target)) {
+            const userRole = String(req.auth?.role || req.auth?.userRole || 'user').toLowerCase();
+            if (userRole !== 'admin') {
+                const currentUserId = String(req.auth?.id || req.auth?.userId || '');
+                const hasSurveyPerm = hasOnlineSurveyAccess(req.auth);
+                const linkedSub = surveyRepository.getSurveySubmissions().find(s =>
+                    s && (s.submissionId === target.sourceSubmissionId || s.internalSurveyId === target.sourceSurveyId)
+                );
+                const assigneeId = linkedSub?.assignedUserId || target.assignedStaffId || target.assignedUserId || '';
+                const isAssigned = Boolean(currentUserId && assigneeId && String(assigneeId) === currentUserId);
+                if (!hasSurveyPerm || !isAssigned) {
+                    return res.status(403).json({
+                        error: {
+                            code: 'FORBIDDEN',
+                            message: '미등록 온라인 설문 초안은 설문 권한을 가진 배정 담당자만 조회할 수 있습니다.'
+                        }
+                    });
+                }
+            }
         }
         res.json(target);
     } catch (err) {
@@ -1921,7 +2062,151 @@ export function scheduleNextRetentionPurge(surveyRepo, auditLogFn) {
 // Initialized after surveyRepository, surveyAuditLogger, and scheduler declarations are fully evaluated
 scheduleNextRetentionPurge(surveyRepository, surveyAuditLogger);
 
-// Attachment streaming endpoint (supports inline PDF preview, strictly guarded and audited)
+const resolveStaffIdForAssignee = (assigneeName, users, preferredTeam = '') => {
+    const trimmed = typeof assigneeName === 'string' ? assigneeName.trim() : '';
+    if (!trimmed || !Array.isArray(users)) return null;
+    const candidates = users.filter(u => u && typeof u.name === 'string' && u.name.trim() === trimmed);
+    if (candidates.length === 0) return null;
+    const activeCandidates = candidates.filter(u => (u.status || 'active') === 'active');
+    const pool = activeCandidates.length > 0 ? activeCandidates : candidates;
+    const teamTrimmed = typeof preferredTeam === 'string' ? preferredTeam.trim() : '';
+    if (teamTrimmed) {
+        const teamMatched = pool.find(u => typeof u.team === 'string' && u.team.trim() === teamTrimmed);
+        if (teamMatched?.id) return String(teamMatched.id);
+    }
+    return pool[0]?.id ? String(pool[0].id) : null;
+};
+
+const recentUploadedAttachments = new Map();
+const RECENT_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_RECENT_UPLOADS = 2000;
+
+const recordRecentAttachmentUpload = (safeFolder, safeFile, uploaderId) => {
+    if (!safeFolder || !safeFile || !uploaderId) return;
+    const nowMs = Date.now();
+    for (const [k, v] of recentUploadedAttachments) {
+        if (nowMs - v.uploadedAt > RECENT_UPLOAD_TTL_MS) {
+            recentUploadedAttachments.delete(k);
+        }
+    }
+    while (recentUploadedAttachments.size >= MAX_RECENT_UPLOADS) {
+        const oldestKey = recentUploadedAttachments.keys().next().value;
+        if (oldestKey === undefined) break;
+        recentUploadedAttachments.delete(oldestKey);
+    }
+    recentUploadedAttachments.set(`${safeFolder}/${safeFile}`, {
+        uploaderId: String(uploaderId),
+        uploadedAt: nowMs,
+    });
+};
+
+const getRecentAttachmentUpload = (safeFolder, safeFile) => {
+    const key = `${safeFolder}/${safeFile}`;
+    const entry = recentUploadedAttachments.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.uploadedAt > RECENT_UPLOAD_TTL_MS) {
+        recentUploadedAttachments.delete(key);
+        return null;
+    }
+    return entry;
+};
+
+const isUnlinkedDraftFolderName = (folderName) =>
+    /^(new-sa|default|unsorted|C-?\d+(_[a-z0-9]+)?|\d{4}-\d{3,})$/i.test(String(folderName || ''));
+
+const matchesAttachmentUrl = (rawUrl, safeFolder, safeFile) => {
+    if (!rawUrl || typeof rawUrl !== 'string') return false;
+    const cleanUrl = rawUrl.split('?')[0];
+    if (
+        cleanUrl === `/attachments/${safeFolder}/${encodeURIComponent(safeFile)}` ||
+        cleanUrl === `/attachments/${safeFolder}/${safeFile}`
+    ) {
+        return true;
+    }
+    if (!cleanUrl.startsWith('/attachments/')) return false;
+    const parts = cleanUrl.split('/');
+    if (parts.length < 4) return false;
+    try {
+        return decodeURIComponent(parts[2]) === safeFolder && decodeURIComponent(parts[3]) === safeFile;
+    } catch {
+        return false;
+    }
+};
+
+const findConnectedAttachmentOwners = (safeFolder, safeFile) => {
+    const referrals = getData('Referrals', []);
+    const connectedReferral = referrals.find(r =>
+        r && (
+            r.referralId === safeFolder ||
+            r.refNo === safeFolder ||
+            r.clientId === safeFolder ||
+            r.sourceSubmissionId === safeFolder ||
+            r.sourceSurveyId === safeFolder
+        )
+    ) || referrals.find(r =>
+        r && (
+            (Array.isArray(r.attachments) && r.attachments.some(a => a && matchesAttachmentUrl(a.url, safeFolder, safeFile))) ||
+            (r.officialDoc && matchesAttachmentUrl(r.officialDoc.url, safeFolder, safeFile))
+        )
+    ) || null;
+
+    const connectedPendingReferral = getData('PendingReferrals', []).find(p =>
+        p && (
+            p.id === safeFolder ||
+            p.externalIdx === safeFolder ||
+            (Array.isArray(p.attachments) && p.attachments.some(a => a && matchesAttachmentUrl(a.url, safeFolder, safeFile)))
+        )
+    ) || null;
+
+    const connectedUnregistered = getData('UnregisteredCandidates', []).find(u =>
+        u && (
+            u.referralId === safeFolder ||
+            u.refNo === safeFolder ||
+            u.clientId === safeFolder ||
+            (Array.isArray(u.attachments) && u.attachments.some(a => a && matchesAttachmentUrl(a.url, safeFolder, safeFile))) ||
+            (u.officialDoc && matchesAttachmentUrl(u.officialDoc.url, safeFolder, safeFile))
+        )
+    ) || null;
+
+    const connectedSuicideAttempter = getData('SuicideAttempters', []).find(sa =>
+        sa && (
+            String(sa.uid || '') === safeFolder ||
+            String(sa.id || '') === safeFolder ||
+            (Array.isArray(sa.attachments) && sa.attachments.some(a => a && matchesAttachmentUrl(a.url, safeFolder, safeFile)))
+        )
+    ) || null;
+
+    const submissions = surveyRepository.getSurveySubmissions();
+    const connectedSurvey = submissions.find(s =>
+        s && (
+            s.submissionId === safeFolder ||
+            s.internalSurveyId === safeFolder ||
+            s.attachmentId === safeFile ||
+            (s.attachment && s.attachment.id === safeFile) ||
+            (s.attachment && (
+                matchesAttachmentUrl(s.attachment.url, safeFolder, safeFile) ||
+                s.attachment.url?.includes(encodeURIComponent(safeFile))
+            ))
+        )
+    ) || null;
+
+    return {
+        connectedReferral,
+        connectedPendingReferral,
+        connectedUnregistered,
+        connectedSuicideAttempter,
+        connectedSurvey,
+    };
+};
+
+const withResolvedReferralAssignee = (referral) => {
+    if (!referral) return null;
+    if (referral.assignedStaffId || referral.assignedUserId || referral.assigneeId || referral.managerId) {
+        return referral;
+    }
+    const resolvedId = resolveStaffIdForAssignee(referral.assignee, getData('Users', []), referral.team);
+    return resolvedId ? { ...referral, assignedStaffId: resolvedId } : referral;
+};
 // [P0-D6] 첨부파일 경로 검증 헬퍼 — GET /attachments와 DELETE /api/deleteFile이 공유.
 // traversal 문자 검사 → basename+sanitize → path.resolve prefix 검증 → symlink(realpath) 검증.
 // 반환: { ok:true, safeFolder, safeFile, resolvedPath } 또는 { ok:false, reason }
@@ -1976,55 +2261,47 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
         }
         const { safeFolder, safeFile, resolvedPath } = pathCheck;
 
-        // 2. Object-Level Authorization: Check before reading disk
         const currentUserId = String(req.auth?.id || req.auth?.userId || '');
         const userRole = (req.auth?.role || req.auth?.userRole || 'user').toLowerCase();
         const isAdmin = userRole === 'admin';
 
-        const referrals = getData('Referrals', []);
-        const exactFileUrl = `/attachments/${safeFolder}/${encodeURIComponent(safeFile)}`;
-        const connectedReferral = referrals.find(r =>
-            r && (r.referralId === safeFolder || r.refNo === safeFolder || r.sourceSubmissionId === safeFolder || r.sourceSurveyId === safeFolder)
-        ) || referrals.find(r =>
-            r && Array.isArray(r.attachments) && r.attachments.some(a => a && (a.url === exactFileUrl || a.url === `/attachments/${safeFolder}/${safeFile}`))
-        );
-        const connectedPendingReferral = getData('PendingReferrals', []).some(p =>
-            p && Array.isArray(p.attachments) && p.attachments.some(a => a && a.url === exactFileUrl)
-        );
-
-        const submissions = surveyRepository.getSurveySubmissions();
-        const connectedSurvey = submissions.find(s =>
-            s && (
-                s.submissionId === safeFolder ||
-                s.internalSurveyId === safeFolder ||
-                s.attachmentId === safeFile ||
-                (s.attachment && s.attachment.id === safeFile) ||
-                (s.attachment && s.attachment.url?.includes(encodeURIComponent(safeFile)))
-            )
-        );
+        const {
+            connectedReferral,
+            connectedPendingReferral,
+            connectedUnregistered,
+            connectedSuicideAttempter,
+            connectedSurvey,
+        } = findConnectedAttachmentOwners(safeFolder, safeFile);
 
         let isAuthorized = false;
         let denialReason = 'OBJECT_AUTHORIZATION_FAILED';
 
         if (isAdmin) {
             isAuthorized = true;
-        } else {
-            // 의뢰 첨부(등록 전 대기 의뢰 포함)는 의뢰 내용과 같이 재직 중인 전 직원이 열람한다. 열람할 때마다 활동 로그에 남는다.
-            if (connectedReferral || connectedPendingReferral) {
+        } else if (connectedSurvey || isUnregisteredSurveyDraft(connectedReferral)) {
+            const hasSurveyPerm = hasOnlineSurveyAccess(req.auth);
+            const surveyAssigneeId = connectedSurvey?.assignedUserId || connectedReferral?.assignedStaffId || connectedReferral?.assignedUserId || '';
+            const isSurveyAssigned = Boolean(currentUserId && surveyAssigneeId && String(surveyAssigneeId) === currentUserId);
+            const isRegisteredReferralAssignee = Boolean(
+                connectedReferral &&
+                !isUnregisteredSurveyDraft(connectedReferral) &&
+                canAccessReferralAttachment({ authUser: req.auth, referral: withResolvedReferralAssignee(connectedReferral) }).allowed
+            );
+            if (hasSurveyPerm && (isSurveyAssigned || isRegisteredReferralAssignee)) {
                 isAuthorized = true;
+            } else if (!hasSurveyPerm) {
+                denialReason = 'SURVEY_ATTACHMENT_PERMISSION_DENIED';
+            } else {
+                denialReason = 'SURVEY_ATTACHMENT_NOT_ASSIGNED';
             }
-
-            // If not authorized by referral, check connected survey authorization
-            if (!isAuthorized && connectedSurvey) {
-                const hasSurveyPerm = hasOnlineSurveyAccess(req.auth);
-                const isAssigned = String(connectedSurvey.assignedUserId) === currentUserId;
-                if (hasSurveyPerm && isAssigned) {
-                    isAuthorized = true;
-                } else if (!hasSurveyPerm) {
-                    denialReason = 'SURVEY_ATTACHMENT_PERMISSION_DENIED';
-                } else {
-                    denialReason = 'SURVEY_ATTACHMENT_NOT_ASSIGNED';
-                }
+        } else if (connectedReferral || connectedPendingReferral || connectedUnregistered || connectedSuicideAttempter) {
+            isAuthorized = true;
+        } else {
+            const recentUpload = getRecentAttachmentUpload(safeFolder, safeFile);
+            if (recentUpload && recentUpload.uploaderId === currentUserId) {
+                isAuthorized = true;
+            } else if (!recentUpload && isUnlinkedDraftFolderName(safeFolder)) {
+                isAuthorized = true;
             }
         }
 
@@ -2309,6 +2586,11 @@ app.post('/api/referrals', requireAuth, async (req, res) => {
                 }
 
                 const claimsOnlineSurvey = String(req.body.source || req.body.sourceType || '').toUpperCase() === 'ONLINE_SURVEY';
+                const usersSnapshot = getData('Users', []);
+                const resolvedByAssignee = resolveStaffIdForAssignee(req.body.assignee, usersSnapshot, req.body.team);
+                const resolvedAssignedStaffId = req.body.assignedStaffId
+                    ? String(req.body.assignedStaffId)
+                    : (resolvedByAssignee || (linkedSubmission?.assignedUserId ? String(linkedSubmission.assignedUserId) : (req.body.assignedUserId || req.body.assigneeId || null)));
                 const created = {
                     ...req.body,
                     source: claimsOnlineSurvey && !linkedSubmission ? undefined : req.body.source,
@@ -2322,7 +2604,7 @@ app.post('/api/referrals', requireAuth, async (req, res) => {
                     createdAt: linkedSubmission ? isoNow : (req.body.createdAt || isoNow),
                     updatedAt: isoNow,
                     attachments: withoutStoredFileContent(referralAttachments),
-                    assignedStaffId: req.body.assignedStaffId || (linkedSubmission ? String(linkedSubmission.assignedUserId) : (req.body.assignedUserId || req.body.assigneeId || null)),
+                    assignedStaffId: resolvedAssignedStaffId,
                     linkedSurveyId: linkedSubmission ? (linkedSubmission.internalSurveyId || linkedSubmission.submissionId) : req.body.linkedSurveyId,
                     sourceSubmissionId: linkedSubmission ? linkedSubmission.submissionId : req.body.sourceSubmissionId
                 };
@@ -2541,25 +2823,17 @@ const handleReferralUpdate = async (req, res) => {
             }
         }
 
-        // Optimistic Concurrency Control check
         if (referral.version !== undefined && currentRecord.version !== undefined) {
             const reqVer = Number(referral.version);
             const curVer = Number(currentRecord.version);
             if (reqVer !== curVer) {
-                const actorForOcc = req.auth?.id || req.auth?.userId || null;
-                const isConsecutiveSave = (curVer - reqVer === 1) &&
-                    (!currentRecord.lastModifiedBy || currentRecord.lastModifiedBy === actorForOcc);
-                if (isConsecutiveSave) {
-                    console.warn(`[OCC] Consecutive save detected for ${currentRecord.refNo || targetId} (reqVer: ${reqVer}, curVer: ${curVer}). Auto-resolving with merge.`);
-                } else {
-                    return res.status(409).json({
-                        success: false,
-                        code: 'VERSION_CONFLICT',
-                        error: "다른 사용자에 의해 데이터가 변경되었습니다. 최신 정보를 불러온 후 다시 시도해주세요.",
-                        currentVersion: currentRecord.version,
-                        latestUpdatedAt: currentRecord.updatedAt
-                    });
-                }
+                return res.status(409).json({
+                    success: false,
+                    code: 'VERSION_CONFLICT',
+                    error: "다른 사용자에 의해 데이터가 변경되었습니다. 최신 정보를 불러온 후 다시 시도해주세요.",
+                    currentVersion: currentRecord.version,
+                    latestUpdatedAt: currentRecord.updatedAt
+                });
             }
         }
 
@@ -2573,7 +2847,30 @@ const handleReferralUpdate = async (req, res) => {
             }
         }
 
-        // Immutable identity and system fields
+        const usersSnapshot = getData('Users', []);
+        if (Object.prototype.hasOwnProperty.call(referral, 'assignee')) {
+            const nextAssignee = typeof referral.assignee === 'string' ? referral.assignee.trim() : '';
+            if (!nextAssignee) {
+                if (!Object.prototype.hasOwnProperty.call(referral, 'assignedStaffId')) {
+                    updatedReferral.assignedStaffId = null;
+                }
+            } else {
+                const resolvedStaffId = resolveStaffIdForAssignee(nextAssignee, usersSnapshot, updatedReferral.team);
+                if (resolvedStaffId) {
+                    updatedReferral.assignedStaffId = resolvedStaffId;
+                } else if (referral.assignedStaffId) {
+                    updatedReferral.assignedStaffId = String(referral.assignedStaffId);
+                } else if (currentRecord.assignee && currentRecord.assignee.trim() !== nextAssignee) {
+                    updatedReferral.assignedStaffId = null;
+                }
+            }
+        } else if (!updatedReferral.assignedStaffId && updatedReferral.assignee) {
+            const backfilledStaffId = resolveStaffIdForAssignee(updatedReferral.assignee, usersSnapshot, updatedReferral.team);
+            if (backfilledStaffId) {
+                updatedReferral.assignedStaffId = backfilledStaffId;
+            }
+        }
+
         updatedReferral.referralId = currentRecord.referralId;
         updatedReferral.refNo = currentRecord.refNo;
         updatedReferral.clientId = currentRecord.clientId;
@@ -2751,7 +3048,7 @@ app.get('/api/suicideattempters', requireAuth, (req, res) => {
 
 app.post('/api/suicideattempters', requireAuth, async (req, res) => {
     const sa = { ...(req.body || {}) };
-    const records = getData('SuicideAttempters', []);
+    const records = [...getData('SuicideAttempters', [])];
     const trashed = getData('Trash', []).filter(t => t && t._trashSource === 'SuicideAttempters');
     const takenUids = new Set([...records, ...trashed].map(r => r && r.uid).filter(Boolean));
     if (!sa.uid || takenUids.has(sa.uid)) {
@@ -2761,6 +3058,9 @@ app.post('/api/suicideattempters', requireAuth, async (req, res) => {
             .reduce((max, uid) => Math.max(max, parseInt(String(uid).split('-')[1], 10) || 0), 0);
         sa.uid = `${year}-${String(maxSeq + 1).padStart(3, '0')}`;
     }
+    sa.version = 1;
+    sa.updatedAt = new Date().toISOString();
+    sa.lastModifiedBy = req.auth?.id || req.auth?.userId || null;
     records.push(sa);
     await persistData('SuicideAttempters', records);
     res.json({ success: true, record: sa });
@@ -2959,7 +3259,7 @@ const requireAnalysisEditor = requireRole(['admin', 'manager']);
 const resolveAnalysisUserContext = (req) => {
     const users = getData('Users', []);
     const user = users.find(u => u && u.id === req.auth?.id) || req.auth || {};
-    const role = String(user.role || 'user').toLowerCase();
+    const role = normalizeUserRole(String(user.role || 'user').toLowerCase());
     const userTeam = user.team || '';
     const settings = getOrgSettings();
     const isUnrestricted = role === 'admin' || role === 'manager';
@@ -3509,21 +3809,35 @@ app.post('/api/users/import', requireAdmin, async (req, res) => {
         let updatedCount = 0;
         let createdCount = 0;
 
+        const usersToRevoke = new Set();
         parsedData.forEach((newUser) => {
             if (!newUser.id) return;
-            // [P0] role 화이트리스트 검증 — import 경로로 관리자 권한 상승 방지
             let role = newUser.role;
-            if (role && !ALLOWED_USER_ROLES.includes(role)) return; // 유효하지 않은 role은 해당 레코드 skip
+            if (role && !ALLOWED_USER_ROLES.includes(role)) return;
+            const normalizedRole = role ? normalizeUserRole(role) : undefined;
             const index = users.findIndex(u => u.id === newUser.id);
             if (index !== -1) {
-                users[index] = withHashedPassword({ ...users[index], ...newUser, ...(role ? { role } : {}) });
+                const prev = users[index];
+                const nextRecord = withHashedPassword({
+                    ...prev,
+                    ...newUser,
+                    role: normalizeUserRole(normalizedRole ?? prev.role),
+                });
+                users[index] = nextRecord;
                 updatedCount++;
+                if (
+                    normalizeUserRole(prev.role) !== nextRecord.role ||
+                    (prev.status || 'active') !== (nextRecord.status || 'active') ||
+                    prev.password !== nextRecord.password
+                ) {
+                    usersToRevoke.add(prev.id);
+                }
             } else {
                 users.push(withHashedPassword({
                     ...newUser,
                     createdDate: newUser.createdDate || new Date().toISOString().split('T')[0],
                     status: newUser.status || 'active',
-                    role: role || 'user',
+                    role: normalizeUserRole(normalizedRole),
                     team: newUser.team || '증진팀'
                 }));
                 createdCount++;
@@ -3531,6 +3845,9 @@ app.post('/api/users/import', requireAdmin, async (req, res) => {
         });
 
         await persistData('Users', users);
+        for (const uid of usersToRevoke) {
+            await sessionRepository.revokeSessionsByUserId(uid);
+        }
         console.log(`📥 [Import] Users imported: ${createdCount} created, ${updatedCount} updated.`);
         res.json({
             success: true,
@@ -3558,10 +3875,10 @@ app.post('/api/users/reset-password', requireAdmin, async (req, res) => {
 
     users[userIndex].password = hashPassword(newPassword);
     await persistData('Users', users);
+    await sessionRepository.revokeSessionsByUserId(targetId);
     res.json({ success: true, message: "Password reset successful" });
 });
 
-// [P0-D4] 세션 바인딩: 본인 또는 관리자만 변경 가능. 비밀번호 평문 로그 제거됨.
 app.post('/api/users/change-password', requireAuth, async (req, res) => {
     const { userId, oldPassword, newPassword } = req.body || {};
     if (typeof newPassword !== 'string' || newPassword.length < 4) {
@@ -3593,6 +3910,7 @@ app.post('/api/users/change-password', requireAuth, async (req, res) => {
     const saveSuccess = await persistData('Users', users);
 
     if (saveSuccess) {
+        await sessionRepository.revokeSessionsByUserId(userId);
         res.json({ success: true, message: "Password changed successful" });
     } else {
         res.status(500).json({ success: false, error: "Failed to save new password to database" });
@@ -3695,19 +4013,51 @@ app.post('/api/referrals/bulk-delete', requireAuth, requireAdmin, trashLock, asy
     }
 });
 
-app.put('/api/suicideattempters', requireAuth, async (req, res) => {
-    const updatedSA = req.body;
-    if (!updatedSA || typeof updatedSA !== 'object' || Array.isArray(updatedSA) || !updatedSA.uid) {
-        return res.status(400).json({ success: false, error: "uid가 있는 자살시도자 기록이 필요합니다." });
-    }
-    const records = getData('SuicideAttempters', []);
-    const index = records.findIndex(r => r.uid === updatedSA.uid);
-    if (index !== -1) {
-        records[index] = { ...records[index], ...updatedSA };
+const applySuicideAttempterMutation = async (req, res, next, targetUid, changes) => {
+    try {
+        if (!targetUid || !changes || typeof changes !== 'object' || Array.isArray(changes)) {
+            return res.status(400).json({ success: false, error: "uid가 있는 자살시도자 기록이 필요합니다." });
+        }
+        const records = [...getData('SuicideAttempters', [])];
+        const index = records.findIndex(r => r && r.uid === targetUid);
+        if (index === -1) {
+            return res.status(404).json({ success: false, error: "Record not found" });
+        }
+        const current = records[index];
+        const expectedVersion = changes.version ?? req.headers['x-expected-version'];
+        if (expectedVersion !== undefined && current.version !== undefined && Number(expectedVersion) !== Number(current.version)) {
+            return res.status(409).json({
+                success: false,
+                code: 'VERSION_CONFLICT',
+                error: '다른 직원이 먼저 자살시도자 기록을 수정했습니다. 최신 정보를 확인한 뒤 다시 시도해 주세요.',
+                currentVersion: current.version,
+                latestRecord: current,
+            });
+        }
+        const nextVersion = (Number(current.version) || 1) + 1;
+        const updated = {
+            ...current,
+            ...changes,
+            uid: current.uid,
+            version: nextVersion,
+            updatedAt: new Date().toISOString(),
+            lastModifiedBy: req.auth?.id || req.auth?.userId || current.lastModifiedBy || null,
+        };
+        records[index] = updated;
         await persistData('SuicideAttempters', records);
-        return res.json({ success: true });
+        return res.json({ success: true, record: updated });
+    } catch (err) {
+        return next(err);
     }
-    res.status(404).json({ success: false, error: "Record not found" });
+};
+
+app.put('/api/suicideattempters', requireAuth, (req, res, next) => {
+    const updatedSA = req.body;
+    return applySuicideAttempterMutation(req, res, next, updatedSA?.uid, updatedSA);
+});
+
+app.patch('/api/suicideattempters/:uid', requireAuth, (req, res, next) => {
+    return applySuicideAttempterMutation(req, res, next, req.params.uid, req.body || {});
 });
 
 app.delete('/api/suicideattempters/:uid', requireAdmin, trashLock, async (req, res) => {
@@ -3786,36 +4136,74 @@ app.get('/api/unregistered', requireAuth, (req, res) => {
 
 app.post('/api/unregistered', requireAuth, async (req, res) => {
     const candidate = req.body;
-    if (!candidate || (!candidate.clientId && !candidate.refNo)) {
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate) || (!candidate.clientId && !candidate.refNo)) {
         return res.status(400).json({ success: false, error: "Invalid candidate data" });
     }
-    const candidates = getData('UnregisteredCandidates', []);
+    const candidates = [...getData('UnregisteredCandidates', [])];
 
     const exists = candidate.clientId
-        ? candidates.some(c => c.clientId === candidate.clientId)
-        : candidates.some(c => candidate.refNo && c.refNo === candidate.refNo);
+        ? candidates.some(c => c && c.clientId === candidate.clientId)
+        : candidates.some(c => c && candidate.refNo && c.refNo === candidate.refNo);
+    let created = null;
     if (!exists) {
-        candidates.push(candidate);
+        created = {
+            ...candidate,
+            version: 1,
+            updatedAt: new Date().toISOString(),
+        };
+        candidates.push(created);
         const saved = await persistData('UnregisteredCandidates', candidates);
         if (!saved) {
             return res.status(500).json({ success: false, error: "Database write failed" });
         }
     }
-    res.json({ success: true, message: "Unregistered candidate processed successfully" });
+    res.json({ success: true, message: "Unregistered candidate processed successfully", data: created, record: created });
 });
 
-app.put('/api/unregistered', requireAuth, async (req, res) => {
-    const candidate = req.body;
-    const candidates = getData('UnregisteredCandidates', []);
-    const index = candidate.clientId
-        ? candidates.findIndex(c => c.clientId === candidate.clientId)
-        : candidates.findIndex(c => candidate.refNo && c.refNo === candidate.refNo);
-    if (index !== -1) {
-        candidates[index] = candidate;
+const applyUnregisteredMutation = async (req, res, next, targetKey, changes) => {
+    try {
+        if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
+            return res.status(400).json({ success: false, error: "Invalid candidate data" });
+        }
+        const candidates = [...getData('UnregisteredCandidates', [])];
+        const index = targetKey
+            ? candidates.findIndex(c => c && (c.clientId === targetKey || c.refNo === targetKey || c.referralId === targetKey))
+            : (changes.clientId
+                ? candidates.findIndex(c => c && c.clientId === changes.clientId)
+                : candidates.findIndex(c => c && changes.refNo && c.refNo === changes.refNo));
+        if (index === -1) {
+            return res.status(404).json({ success: false, error: "Candidate not found" });
+        }
+        const current = candidates[index];
+        const expectedVersion = changes.version ?? req.headers['x-expected-version'];
+        if (expectedVersion !== undefined && current.version !== undefined && Number(expectedVersion) !== Number(current.version)) {
+            return res.status(409).json({
+                success: false,
+                code: 'VERSION_CONFLICT',
+                error: '다른 직원이 먼저 미등록 모니터링 정보를 수정했습니다. 최신 내용을 확인해 주세요.',
+                currentVersion: current.version,
+            });
+        }
+        const updated = {
+            ...current,
+            ...changes,
+            version: (Number(current.version) || 1) + 1,
+            updatedAt: new Date().toISOString(),
+        };
+        candidates[index] = updated;
         await persistData('UnregisteredCandidates', candidates);
-        return res.json({ success: true });
+        return res.json({ success: true, data: updated, record: updated });
+    } catch (err) {
+        return next(err);
     }
-    res.status(404).json({ success: false, error: "Candidate not found" });
+};
+
+app.put('/api/unregistered', requireAuth, (req, res, next) => {
+    return applyUnregisteredMutation(req, res, next, null, req.body);
+});
+
+app.patch('/api/unregistered/:id', requireAuth, (req, res, next) => {
+    return applyUnregisteredMutation(req, res, next, req.params.id, req.body || {});
 });
 
 app.delete('/api/unregistered/:id', requireAuth, async (req, res) => {
@@ -3955,7 +4343,41 @@ app.delete('/api/trash/:id', requireAuth, requireAdmin, trashLock, async (req, r
     }
 });
 
+const getStoreVersionMap = () => {
+    const raw = getData('StoreVersions', {});
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+};
+
+const getStoreVersion = (storeKey) => Number(getStoreVersionMap()[storeKey]) || 1;
+
+const checkBulkStoreVersion = (req, res, storeKey) => {
+    const expectedRaw = req.headers['x-expected-version'] ?? req.query?.expectedVersion;
+    if (expectedRaw === undefined || expectedRaw === null || expectedRaw === '') return false;
+    const currentVersion = getStoreVersion(storeKey);
+    if (Number(expectedRaw) !== currentVersion) {
+        res.status(409).json({
+            success: false,
+            code: 'VERSION_CONFLICT',
+            error: '다른 직원이 먼저 데이터를 수정했습니다. 새로고침 후 다시 저장해 주세요.',
+            currentVersion,
+        });
+        return true;
+    }
+    return false;
+};
+
+const bumpStoreVersion = async (storeKey) => {
+    const versions = { ...getStoreVersionMap() };
+    const nextVersion = (Number(versions[storeKey]) || 1) + 1;
+    versions[storeKey] = nextVersion;
+    await persistData('StoreVersions', versions);
+    return nextVersion;
+};
+
+const requirePcAssetsEditor = requireRole(['admin', 'manager']);
+
 app.get('/api/pcassets', requireAuth, (req, res) => {
+    res.setHeader('X-Resource-Version', String(getStoreVersion('PC_Assets')));
     res.json(getData('PC_Assets', []));
 });
 
@@ -3970,14 +4392,77 @@ const rejectUnexpectedShape = (res, body, expected) => {
     return false;
 };
 
-app.post('/api/pcassets', requireAuth, async (req, res) => {
-    const assets = req.body;
-    if (rejectUnexpectedShape(res, assets, 'array')) return;
-    await persistData('PC_Assets', assets);
-    res.json({ success: true });
+app.post('/api/pcassets', requireAuth, requirePcAssetsEditor, async (req, res, next) => {
+    try {
+        const assets = req.body;
+        if (rejectUnexpectedShape(res, assets, 'array')) return;
+        const existing = getData('PC_Assets', []);
+        if (existing.length > 0 && assets.length === 0 && req.query.allowEmpty !== 'true') {
+            return res.status(400).json({
+                success: false,
+                code: 'EMPTY_ASSETS_REJECTED',
+                error: '기존 PC 자산 목록이 있을 때 빈 배열로 덮어쓸 수 없습니다.',
+            });
+        }
+        if (checkBulkStoreVersion(req, res, 'PC_Assets')) return;
+        await persistData('PC_Assets', assets);
+        const version = await bumpStoreVersion('PC_Assets');
+        res.json({ success: true, version });
+    } catch (err) {
+        next(err);
+    }
+});
+
+app.patch('/api/pcassets/:id', requireAuth, requirePcAssetsEditor, async (req, res, next) => {
+    try {
+        const changes = req.body;
+        if (rejectUnexpectedShape(res, changes, 'object')) return;
+        const assets = [...getData('PC_Assets', [])];
+        const index = assets.findIndex(a => a && String(a.id) === String(req.params.id));
+        if (index === -1) return res.status(404).json({ success: false, error: 'PC 자산을 찾을 수 없습니다.' });
+        const current = assets[index];
+        const expectedVersion = changes.version ?? req.headers['x-expected-version'];
+        if (expectedVersion !== undefined && current.version !== undefined && Number(expectedVersion) !== Number(current.version)) {
+            return res.status(409).json({
+                success: false,
+                code: 'VERSION_CONFLICT',
+                error: '다른 직원이 먼저 해당 PC 자산을 수정했습니다.',
+                currentVersion: current.version,
+            });
+        }
+        const updated = {
+            ...current,
+            ...changes,
+            id: current.id,
+            version: (Number(current.version) || 1) + 1,
+            updatedAt: new Date().toISOString(),
+        };
+        assets[index] = updated;
+        await persistData('PC_Assets', assets);
+        const storeVersion = await bumpStoreVersion('PC_Assets');
+        res.json({ success: true, data: updated, storeVersion });
+    } catch (err) {
+        next(err);
+    }
+});
+
+app.delete('/api/pcassets/:id', requireAuth, requirePcAssetsEditor, async (req, res, next) => {
+    try {
+        const assets = getData('PC_Assets', []);
+        if (!assets.some(a => a && String(a.id) === String(req.params.id))) {
+            return res.status(404).json({ success: false, error: 'PC 자산을 찾을 수 없습니다.' });
+        }
+        const nextAssets = assets.filter(a => !a || String(a.id) !== String(req.params.id));
+        await persistData('PC_Assets', nextAssets);
+        const storeVersion = await bumpStoreVersion('PC_Assets');
+        res.json({ success: true, storeVersion });
+    } catch (err) {
+        next(err);
+    }
 });
 
 app.get('/api/budget/plans', requireAuth, (req, res) => {
+    res.setHeader('X-Resource-Version', String(getStoreVersion('BudgetPlans')));
     res.json(getData('BudgetPlans', {}));
 });
 
@@ -3996,10 +4481,9 @@ const requireBudgetEditor = (req, res, next) => (canEditBudget(req.auth)
     ? next()
     : res.status(403).json({ success: false, error: BUDGET_EDIT_DENIED }));
 
-const withoutManualEntries = ({ manualEntries, year, ...rest }) => rest;
+const withoutManualEntries = ({ manualEntries, year, version, updatedAt, ...rest }) => rest;
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-/** True when `incoming` differs from `current` only in the 수기(manual) entries of budget lines. */
 const onlyManualPlanChanges = (current, incoming) =>
     Object.keys(current).every(key => key in incoming)
     && Object.keys(incoming).every(key => current[key]
@@ -4009,36 +4493,176 @@ const onlyManualPlanChanges = (current, incoming) =>
 const isManualTransaction = (t) => t && t.type === '수기입력';
 const nonManualTransactions = (list) => list.filter(t => !isManualTransaction(t)).map(t => JSON.stringify(t)).sort();
 
-app.post('/api/budget/plans', requireAuth, async (req, res) => {
-    if (rejectUnexpectedShape(res, req.body, 'object')) return;
-    if (!canEditBudget(req.auth) && !onlyManualPlanChanges(getData('BudgetPlans', {}), req.body)) {
-        return res.status(403).json({ success: false, error: BUDGET_MANUAL_ONLY });
+app.post('/api/budget/plans', requireAuth, async (req, res, next) => {
+    try {
+        if (rejectUnexpectedShape(res, req.body, 'object')) return;
+        const current = getData('BudgetPlans', {});
+        if (!canEditBudget(req.auth) && !onlyManualPlanChanges(current, req.body)) {
+            return res.status(403).json({ success: false, error: BUDGET_MANUAL_ONLY });
+        }
+        if (checkBulkStoreVersion(req, res, 'BudgetPlans')) return;
+        await persistData('BudgetPlans', req.body);
+        const version = await bumpStoreVersion('BudgetPlans');
+        res.json({ success: true, version });
+    } catch (err) {
+        next(err);
     }
-    await persistData('BudgetPlans', req.body);
-    res.json({ success: true });
+});
+
+app.patch('/api/budget/plans/:key', requireAuth, async (req, res, next) => {
+    try {
+        const planKey = req.params.key;
+        const body = req.body;
+        if (!planKey || rejectUnexpectedShape(res, body, 'object')) return;
+        const currentMap = { ...getData('BudgetPlans', {}) };
+        const existing = currentMap[planKey];
+        const incomingPlan = body.plan && typeof body.plan === 'object' && !Array.isArray(body.plan) ? body.plan : body;
+        const expectedVersion = body.expectedVersion ?? incomingPlan.version ?? req.headers['x-expected-version'];
+
+        if (expectedVersion !== undefined && existing?.version !== undefined && Number(expectedVersion) !== Number(existing.version)) {
+            return res.status(409).json({
+                success: false,
+                code: 'VERSION_CONFLICT',
+                error: '다른 직원이 먼저 같은 예산 과목을 수정했습니다. 최신 내용을 불러온 뒤 다시 저장해 주세요.',
+                currentVersion: existing.version,
+                currentPlan: existing,
+            });
+        }
+
+        if (!canEditBudget(req.auth)) {
+            const canCreateManualOnly = !existing && Array.isArray(incomingPlan.manualEntries) && incomingPlan.manualEntries.length > 0 && !(Number(incomingPlan.budgetAmount) > 0);
+            const canUpdateManualOnly = Boolean(existing && sameJson(withoutManualEntries(existing), withoutManualEntries({ ...existing, ...incomingPlan })));
+            if (!canCreateManualOnly && !canUpdateManualOnly) {
+                return res.status(403).json({ success: false, error: BUDGET_MANUAL_ONLY });
+            }
+        }
+
+        const updatedPlan = {
+            ...(existing || {}),
+            ...incomingPlan,
+            version: (Number(existing?.version) || 0) + 1,
+            updatedAt: new Date().toISOString(),
+        };
+        currentMap[planKey] = updatedPlan;
+        await persistData('BudgetPlans', currentMap);
+        const storeVersion = await bumpStoreVersion('BudgetPlans');
+        res.json({ success: true, key: planKey, plan: updatedPlan, storeVersion });
+    } catch (err) {
+        next(err);
+    }
 });
 
 app.get('/api/budget/transactions', requireAuth, (req, res) => {
+    res.setHeader('X-Resource-Version', String(getStoreVersion('BudgetTransactions')));
     res.json(getData('BudgetTransactions', []));
 });
 
-app.post('/api/budget/transactions', requireAuth, async (req, res) => {
-    if (rejectUnexpectedShape(res, req.body, 'array')) return;
-    if (!canEditBudget(req.auth) && !sameJson(nonManualTransactions(getData('BudgetTransactions', [])), nonManualTransactions(req.body))) {
-        return res.status(403).json({ success: false, error: BUDGET_MANUAL_ONLY });
+app.post('/api/budget/transactions', requireAuth, async (req, res, next) => {
+    try {
+        if (rejectUnexpectedShape(res, req.body, 'array')) return;
+        if (!canEditBudget(req.auth) && !sameJson(nonManualTransactions(getData('BudgetTransactions', [])), nonManualTransactions(req.body))) {
+            return res.status(403).json({ success: false, error: BUDGET_MANUAL_ONLY });
+        }
+        if (checkBulkStoreVersion(req, res, 'BudgetTransactions')) return;
+        await persistData('BudgetTransactions', req.body);
+        const version = await bumpStoreVersion('BudgetTransactions');
+        res.json({ success: true, version });
+    } catch (err) {
+        next(err);
     }
-    await persistData('BudgetTransactions', req.body);
-    res.json({ success: true });
+});
+
+app.post('/api/budget/transactions/item', requireAuth, async (req, res, next) => {
+    try {
+        const item = req.body;
+        if (rejectUnexpectedShape(res, item, 'object') || !item.id) {
+            if (!res.headersSent) res.status(400).json({ success: false, error: 'id가 있는 거래 내역 객체가 필요합니다.' });
+            return;
+        }
+        if (!canEditBudget(req.auth) && !isManualTransaction(item)) {
+            return res.status(403).json({ success: false, error: BUDGET_EDIT_DENIED });
+        }
+        const list = [...getData('BudgetTransactions', [])];
+        if (list.some(t => t && String(t.id) === String(item.id))) {
+            return res.status(409).json({ success: false, code: 'DUPLICATE_ID', error: '이미 존재하는 거래 ID입니다.' });
+        }
+        const created = { ...item, version: 1, updatedAt: new Date().toISOString() };
+        list.push(created);
+        await persistData('BudgetTransactions', list);
+        const storeVersion = await bumpStoreVersion('BudgetTransactions');
+        res.status(201).json({ success: true, data: created, storeVersion });
+    } catch (err) {
+        next(err);
+    }
+});
+
+app.patch('/api/budget/transactions/:id', requireAuth, async (req, res, next) => {
+    try {
+        const changes = req.body;
+        if (rejectUnexpectedShape(res, changes, 'object')) return;
+        const list = [...getData('BudgetTransactions', [])];
+        const index = list.findIndex(t => t && String(t.id) === String(req.params.id));
+        if (index === -1) return res.status(404).json({ success: false, error: '거래 내역을 찾을 수 없습니다.' });
+        const current = list[index];
+        if (!canEditBudget(req.auth) && (!isManualTransaction(current) || (changes.type !== undefined && !isManualTransaction(changes)))) {
+            return res.status(403).json({ success: false, error: BUDGET_EDIT_DENIED });
+        }
+        const expectedVersion = changes.version ?? req.headers['x-expected-version'];
+        if (expectedVersion !== undefined && current.version !== undefined && Number(expectedVersion) !== Number(current.version)) {
+            return res.status(409).json({
+                success: false,
+                code: 'VERSION_CONFLICT',
+                error: '다른 직원이 먼저 해당 거래 내역을 수정했습니다.',
+                currentVersion: current.version,
+            });
+        }
+        const updated = {
+            ...current,
+            ...changes,
+            id: current.id,
+            version: (Number(current.version) || 1) + 1,
+            updatedAt: new Date().toISOString(),
+        };
+        list[index] = updated;
+        await persistData('BudgetTransactions', list);
+        const storeVersion = await bumpStoreVersion('BudgetTransactions');
+        res.json({ success: true, data: updated, storeVersion });
+    } catch (err) {
+        next(err);
+    }
+});
+
+app.delete('/api/budget/transactions/:id', requireAuth, async (req, res, next) => {
+    try {
+        const list = getData('BudgetTransactions', []);
+        const target = list.find(t => t && String(t.id) === String(req.params.id));
+        if (!target) return res.status(404).json({ success: false, error: '거래 내역을 찾을 수 없습니다.' });
+        if (!canEditBudget(req.auth) && !isManualTransaction(target)) {
+            return res.status(403).json({ success: false, error: BUDGET_EDIT_DENIED });
+        }
+        await persistData('BudgetTransactions', list.filter(t => !t || String(t.id) !== String(req.params.id)));
+        const storeVersion = await bumpStoreVersion('BudgetTransactions');
+        res.json({ success: true, storeVersion });
+    } catch (err) {
+        next(err);
+    }
 });
 
 app.get('/api/budget/metadata', requireAuth, (req, res) => {
+    res.setHeader('X-Resource-Version', String(getStoreVersion('BudgetMetadata')));
     res.json(getData('BudgetMetadata', {}));
 });
 
-app.post('/api/budget/metadata', requireAuth, requireBudgetEditor, async (req, res) => {
-    if (rejectUnexpectedShape(res, req.body, 'object')) return;
-    await persistData('BudgetMetadata', req.body);
-    res.json({ success: true });
+app.post('/api/budget/metadata', requireAuth, requireBudgetEditor, async (req, res, next) => {
+    try {
+        if (rejectUnexpectedShape(res, req.body, 'object')) return;
+        if (checkBulkStoreVersion(req, res, 'BudgetMetadata')) return;
+        await persistData('BudgetMetadata', req.body);
+        const version = await bumpStoreVersion('BudgetMetadata');
+        res.json({ success: true, version });
+    } catch (err) {
+        next(err);
+    }
 });
 
 const LEGACY_BUDGET_HIERARCHY_YEAR = 2026;
@@ -4242,10 +4866,12 @@ app.post('/api/upload', requireAuth, async (req, res) => {
         const rid = String(referralId);
         const referrals = getData('Referrals', []);
         const attempters = getData('SuicideAttempters', []);
+        const unreg = getData('UnregisteredCandidates', []);
         const existsInReferrals = referrals.some(r => r && (String(r.referralId) === rid || String(r.refNo) === rid || String(r.clientId) === rid));
         const existsInAttempters = attempters.some(a => a && (String(a.uid) === rid || String(a.id) === rid));
-        const isTempKey = /^(new-sa|C-\d+)$/.test(rid);
-        if (!existsInReferrals && !existsInAttempters && !isTempKey) {
+        const existsInUnreg = unreg.some(u => u && (String(u.referralId) === rid || String(u.refNo) === rid || String(u.clientId) === rid));
+        const isTempKey = isUnlinkedDraftFolderName(rid) || folderType === 'suicideAttempter';
+        if (!existsInReferrals && !existsInAttempters && !existsInUnreg && !isTempKey) {
             console.warn(`⚠️ [${requestId}] ATTACH_400: 존재하지 않는 referralId ${rid}`);
             return res.status(400).json({
                 success: false, status: 'error',
@@ -4294,6 +4920,7 @@ app.post('/api/upload', requireAuth, async (req, res) => {
     try {
         const buffer = Buffer.from(base64, 'base64');
         await fs.promises.writeFile(filePath, buffer);
+        recordRecentAttachmentUpload(safeFolder, fileId, req.auth?.id || req.auth?.userId || 'unknown');
         console.log(`✅ [${requestId}] ATTACH_200: folder=${safeFolder} file=${fileId} size=${(buffer.length / 1024).toFixed(1)}KB`);
 
         // GAS 호환(status:'success') + REST 호환(success:true) 모두 충족
@@ -4342,7 +4969,6 @@ app.delete('/api/deleteFile/:folder/:fileId', requireAuth, async (req, res) => {
         }
         const { safeFolder, safeFile, resolvedPath } = pathCheck;
 
-        // 객체 소유권: GET /attachments와 동일한 판정 (admin 우회 → 의뢰 담당자 → 설문 담당자 → 거부)
         const currentUserId = String(req.auth?.id || req.auth?.userId || '');
         const userRole = (req.auth?.role || req.auth?.userRole || 'user').toLowerCase();
         const isAdmin = userRole === 'admin';
@@ -4351,32 +4977,72 @@ app.delete('/api/deleteFile/:folder/:fileId', requireAuth, async (req, res) => {
         if (isAdmin) {
             isAuthorized = true;
         } else {
-            const referrals = getData('Referrals', []);
-            const connectedReferral = referrals.find(r =>
-                r && (
-                    r.referralId === safeFolder ||
-                    r.refNo === safeFolder ||
-                    r.sourceSubmissionId === safeFolder ||
-                    r.sourceSurveyId === safeFolder
-                )
-            );
-            if (connectedReferral) {
-                const refCheck = canAccessReferralAttachment({ authUser: req.auth, referral: connectedReferral });
-                if (refCheck.allowed) isAuthorized = true;
-            } else {
-                const submissions = surveyRepository.getSurveySubmissions();
-                const connectedSurvey = submissions.find(s =>
-                    s && (
-                        s.submissionId === safeFolder ||
-                        s.internalSurveyId === safeFolder ||
-                        s.attachmentId === safeFile ||
-                        (s.attachment && s.attachment.id === safeFile)
-                    )
+            const {
+                connectedReferral,
+                connectedPendingReferral,
+                connectedUnregistered,
+                connectedSuicideAttempter,
+                connectedSurvey,
+            } = findConnectedAttachmentOwners(safeFolder, safeFile);
+            const recentUpload = getRecentAttachmentUpload(safeFolder, safeFile);
+
+            if (connectedSurvey || isUnregisteredSurveyDraft(connectedReferral)) {
+                const hasSurveyPerm = hasOnlineSurveyAccess(req.auth);
+                const surveyAssigneeId = connectedSurvey?.assignedUserId || connectedReferral?.assignedStaffId || connectedReferral?.assignedUserId || '';
+                const isSurveyAssigned = Boolean(currentUserId && surveyAssigneeId && String(surveyAssigneeId) === currentUserId);
+                const isRegisteredReferralAssignee = Boolean(
+                    connectedReferral &&
+                    !isUnregisteredSurveyDraft(connectedReferral) &&
+                    canAccessReferralAttachment({ authUser: req.auth, referral: withResolvedReferralAssignee(connectedReferral) }).allowed
                 );
-                if (connectedSurvey) {
-                    const hasSurveyPerm = hasOnlineSurveyAccess(req.auth);
-                    isAuthorized = hasSurveyPerm && String(connectedSurvey.assignedUserId) === currentUserId;
+                isAuthorized = Boolean(hasSurveyPerm && (isSurveyAssigned || isRegisteredReferralAssignee));
+            } else if (connectedReferral) {
+                const refCheck = canAccessReferralAttachment({
+                    authUser: req.auth,
+                    referral: withResolvedReferralAssignee(connectedReferral),
+                });
+                if (refCheck.allowed || (recentUpload && recentUpload.uploaderId === currentUserId)) {
+                    isAuthorized = true;
                 }
+            } else if (connectedSuicideAttempter) {
+                const usersSnapshot = getData('Users', []);
+                const saAssigneeId = connectedSuicideAttempter.assignedStaffId ||
+                    resolveStaffIdForAssignee(connectedSuicideAttempter.assignee, usersSnapshot, connectedSuicideAttempter.team);
+                const isSameAssigneeName = Boolean(
+                    connectedSuicideAttempter.assignee &&
+                    req.auth?.name &&
+                    String(connectedSuicideAttempter.assignee).trim() === String(req.auth.name).trim()
+                );
+                const isManagerInTeam = Boolean(
+                    userRole === 'manager' &&
+                    req.auth?.team &&
+                    (!connectedSuicideAttempter.team || connectedSuicideAttempter.team === req.auth.team)
+                );
+                const isUnassignedSa = !connectedSuicideAttempter.assignee && !connectedSuicideAttempter.assignedStaffId;
+                if (
+                    (saAssigneeId && String(saAssigneeId) === currentUserId) ||
+                    isSameAssigneeName ||
+                    isManagerInTeam ||
+                    isUnassignedSa ||
+                    (recentUpload && recentUpload.uploaderId === currentUserId)
+                ) {
+                    isAuthorized = true;
+                }
+            } else if (connectedUnregistered || connectedPendingReferral) {
+                const ownerRecord = connectedUnregistered || connectedPendingReferral;
+                const resolvedOwnerId = ownerRecord.assignedStaffId ||
+                    resolveStaffIdForAssignee(ownerRecord.assignee || ownerRecord.assignedStaffName, getData('Users', []), ownerRecord.team || ownerRecord.assignedTeam);
+                if (
+                    (resolvedOwnerId && String(resolvedOwnerId) === currentUserId) ||
+                    (!ownerRecord.assignee && !ownerRecord.assignedStaffId && !ownerRecord.assignedStaffName) ||
+                    (recentUpload && recentUpload.uploaderId === currentUserId)
+                ) {
+                    isAuthorized = true;
+                }
+            } else if (recentUpload) {
+                isAuthorized = recentUpload.uploaderId === currentUserId;
+            } else if (isUnlinkedDraftFolderName(safeFolder)) {
+                isAuthorized = true;
             }
         }
 
@@ -4536,25 +5202,17 @@ app.post('/api/saveNotes', requireAuth, async (req, res) => {
 
         const target = referrals[index];
 
-        // Optimistic Concurrency Control check
         if (version !== undefined && target.version !== undefined) {
             const reqVer = Number(version);
             const curVer = Number(target.version);
             if (reqVer !== curVer) {
-                const actorForOcc = req.auth?.id || req.auth?.userId || null;
-                const isConsecutiveSave = (curVer - reqVer === 1) &&
-                    (!target.lastModifiedBy || target.lastModifiedBy === actorForOcc);
-                if (isConsecutiveSave) {
-                    console.warn(`[OCC] Consecutive notes save detected for ${target.refNo || req.params.id} (reqVer: ${reqVer}, curVer: ${curVer}). Auto-resolving with merge.`);
-                } else {
-                    return res.status(409).json({
-                        success: false,
-                        code: 'VERSION_CONFLICT',
-                        error: "다른 사용자에 의해 데이터가 변경되었습니다. 최신 정보를 불러온 후 다시 시도해주세요.",
-                        currentVersion: target.version,
-                        latestUpdatedAt: target.updatedAt
-                    });
-                }
+                return res.status(409).json({
+                    success: false,
+                    code: 'VERSION_CONFLICT',
+                    error: "다른 사용자에 의해 데이터가 변경되었습니다. 최신 정보를 불러온 후 다시 시도해주세요.",
+                    currentVersion: target.version,
+                    latestUpdatedAt: target.updatedAt
+                });
             }
         }
 

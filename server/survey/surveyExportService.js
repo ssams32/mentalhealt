@@ -77,7 +77,7 @@ export function extractScaleScore(assessment, targetId) {
             if (found) {
                 // Special handling for CAPE-15 and CES-D
                 if (targetId === 'cape-15') {
-                    const v = found.frequencyMean ?? found.distressMean ?? found.totalScore ?? found.total ?? found.meanScore ?? found.score;
+                    const v = found.freqMean ?? found.frequencyMean ?? found.distressMean ?? found.totalScore ?? found.total ?? found.meanScore ?? found.score;
                     if (v !== undefined && v !== null) {
                         if (typeof v === 'number' && !Number.isNaN(v)) return v;
                         if (typeof v === 'string' && v.trim() !== '' && !Number.isNaN(Number(v))) return Number(v);
@@ -108,7 +108,7 @@ export function extractScaleScore(assessment, targetId) {
                 if (typeof entry === 'object') {
                     let v;
                     if (targetId === 'cape-15') {
-                        v = entry.frequencyMean ?? entry.distressMean ?? entry.totalScore ?? entry.total ?? entry.meanScore ?? entry.score;
+                        v = entry.freqMean ?? entry.frequencyMean ?? entry.distressMean ?? entry.totalScore ?? entry.total ?? entry.meanScore ?? entry.score;
                     } else if (targetId === 'ces-d') {
                         v = entry.totalScore ?? entry.total ?? entry.meanScore ?? entry.score;
                     } else {
@@ -198,9 +198,10 @@ export class SurveyExportService {
                     for (const k of keys) {
                         const v = scores[k];
                         if (v !== undefined && v !== null) {
-                            // 객체면 totalScore/total/mean 추출
                             if (typeof v === 'object') {
-                                const inner = v.totalScore ?? v.total ?? v.meanScore ?? v.score;
+                                const inner = targetId === 'cape-15'
+                                    ? (v.freqMean ?? v.frequencyMean ?? v.distressMean ?? v.totalScore ?? v.total ?? v.meanScore ?? v.score)
+                                    : (v.totalScore ?? v.total ?? v.meanScore ?? v.score);
                                 if (inner !== undefined && inner !== null) return inner;
                             } else {
                                 return v;
@@ -223,7 +224,9 @@ export class SurveyExportService {
                     const v = a[k];
                     if (v !== undefined && v !== null) {
                         if (typeof v === 'object') {
-                            const inner = v.totalScore ?? v.total ?? v.meanScore ?? v.score;
+                            const inner = targetId === 'cape-15'
+                                ? (v.freqMean ?? v.frequencyMean ?? v.distressMean ?? v.totalScore ?? v.total ?? v.meanScore ?? v.score)
+                                : (v.totalScore ?? v.total ?? v.meanScore ?? v.score);
                             if (inner !== undefined && inner !== null) return inner;
                         } else {
                             return v;
@@ -236,7 +239,9 @@ export class SurveyExportService {
                         String(s.scaleId || s.id || '').toLowerCase() === targetId
                     );
                     if (found) {
-                        const v = found.totalScore ?? found.total ?? found.score;
+                        const v = targetId === 'cape-15'
+                            ? (found.freqMean ?? found.frequencyMean ?? found.distressMean ?? found.totalScore ?? found.total ?? found.score)
+                            : (found.totalScore ?? found.total ?? found.score);
                         if (v !== undefined && v !== null) return v;
                     }
                 }

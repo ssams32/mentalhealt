@@ -281,10 +281,12 @@ class ApiClient {
         });
     }
 
-    // Unregistered (Monitoring)
     async getUnregistered(): Promise<Referral[]> { return this.request<Referral[]>('/unregistered'); }
-    async createUnregistered(data: Referral): Promise<any> { return this.request('/unregistered', { method: 'POST', body: JSON.stringify(data) }); }
-    async updateUnregistered(data: Referral): Promise<any> { return this.request('/unregistered', { method: 'PUT', body: JSON.stringify(data) }); }
+    async createUnregistered(data: Referral): Promise<{ success: boolean; data?: Referral; record?: Referral }> { return this.request('/unregistered', { method: 'POST', body: JSON.stringify(data) }); }
+    async updateUnregistered(data: Referral): Promise<{ success: boolean; data?: Referral; record?: Referral }> { return this.request('/unregistered', { method: 'PUT', body: JSON.stringify(data) }); }
+    async patchUnregistered(id: string, patch: Partial<Referral>): Promise<{ success: boolean; data?: Referral; record?: Referral }> {
+        return this.request(`/unregistered/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+    }
     async deleteUnregistered(id: string): Promise<any> { return this.request(`/unregistered/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
 
     // Pending Referrals (Website)
@@ -323,11 +325,27 @@ class ApiClient {
     async getBudgetHierarchy(year: number): Promise<{ year: number; tree: any[]; sourceYear: number }> { return this.request(`/budget/hierarchy?year=${year}`); }
     async saveBudgetHierarchy(hierarchy: any[], year: number): Promise<any> { return this.request(`/budget/hierarchy?year=${year}`, { method: 'POST', body: JSON.stringify(hierarchy) }); }
     async getBudgetPlans(): Promise<Record<string, any>> { return this.request<Record<string, any>>('/budget/plans'); }
-    async saveBudgetPlans(plans: Record<string, any>): Promise<any> { return this.request('/budget/plans', { method: 'POST', body: JSON.stringify(plans) }); }
+    async saveBudgetPlans(plans: Record<string, any>, expectedVersion?: number): Promise<any> {
+        const headers: Record<string, string> = {};
+        if (expectedVersion !== undefined) headers['X-Expected-Version'] = String(expectedVersion);
+        return this.request('/budget/plans', { method: 'POST', headers, body: JSON.stringify(plans) });
+    }
+    async patchBudgetPlan(key: string, plan: Record<string, any>, expectedVersion?: number): Promise<{ success: boolean; key: string; plan: any }> {
+        const body = expectedVersion !== undefined && plan.version === undefined ? { ...plan, version: expectedVersion } : plan;
+        return this.request(`/budget/plans/${encodeURIComponent(key)}`, { method: 'PATCH', body: JSON.stringify(body) });
+    }
     async getBudgetTransactions(): Promise<any[]> { return this.request<any[]>('/budget/transactions'); }
-    async saveBudgetTransactions(transactions: any[]): Promise<any> { return this.request('/budget/transactions', { method: 'POST', body: JSON.stringify(transactions) }); }
+    async saveBudgetTransactions(transactions: any[], expectedVersion?: number): Promise<any> {
+        const headers: Record<string, string> = {};
+        if (expectedVersion !== undefined) headers['X-Expected-Version'] = String(expectedVersion);
+        return this.request('/budget/transactions', { method: 'POST', headers, body: JSON.stringify(transactions) });
+    }
     async getBudgetMetadata(): Promise<any> { return this.request('/budget/metadata'); }
-    async saveBudgetMetadata(metadata: any): Promise<any> { return this.request('/budget/metadata', { method: 'POST', body: JSON.stringify(metadata) }); }
+    async saveBudgetMetadata(metadata: any, expectedVersion?: number): Promise<any> {
+        const headers: Record<string, string> = {};
+        if (expectedVersion !== undefined) headers['X-Expected-Version'] = String(expectedVersion);
+        return this.request('/budget/metadata', { method: 'POST', headers, body: JSON.stringify(metadata) });
+    }
 
     // Trash
     async getTrash(): Promise<any[]> { return this.request<any[]>('/trash'); }
@@ -349,7 +367,10 @@ class ApiClient {
     // Suicide Attempters
     async getSuicideAttempters(): Promise<SuicideAttempterReferral[]> { return this.request<SuicideAttempterReferral[]>('/suicideattempters'); }
     async createSuicideAttempter(sa: SuicideAttempterReferral): Promise<{ success: boolean; record: SuicideAttempterReferral }> { return this.request('/suicideattempters', { method: 'POST', body: JSON.stringify(sa) }); }
-    async updateSuicideAttempter(sa: SuicideAttempterReferral): Promise<any> { return this.request('/suicideattempters', { method: 'PUT', body: JSON.stringify(sa) }); }
+    async updateSuicideAttempter(sa: SuicideAttempterReferral): Promise<{ success: boolean; record: SuicideAttempterReferral }> { return this.request('/suicideattempters', { method: 'PUT', body: JSON.stringify(sa) }); }
+    async patchSuicideAttempter(uid: string, patch: Partial<SuicideAttempterReferral>): Promise<{ success: boolean; record: SuicideAttempterReferral }> {
+        return this.request(`/suicideattempters/${encodeURIComponent(uid)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+    }
     async deleteSuicideAttempter(id: string): Promise<any> { return this.request(`/suicideattempters/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
     async deleteSuicideAttemptersBulk(uids: string[]): Promise<any> { return this.request('/suicideattempters/bulk-delete', { method: 'POST', body: JSON.stringify({ uids }) }); }
 
@@ -992,6 +1013,10 @@ class ApiClient {
 
     async saveCaseMeetingReport(month: string, input: CaseMeetingReportInput): Promise<{ report: CaseMeetingReportInput }> {
         return this.request(`/case-meeting-reports/${month}`, { method: 'PUT', body: JSON.stringify(input) });
+    }
+
+    async patchCaseMeetingReport(month: string, patch: Partial<CaseMeetingReportInput>): Promise<{ report: CaseMeetingReportInput }> {
+        return this.request(`/case-meeting-reports/${month}`, { method: 'PATCH', body: JSON.stringify(patch) });
     }
 
     // Mail Intake

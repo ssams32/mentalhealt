@@ -158,6 +158,27 @@ export function createReferralMutationEngine({ getData, persistData, referralAud
                     isValid = false;
                     violationReason = `RESTORE: addedMatches=${addedMatches}, countMatches=${countMatches}, existingUnchanged=${existingUnchanged}`;
                 }
+            } else if (opType === 'TEAM_RENAME') {
+                const sameCount = (beforeCount === afterCount);
+                const idsEqual = (beforeIds.size === afterIds.size) && [...beforeIds].every(id => afterIds.has(id));
+                const stripTeamFields = (obj) => {
+                    if (!obj || typeof obj !== 'object') return obj;
+                    const { team, subTeam, version, updatedAt, lastModifiedBy, ...rest } = obj;
+                    return rest;
+                };
+                let nonTeamUnchanged = sameCount;
+                if (sameCount) {
+                    for (let i = 0; i < beforeCount; i++) {
+                        if (canonicalRecordHash(stripTeamFields(snapshot[i])) !== canonicalRecordHash(stripTeamFields(referrals[i]))) {
+                            nonTeamUnchanged = false;
+                            break;
+                        }
+                    }
+                }
+                if (!sameCount || !idsEqual || !nonTeamUnchanged) {
+                    isValid = false;
+                    violationReason = `TEAM_RENAME: sameCount=${sameCount}, idsEqual=${idsEqual}, nonTeamUnchanged=${nonTeamUnchanged}`;
+                }
             } else {
                 isValid = false;
                 violationReason = `Unknown opType: ${opType}`;

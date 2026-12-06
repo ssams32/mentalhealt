@@ -1,6 +1,7 @@
 import express from 'express';
 import crypto from 'crypto';
 import { mhisHelperBatch } from './mhisHelperFile.js';
+import { resolveVerifiedServerOrigin } from '../config/helperOrigin.js';
 
 const TEMPLATES_FILE = 'Mhis_Templates';
 const STARTING_TEMPLATES = [{ id: 'intake', name: '접수상담' }, { id: 'session', name: '개별상담' }];
@@ -37,7 +38,6 @@ const MAX_TEXT = 200;
 const CODE_MINUTES = 30;
 const JOB_MINUTES = 30;
 const SESSION_HOURS = 12;
-const HELPER_BASE = /^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/;
 
 const text = (value) => (value === null || value === undefined ? '' : String(value).trim());
 const valueOf = (referral, key) => text(key === 'requestorName' ? referral.requestorName || referral.requesterName : referral[key]);
@@ -181,8 +181,8 @@ export function createMhisRouter({ requireAuth, requireAdmin, getData, persistDa
 
     router.get('/helper', (req, res) => {
         forgetExpired();
-        const base = text(req.query.base);
-        if (!HELPER_BASE.test(base)) return res.status(400).json({ success: false, error: '접속 주소를 알 수 없어 도우미 파일을 만들지 못했습니다.' });
+        const base = resolveVerifiedServerOrigin(req);
+        if (!base) return res.status(400).json({ success: false, error: '접속 주소를 알 수 없어 도우미 파일을 만들지 못했습니다.' });
         const code = crypto.randomBytes(24).toString('base64url');
         codes.set(code, { userId: req.auth.id, expiresAt: now() + CODE_MINUTES * 60 * 1000 });
         return res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="mhis-fill-helper.bat"', 'Cache-Control': 'no-store' })

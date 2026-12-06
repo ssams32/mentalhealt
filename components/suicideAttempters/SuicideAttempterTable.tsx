@@ -21,7 +21,7 @@ interface SuicideAttempterTableProps {
     onToggleSelect: (id: string) => void;
     onToggleSelectAll: () => void;
     onOpenAttachments: (referral: SuicideAttempterReferral) => void;
-    onUpdateField?: (uid: string, field: keyof SuicideAttempterReferral, value: any) => void;
+    onUpdateField?: (uid: string, field: keyof SuicideAttempterReferral, value: any) => Promise<unknown> | void;
     currentUser?: User;
     users?: User[];
     onTransferToReferral?: (sa: SuicideAttempterReferral) => void;
@@ -106,14 +106,17 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
             if (!shouldSave) return;
 
             setIsSavingNote(prev => ({ ...prev, [uid]: true }));
-            if (onUpdateField) {
-                onUpdateField(uid, 'notes', updatedNotes);
+            try {
+                if (onUpdateField) {
+                    await onUpdateField(uid, 'notes', updatedNotes);
+                }
+                setSyncedDraftContent(prev => ({ ...prev, [uid]: trimmed }));
+            } catch {
+            } finally {
+                setTimeout(() => {
+                    setIsSavingNote(prev => ({ ...prev, [uid]: false }));
+                }, 600);
             }
-            setSyncedDraftContent(prev => ({ ...prev, [uid]: trimmed }));
-
-            setTimeout(() => {
-                setIsSavingNote(prev => ({ ...prev, [uid]: false }));
-            }, 600);
         },
         [onUpdateField, currentUser, getOrCreateDraftNoteId]
     );
@@ -165,7 +168,9 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     const { dupSet: duplicates, mergedNotesMap } = duplicateData;
 
     const handleFieldChange = (uid: string, field: keyof SuicideAttempterReferral, value: any) => {
-        if (onUpdateField) onUpdateField(uid, field, value);
+        if (onUpdateField) {
+            Promise.resolve(onUpdateField(uid, field, value)).catch(() => {});
+        }
     };
 
     if (data.length === 0) {

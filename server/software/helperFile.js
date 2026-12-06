@@ -1,9 +1,13 @@
+const SAFE_BASE = /^https?:\/\/([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:]+\])(:\d{1,5})?$/;
+const SAFE_TOKEN = /^[A-Za-z0-9_-]+$/;
 const SCRIPT_MARKER = '#PSBEGIN';
 
 const BATCH_LINES = [
     '@echo off',
+    'setlocal',
+    'set "__SELF=%~f0"',
     'title PC spec helper',
-    `powershell -NoProfile -ExecutionPolicy Bypass -Command "$f = [IO.File]::ReadAllText('%~f0', [Text.Encoding]::UTF8); Invoke-Expression $f.Substring($f.LastIndexOf('${SCRIPT_MARKER}'))"`,
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "$f = [IO.File]::ReadAllText($env:__SELF, [Text.Encoding]::UTF8); Invoke-Expression $f.Substring($f.LastIndexOf('${SCRIPT_MARKER}'))"`,
     'echo.',
     'pause',
     'exit /b',
@@ -72,5 +76,8 @@ const scriptLines = (base, token) => [
  * they are written into the file as they are.
  */
 export function helperBatch({ base, token }) {
+    if (!SAFE_BASE.test(String(base || '')) || !SAFE_TOKEN.test(String(token || ''))) {
+        throw new Error('Invalid helperBatch parameters');
+    }
     return [...BATCH_LINES, ...scriptLines(base, token), ''].join('\r\n');
 }

@@ -1746,29 +1746,50 @@ export function createAssetRouter(deps = {}) {
         await persistData(LOCATIONS_FILE, locations);
     }
 
-    function serializeInventoryPlan(plan) {
-        const targets = load(INVENTORY_TARGETS_FILE).filter((t) => t.planId === plan.id);
-        const checks = load(INVENTORY_CHECKS_FILE).filter((c) => c.planId === plan.id);
+    function serializeInventoryPlan(plan, req) {
         const assets = load(ASSETS_FILE);
+        const assetById = new Map(assets.map((a) => [a.id, a]));
+        const allTargets = load(INVENTORY_TARGETS_FILE).filter((t) => t.planId === plan.id);
+        const targets = allTargets.filter((t) => {
+            const asset = assetById.get(t.assetId);
+            return asset ? inTeamScope(req, asset) : isAdmin(req);
+        });
+        const scopedTargetIds = new Set(targets.map((t) => t.id));
+        const checks = load(INVENTORY_CHECKS_FILE).filter((c) => {
+            if (c.planId !== plan.id) return false;
+            if (c.targetId && scopedTargetIds.has(c.targetId)) return true;
+            const asset = assetById.get(c.assetId);
+            return asset ? inTeamScope(req, asset) : isAdmin(req);
+        });
         return {
             ...plan,
             progress: computeInventoryProgress(targets),
             targetCount: targets.length,
-            targets: targets.map((t) => ({
-                ...t,
-                asset: assets.find((a) => a.id === t.assetId) || null,
-                check: checks.find((c) => c.targetId === t.id) || null,
-            })),
+            targets: targets.map((t) => {
+                const rawAsset = assetById.get(t.assetId) || null;
+                return {
+                    ...t,
+                    asset: rawAsset ? serializeAsset(rawAsset, req) : null,
+                    check: checks.find((c) => c.targetId === t.id) || null,
+                };
+            }),
             checks,
         };
     }
 
     router.get('/inventory-plans', (req, res) => {
         let plans = load(INVENTORY_PLANS_FILE).filter((p) => p.isActive);
-        if (!isAdmin(req) && req.auth.team) plans = plans.filter((p) => !p.team || p.team === req.auth.team);
+        if (!isAdmin(req)) plans = plans.filter((p) => !p.team || p.team === req.auth?.team);
+        const assets = load(ASSETS_FILE);
+        const assetById = new Map(assets.map((a) => [a.id, a]));
         plans.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
         return res.json({ success: true, data: plans.map((p) => {
-            const targets = load(INVENTORY_TARGETS_FILE).filter((t) => t.planId === p.id);
+            const targets = load(INVENTORY_TARGETS_FILE)
+                .filter((t) => t.planId === p.id)
+                .filter((t) => {
+                    const asset = assetById.get(t.assetId);
+                    return asset ? inTeamScope(req, asset) : isAdmin(req);
+                });
             return { ...p, progress: computeInventoryProgress(targets), targetCount: targets.length };
         }), total: plans.length });
     });
@@ -1820,8 +1841,22 @@ export function createAssetRouter(deps = {}) {
     router.get('/inventory-plans/:id/progress', (req, res) => {
         const plan = load(INVENTORY_PLANS_FILE).find((p) => p.id === req.params.id && p.isActive);
         if (!plan) return res.status(404).json({ success: false, error: '조사 계획을 찾을 수 없습니다.' });
-        const targets = load(INVENTORY_TARGETS_FILE).filter((t) => t.planId === plan.id);
-        const checks = load(INVENTORY_CHECKS_FILE).filter((c) => c.planId === plan.id);
+        if (!isAdmin(req) && plan.team && plan.team !== req.auth?.team) {
+            return res.status(403).json({ success: false, error: '해당 팀 조사 계획이 아닙니다.' });
+        }
+        const assetById = new Map(load(ASSETS_FILE).map((a) => [a.id, a]));
+        const targets = load(INVENTORY_TARGETS_FILE)
+            .filter((t) => t.planId === plan.id)
+            .filter((t) => {
+                const asset = assetById.get(t.assetId);
+                return asset ? inTeamScope(req, asset) : isAdmin(req);
+            });
+        const checks = load(INVENTORY_CHECKS_FILE)
+            .filter((c) => c.planId === plan.id)
+            .filter((c) => {
+                const asset = assetById.get(c.assetId);
+                return asset ? inTeamScope(req, asset) : isAdmin(req);
+            });
         const counts = {};
         for (const t of targets) counts[t.status] = (counts[t.status] || 0) + 1;
         return res.json({ success: true, data: { planId: plan.id, status: plan.status, total: targets.length, progress: computeInventoryProgress(targets), counts, checkCount: checks.length } });
@@ -1830,7 +1865,10 @@ export function createAssetRouter(deps = {}) {
     router.get('/inventory-plans/:id', (req, res) => {
         const plan = load(INVENTORY_PLANS_FILE).find((p) => p.id === req.params.id && p.isActive);
         if (!plan) return res.status(404).json({ success: false, error: '조사 계획을 찾을 수 없습니다.' });
-        return res.json({ success: true, data: serializeInventoryPlan(plan) });
+        if (!isAdmin(req) && plan.team && plan.team !== req.auth?.team) {
+            return res.status(403).json({ success: false, error: '해당 팀 조사 계획이 아닙니다.' });
+        }
+        return res.json({ success: true, data: serializeInventoryPlan(plan, req) });
     });
 
     // 시작 시점에 대상 스냅샷을 고정한다. 시작 이후 공식 위치가 바뀌어도
@@ -1881,7 +1919,7 @@ export function createAssetRouter(deps = {}) {
             plan.updatedAt = nowIso();
             await persistData(INVENTORY_PLANS_FILE, plans);
             await appendAudit({ action: 'INVENTORY_PLAN_STARTED', entityType: 'InventoryPlan', entityId: plan.id, req, detail: { targetCount: selected.length } });
-            return res.json({ success: true, data: serializeInventoryPlan(plan) });
+            return res.json({ success: true, data: serializeInventoryPlan(plan, req) });
         } catch (err) {
             console.error('[INVENTORY_PLAN_START_ERROR]:', err.message);
             return res.status(500).json({ success: false, error: '조사 계획 시작 중 오류가 발생했습니다.' });
@@ -1953,36 +1991,59 @@ export function createAssetRouter(deps = {}) {
             const unfoundIds = new Set(unfound.map((t) => t.id));
             await persistData(INVENTORY_TARGETS_FILE, targets.map((t) => (unfoundIds.has(t.id) ? { ...t, status: 'SUBMITTED' } : t)));
             await appendAudit({ action: 'INVENTORY_UNFOUND_MARKED', entityType: 'InventoryPlan', entityId: plan.id, req, detail: { markedCount: unfound.length } });
-            return res.json({ success: true, markedCount: unfound.length, data: serializeInventoryPlan(plan) });
+            return res.json({ success: true, markedCount: unfound.length, data: serializeInventoryPlan(plan, req) });
         } catch (err) {
             console.error('[INVENTORY_MARK_UNFOUND_ERROR]:', err.message);
             return res.status(500).json({ success: false, error: '못 찾은 비품을 기록하는 중 오류가 발생했습니다.' });
         }
     });
 
-    // 위치불일치 목록: 등록 위치와 다르게 보고된 체크만 모은다.
     router.get('/inventory/discrepancies', (req, res) => {
         const planId = asString(req.query.planId);
+        const assetById = new Map(load(ASSETS_FILE).map((a) => [a.id, a]));
         let checks = load(INVENTORY_CHECKS_FILE);
         if (planId) checks = checks.filter((c) => c.planId === planId);
-        const discrepancies = checks.filter((c) => !c.isLocationMatched
-            || ['INFO_MISMATCH', 'DAMAGED', 'LOST_SUSPECTED', 'QR_DAMAGED', 'QR_MISATTACHED', 'DUPLICATE_SUSPECTED'].includes(c.resultStatus));
+        const discrepancies = checks
+            .filter((c) => {
+                const asset = assetById.get(c.assetId);
+                return asset ? inTeamScope(req, asset) : isAdmin(req);
+            })
+            .filter((c) => !c.isLocationMatched
+                || ['INFO_MISMATCH', 'DAMAGED', 'LOST_SUSPECTED', 'QR_DAMAGED', 'QR_MISATTACHED', 'DUPLICATE_SUSPECTED'].includes(c.resultStatus))
+            .map((c) => {
+                const rawAsset = assetById.get(c.assetId) || null;
+                return { ...c, asset: rawAsset ? serializeAsset(rawAsset, req) : null };
+            });
         return res.json({ success: true, data: discrepancies, total: discrepancies.length });
     });
 
     router.get('/inventory-checks', (req, res) => {
         const planId = asString(req.query.planId);
         const assetId = asString(req.query.assetId);
+        const assetById = new Map(load(ASSETS_FILE).map((a) => [a.id, a]));
         let checks = load(INVENTORY_CHECKS_FILE);
         if (planId) checks = checks.filter((c) => c.planId === planId);
         if (assetId) checks = checks.filter((c) => c.assetId === assetId);
-        return res.json({ success: true, data: checks, total: checks.length });
+        const scoped = checks
+            .filter((c) => {
+                const asset = assetById.get(c.assetId);
+                return asset ? inTeamScope(req, asset) : isAdmin(req);
+            })
+            .map((c) => {
+                const rawAsset = assetById.get(c.assetId) || null;
+                return { ...c, asset: rawAsset ? serializeAsset(rawAsset, req) : null };
+            });
+        return res.json({ success: true, data: scoped, total: scoped.length });
     });
 
     router.get('/inventory-checks/:id', (req, res) => {
         const check = load(INVENTORY_CHECKS_FILE).find((c) => c.id === req.params.id);
         if (!check) return res.status(404).json({ success: false, error: '조사 기록을 찾을 수 없습니다.' });
-        return res.json({ success: true, data: check });
+        const rawAsset = load(ASSETS_FILE).find((a) => a.id === check.assetId) || null;
+        if (rawAsset ? !inTeamScope(req, rawAsset) : !isAdmin(req)) {
+            return res.status(403).json({ success: false, error: '해당 팀 자산의 조사 기록이 아닙니다.' });
+        }
+        return res.json({ success: true, data: { ...check, asset: rawAsset ? serializeAsset(rawAsset, req) : null } });
     });
 
     function submissionOf(req, { isLocationMatched, resultStatus, isQrScanned, actualRoomId = null, actualZoneId = null, actualFurnitureId = null, memo = null }) {

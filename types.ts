@@ -286,6 +286,9 @@ export interface SuicideAttempterReferral {
     address?: string;
     privacyAcquisitionDate?: string;
     nextContactDate?: string;
+    version?: number;
+    updatedAt?: string;
+    lastModifiedBy?: string;
 }
 
 export interface ToDo {
@@ -449,9 +452,12 @@ export interface MemberPerformance {
     totalSessions: number;
     // Granular session data for detailed analysis
     detailedSessions: {
+        year?: number;
+        date?: string;
         month: number;
         category: 'individual' | 'resource';
         type: 'inOffice' | 'visit' | 'online' | 'phone' | 'message' | 'other';
+        absent?: boolean;
     }[];
 }
 
@@ -1371,6 +1377,7 @@ export interface CaseMeetingReportInput {
     emergencyNotes: Record<string, { intervention: string; action: string; remark: string; police?: boolean }>;
     updatedAt?: string;
     updatedBy?: string;
+    version?: number;
 }
 
 export type CaseGroup = 'adult' | 'youth' | 'suicide';

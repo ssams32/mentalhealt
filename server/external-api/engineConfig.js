@@ -169,15 +169,22 @@ export function validateConfig(config, mode) {
  * @param {string} [opts.dataDir] - 데이터 디렉터리 (선택적, 기본값: process.env.DATA_DIR 또는 cwd/app/data)
  * @returns {object} EngineConfig 객체
  */
+function loadStoredEngineSettings({ getData, dataDir } = {}) {
+  if (typeof getData === "function") {
+    const fromStore = getData("EngineSettings", null);
+    if (fromStore && typeof fromStore === "object" && !Array.isArray(fromStore) && Object.keys(fromStore).length > 0) {
+      return fromStore;
+    }
+  }
+  return dataDir ? loadJsonConfig(dataDir) : null;
+}
+
 export function loadEngineConfig({ getData, persistData, dataDir } = {}) {
   dataDir =
     dataDir || process.env.DATA_DIR || path.join(process.cwd(), "app", "data");
 
-  // 1. 환경변수 설정 (시드용)
   const envConfig = loadEnvConfig();
-
-  // 2. JSON 설정 (런타임 진실 원본)
-  const jsonConfig = loadJsonConfig(dataDir) || {};
+  const jsonConfig = loadStoredEngineSettings({ getData, dataDir }) || {};
 
   // 3. 병합: env 명시값 > JSON 설정값 > 기본값
   // 단, apiKey는 JSON에 둘 수 없음 (나중에 별도 처리)
@@ -265,14 +272,12 @@ export function getEngineConfigSummary(
 export async function saveEngineSettings(
   patch,
   actorUserId,
-  { getData, persistData } = {},
+  { getData, persistData, dataDir: explicitDataDir } = {},
 ) {
   const dataDir =
-    process.env.DATA_DIR || path.join(process.cwd(), "app", "data");
-  const settingsPath = getSettingsPath(dataDir);
+    explicitDataDir || process.env.DATA_DIR || path.join(process.cwd(), "app", "data");
 
-  // 현재 설정 로드
-  const current = loadJsonConfig(dataDir) || {};
+  const current = loadStoredEngineSettings({ getData, dataDir }) || {};
 
   // 허용된 필드만 업데이트 (키 필드 차단)
   const ALLOWED_FIELDS = new Set([
@@ -382,8 +387,13 @@ export async function saveEngineSettings(
   // 저장 전 검증
   const validated = validateConfig(updated, updated.mode);
 
-  // 저장
-  await persistData("EngineSettings", validated);
+  if (typeof persistData === "function") {
+    await persistData("EngineSettings", validated);
+  } else {
+    const settingsPath = getSettingsPath(dataDir);
+    fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+    fs.writeFileSync(settingsPath, JSON.stringify(validated, null, 2), "utf8");
+  }
 
   // 키 제외 요약 반환
   const {

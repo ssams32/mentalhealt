@@ -93,21 +93,44 @@ export function reconcileBudget(
     const proposals = transactions.filter(t => t.type !== MANUAL_TRANSACTION_TYPE && getTransactionYear(t) === year);
     const yearPlans = plans.filter(p => getPlanYear(p) === year);
 
-    const proposalByNo = new Map<string, BudgetTransaction>();
+    const proposalByNo = new Map<string, BudgetTransaction[]>();
     proposals.forEach(p => {
         const no = (p.approvalNo || '').trim();
-        if (no && !proposalByNo.has(no)) proposalByNo.set(no, p);
+        if (!no) return;
+        const bucket = proposalByNo.get(no);
+        if (bucket) bucket.push(p);
+        else proposalByNo.set(no, [p]);
     });
 
     const spendingsByProposal = new Map<BudgetTransaction, SpendingRow[]>(proposals.map(p => [p, []]));
     const unlinked: SpendingRow[] = [];
     const waitingForAutoMatch: SpendingRow[] = [];
 
+    const currentSpentFor = (proposal: BudgetTransaction): number =>
+        (spendingsByProposal.get(proposal) || []).reduce((sum, s) => sum + s.amount, 0);
+
+    const selectProposalByApprovalNo = (no: string, row: SpendingRow): BudgetTransaction | undefined => {
+        const candidates = proposalByNo.get(no);
+        if (!candidates || candidates.length === 0) return undefined;
+        if (candidates.length === 1) return candidates[0];
+
+        const cellMatches = candidates.filter(p => sameCell(row.plan, p));
+        const pool = cellMatches.length > 0 ? cellMatches : candidates;
+
+        const exactRemaining = pool.find(p => Number(p.amount) - currentSpentFor(p) === row.amount);
+        if (exactRemaining) return exactRemaining;
+
+        const openRemaining = pool.find(p => Number(p.amount) - currentSpentFor(p) > 0);
+        if (openRemaining) return openRemaining;
+
+        return pool[0];
+    };
+
     yearPlans.forEach(plan => {
         (plan.manualEntries || []).filter(isRealEntry).forEach(entry => {
             const row: SpendingRow = { plan, entry, amount: Number(entry.amount) || 0 };
             const no = linkedApprovalNo(entry);
-            const target = no ? proposalByNo.get(no) : undefined;
+            const target = no ? selectProposalByApprovalNo(no, row) : undefined;
             if (target) {
                 spendingsByProposal.get(target)!.push({ ...row, linkSource: entry.approvalNo ? 'linked' : 'tagged' });
             } else if (no === null) {

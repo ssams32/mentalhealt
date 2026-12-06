@@ -106,13 +106,9 @@ export function moveNode<T extends BudgetTreeNode>(
     return { ok: true, tree: next as T[], message };
 }
 
-/**
- * Budget amount of a node: the sum of its children when that sum is non-zero, otherwise its own amount.
- * A parent's own amount is never added on top of its children.
- */
 export function rollupAmount(ownAmount: number, childAmounts: number[]): number {
-    const childSum = childAmounts.reduce((sum, amount) => sum + amount, 0);
-    return childSum !== 0 ? childSum : ownAmount;
+    if (childAmounts.length === 0) return ownAmount;
+    return childAmounts.reduce((sum, amount) => sum + amount, 0);
 }
 
 export function balanceAndRatio(amount: number, execution: number): { balance: number; ratio: number } {
@@ -139,4 +135,216 @@ export function withZeroAmounts<T extends { amount?: number; children?: T[] }>(t
         amount: 0,
         ...(node.children ? { children: withZeroAmounts(node.children) } : {}),
     }));
+}
+
+export function findDepartmentOfNode<T extends BudgetTreeNode>(tree: T[], targetId: string): T | null {
+    for (const root of tree) {
+        if (root.id === targetId) return root;
+        if (isDescendant(root, targetId)) return root;
+    }
+    return null;
+}
+
+export function collectSubtreeItemNames(node: BudgetTreeNode): string[] {
+    const names: string[] = [];
+    const walk = (curr: BudgetTreeNode) => {
+        if (curr.type !== 'root' && curr.type !== 'hang' && curr.name) {
+            names.push(curr.name);
+        }
+        (curr.children || []).forEach(walk);
+    };
+    walk(node);
+    return names;
+}
+
+export interface SyncHierarchyOptions<P> {
+    normalizeDept: (name?: string) => string;
+    normalizeItem: (name?: string) => string;
+    toBaseKey: (dept: string, item: string) => string;
+    stripYear: (key: string) => string;
+    getPlanYear: (plan: P, key?: string) => number;
+    legacyYear: number;
+}
+
+export function syncHierarchyTreeWithPlans<
+    T extends BudgetTreeNode,
+    P extends { department?: string; budgetItem?: string; budgetAmount?: number }
+>(
+    prevTree: T[],
+    plans: Record<string, P>,
+    opts: SyncHierarchyOptions<P>
+): { tree: T[]; changed: boolean } {
+    const next: BudgetTreeNode[] = Array.isArray(prevTree) ? JSON.parse(JSON.stringify(prevTree)) : [];
+    let changed = false;
+
+    const validBaseKeys = new Set(Object.keys(plans).map(opts.stripYear));
+
+    const findItemInSubtree = (nodes: BudgetTreeNode[], normalizedItemName: string): BudgetTreeNode | null => {
+        for (const node of nodes) {
+            if (node.type !== 'hang' && node.type !== 'root' && opts.normalizeItem(node.name) === normalizedItemName) {
+                return node;
+            }
+            if (node.children && node.children.length > 0) {
+                const found = findItemInSubtree(node.children, normalizedItemName);
+                if (found) return found;
+            }
+        }
+        return null;
+    };
+
+    Object.entries(plans).forEach(([planKey, plan]) => {
+        if (!plan || !plan.department || !plan.budgetItem) return;
+        const dept = plan.department;
+        const itemName = plan.budgetItem;
+        const normalizedItemName = opts.normalizeItem(itemName);
+        const targetDeptNorm = opts.normalizeDept(dept);
+
+        let root = next.find(r => opts.normalizeDept(r.name) === targetDeptNorm);
+        if (!root) {
+            root = {
+                id: `root-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
+                name: dept,
+                type: 'root',
+                amount: 0,
+                children: [],
+            };
+            next.push(root);
+            changed = true;
+        }
+
+        if (!root.children) root.children = [];
+        let existingItem = findItemInSubtree(root.children, normalizedItemName);
+        if (!existingItem) {
+            existingItem = {
+                id: `mok-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
+                name: itemName,
+                type: 'mok',
+                amount: opts.getPlanYear(plan, planKey) === opts.legacyYear ? (plan.budgetAmount || 0) : 0,
+                children: [],
+            };
+            root.children.push(existingItem);
+            changed = true;
+        } else if (
+            opts.getPlanYear(plan, planKey) === opts.legacyYear &&
+            plan.budgetAmount &&
+            (!existingItem.children || existingItem.children.length === 0) &&
+            existingItem.amount !== plan.budgetAmount
+        ) {
+            existingItem.amount = plan.budgetAmount;
+            changed = true;
+        }
+    });
+
+    const pruneItems = (nodes: BudgetTreeNode[], rootName: string): BudgetTreeNode[] => {
+        const result: BudgetTreeNode[] = [];
+        for (const child of nodes) {
+            const nextChildren = child.children ? pruneItems(child.children, rootName) : [];
+            if (child.children && nextChildren.length !== child.children.length) {
+                changed = true;
+            }
+            const updatedChild: BudgetTreeNode = child.children ? { ...child, children: nextChildren } : child;
+            if (updatedChild.type === 'hang') {
+                result.push(updatedChild);
+                continue;
+            }
+            const baseKey = opts.toBaseKey(rootName, updatedChild.name);
+            const hasPlans = validBaseKeys.has(baseKey);
+            const hasDetails = nextChildren.length > 0;
+            if (hasPlans || hasDetails) {
+                result.push(updatedChild);
+            } else {
+                changed = true;
+            }
+        }
+        return result;
+    };
+
+    next.forEach(root => {
+        if (root.children && Array.isArray(root.children)) {
+            root.children = pruneItems(root.children, root.name);
+        }
+    });
+
+    if (!changed) {
+        return { tree: prevTree, changed: false };
+    }
+
+    const calculateSummary = (items: BudgetTreeNode[]): BudgetTreeNode[] => {
+        return items.map(item => {
+            if (item.children && item.children.length > 0) {
+                const updatedChildren = calculateSummary(item.children);
+                const totalAmount = updatedChildren.reduce((sum, child) => sum + (child.amount || 0), 0);
+                return { ...item, children: updatedChildren, amount: totalAmount };
+            }
+            return item;
+        });
+    };
+
+    return { tree: calculateSummary(next) as T[], changed: true };
+}
+
+export interface PlanKeyMigrationOptions<P> {
+    normalizeDept: (name?: string) => string;
+    normalizeItem: (name?: string) => string;
+    toPlanKey: (year: number, dept: string, item: string) => string;
+    getPlanYear: (plan: P, key?: string) => number;
+}
+
+export function migratePlansOnRename<
+    P extends { department: string; budgetItem: string; category2?: string; year?: number }
+>(
+    plans: Record<string, P>,
+    params: {
+        oldDepartment: string;
+        newDepartment: string;
+        oldItemName?: string;
+        newItemName?: string;
+    },
+    opts: PlanKeyMigrationOptions<P>
+): { plans: Record<string, P>; changed: boolean; deletedKeys: string[]; updatedKeys: string[] } {
+    const oldDeptNorm = opts.normalizeDept(params.oldDepartment);
+    const oldItemNorm = params.oldItemName !== undefined ? opts.normalizeItem(params.oldItemName) : null;
+    const nextPlans: Record<string, P> = {};
+    const deletedKeys: string[] = [];
+    const updatedKeys: string[] = [];
+    let changed = false;
+
+    for (const [key, plan] of Object.entries(plans || {})) {
+        if (!plan) continue;
+        const planDeptNorm = opts.normalizeDept(plan.department);
+        const planItemNorm = opts.normalizeItem(plan.budgetItem);
+        const deptMatches = planDeptNorm === oldDeptNorm;
+        const itemMatches = oldItemNorm === null ? true : planItemNorm === oldItemNorm;
+
+        if (!deptMatches || !itemMatches) {
+            if (!nextPlans[key]) nextPlans[key] = plan;
+            continue;
+        }
+
+        const year = opts.getPlanYear(plan, key);
+        const targetDept = params.newDepartment || plan.department;
+        const targetItem = params.newItemName !== undefined ? params.newItemName : plan.budgetItem;
+        const newKey = opts.toPlanKey(year, targetDept, targetItem);
+        if (!newKey) {
+            nextPlans[key] = plan;
+            continue;
+        }
+
+        const migratedPlan: P = {
+            ...plan,
+            department: targetDept,
+            budgetItem: targetItem,
+            ...(plan.category2 === plan.budgetItem ? { category2: targetItem } : {}),
+            year,
+        };
+
+        if (newKey !== key || migratedPlan.department !== plan.department || migratedPlan.budgetItem !== plan.budgetItem) {
+            changed = true;
+            if (newKey !== key) deletedKeys.push(key);
+            updatedKeys.push(newKey);
+        }
+        nextPlans[newKey] = migratedPlan;
+    }
+
+    return { plans: changed ? nextPlans : plans, changed, deletedKeys, updatedKeys };
 }

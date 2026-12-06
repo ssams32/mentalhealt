@@ -44,12 +44,26 @@ function normalize(body) {
     return { overview, caseManagement, emergencyRefNos: keyList(body?.emergencyRefNos), emergencyExcluded: keyList(body?.emergencyExcluded), emergencyNotes };
 }
 
-/**
- * Hand-entered parts of the monthly case-meeting report (overview, case-management numbers, which
- * records count as emergency interventions and their wording), stored per month (YYYY-MM).
- * GET /:month → { report, carryOver } where carryOver is the overview of the latest earlier month.
- * PUT /:month saves a normalized copy of the body.
- */
+function mergePatchBase(existing, patch) {
+    const base = existing || normalize({});
+    return {
+        overview: patch?.overview ? { ...(base.overview || {}), ...patch.overview } : base.overview,
+        caseManagement: patch?.caseManagement
+            ? Object.fromEntries(CASE_GROUPS.map(group => [
+                group,
+                patch.caseManagement[group]
+                    ? { ...(base.caseManagement?.[group] || {}), ...patch.caseManagement[group] }
+                    : base.caseManagement?.[group],
+            ]))
+            : base.caseManagement,
+        emergencyRefNos: patch?.emergencyRefNos !== undefined ? patch.emergencyRefNos : base.emergencyRefNos,
+        emergencyExcluded: patch?.emergencyExcluded !== undefined ? patch.emergencyExcluded : base.emergencyExcluded,
+        emergencyNotes: patch?.emergencyNotes
+            ? { ...(base.emergencyNotes || {}), ...patch.emergencyNotes }
+            : base.emergencyNotes,
+    };
+}
+
 export function createCaseMeetingReports({ getData, persistData, requireAuth }) {
     const all = () => getData(STORE, {}) || {};
     const router = express.Router();
@@ -62,10 +76,56 @@ export function createCaseMeetingReports({ getData, persistData, requireAuth }) 
         res.json({ report: reports[req.params.month] ?? null, carryOver: earlier ? reports[earlier].overview : null });
     });
 
-    router.put('/:month', async (req, res) => {
-        const report = { ...normalize(req.body), updatedAt: new Date().toISOString(), updatedBy: req.auth.id };
-        await persistData(STORE, { ...all(), [req.params.month]: report });
-        res.json({ report });
+    const checkVersionConflict = (req, res, existing) => {
+        const expectedRaw = req.body?.version ?? req.headers['x-expected-version'];
+        if (expectedRaw !== undefined && existing?.version !== undefined && Number(expectedRaw) !== Number(existing.version)) {
+            res.status(409).json({
+                error: '다른 직원이 먼저 보고서를 수정했습니다. 최신 내용을 다시 불러온 뒤 저장해 주세요.',
+                code: 'VERSION_CONFLICT',
+                currentVersion: existing.version,
+            });
+            return true;
+        }
+        return false;
+    };
+
+    router.put('/:month', async (req, res, next) => {
+        try {
+            const reports = all();
+            const existing = reports[req.params.month];
+            if (checkVersionConflict(req, res, existing)) return;
+            const nextVersion = (Number(existing?.version) || 0) + 1;
+            const report = {
+                ...normalize(req.body),
+                version: nextVersion,
+                updatedAt: new Date().toISOString(),
+                updatedBy: req.auth.id,
+            };
+            await persistData(STORE, { ...reports, [req.params.month]: report });
+            res.json({ report });
+        } catch (err) {
+            next(err);
+        }
+    });
+
+    router.patch('/:month', async (req, res, next) => {
+        try {
+            const reports = all();
+            const existing = reports[req.params.month];
+            if (checkVersionConflict(req, res, existing)) return;
+            const nextVersion = (Number(existing?.version) || 0) + 1;
+            const mergedInput = mergePatchBase(existing, req.body);
+            const report = {
+                ...normalize(mergedInput),
+                version: nextVersion,
+                updatedAt: new Date().toISOString(),
+                updatedBy: req.auth.id,
+            };
+            await persistData(STORE, { ...reports, [req.params.month]: report });
+            res.json({ report });
+        } catch (err) {
+            next(err);
+        }
     });
 
     return { router };

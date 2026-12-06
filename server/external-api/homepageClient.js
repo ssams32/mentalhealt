@@ -6,6 +6,7 @@
  */
 
 import crypto from "crypto";
+import { resolveSafeOutboundUrl } from "../security/outboundUrlValidator.js";
 import {
   HomepageIntegrationError,
   createErrorFromResponse,
@@ -69,6 +70,8 @@ export class HomepageClient {
       1,
       Math.min(100, Number(config.maxBatchSize) || 50),
     );
+    this.mode = config.mode || (this.baseUrl.startsWith("https://") ? "production" : "mock");
+    this.lookup = config.lookup;
     this._authFingerprintLogged = false;
 
     // 운영 환경에서 HTTPS 강제
@@ -184,11 +187,17 @@ export class HomepageClient {
     }
 
     try {
+      await resolveSafeOutboundUrl(url, {
+        mode: this.mode,
+        ...(this.lookup ? { lookup: this.lookup } : {}),
+        label: "HOMEPAGE_API_BASE_URL",
+      });
       const resp = await fetch(url, {
         method,
         headers,
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,
+        redirect: "error",
       });
 
       clearTimeout(timer);
@@ -362,15 +371,7 @@ export class HomepageClient {
     });
   }
 
-  /**
-   * 수신 완료 처리 (ack)
-   * 저장 완료 후에만 호출해야 함
-   * @param {string} externalId
-   * @param {object} opts
-   * @param {string} opts.requestId - 요청 ID (필수)
-   * @returns {Promise<object>}
-   */
-  async acknowledgeItem(externalId, { requestId }) {
+  async acknowledgeItem(externalId, { requestId, kind: explicitKind } = {}) {
     if (!requestId) {
       throw new HomepageIntegrationError({
         message: "requestId is mandatory for ACK request",
@@ -381,7 +382,12 @@ export class HomepageClient {
     }
 
     const safeId = this._sanitizeId(externalId);
-    const kind = externalId.startsWith("REF_") ? "referral" : "assessment";
+    const kind =
+      explicitKind === "referral" || explicitKind === "assessment"
+        ? explicitKind
+        : externalId.startsWith("REF_")
+          ? "referral"
+          : "assessment";
     const path =
       kind === "referral"
         ? ENDPOINT_PATHS.ACK_REFERRAL(safeId)
@@ -396,18 +402,14 @@ export class HomepageClient {
     });
   }
 
-  /**
-   * 실패 보고
-   * 실패해도 사이클을 멈추지 않음
-   * @param {string} externalId
-   * @param {object} opts
-   * @param {string} opts.category - 실패 구분
-   * @param {string} opts.reason - 사유
-   * @returns {Promise<object>}
-   */
-  async reportItemFailed(externalId, { category, reason }) {
+  async reportItemFailed(externalId, { category, reason, kind: explicitKind } = {}) {
     const safeId = this._sanitizeId(externalId);
-    const kind = externalId.startsWith("REF_") ? "referral" : "assessment";
+    const kind =
+      explicitKind === "referral" || explicitKind === "assessment"
+        ? explicitKind
+        : externalId.startsWith("REF_")
+          ? "referral"
+          : "assessment";
     const path =
       kind === "referral"
         ? ENDPOINT_PATHS.FAILED_REFERRAL(safeId)

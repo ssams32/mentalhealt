@@ -1,9 +1,3 @@
-/**
- * server/permissions/canonicalDepartment.js
- * Centralized Canonical Department Identifier Resolution for Mind-ERP OS.
- * Prevents fuzzy matches, substring tampering, and display name confusion.
- */
-
 export const CANONICAL_DEPARTMENTS = Object.freeze({
     PROMOTION: 'dept_promotion',
     RECOVERY: 'dept_recovery',
@@ -12,11 +6,14 @@ export const CANONICAL_DEPARTMENTS = Object.freeze({
     COUNSEL_2: 'dept_counsel_2',
     CHILD_YOUTH: 'dept_child_youth',
     NAMBU: 'dept_nambu',
-    OPERATIONS: 'dept_operations'
+    OPERATIONS: 'dept_operations',
+    ADDICTION: 'dept_addiction',
+    COMMUNITY: 'dept_community',
+    PUBLIC_RELATIONS: 'dept_public_relations',
+    CRISIS: 'dept_crisis',
 });
 
 export const DEPARTMENT_CANONICAL_MAP = Object.freeze({
-    // Standard Canonical IDs
     'dept_promotion': CANONICAL_DEPARTMENTS.PROMOTION,
     'dept_recovery': CANONICAL_DEPARTMENTS.RECOVERY,
     'dept_prevention': CANONICAL_DEPARTMENTS.PREVENTION,
@@ -25,8 +22,11 @@ export const DEPARTMENT_CANONICAL_MAP = Object.freeze({
     'dept_child_youth': CANONICAL_DEPARTMENTS.CHILD_YOUTH,
     'dept_nambu': CANONICAL_DEPARTMENTS.NAMBU,
     'dept_operations': CANONICAL_DEPARTMENTS.OPERATIONS,
+    'dept_addiction': CANONICAL_DEPARTMENTS.ADDICTION,
+    'dept_community': CANONICAL_DEPARTMENTS.COMMUNITY,
+    'dept_public_relations': CANONICAL_DEPARTMENTS.PUBLIC_RELATIONS,
+    'dept_crisis': CANONICAL_DEPARTMENTS.CRISIS,
 
-    // Center 2-letter Team Codes (from constants.ts TEAM_CODES)
     'JJ': CANONICAL_DEPARTMENTS.PROMOTION,
     'HB': CANONICAL_DEPARTMENTS.PROMOTION,
     'JY': CANONICAL_DEPARTMENTS.PREVENTION,
@@ -34,18 +34,17 @@ export const DEPARTMENT_CANONICAL_MAP = Object.freeze({
     'AC': CANONICAL_DEPARTMENTS.CHILD_YOUTH,
     'AD': CANONICAL_DEPARTMENTS.CHILD_YOUTH,
     'NB': CANONICAL_DEPARTMENTS.NAMBU,
-    'JD': 'dept_addiction',
-    'ET': 'dept_community',
-    'GH': 'dept_public_relations',
-    'WG': 'dept_crisis',
+    'JD': CANONICAL_DEPARTMENTS.ADDICTION,
+    'ET': CANONICAL_DEPARTMENTS.COMMUNITY,
+    'GH': CANONICAL_DEPARTMENTS.PUBLIC_RELATIONS,
+    'WG': CANONICAL_DEPARTMENTS.CRISIS,
 
-    // Exact Center Korean Team Names
     '정신건강증진팀': CANONICAL_DEPARTMENTS.PROMOTION,
     '예방관리팀': CANONICAL_DEPARTMENTS.PREVENTION,
-    '중독관리팀': 'dept_addiction',
-    '지역복지팀': 'dept_community',
-    '기획홍보팀': 'dept_public_relations',
-    '위기관리팀': 'dept_crisis',
+    '중독관리팀': CANONICAL_DEPARTMENTS.ADDICTION,
+    '지역복지팀': CANONICAL_DEPARTMENTS.COMMUNITY,
+    '기획홍보팀': CANONICAL_DEPARTMENTS.PUBLIC_RELATIONS,
+    '위기관리팀': CANONICAL_DEPARTMENTS.CRISIS,
     '남부분소': CANONICAL_DEPARTMENTS.NAMBU,
     '증진팀': CANONICAL_DEPARTMENTS.PROMOTION,
     '증진': CANONICAL_DEPARTMENTS.PROMOTION,
@@ -61,39 +60,71 @@ export const DEPARTMENT_CANONICAL_MAP = Object.freeze({
     '남부지원팀': CANONICAL_DEPARTMENTS.NAMBU,
     '남부센터': CANONICAL_DEPARTMENTS.NAMBU,
     '운영팀': CANONICAL_DEPARTMENTS.OPERATIONS,
-    '기획운영팀': CANONICAL_DEPARTMENTS.OPERATIONS
+    '기획운영팀': CANONICAL_DEPARTMENTS.OPERATIONS,
 });
 
-/**
- * Validate department mapping consistency.
- * Returns true if all mappings resolve cleanly without conflict, or false if conflicts detected.
- */
 export function validateCanonicalDepartmentMappings() {
     for (const [alias, canonical] of Object.entries(DEPARTMENT_CANONICAL_MAP)) {
         if (!alias || typeof alias !== 'string' || !canonical || typeof canonical !== 'string') {
+            return false;
+        }
+        if (DEPARTMENT_CANONICAL_MAP[canonical] !== canonical) {
             return false;
         }
     }
     return true;
 }
 
-/**
- * Resolve any raw department token to its immutable canonical ID.
- * Strict exact match only: rejects unknown names, substrings, or malformed inputs.
- * 
- * @param {string|null|undefined} raw
- * @returns {string|null} Canonical Department ID or null if unrecognized
- */
 let branchTeamName = () => '';
+let orgSettingsSource = () => null;
 
-/** Tells the department lookup where to read the name the centre gave its branch with sub-teams. */
 export function setBranchTeamSource(read) {
-    branchTeamName = read;
+    branchTeamName = typeof read === 'function' ? read : () => '';
+}
+
+export function setOrgSettingsSource(read) {
+    orgSettingsSource = typeof read === 'function' ? read : () => null;
 }
 
 export function resolveCanonicalDepartmentId(raw) {
     if (!raw || typeof raw !== 'string') return null;
     const trimmed = raw.trim();
-    const branch = String(branchTeamName() || '').trim();
-    return DEPARTMENT_CANONICAL_MAP[trimmed] || (branch && trimmed === branch ? CANONICAL_DEPARTMENTS.NAMBU : null);
+    if (!trimmed) return null;
+
+    if (DEPARTMENT_CANONICAL_MAP[trimmed]) {
+        return DEPARTMENT_CANONICAL_MAP[trimmed];
+    }
+
+    const settings = orgSettingsSource();
+    const branch = String(branchTeamName() || settings?.subTeamParent || '').trim();
+    if (branch && trimmed === branch) {
+        return CANONICAL_DEPARTMENTS.NAMBU;
+    }
+
+    if (settings && typeof settings === 'object') {
+        if (Array.isArray(settings.subTeams)) {
+            for (const sub of settings.subTeams) {
+                const subName = typeof sub === 'string' ? sub.trim() : sub?.name?.trim();
+                if (subName && (trimmed === subName || trimmed === `dept_org_${subName}`)) {
+                    return DEPARTMENT_CANONICAL_MAP[subName] || (branch ? CANONICAL_DEPARTMENTS.NAMBU : `dept_org_${subName}`);
+                }
+            }
+        }
+        if (Array.isArray(settings.teams)) {
+            const matchedByName = settings.teams.find(t => t && typeof t.name === 'string' && (t.name.trim() === trimmed || `dept_org_${t.name.trim()}` === trimmed));
+            if (matchedByName) {
+                const teamName = matchedByName.name.trim();
+                if (branch && teamName === branch) return CANONICAL_DEPARTMENTS.NAMBU;
+                return DEPARTMENT_CANONICAL_MAP[teamName] || `dept_org_${teamName}`;
+            }
+            const matchedByCode = settings.teams.filter(t => t && typeof t.code === 'string' && t.code.trim() === trimmed);
+            if (matchedByCode.length === 1 && typeof matchedByCode[0].name === 'string') {
+                const teamName = matchedByCode[0].name.trim();
+                if (branch && teamName === branch) return CANONICAL_DEPARTMENTS.NAMBU;
+                return DEPARTMENT_CANONICAL_MAP[teamName] || `dept_org_${teamName}`;
+            }
+        }
+    }
+
+    return null;
 }

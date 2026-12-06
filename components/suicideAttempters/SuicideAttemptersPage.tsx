@@ -1,5 +1,5 @@
 
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { SuicideAttempterReferral, User, ReferralNote, Attachment } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import PageContainer from '../layout/PageContainer';
@@ -19,7 +19,7 @@ interface SuicideAttemptersPageProps {
     setAllReferrals: React.Dispatch<React.SetStateAction<SuicideAttempterReferral[]>>;
     onAddNewSAReferral: (newReferral: Omit<SuicideAttempterReferral, 'uid' | 'notes' | 'attachments'> & { uid: string, notes: ReferralNote[], attachments: Attachment[] }) => void;
     onUpdateSAReferral: (updatedReferral: SuicideAttempterReferral) => Promise<SuicideAttempterReferral>;
-    onDeleteSAReferral: (uid: string) => void;
+    onDeleteSAReferral: (uid: string) => Promise<boolean> | void;
     showToast: (message: string) => void;
     currentUser: User;
     users: User[];
@@ -58,6 +58,10 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [isAttachmentModalOpen, setIsAttachmentModalOpen] = useState(false);
     const [selectedReferralForAttachment, setSelectedReferralForAttachment] = useState<SuicideAttempterReferral | null>(null);
+    const allReferralsRef = useRef<SuicideAttempterReferral[]>(allReferrals);
+    useEffect(() => {
+        allReferralsRef.current = allReferrals;
+    }, [allReferrals]);
 
     const debouncedSetSearchTerm = useMemo(() => _.debounce((value: string) => setSearchTerm(value), 300), []);
 
@@ -168,21 +172,51 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
         setIsAttachmentModalOpen(true);
     }, []);
 
-    const saveReferralChange = useCallback((uid: string, change: Partial<SuicideAttempterReferral>) => {
-        const current = allReferrals.find(r => r.uid === uid);
-        return onUpdateSAReferral({ ...current, ...change } as SuicideAttempterReferral);
-    }, [allReferrals, onUpdateSAReferral]);
+    const saveReferralChange = useCallback(async (uid: string, change: Partial<SuicideAttempterReferral>): Promise<SuicideAttempterReferral> => {
+        const current = allReferralsRef.current.find(r => r.uid === uid) || allReferrals.find(r => r.uid === uid);
+        if (!apiClient.isAvailable()) {
+            return onUpdateSAReferral({ ...current, ...change } as SuicideAttempterReferral);
+        }
+        try {
+            const sanitizedChange: Partial<SuicideAttempterReferral> = { ...change };
+            if (sanitizedChange.attachments) {
+                sanitizedChange.attachments = sanitizedChange.attachments.map(att => {
+                    const { content, data, ...rest } = att as any;
+                    return rest;
+                });
+            }
+            if (current?.version !== undefined && sanitizedChange.version === undefined) {
+                sanitizedChange.version = current.version;
+            }
+            const res = await apiClient.patchSuicideAttempter(uid, sanitizedChange);
+            const savedRecord = res?.record ? { ...current, ...res.record } as SuicideAttempterReferral : { ...current, ...change } as SuicideAttempterReferral;
+            allReferralsRef.current = allReferralsRef.current.map(r => r.uid === uid ? savedRecord : r);
+            setAllReferrals(prev => prev.map(r => r.uid === uid ? savedRecord : r));
+            setSelectedReferralForNotes(prev => (prev && prev.uid === uid ? savedRecord : prev));
+            setSelectedReferralForAttachment(prev => (prev && prev.uid === uid ? savedRecord : prev));
+            setEditingReferral(prev => (prev && prev.uid === uid ? savedRecord : prev));
+            return savedRecord;
+        } catch (error: any) {
+            console.error('[SuicideAttemptersPage] saveReferralChange error:', error);
+            if (error?.status === 409) {
+                showToast('저장 실패: 다른 직원이 먼저 수정한 항목입니다. 새로고침 후 다시 시도해주세요.');
+            } else {
+                showToast(`저장 실패: ${error instanceof Error ? error.message : '서버 오류'} (변경 내용이 저장되지 않았습니다)`);
+            }
+            throw error;
+        }
+    }, [allReferrals, onUpdateSAReferral, setAllReferrals, showToast]);
 
     const handleUpdateNotes = useCallback((uid: string, updatedNotes: ReferralNote[]) =>
         saveReferralChange(uid, { notes: updatedNotes }),
     [saveReferralChange]);
 
     const handleUpdateAttachments = useCallback((uid: string, updatedAttachments: Attachment[]) => {
-        saveReferralChange(uid, { attachments: updatedAttachments }).catch(() => {});
+        return saveReferralChange(uid, { attachments: updatedAttachments });
     }, [saveReferralChange]);
 
     const handleUpdateField = useCallback((uid: string, field: keyof SuicideAttempterReferral, value: any) => {
-        saveReferralChange(uid, { [field]: value }).catch(() => {});
+        return saveReferralChange(uid, { [field]: value });
     }, [saveReferralChange]);
 
     const headerContent = (
@@ -389,6 +423,10 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     currentUser={currentUser}
                     onUpdateAttachments={(updated) => handleUpdateAttachments(selectedReferralForAttachment.uid, updated)}
                     initialAttachments={selectedReferralForAttachment.attachments || []}
+                    initialNotes={selectedReferralForAttachment.notes || []}
+                    onUpdateNotes={(updated) => handleUpdateNotes(selectedReferralForAttachment.uid, updated)}
+                    folderType="suicideAttempter"
+                    referralName={selectedReferralForAttachment.name}
                 />
             )}
         </PageContainer>

@@ -197,9 +197,9 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
     }, [analysisResult?.briefingComments]);
 
     const [commentInput, setCommentInput] = useState('');
-    // 대상자별 임시저장 (저장 없이 대상자를 오가도 작성 내용이 유지됨)
     const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
     const [savedFlash, setSavedFlash] = useState(false);
+    const [commentError, setCommentError] = useState<string | null>(null);
     // 전체 화면 모드
     const rootRef = useRef<HTMLDivElement>(null);
     const [isFullscreen, setIsFullscreen] = useState(false);
@@ -291,36 +291,21 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
     const goalShort = displayPlan ? displayPlan.shortTermGoal : (selectedMember?.shortTermGoal || '');
     const goalRaw = displayPlan ? displayPlan.longTermGoal : (selectedMember?.goalsRaw || '');
 
-    // 코멘트 저장 핸들러
     const handleSaveComment = async () => {
         if (!selectedMember || !commentInput.trim()) return;
         const text = commentInput.trim();
         setIsSavingComment(true);
-
-        const currentAuthor = currentUser?.name || currentUser?.username || '상담사';
+        setCommentError(null);
 
         try {
-            // 서버 세션 사용자 기준 API 호출
             const res = await apiClient.addBriefingComment(selectedMember.id, text);
-            if (res && res.success && res.comments) {
-                setCommentsMap(prev => ({
-                    ...prev,
-                    [selectedMember.id]: res.comments
-                }));
-            } else {
-                // 로컬 폴백
-                const fallbackComment: BriefingComment = {
-                    id: `c_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-                    text,
-                    author: currentAuthor,
-                    createdAt: new Date().toISOString(),
-                    updatedAt: new Date().toISOString()
-                };
-                setCommentsMap(prev => ({
-                    ...prev,
-                    [selectedMember.id]: [...(prev[selectedMember.id] || []), fallbackComment]
-                }));
+            if (!res || !res.success || !Array.isArray(res.comments)) {
+                throw new Error('서버에서 코멘트 저장 응답을 받지 못했습니다.');
             }
+            setCommentsMap(prev => ({
+                ...prev,
+                [selectedMember.id]: res.comments
+            }));
             setCommentInput('');
             setCommentDrafts(d => {
                 const next = { ...d };
@@ -329,68 +314,44 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
             });
             setSavedFlash(true);
             setTimeout(() => setSavedFlash(false), 2000);
-        } catch (err) {
-            console.warn('[BriefingTab] 코멘트 서버 저장 실패, 로컬 반영:', err);
-            const fallbackComment: BriefingComment = {
-                id: `c_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-                text,
-                author: currentAuthor,
-                createdAt: new Date().toISOString(),
-                updatedAt: new Date().toISOString()
-            };
-            setCommentsMap(prev => ({
-                ...prev,
-                [selectedMember.id]: [...(prev[selectedMember.id] || []), fallbackComment]
-            }));
-            setCommentInput('');
+        } catch (err: any) {
+            console.warn('[BriefingTab] 코멘트 서버 저장 실패:', err);
+            setCommentError(`코멘트 저장 실패: ${err?.message || '서버 오류'} (작성한 내용은 그대로 유지됩니다)`);
         } finally {
             setIsSavingComment(false);
         }
     };
 
-    // 코멘트 수정 핸들러
     const handleUpdateComment = async (commentId: string) => {
         if (!selectedMember || !editingText.trim()) return;
+        setCommentError(null);
         try {
             const res = await apiClient.updateBriefingComment(selectedMember.id, commentId, editingText.trim());
-            if (res && res.success && res.comments) {
-                setCommentsMap(prev => ({ ...prev, [selectedMember.id]: res.comments }));
-            } else {
-                setCommentsMap(prev => {
-                    const list = prev[selectedMember.id] || [];
-                    return {
-                        ...prev,
-                        [selectedMember.id]: list.map(c => c.id === commentId ? { ...c, text: editingText.trim(), updatedAt: new Date().toISOString() } : c)
-                    };
-                });
+            if (!res || !res.success || !Array.isArray(res.comments)) {
+                throw new Error('서버에서 코멘트 수정 응답을 받지 못했습니다.');
             }
+            setCommentsMap(prev => ({ ...prev, [selectedMember.id]: res.comments }));
             setEditingCommentId(null);
             setEditingText('');
-        } catch (err) {
+        } catch (err: any) {
             console.warn('[BriefingTab] 코멘트 수정 실패:', err);
-            setEditingCommentId(null);
+            setCommentError(`코멘트 수정 실패: ${err?.message || '서버 오류'} (수정한 내용은 유지됩니다)`);
         }
     };
 
-    // 코멘트 삭제 핸들러
     const handleDeleteComment = async (commentId: string) => {
         if (!selectedMember) return;
         if (!window.confirm('이 수퍼비전 코멘트를 삭제하시겠습니까?')) return;
+        setCommentError(null);
         try {
             const res = await apiClient.deleteBriefingComment(selectedMember.id, commentId);
-            if (res && res.success && res.comments) {
-                setCommentsMap(prev => ({ ...prev, [selectedMember.id]: res.comments }));
-            } else {
-                setCommentsMap(prev => {
-                    const list = prev[selectedMember.id] || [];
-                    return {
-                        ...prev,
-                        [selectedMember.id]: list.filter(c => c.id !== commentId)
-                    };
-                });
+            if (!res || !res.success || !Array.isArray(res.comments)) {
+                throw new Error('서버에서 코멘트 삭제 응답을 받지 못했습니다.');
             }
-        } catch (err) {
+            setCommentsMap(prev => ({ ...prev, [selectedMember.id]: res.comments }));
+        } catch (err: any) {
             console.warn('[BriefingTab] 코멘트 삭제 실패:', err);
+            setCommentError(`코멘트 삭제 실패: ${err?.message || '서버 오류'}`);
         }
     };
 
@@ -1066,8 +1027,12 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                             )}
                                         </div>
 
-                                        {/* 새 코멘트 입력창 (전체 폭·확대) */}
                                         <div className="pt-1 space-y-2">
+                                            {commentError && (
+                                                <div role="alert" className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                                                    {commentError}
+                                                </div>
+                                            )}
                                             <textarea
                                                 value={commentInput}
                                                 onChange={e => setCommentInput(e.target.value)}

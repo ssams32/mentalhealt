@@ -14,6 +14,8 @@ import fs from "fs";
 import path from "path";
 
 export const BACKUP_SETTINGS_FILENAME = "BackupSettings.json";
+export const AUTO_BACKUP_WINDOW_MS = 15 * 60 * 1000;
+const AUTO_BACKUP_CHECK_INTERVAL_MS = 60 * 1000;
 const SNAPSHOT_PREFIX = "imhc-backup-";
 const MAX_TARGETS = 3;
 
@@ -215,17 +217,72 @@ function walkFilteredTree(rootDir, shouldExclude) {
   return { count, bytes, files, emptyDirs };
 }
 
-function copyFilteredTree(rootDir, destDir, shouldExclude) {
-  const walked = walkFilteredTree(rootDir, shouldExclude);
-  for (const relDir of walked.emptyDirs) {
-    fs.mkdirSync(path.join(destDir, relDir), { recursive: true });
+async function walkFilteredTreeAsync(rootDir, shouldExclude) {
+  let count = 0;
+  let bytes = 0;
+  const files = [];
+  const emptyDirs = [];
+  if (!rootDir) {
+    return { count, bytes, files, emptyDirs };
   }
+  try {
+    await fs.promises.access(rootDir);
+  } catch {
+    return { count, bytes, files, emptyDirs };
+  }
+  const resolvedRoot = path.resolve(rootDir);
+  const visit = async (currentDir) => {
+    let entries = [];
+    try {
+      entries = await fs.promises.readdir(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    let keptChildren = 0;
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      if (shouldExclude(fullPath, entry.name)) continue;
+      keptChildren++;
+      const relPath = path.relative(resolvedRoot, fullPath);
+      if (entry.isDirectory()) {
+        await visit(fullPath);
+      } else if (entry.isFile()) {
+        try {
+          const st = await fs.promises.stat(fullPath);
+          bytes += st.size;
+          count++;
+          files.push({ src: fullPath, rel: relPath, size: st.size });
+        } catch {
+          /* skip unreadable file */
+        }
+      }
+    }
+    if (keptChildren === 0 && path.resolve(currentDir) !== resolvedRoot) {
+      emptyDirs.push(path.relative(resolvedRoot, currentDir));
+    }
+  };
+  await visit(resolvedRoot);
+  return { count, bytes, files, emptyDirs };
+}
+
+async function copyFilteredTreeAsync(rootDir, destDir, shouldExclude, onProgress) {
+  const walked = await walkFilteredTreeAsync(rootDir, shouldExclude);
+  for (const relDir of walked.emptyDirs) {
+    await fs.promises.mkdir(path.join(destDir, relDir), { recursive: true });
+  }
+  let copiedCount = 0;
+  let copiedBytes = 0;
   for (const file of walked.files) {
     const destPath = path.join(destDir, file.rel);
-    fs.mkdirSync(path.dirname(destPath), { recursive: true });
-    fs.copyFileSync(file.src, destPath);
+    await fs.promises.mkdir(path.dirname(destPath), { recursive: true });
+    await fs.promises.cp(file.src, destPath, { force: true });
+    copiedCount += 1;
+    copiedBytes += file.size;
+    if (typeof onProgress === "function") {
+      onProgress(1, file.size);
+    }
   }
-  return { count: walked.count, bytes: walked.bytes };
+  return { count: copiedCount, bytes: copiedBytes };
 }
 
 function walkDirSize(dir) {
@@ -461,14 +518,13 @@ export function createBackupService({
     return total;
   };
 
-  const pruneOldSnapshots = (target, retentionCount) => {
-    // retentionCount === 0은 무제한 보관 (삭제하지 않음)
+  const pruneOldSnapshots = async (target, retentionCount) => {
     if (retentionCount === 0) return;
 
     let names = [];
     try {
-      names = fs
-        .readdirSync(target.path, { withFileTypes: true })
+      const entries = await fs.promises.readdir(target.path, { withFileTypes: true });
+      names = entries
         .filter(
           (e) =>
             e.isDirectory() &&
@@ -476,15 +532,15 @@ export function createBackupService({
             !e.name.includes(".tmp-"),
         )
         .map((e) => e.name)
-        .sort(); // 이름 순 = 시각 순 (오래된 것부터)
-    } catch (e) {
+        .sort();
+    } catch {
       return;
     }
     const excess = names.length - retentionCount;
     if (excess <= 0) return;
     for (const name of names.slice(0, excess)) {
       try {
-        fs.rmSync(path.join(target.path, name), {
+        await fs.promises.rm(path.join(target.path, name), {
           recursive: true,
           force: true,
         });
@@ -494,7 +550,6 @@ export function createBackupService({
     }
   };
 
-  /** 실제 복사. runState를 갱신하고 settings에 결과를 기록한다. throw하지 않는다. */
   const executeBackup = async (target) => {
     const startedAt = runState.startedAt;
     let tempFolder = null;
@@ -502,54 +557,63 @@ export function createBackupService({
       const settings = readSettings();
       const tempName = `${generateSnapshotName()}.tmp-${process.pid}-${Date.now()}`;
       tempFolder = path.join(target.path, tempName);
-      fs.mkdirSync(tempFolder, { recursive: true });
+      await fs.promises.mkdir(tempFolder, { recursive: true });
 
       let copiedFiles = 0;
       let copiedBytes = 0;
+      const reportProgress = (df, db) => {
+        copiedFiles += df;
+        copiedBytes += db;
+        runState = {
+          ...runState,
+          copiedFiles,
+          copiedBytes,
+        };
+      };
 
       const resolvedDataDir = path.resolve(dataDir);
       const resolvedAttDir = path.resolve(attachmentsDir);
       const resolvedAudioDir = resolveEffectivePrivateAudioDir();
       const resolvedTargetPath = path.resolve(target.path);
 
-      const dataStats = copyFilteredTree(resolvedDataDir, tempFolder, (entryPath) => {
-        if (shouldExcludeDataEntry(entryPath, resolvedDataDir, resolvedTargetPath)) {
-          return true;
-        }
-        if (isSameOrSubPath(resolvedAttDir, entryPath) && resolvedAttDir !== resolvedDataDir) {
-          return true;
-        }
-        if (resolvedAudioDir && isSameOrSubPath(resolvedAudioDir, entryPath) && resolvedAudioDir !== resolvedDataDir) {
-          return true;
-        }
-        return false;
-      });
-      copiedFiles += dataStats.count;
-      copiedBytes += dataStats.bytes;
+      await copyFilteredTreeAsync(
+        resolvedDataDir,
+        tempFolder,
+        (entryPath) => {
+          if (shouldExcludeDataEntry(entryPath, resolvedDataDir, resolvedTargetPath)) {
+            return true;
+          }
+          if (isSameOrSubPath(resolvedAttDir, entryPath) && resolvedAttDir !== resolvedDataDir) {
+            return true;
+          }
+          if (resolvedAudioDir && isSameOrSubPath(resolvedAudioDir, entryPath) && resolvedAudioDir !== resolvedDataDir) {
+            return true;
+          }
+          return false;
+        },
+        reportProgress,
+      );
 
       if (fs.existsSync(resolvedAttDir)) {
         const attDest = path.join(tempFolder, "attachments");
-        const attStats = copyFilteredTree(
+        await copyFilteredTreeAsync(
           resolvedAttDir,
           attDest,
           (entryPath, name) => isSameOrSubPath(resolvedTargetPath, entryPath) || isTempEntryName(name),
+          reportProgress,
         );
-        copiedFiles += attStats.count;
-        copiedBytes += attStats.bytes;
       }
 
       if (resolvedAudioDir && fs.existsSync(resolvedAudioDir)) {
         const audioDest = path.join(tempFolder, "private-audio");
-        const audioStats = copyFilteredTree(
+        await copyFilteredTreeAsync(
           resolvedAudioDir,
           audioDest,
           (entryPath, name) => isSameOrSubPath(resolvedTargetPath, entryPath) || isTempEntryName(name),
+          reportProgress,
         );
-        copiedFiles += audioStats.count;
-        copiedBytes += audioStats.bytes;
       }
 
-      // 확정 폴더명 충돌(같은 초에 재실행) 방지
       let finalName = generateSnapshotName();
       let finalFolder = path.join(target.path, finalName);
       let suffix = 2;
@@ -557,10 +621,10 @@ export function createBackupService({
         finalName = `${generateSnapshotName()}-${suffix++}`;
         finalFolder = path.join(target.path, finalName);
       }
-      fs.renameSync(tempFolder, finalFolder);
+      await fs.promises.rename(tempFolder, finalFolder);
       tempFolder = null;
 
-      pruneOldSnapshots(target, settings.retentionCount);
+      await pruneOldSnapshots(target, settings.retentionCount);
 
       runState = {
         state: "done",
@@ -572,10 +636,11 @@ export function createBackupService({
         error: null,
       };
       recordRunResult(target.id, "success", null);
+      console.log(`[BACKUP] Completed: target=${target.id} snapshot=${finalName} files=${copiedFiles} bytes=${copiedBytes}`);
     } catch (e) {
       if (tempFolder) {
         try {
-          fs.rmSync(tempFolder, { recursive: true, force: true });
+          await fs.promises.rm(tempFolder, { recursive: true, force: true });
         } catch (cleanupErr) {
           console.error("[BACKUP] Temp cleanup failed:", cleanupErr.message);
         }
@@ -590,6 +655,7 @@ export function createBackupService({
         error: e.message,
       };
       recordRunResult(target.id, "error", e.message);
+      console.error(`[BACKUP] Failed: target=${target.id} error=${e.message}`);
     } finally {
       running = false;
     }
@@ -658,8 +724,7 @@ export function createBackupService({
     return startBackup(settings.activeTargetId);
   };
 
-  /** 자동 백업 1회 체크. 실행했으면 true. 어떤 경우에도 throw하지 않는다. */
-  const checkAutoBackup = () => {
+  const checkAutoBackup = (nowInput = new Date()) => {
     try {
       const settings = readSettings();
       if (!settings.autoEnabled) return false;
@@ -669,21 +734,14 @@ export function createBackupService({
       )
         return false;
 
-      const now = new Date();
+      const now = nowInput instanceof Date ? nowInput : new Date(nowInput);
       const today = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
-      const currentTime = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
-
-      // 설정된 시간 목록을 정렬해서 처리
       const autoTimes = settings.autoTimes || [settings.autoTime || "02:00"];
       const sortedTimes = [...autoTimes].sort();
-
-      // 오늘 이미 실행된 시간들
       const executedTimes = settings.lastAutoRunDates?.[today] || [];
 
-      // 실행해야 할 시간 찾기 (현재 시각 이후이고, 아직 실행 안 한 것)
       let executed = false;
       for (const time of sortedTimes) {
-        // 이미 실행한 시간이면 스킵
         if (executedTimes.includes(time)) continue;
 
         const [hh, mm] = time.split(":").map(Number);
@@ -696,9 +754,8 @@ export function createBackupService({
           0,
         );
 
-        if (now >= due) {
-          // 실행해야 할 시간
-          // 실행 기록 업데이트 (중복 방지)
+        const elapsedMs = now.getTime() - due.getTime();
+        if (elapsedMs >= 0 && elapsedMs <= AUTO_BACKUP_WINDOW_MS) {
           const newExecutedTimes = [...executedTimes, time];
           const newLastAutoRunDates = {
             ...settings.lastAutoRunDates,
@@ -714,7 +771,6 @@ export function createBackupService({
             return false;
           }
           executed = true;
-          // 한 번에 하나의 시간만 실행 (다음 체크에서 다음 시간 실행)
           break;
         }
       }
@@ -727,7 +783,7 @@ export function createBackupService({
 
   const startAutoBackupTimer = () => {
     checkAutoBackup();
-    const timer = setInterval(checkAutoBackup, 60 * 60 * 1000);
+    const timer = setInterval(() => checkAutoBackup(), AUTO_BACKUP_CHECK_INTERVAL_MS);
     if (typeof timer.unref === "function") timer.unref();
     return timer;
   };

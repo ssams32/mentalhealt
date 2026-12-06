@@ -9,7 +9,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.3.2';
+export const APP_VERSION = '3.3.3';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -18,6 +18,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-07',
+        changes: [
+            '전체 코드 검수에서 나온 높음 수준 문제 23건을 고쳤습니다.',
+        ],
+    },
+    {
+        version: '3.3.2',
         date: '2026-12-06',
         changes: [
             '전체 코드 검수에서 나온 치명적인 문제 14건을 고쳤습니다.',

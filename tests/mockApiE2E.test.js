@@ -393,11 +393,11 @@ describe("Mock Homepage API E2E Tests (T1~T13)", () => {
       const t6DataDir = createTestDataDir();
       
       mockServer.setReferrals([
-        { externalId: "T6-VALID-001", name: "SYNTHETIC 정상", phone: "010-0000-0001", receivedAt: new Date().toISOString() },
-        { externalId: "T6-MISSING-BOTH", receivedAt: new Date().toISOString() }, // 이름·전화 둘 다 없음 → "이름과 연락처" 격리
-        { externalId: "T6-WRONG-TYPE", name: "Test", phone: "010-0000-0003", age: 123, receivedAt: new Date().toISOString() }, // age should be string
-        { externalId: "T6-LONG-NAME", name: "x".repeat(51), phone: "010-0000-0004", receivedAt: new Date().toISOString() }, // name > 50 chars
-        { externalId: "T6 BAD ID!", name: "Test", phone: "010-0000-0005", receivedAt: new Date().toISOString() }, // 허용 문자 밖 ID (공백·! 포함)
+        { externalId: "T6-VALID-001", name: "SYNTHETIC 정상", phone: "010-0000-0001", age: 30, receivedAt: new Date().toISOString() },
+        { externalId: "T6-MISSING-BOTH", receivedAt: new Date().toISOString() },
+        { externalId: "T6-WRONG-TYPE", name: "Test", phone: "010-0000-0003", address: 123, receivedAt: new Date().toISOString() },
+        { externalId: "T6-LONG-NAME", name: "x".repeat(51), phone: "010-0000-0004", receivedAt: new Date().toISOString() },
+        { externalId: "T6 BAD ID!", name: "Test", phone: "010-0000-0005", receivedAt: new Date().toISOString() },
       ]);
       mockServer.setAssessments([]);
       mockServer.clearLogs();

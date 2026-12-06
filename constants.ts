@@ -146,8 +146,7 @@ export const REFERRAL_EXCEL_HEADERS: Partial<Record<keyof Referral, string>> = {
     requestorName: '의뢰자 성명', isUnregistered: '미등록 여부', officialDoc: '의뢰공문'
 };
 
-// 'notes'와 'attachments'를 포함하도록 수정하고 '고유번호'를 '의뢰번호'로 변경
-export const SA_EXCEL_HEADERS: Record<keyof Omit<SuicideAttempterReferral, 'details'>, string> = {
+export const SA_EXCEL_HEADERS: Record<keyof Omit<SuicideAttempterReferral, 'details' | 'version' | 'updatedAt' | 'lastModifiedBy'>, string> = {
     uid: '의뢰번호', sn: '일련번호', name: '이름', receiptDate: '접수일자', gender: '성별',
     age: '나이', birthDate: '생년월일', region: '지역',
     requestAgency: '의뢰기관', pic: '기관 담당자', infoTarget: '정보제공대상',

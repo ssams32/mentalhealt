@@ -2,6 +2,7 @@ import express from 'express';
 import crypto from 'crypto';
 import { helperBatch } from './helperFile.js';
 import { matchedLicenseIds } from './programMatch.js';
+import { resolveVerifiedServerOrigin } from '../config/helperOrigin.js';
 
 const LICENSES_FILE = 'Software_Licenses';
 const PCS_FILE = 'Software_Pcs';
@@ -16,7 +17,6 @@ const SELF_REPORTED = ['os', 'cpu', 'graphics', 'memory'];
 const MAX_SEEN_LENGTH = 120;
 const blankPc = () => ({ purchasedOn: null, computerName: null, detectedAt: null, detectedBy: null, ...Object.fromEntries(PC_TEXT_FIELDS.map((field) => [field, null])) });
 const HELPER_TOKEN_MINUTES = 30;
-const HELPER_BASE = /^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/;
 const MAX_HELPER_TEXT = 200;
 const MAX_HELPER_PROGRAMS = 3000;
 const MAX_HELPER_PARTS = 16;
@@ -124,7 +124,14 @@ export function createSoftwareRouter({ requireAuth, getData, persistData, now = 
     const load = (file) => getData(file, []).map((row) => ({ ...row }));
     const programLists = () => ({ ...getData(PROGRAMS_FILE, {}) });
     const isAdmin = (req) => req.auth.role === 'admin';
-    const requireWrite = (req, res, next) => (isAdmin(req) || req.auth.role === 'manager'
+    const canWrite = (req) => isAdmin(req) || req.auth.role === 'manager';
+    const ownsPc = (req, pc) => Boolean(
+        pc && (
+            (req.auth?.id && pc.createdBy && String(pc.createdBy) === String(req.auth.id)) ||
+            (req.auth?.name && pc.userName && sameName(pc.userName, req.auth.name))
+        )
+    );
+    const requireWrite = (req, res, next) => (canWrite(req)
         ? next()
         : res.status(403).json({ success: false, error: '관리자와 팀장만 고칠 수 있습니다.' }));
     const shownLicense = (license, req) => {
@@ -175,10 +182,16 @@ export function createSoftwareRouter({ requireAuth, getData, persistData, now = 
     router.use(requireAuth);
 
     router.get('/helper', (req, res) => {
-        const base = text(req.query.base);
-        if (!HELPER_BASE.test(base)) return res.status(400).json({ success: false, error: '접속 주소를 알 수 없어 도우미 파일을 만들지 못했습니다.' });
+        const base = resolveVerifiedServerOrigin(req);
+        if (!base) return res.status(400).json({ success: false, error: '접속 주소를 알 수 없어 도우미 파일을 만들지 못했습니다.' });
         const pcId = text(req.query.pcId) || null;
-        if (pcId && !load(PCS_FILE).some((p) => p.id === pcId)) return res.status(404).json({ success: false, error: 'PC를 찾을 수 없습니다.' });
+        if (pcId) {
+            const targetPc = load(PCS_FILE).find((p) => p.id === pcId);
+            if (!targetPc) return res.status(404).json({ success: false, error: 'PC를 찾을 수 없습니다.' });
+            if (!canWrite(req) && !ownsPc(req, targetPc)) {
+                return res.status(403).json({ success: false, error: '본인 PC 또는 관리자·팀장만 수정할 수 있습니다.' });
+            }
+        }
         for (const [code, grant] of helperTokens) if (grant.expiresAt < now()) helperTokens.delete(code);
         const token = crypto.randomBytes(24).toString('base64url');
         helperTokens.set(token, { userId: req.auth.id, userName: req.auth.name, pcId, name: text(req.query.name).slice(0, 60) || null, expiresAt: now() + HELPER_TOKEN_MINUTES * 60 * 1000 });
@@ -275,6 +288,9 @@ export function createSoftwareRouter({ requireAuth, getData, persistData, now = 
             let pc = body.pcId ? pcs.find((p) => p.id === body.pcId) : null;
             if (body.pcId && !pc) return res.status(404).json({ success: false, error: 'PC를 찾을 수 없습니다.' });
             const isNew = !pc;
+            if (!isNew && !canWrite(req) && !ownsPc(req, pc)) {
+                return res.status(403).json({ success: false, error: '본인 PC 또는 관리자·팀장만 고칠 수 있습니다.' });
+            }
             if (isNew) {
                 const { changes, status, error } = pcChanges({ name: body.name ?? '' }, pcs, null);
                 if (error) return res.status(status).json({ success: false, error });

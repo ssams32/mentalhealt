@@ -21,6 +21,7 @@ import { authorizeResourceAccess } from '../permissions/resourceScope.js';
 import { resolveCanonicalDepartmentId } from '../permissions/canonicalDepartment.js';
 import { ACCESS_SCOPE_TYPE, VOICE_ACCESS_CAPABILITIES } from '../voice-access/voiceAccessConstants.js';
 import { isValidId, projectVoiceCallForClient } from './voiceCallValidator.js';
+import { generatePermanentStorageKey, resolveAndValidatePath } from '../audio-storage/privateAudioStorageKey.js';
 
 export function createVoiceCallRouter(deps = {}) {
     const {
@@ -586,7 +587,7 @@ export function createVoiceCallRouter(deps = {}) {
             const incomingDir = joyCallIncomingDir || (privateAudioDir ? path.resolve(privateAudioDir, '..', 'incoming-voice') : null);
 
             if (!incomingDir || !fs.existsSync(incomingDir)) {
-                if (incomingDir) fs.mkdirSync(incomingDir, { recursive: true });
+                if (incomingDir) await fs.promises.mkdir(incomingDir, { recursive: true });
                 return res.json({
                     success: true,
                     message: '수신 디렉터리가 초기화되었습니다. 현재 대기 중인 새 파일이 없습니다.',
@@ -595,22 +596,28 @@ export function createVoiceCallRouter(deps = {}) {
                 });
             }
 
-            const files = fs.readdirSync(incomingDir)
+            const entries = await fs.promises.readdir(incomingDir);
+            const files = entries
                 .filter(f => !f.startsWith('.') && !f.endsWith('.uploading') && !f.endsWith('.tmp'))
                 .filter(f => ['.wav', '.mp3', '.m4a'].includes(path.extname(f).toLowerCase()));
 
             let importedCount = 0;
             let skippedCount = 0;
 
+            const hashFileStream = (filePath) => new Promise((resolve, reject) => {
+                const h = crypto.createHash('sha256');
+                const stream = fs.createReadStream(filePath);
+                stream.on('data', (chunk) => h.update(chunk));
+                stream.on('error', reject);
+                stream.on('end', () => resolve(h.digest('hex')));
+            });
+
             for (const file of files) {
                 const fullPath = path.join(incomingDir, file);
-                const stats = fs.statSync(fullPath);
+                const stats = await fs.promises.stat(fullPath);
                 if (!stats.isFile() || stats.size === 0) continue;
 
-                const hash = crypto.createHash('sha256');
-                const fileBuf = fs.readFileSync(fullPath);
-                hash.update(fileBuf);
-                const sha256 = hash.digest('hex');
+                const sha256 = await hashFileStream(fullPath);
 
                 const existing = voiceCallRepository.findByContentHash(sha256);
                 if (existing) {
@@ -618,28 +625,34 @@ export function createVoiceCallRouter(deps = {}) {
                     continue;
                 }
 
-                let storageKey = file;
-                if (privateAudioDir) {
-                    if (!fs.existsSync(privateAudioDir)) fs.mkdirSync(privateAudioDir, { recursive: true });
-                    const targetFile = `joycall_${Date.now()}_${file}`;
-                    const targetPath = path.join(privateAudioDir, targetFile);
-                    fs.copyFileSync(fullPath, targetPath);
-                    storageKey = targetFile;
-                }
+                const ext = path.extname(file).replace(/^\./, '').toLowerCase();
+                const mimeType = ext === 'mp3' ? 'audio/mpeg' : (ext === 'm4a' ? 'audio/mp4' : 'audio/wav');
 
-                await voiceCallRepository.create({
+                const created = await voiceCallRepository.create({
                     intakeSource: AUDIO_INTAKE_SOURCE.NAS_INGEST,
                     originalFileName: file,
                     contentHash: sha256,
                     fileSize: stats.size,
-                    mimeType: file.toLowerCase().endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav',
-                    storageKey,
+                    mimeType,
                     validationStatus: INTAKE_VALIDATION_STATUS.VALID,
                     receivedAt: stats.mtime.toISOString(),
                     callCategory: CALL_CATEGORY.UNKNOWN,
                     reviewStatus: REVIEW_STATUS.NOT_STARTED,
                     assignmentStatus: ASSIGNMENT_STATUS.UNASSIGNED
                 });
+
+                if (privateAudioDir) {
+                    const permanentKey = generatePermanentStorageKey(created.id, ext, stats.mtime);
+                    const { resolvedPath } = resolveAndValidatePath(privateAudioDir, permanentKey);
+                    const pendingRecord = await voiceCallRepository.setPendingStoragePromotion(created.id, created.version, permanentKey);
+                    await fs.promises.mkdir(path.dirname(resolvedPath), { recursive: true });
+                    await fs.promises.cp(fullPath, resolvedPath, { force: true });
+                    const storageObjectId = path.basename(permanentKey, path.extname(permanentKey));
+                    await voiceCallRepository.completeStoragePromotion(created.id, pendingRecord.version, {
+                        storageKey: permanentKey,
+                        storageObjectId
+                    });
+                }
 
                 importedCount++;
             }

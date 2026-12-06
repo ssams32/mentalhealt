@@ -1,59 +1,35 @@
-$packageName = "NAS_UPDATE_FINAL"
-$targetDir = "$PSScriptRoot\$packageName"
+﻿$ErrorActionPreference = "Stop"
 
-if (Test-Path $targetDir) { 
-    Remove-Item $targetDir -Recurse -Force 
+$packageName = "NAS_UPDATE_FINAL"
+$targetDir = "$PSScriptRoot\..\$packageName"
+
+if (Test-Path $targetDir) {
+    Remove-Item $targetDir -Recurse -Force
 }
 New-Item -ItemType Directory -Path $targetDir | Out-Null
 
-# Copy build artifacts
 if (Test-Path "dist-local") {
     Copy-Item -Path "dist-local" -Destination "$targetDir\dist" -Recurse
+} elseif (Test-Path "dist") {
+    Copy-Item -Path "dist" -Destination "$targetDir\dist" -Recurse
 }
 
-# Copy specific source files
-$filesToCopy = @("server.js", "constants.ts", "types.ts", "package.json", "package-lock.json", "Dockerfile", ".dockerignore")
+if (Test-Path "server") {
+    Copy-Item -Path "server" -Destination "$targetDir\server" -Recurse
+}
+
+$filesToCopy = @("server.js", "package.json", "package-lock.json", "Dockerfile", ".dockerignore", ".env.example")
 foreach ($file in $filesToCopy) {
     if (Test-Path $file) {
         Copy-Item -Path $file -Destination $targetDir
     }
 }
 
-# Create docker-compose.yml with specific requirements
-$composeContent = @"
-version: '3.8'
-
-services:
-  app:
-    build: .
-    image: imhc-app:latest
-    container_name: imhc-referral-v3
-    restart: unless-stopped
-    ports:
-      - "3000:3001"
-    volumes:
-      - ./app/data:/app/data
-      - ./app/data:/app/app/data
-      - ./docker/Data:/app/attachments
-    environment:
-      - NODE_ENV=production
-      - PORT=3001
-      - TZ=Asia/Seoul
-      - DATA_DIR=/app/data
-      - ATTACHMENTS_DIR=/app/attachments
-      - FRONTEND_DIST=/app/dist
-    healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3001/api/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-"@
-$composeContent | Out-File -FilePath "$targetDir\docker-compose.yml" -Encoding utf8
-
-# Setup app/data
-New-Item -ItemType Directory -Path "$targetDir\app\data" -Force | Out-Null
-if (Test-Path "app\data") {
-    Get-ChildItem "app\data" -Filter "*.json" | Copy-Item -Destination "$targetDir\app\data"
+if (Test-Path "docker-compose.yml") {
+    Copy-Item -Path "docker-compose.yml" -Destination "$targetDir\docker-compose.yml"
 }
 
-Write-Host "Created: $targetDir"
+New-Item -ItemType Directory -Path "$targetDir\app\data" -Force | Out-Null
+New-Item -ItemType Directory -Path "$targetDir\docker\Data" -Force | Out-Null
+
+Write-Host "Created: $targetDir (.env 및 로컬 app/data 제외됨)"

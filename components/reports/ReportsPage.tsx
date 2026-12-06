@@ -21,7 +21,7 @@ import PerformanceReportView from './PerformanceReportView';
 import CaseMeetingReportView from './CaseMeetingReportView';
 
 // --- Constants ---
-const POLICE_REGEX = /경찰|지구대|파출소|112|117|치안|순찰|수사|형사|공무원|순경|경장|경사|경위|경감|경정|김태헌/;
+const POLICE_REGEX = /경찰|지구대|파출소|112|117|치안|순찰|수사|형사|순경|경장|경사|경위|경감|경정/;
 const FIRE_REGEX = /소방|119/;
 
 const COLORS_PROCESS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444'];
@@ -796,17 +796,17 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         return data;
     }, [suicideAttempterReferrals, startDate, endDate]);
 
-    const filteredSaReferrals = useMemo(() => {
-        if (activeTab !== 'suicide' && activeTab !== 'all' && activeTab !== 'nambu') return [];
-        if (activeTab === 'nambu') return periodSaReferrals.filter(r => mentionsBranch(r.region || '', getSubTeamParent()));
-        return periodSaReferrals;
-    }, [periodSaReferrals, activeTab]);
-
     const userTeamMap = useMemo(() => {
         return buildUserTeamMap(users || []);
     }, [users]);
 
     const branchTeam = getSubTeamParent();
+
+    const filteredSaReferrals = useMemo(() => {
+        if (activeTab !== 'suicide' && activeTab !== 'all' && activeTab !== 'nambu') return [];
+        if (activeTab === 'nambu') return periodSaReferrals.filter(r => isSouthSuicideAttempter(r, userTeamMap, branchTeam));
+        return periodSaReferrals;
+    }, [periodSaReferrals, activeTab, userTeamMap, branchTeam]);
     const referralSegmentSummary = useMemo(() => buildReferralSegmentSummary(periodReferrals, branchTeam), [periodReferrals, branchTeam]);
 
     const suicideSegmentSummary = useMemo(() => buildSuicideSegmentSummary(periodSaReferrals, userTeamMap, branchTeam), [periodSaReferrals, userTeamMap, branchTeam]);
@@ -1100,10 +1100,9 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             else if (gender === '여성' || gender === '여') stat.gender.female++;
             else stat.gender.unknown++;
 
-            // 대상 (infoTarget)
             if (r.infoTarget === '자살시도자' || r.infoTarget === '본인') stat.target.self++;
-            else if (r.infoTarget === '가족') stat.target.family++;
-            else if (r.infoTarget === '유족') stat.target.bereaved++;
+            else if (r.infoTarget === '자살시도자 가족' || r.infoTarget === '가족') stat.target.family++;
+            else if (r.infoTarget === '자살유족' || r.infoTarget === '유족') stat.target.bereaved++;
             else stat.target.unknown++;
 
             // 연령대

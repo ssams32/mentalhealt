@@ -7,7 +7,7 @@ interface ReferralFormModalProps {
     isOpen: boolean;
     isEditing: boolean;
     onClose: () => void;
-    onSubmit: (referral: any, originalRefNo?: string) => void;
+    onSubmit: (referral: any, originalRefNo?: string, saveOptions?: { autoSave?: boolean }) => Promise<Referral | void> | void;
     onDelete?: (refNo: string) => void;
     referralData?: Referral | null;
     currentUser: User;
@@ -26,29 +26,21 @@ const ReferralFormModal: React.FC<ReferralFormModalProps> = ({
     showToast,
     users
 }) => {
-    // 모달이 닫혀있으면 아무것도 렌더링하지 않음
     if (!isOpen) return null;
 
-    // Wrapper function to close modal after submit
-    const handleSubmitWrapper = async (data: any, originalId?: string) => {
-        await onSubmit(data, originalId);
-        onClose();
+    const handleSubmitWrapper = async (data: any, originalId?: string, saveOptions?: { autoSave?: boolean }) => {
+        const result = await onSubmit(data, originalId, saveOptions);
+        if (!saveOptions?.autoSave) {
+            onClose();
+        }
+        return result as Referral | undefined;
     };
 
     return (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md flex items-center justify-center z-50 overflow-y-auto p-[var(--modal-padding)] animate-in fade-in duration-300">
-            {/* 
-                Modal Container: 
-                - Rounded corners: rounded-[2rem] to match Bento style
-                - Shadow: shadow-2xl for depth
-                - Background: bg-white -> maybe bg-slate-50 for subtle contrast with white cards inside Editor?
-                  Actually Editor has white background cards, so Modal container being bg-slate-50 or white is fine.
-                  Let's use bg-white to be safe, or transparent if Editor handles it. 
-                  Editor has `bg-white` and `mode='modal'` prop.
-            */}
             <div className="bg-white/95 w-full max-w-[var(--modal-w-2xl)] h-full max-h-[var(--modal-max-h)] rounded-[2rem] shadow-2xl overflow-hidden relative flex flex-col animate-in zoom-in-95 duration-300 ring-1 ring-white/20">
-                {/* Close Button Absolute Positioned (Optional, Editor has cancel button but this is global close) */}
                 <button
+                    type="button"
                     onClick={() => {
                         if (!referralData?.refNo && !window.confirm('작성 중인 신규 의뢰가 저장되지 않습니다. 창을 닫을까요?')) return;
                         onClose();

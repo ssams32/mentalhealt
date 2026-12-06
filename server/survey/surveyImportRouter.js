@@ -346,6 +346,16 @@ export function createSurveyImportRouter(deps = {}) {
         return next();
     }
 
+    function isAdminOrAssignedSubmission(req, submission) {
+        const role = String(req.auth?.role || req.auth?.userRole || 'user').toLowerCase();
+        if (role === 'admin') return true;
+        const currentUserId = String(req.auth?.id || req.auth?.userId || '');
+        if (!currentUserId || !submission?.assignedUserId || submission.assignmentStatus === 'unassigned') {
+            return false;
+        }
+        return String(submission.assignedUserId) === currentUserId;
+    }
+
     const router = express.Router();
 
     // 1. GET /api/surveys/status - Safe aggregate counts, per-user assignment counts, and import semaphore state
@@ -395,9 +405,7 @@ export function createSurveyImportRouter(deps = {}) {
         }
     });
 
-    // 1b. GET /api/surveys/readiness - Safe boolean-only staging/operational readiness endpoint (Admin-only)
-    // Strictly reports booleans only: no secret values, no private-key content, no filesystem paths, no Track A token, no ciphertext.
-    router.get('/readiness', requireAuth, requireSurveyImportPermission, async (req, res) => {
+    router.get('/readiness', requireAuth, requireSurveyImportPermission, requireAdmin, async (req, res) => {
         try {
             const mode = (deps.surveyTrackAMode || process.env.SURVEY_TRACK_A_MODE || 'mock').trim().toLowerCase();
             const modeValid = ['mock', 'staging', 'production'].includes(mode);
@@ -1168,8 +1176,7 @@ export function createSurveyImportRouter(deps = {}) {
         }
     });
 
-    // POST /api/surveys/campaigns - Create a new campaign with strict validation & mutex protection
-    router.post('/campaigns', requireAuth, requireSurveyImportPermission, async (req, res) => {
+    router.post('/campaigns', requireAuth, requireSurveyImportPermission, requireAdmin, async (req, res) => {
         try {
             const { code, companyName, purpose, startsAt, endsAt, selectedAssessments } = req.body || {};
             const actorId = req.auth?.id || req.auth?.userId || req.auth?.username || 'admin';
@@ -1262,8 +1269,7 @@ export function createSurveyImportRouter(deps = {}) {
         }
     });
 
-    // PATCH /api/surveys/campaigns/:code - Update campaign details (code is immutable)
-    router.patch('/campaigns/:code', requireAuth, requireSurveyImportPermission, async (req, res) => {
+    router.patch('/campaigns/:code', requireAuth, requireSurveyImportPermission, requireAdmin, async (req, res) => {
         try {
             const { code } = req.params;
             const actorId = req.auth?.id || req.auth?.userId || req.auth?.username || 'admin';
@@ -1763,7 +1769,6 @@ export function createSurveyImportRouter(deps = {}) {
         }
     });
 
-    // 6-1. POST /api/surveys/:id/consultation-status - Update counseling progress status
     router.post('/:id/consultation-status', requireAuth, requireSurveyImportPermission, async (req, res) => {
         try {
             const { id } = req.params;
@@ -1772,6 +1777,18 @@ export function createSurveyImportRouter(deps = {}) {
             if (!consultationStatus || typeof consultationStatus !== 'string') {
                 return res.status(400).json({
                     error: { code: 'INVALID_PARAM', message: '변경할 상담 상태(consultationStatus)가 필요합니다.' }
+                });
+            }
+
+            const existingSubmission = surveyRepository.findSubmissionById(id);
+            if (!existingSubmission || existingSubmission.deletionStatus === 'deleted' || existingSubmission.status === 'deleted') {
+                return res.status(404).json({
+                    error: { code: SURVEY_ERROR_CODES.RECORD_NOT_FOUND, message: '해당 설문 제출 건을 찾을 수 없습니다.' }
+                });
+            }
+            if (!isAdminOrAssignedSubmission(req, existingSubmission)) {
+                return res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: '배정된 담당자 또는 관리자만 상담 진행 상태를 변경할 수 있습니다.' }
                 });
             }
 
@@ -1848,6 +1865,21 @@ export function createSurveyImportRouter(deps = {}) {
             if (!submission || submission.deletionStatus === 'deleted' || submission.status === 'deleted') {
                 return res.status(404).json({
                     error: { code: 'NOT_FOUND', message: '해당 설문 제출 건을 찾을 수 없습니다.' }
+                });
+            }
+
+            if (!isAdminOrAssignedSubmission(req, submission)) {
+                if (typeof auditLogger === 'function') {
+                    auditLogger({
+                        actorUserId: req.auth.userId || req.auth.id || 'unknown',
+                        targetUserId: submission.submissionId,
+                        action: 'ONLINE_SURVEY_DETAIL_DENIED',
+                        result: 'DENIED',
+                        reasonCode: 'NOT_ASSIGNED_STAFF'
+                    });
+                }
+                return res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: '배정된 담당자 또는 관리자만 설문 상세 내역을 조회할 수 있습니다.' }
                 });
             }
 
@@ -2022,8 +2054,7 @@ export function createSurveyImportRouter(deps = {}) {
         }
     });
 
-    // 9. POST /api/surveys/retry-deletions - Manual retry for pending external deletions
-    router.post('/retry-deletions', requireAuth, requireSurveyImportPermission, async (req, res) => {
+    router.post('/retry-deletions', requireAuth, requireSurveyImportPermission, requireAdmin, async (req, res) => {
         try {
             const actorId = req.auth.userId || req.auth.id || 'admin';
             const result = await surveyImportService.retryPendingDeletions(actorId);
@@ -2271,6 +2302,18 @@ export function createSurveyImportRouter(deps = {}) {
                         code: 'SUBMISSION_ID_MISMATCH',
                         message: '확인용 submissionId가 일치하지 않습니다.'
                     }
+                });
+            }
+
+            const existingSubmission = surveyRepository.findSubmissionById(id);
+            if (!existingSubmission || existingSubmission.deletionStatus === 'deleted' || existingSubmission.status === 'deleted') {
+                return res.status(404).json({
+                    error: { code: 'NOT_FOUND', message: '해당 설문 제출 건을 찾을 수 없습니다.' }
+                });
+            }
+            if (!isAdminOrAssignedSubmission(req, existingSubmission)) {
+                return res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: '배정된 담당자 또는 관리자만 설문을 삭제할 수 있습니다.' }
                 });
             }
 

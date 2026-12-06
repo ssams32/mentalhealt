@@ -4446,6 +4446,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     onChange={e => setSelectedStaffId(e.target.value)}
                                     className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none"
                                 >
+                                    <option value="">담당 직원을 선택하세요</option>
                                     {assignableStaff.map(staff => (
                                         <option key={staff.id} value={staff.id}>
                                             {staff.name} ({staff.team || '직원'}, {staff.role})

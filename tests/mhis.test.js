@@ -29,7 +29,8 @@ async function serve() {
         now: () => clock.now,
     }));
     const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
-    const base = `http://127.0.0.1:${server.address().port}/api/mhis`;
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const base = `${origin}/api/mhis`;
     const call = async (as, method, route, body, headers = {}) => {
         actor = as;
         const res = await fetch(base + route, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined });
@@ -37,10 +38,10 @@ async function serve() {
         return { status: res.status, text, headers: res.headers, json: (res.headers.get('content-type') || '').includes('json') ? JSON.parse(text) : null };
     };
     const saveSteps = (id, steps, name) => call('admin', 'PUT', `/templates/${id}`, { name: name || (id === 'intake' ? '접수상담' : '개별상담'), steps });
-    const helperCode = async (as = 'staff') => /\$code = '([A-Za-z0-9_-]+)'/.exec((await call(as, 'GET', `/helper?base=${encodeURIComponent(CENTRE)}`)).text)[1];
+    const helperCode = async (as = 'staff') => /\$code = '([A-Za-z0-9_-]+)'/.exec((await call(as, 'GET', '/helper')).text)[1];
     const session = async (code) => (await call(NOBODY, 'POST', '/helper/session', null, { 'X-Helper-Code': code })).text;
     const takeJob = (sessionToken) => call(NOBODY, 'GET', '/helper/job', null, { 'X-Helper-Session': sessionToken });
-    return { call, tables, clock, saveSteps, helperCode, session, takeJob, close: () => server.close() };
+    return { origin, call, tables, clock, saveSteps, helperCode, session, takeJob, close: () => server.close() };
 }
 
 const withApi = (run) => async () => {
@@ -144,14 +145,15 @@ describe('preparing a referral for MHIS', () => {
 });
 
 describe('the helper on the staff member\'s computer', () => {
-    it('is a batch file for this centre with a one-time code, for signed-in staff only', withApi(async (api) => {
-        const res = await api.call('staff', 'GET', `/helper?base=${encodeURIComponent(CENTRE)}`);
+    it('is a batch file for this centre with a one-time code, for signed-in staff only, rejecting ?base= injection', withApi(async (api) => {
+        const res = await api.call('staff', 'GET', '/helper');
         assert.equal(res.status, 200);
         assert.match(res.headers.get('content-disposition'), /attachment; filename="mhis-fill-helper\.bat"/);
-        assert.match(res.text, /\$base = 'http:\/\/192\.168\.0\.10:3000'/);
+        assert.ok(res.text.includes(`$base = '${api.origin}'`));
         assert.match(res.text, /\$code = '[A-Za-z0-9_-]{32}'/);
-        assert.equal((await api.call('staff', 'GET', `/helper?base=${encodeURIComponent("http://x' ; del *")}`)).status, 400);
-        assert.equal((await api.call(NOBODY, 'GET', `/helper?base=${encodeURIComponent(CENTRE)}`)).status, 401);
+        assert.equal((await api.call('staff', 'GET', `/helper?base=${encodeURIComponent('https://attacker.example.com')}`)).status, 400);
+        assert.equal((await api.call('staff', 'GET', `/helper?base=${encodeURIComponent(CENTRE)}`)).status, 400);
+        assert.equal((await api.call(NOBODY, 'GET', '/helper')).status, 401);
     }));
 
     it('swaps the one-time code for a working session once, within half an hour', withApi(async (api) => {

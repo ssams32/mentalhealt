@@ -257,12 +257,13 @@ export class RetryQueueStore {
     );
 
     const now = new Date().toISOString();
+    const resolvedAttemptCount =
+      item.attemptCount ??
+      (existingIndex >= 0 ? this.queue[existingIndex].attemptCount + 1 : 1);
     const entry = {
       externalId: item.externalId,
       kind: item.kind,
-      attemptCount:
-        item.attemptCount ??
-        (existingIndex >= 0 ? this.queue[existingIndex].attemptCount + 1 : 1),
+      attemptCount: resolvedAttemptCount,
       nextAttemptAt: item.nextAttemptAt ?? now,
       lastErrorCode: item.lastErrorCode ?? null,
       firstFailedAt:
@@ -272,7 +273,7 @@ export class RetryQueueStore {
       lastAttemptedAt: now,
       status:
         item.status ??
-        (item.attemptCount >= this.MAX_ATTEMPTS ? "exhausted" : "pending"),
+        (resolvedAttemptCount >= this.MAX_ATTEMPTS ? "exhausted" : "pending"),
     };
 
     if (existingIndex >= 0) {
