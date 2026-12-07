@@ -71,7 +71,7 @@ const AssetScanPage: React.FC<{ token: string; onClose: () => void }> = ({ token
         <div className="min-h-screen bg-slate-100 p-4 flex flex-col items-center" role="main" aria-label="비품 확인">
             <div className="w-full max-w-md space-y-3">
                 <div className="flex items-center justify-between">
-                    <span className="text-sm font-black text-slate-500">{getOrgName()} · 비품 확인</span>
+                    <span className="text-sm font-black text-slate-500">{getOrgName().trim() ? `${getOrgName().trim()} · 비품 확인` : '비품 확인'}</span>
                     <button onClick={onClose} aria-label="닫기" className="p-2 rounded-xl bg-white text-slate-500 shadow-sm"><X size={20} /></button>
                 </div>
 

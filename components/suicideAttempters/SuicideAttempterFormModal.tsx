@@ -111,7 +111,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                     receiptDate: todayKST(),
                     privacyAcquisitionDate: todayKST(),
                     gender: '기타',
-                    region: getRegions()[0],
+                    region: getRegions()[0] || '',
                     processingStatus: '처리중',
                     interventionStatus: '일반상담(미등록)',
                     registrationStatus: '미등록',
@@ -156,7 +156,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                         sn: '',
                         receiptDate: todayKST(),
                         gender: '기타',
-                        region: getRegions()[0],
+                        region: getRegions()[0] || '',
                         processingStatus: '처리중',
                         interventionStatus: '일반상담(미등록)',
                         registrationStatus: '미등록',
@@ -516,8 +516,8 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                             </div>
                             <div className="col-span-12 md:col-span-4">
                                 <label className={labelClass}>주소(읍면동)</label>
-                                <select name="region" value={formData.region || getRegions()[0]} onChange={handleInputChange} className={inputClass}>
-                                    {getRegions().map(r => <option key={r} value={r}>{r}</option>)}
+                                <select name="region" value={formData.region || getRegions()[0] || ''} onChange={handleInputChange} className={inputClass}>
+                                    {getRegions().length > 0 ? getRegions().map(r => <option key={r} value={r}>{r}</option>) : <option value="">미지정</option>}
                                 </select>
                             </div>
 

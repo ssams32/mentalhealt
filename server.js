@@ -970,7 +970,8 @@ const surveyRepository = new SurveyImportRepository({
     assignmentRepository: surveyAssignmentRepository,
     sourceEnvironment: surveyTrackAMode,
     attachmentsDir: ATTACHMENTS_DIR,
-    auditLogger: surveyAuditLogger
+    auditLogger: surveyAuditLogger,
+    getDefaultRegion: () => getOrgSettings().region
 });
 
 // Common parameters
@@ -1023,7 +1024,9 @@ if (surveyTrackAMode === 'mock') {
     console.log(`🌐 [SURVEY_CONFIG] TrackAClient active (mode=${surveyTrackAMode}, url=${trackABaseUrl}, workerId=${trackBWorkerId}, lease=${trackADefaultLeaseSeconds}s).`);
 }
 
-const surveyReportGenerator = new SurveyReportGenerator();
+const surveyReportGenerator = new SurveyReportGenerator({
+    getInstitutionName: () => getOrgSettings().orgName
+});
 const surveyReferralService = new SurveyReferralService({
     getData,
     persistData,
@@ -1258,17 +1261,11 @@ const normalizeSavedAnalysisList = (raw) => {
 // API ENDPOINTS
 // ==========================================
 
-// ==========================================
-// 🏢 ORG SETTINGS (다센터 지원: 기관별 설정 외부화)
-// - Settings.json이 없으면 아래 기본값으로 시드 (constants.ts의 현재 하드코딩 값과 100% 동일)
-// - 기존 데이터 행은 절대 수정하지 않음 (additive only)
-// - 설정이 비어있거나 조회 실패 시 클라이언트는 constants.ts 값으로 폴백
-// ==========================================
 const DEFAULT_ORG_SETTINGS = {
-    orgName: '이천시정신건강복지센터',
-    orgShortName: '이천센터',
-    region: '이천',
-    setupCompleted: true,
+    orgName: '',
+    orgShortName: '',
+    region: '',
+    setupCompleted: false,
     teams: [
         { name: '증진팀', code: 'JJ' },
         { name: '회복팀', code: 'HB' },
@@ -1277,8 +1274,8 @@ const DEFAULT_ORG_SETTINGS = {
     ],
     subTeams: [],
     subTeamParent: '',
-    regions: ["장호원읍", "부발읍", "신둔면", "백사면", "호법면", "마장면", "대월면", "모가면", "설성면", "율면", "창전동", "증포동", "중리동", "관고동", "기타"],
-    referralPaths: ['가족', '경찰서', '소방', '의료기관', '기타', '본인', '읍면동 행정복지센터', '의뢰기관', '이천시청', '정신보건기관', '보건소', '지역사회복지관', '지인', '게이트키퍼'],
+    regions: [],
+    referralPaths: ['가족', '경찰서', '소방', '의료기관', '기타', '본인', '읍면동 행정복지센터', '의뢰기관', '정신보건기관', '보건소', '지역사회복지관', '지인', '게이트키퍼'],
     budgetDocType: 'proposal',
 };
 
@@ -1327,15 +1324,14 @@ const getTeamCodeForRefNo = (teamName) => {
     return (typeof TEAM_CODES !== 'undefined' && TEAM_CODES[teamName]) || 'ET';
 };
 
-// 설정 조회: 미인증 시 setupCompleted 플래그 + 공개 기관명만 반환 (로그인 화면 표시용, 민감정보 없음)
 app.get('/api/settings', optionalAuth, (req, res) => {
     try {
         const s = getOrgSettings();
         if (!req.auth || !req.auth.id) {
             return res.json({
                 setupCompleted: !!s.setupCompleted,
-                orgName: s.orgName || DEFAULT_ORG_SETTINGS.orgName,
-                orgShortName: s.orgShortName || DEFAULT_ORG_SETTINGS.orgShortName,
+                orgName: s.orgName || '',
+                orgShortName: s.orgShortName || '',
             });
         }
         res.json(s);
@@ -6429,9 +6425,8 @@ const shutdownGracefully = async (signal) => {
 process.on('SIGTERM', () => { shutdownGracefully('SIGTERM'); });
 process.on('SIGINT', () => { shutdownGracefully('SIGINT'); });
 
-// START SERVER
 app.listen(PORT, async () => {
-    console.log(`🚀 이천센터 의뢰관리시스템 v${SERVER_VERSION} 서버 실행 중 (포트: ${PORT})`);
+    console.log(`🚀 의뢰관리시스템 v${SERVER_VERSION} 서버 실행 중 (포트: ${PORT})`);
     await sanitizeReferralsOnStartup();
 });
 

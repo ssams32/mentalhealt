@@ -127,7 +127,10 @@ function App() {
             if (!cancelled) {
                 setNeedsSetup(!cfg.setupCompleted);
                 setOrgReady(true);
-                try { document.title = `${getOrgShortName()} 의뢰관리 시스템`; } catch { /* 무시 */ }
+                try {
+                    const shortName = getOrgShortName().trim();
+                    document.title = shortName ? `${shortName} 의뢰관리 시스템` : '의뢰관리 시스템';
+                } catch {}
             }
         }).catch(() => {
             if (!cancelled) { setNeedsSetup(false); setOrgReady(true); }
@@ -557,8 +560,11 @@ function App() {
             safeSessionStorage.removeItem(PW_RECOMMEND_KEY);
             setPasswordChangeRecommended(false);
         }
-        // 🏢 로그인 후 기관 설정을 인증 컨텍스트로 다시 로드 (신규 설치에서 setup 후 설정 반영)
         await refreshOrgConfig();
+        try {
+            const shortName = getOrgShortName().trim();
+            document.title = shortName ? `${shortName} 의뢰관리 시스템` : '의뢰관리 시스템';
+        } catch {}
         setCurrentUser(user);
         setSelectedTeam('all'); // 로그인 시 전체팀 의뢰가 기본으로 한눈에 보이도록 설정
 

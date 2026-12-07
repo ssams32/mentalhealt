@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { User, SurveyImportItem, SurveyStatusSummary, Attachment } from '../../types';
 import { apiClient, buildCampaignDistributionUrl, getCampaignLabelInfo } from '../../services/apiClient';
-import { getSurveyPublicUrl } from '../../services/orgConfig';
+import { getOrgConfig, getSurveyPublicUrl } from '../../services/orgConfig';
 import FilePreviewModal from '../common/FilePreviewModal';
 import SurveyCharts, { normalizeSurveyGender } from './SurveyCharts';
 import { formatBepsiKScoreDisplay, resolveSurveyReportStage3 } from '../../utils/surveyDisplay';
@@ -3064,7 +3064,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     <span className="text-[10px] font-bold text-slate-400 block mb-0.5">지역 (거주지)</span>
                                                     <span className="text-sm font-bold text-slate-800 flex items-center gap-1">
                                                         <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                                                        {submissionDetail?.submission?.contact?.region || currentSelectedItem.region || '이천시'}
+                                                        {submissionDetail?.submission?.contact?.region || currentSelectedItem.region || getOrgConfig().region || '미입력'}
                                                     </span>
                                                 </div>
 
@@ -3889,7 +3889,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                 <span className="text-[11px] font-bold text-slate-400 block mb-1">지역 (거주지)</span>
                                                 <span className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                                                     <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                                                    {submissionDetail?.submission?.contact?.region || currentSelectedItem.region || '이천시'}
+                                                    {submissionDetail?.submission?.contact?.region || currentSelectedItem.region || getOrgConfig().region || '미입력'}
                                                 </span>
                                             </div>
                                             <div className="p-3.5 bg-white rounded-xl border border-slate-200 shadow-xs">

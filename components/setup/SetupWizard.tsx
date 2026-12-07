@@ -1,21 +1,45 @@
 import React, { useState } from 'react';
 import { apiClient } from '../../services/apiClient';
-import { OrgTeam } from '../../services/orgConfig';
+import { DEFAULT_REFERRAL_PATHS, DEFAULT_TEAMS, OrgTeam } from '../../services/orgConfig';
 import KOREAN_REGIONS from './koreanRegions.json';
 
 interface SetupWizardProps {
     onComplete: () => void;
 }
 
-const DEFAULT_TEAMS: OrgTeam[] = [
-    { name: '증진팀', code: 'JJ' },
-    { name: '회복팀', code: 'HB' },
-    { name: '자살예방센터', code: 'JY' },
-    { name: '아동청소년', code: 'AC' },
-];
+export interface SetupFormDraft {
+    orgName: string;
+    orgShortName: string;
+    region: string;
+    teams: OrgTeam[];
+    subTeamParent: string;
+    subTeamsText: string;
+    regionsText: string;
+    pathsText: string;
+}
 
-const DEFAULT_REGIONS = ["장호원읍", "부발읍", "신둔면", "백사면", "호법면", "마장면", "대월면", "모가면", "설성면", "율면", "창전동", "증포동", "중리동", "관고동", "기타"];
-const DEFAULT_PATHS = ['가족', '경찰서', '소방', '의료기관', '기타', '본인', '읍면동 행정복지센터', '의뢰기관', '정신보건기관', '보건소', '지역사회복지관', '지인', '게이트키퍼'];
+export function createInitialSetupDraft(): SetupFormDraft {
+    return {
+        orgName: '',
+        orgShortName: '',
+        region: '',
+        teams: DEFAULT_TEAMS.map(t => ({ ...t })),
+        subTeamParent: '',
+        subTeamsText: '',
+        regionsText: '',
+        pathsText: DEFAULT_REFERRAL_PATHS.join('\n'),
+    };
+}
+
+export function canAdvanceSetupStep(
+    step: number,
+    draft: Pick<SetupFormDraft, 'orgName' | 'teams' | 'regionsText'>
+): boolean {
+    if (step === 0) return draft.orgName.trim().length > 0;
+    if (step === 1) return draft.teams.length > 0 && draft.teams.every(t => t.name.trim().length > 0 && t.code.trim().length > 0);
+    if (step === 2) return draft.regionsText.split('\n').some(s => s.trim().length > 0);
+    return true;
+}
 
 const inputCls = "w-full px-4 py-3 bg-slate-100/50 border-none rounded-xl text-slate-800 placeholder-slate-400 focus:ring-2 focus:ring-blue-500/50 focus:bg-white transition-all text-sm font-bold";
 const labelCls = "block text-xs font-bold text-slate-600 mb-1.5";
@@ -23,15 +47,16 @@ const btnPrimary = "px-6 py-3 bg-slate-900 text-white font-bold rounded-xl hover
 const btnGhost = "px-6 py-3 bg-slate-100 text-slate-600 font-bold rounded-xl hover:bg-slate-200 transition-all text-sm";
 
 const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
+    const [initialDraft] = useState(createInitialSetupDraft);
     const [step, setStep] = useState(0);
-    const [orgName, setOrgName] = useState('');
-    const [orgShortName, setOrgShortName] = useState('');
-    const [region, setRegion] = useState('');
-    const [teams, setTeams] = useState<OrgTeam[]>(DEFAULT_TEAMS);
-    const [subTeamParent, setSubTeamParent] = useState('');
-    const [subTeamsText, setSubTeamsText] = useState('');
-    const [regionsText, setRegionsText] = useState(DEFAULT_REGIONS.join('\n'));
-    const [pathsText, setPathsText] = useState(DEFAULT_PATHS.join('\n'));
+    const [orgName, setOrgName] = useState(initialDraft.orgName);
+    const [orgShortName, setOrgShortName] = useState(initialDraft.orgShortName);
+    const [region, setRegion] = useState(initialDraft.region);
+    const [teams, setTeams] = useState<OrgTeam[]>(initialDraft.teams);
+    const [subTeamParent, setSubTeamParent] = useState(initialDraft.subTeamParent);
+    const [subTeamsText, setSubTeamsText] = useState(initialDraft.subTeamsText);
+    const [regionsText, setRegionsText] = useState(initialDraft.regionsText);
+    const [pathsText, setPathsText] = useState(initialDraft.pathsText);
     const [adminId, setAdminId] = useState('admin');
     const [adminPw, setAdminPw] = useState('');
     const [adminPw2, setAdminPw2] = useState('');
@@ -73,12 +98,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
     const addTeam = () => setTeams(prev => [...prev, { name: '', code: '' }]);
     const removeTeam = (i: number) => setTeams(prev => prev.filter((_, idx) => idx !== i));
 
-    const canNext = (): boolean => {
-        if (step === 0) return orgName.trim().length > 0;
-        if (step === 1) return teams.length > 0 && teams.every(t => t.name.trim() && t.code.trim());
-        if (step === 2) return regionsText.trim().length > 0;
-        return true;
-    };
+    const canNext = (): boolean => canAdvanceSetupStep(step, { orgName, teams, regionsText });
 
     const handleFinish = async () => {
         setError('');
@@ -226,7 +246,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div><label className={labelCls}>지역 목록 (줄바꿈으로 구분) *</label>
-                                    <textarea className={inputCls + " h-48 resize-none"} value={regionsText} onChange={e => setRegionsText(e.target.value)} /></div>
+                                    <textarea className={inputCls + " h-48 resize-none"} value={regionsText} onChange={e => setRegionsText(e.target.value)} placeholder="시군구를 선택해 추가하거나 줄바꿈으로 직접 입력하세요" /></div>
                                 <div><label className={labelCls}>의뢰경로 목록 (줄바꿈으로 구분)</label>
                                     <textarea className={inputCls + " h-48 resize-none"} value={pathsText} onChange={e => setPathsText(e.target.value)} /></div>
                             </div>

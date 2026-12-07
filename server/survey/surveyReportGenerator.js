@@ -226,9 +226,40 @@ function extractScaleData(payload, scaleId) {
 
 export class SurveyReportGenerator {
     constructor(options = {}) {
-        this.institutionName = options.institutionName || '이천시정신건강복지센터';
-        this.centerEnglish = options.centerEnglish || 'Icheon Mental Health Center';
+        this.getInstitutionName = typeof options.getInstitutionName === 'function' ? options.getInstitutionName : null;
+        this.institutionName = typeof options.institutionName === 'string' ? options.institutionName.trim() : '';
+        this.centerEnglish = typeof options.centerEnglish === 'string' ? options.centerEnglish.trim() : '';
         this.systemName = options.systemName || 'Mind-ERP OS';
+    }
+
+    _resolveInstitutionName(overrideName) {
+        if (typeof overrideName === 'string' && overrideName.trim()) {
+            return overrideName.trim();
+        }
+        if (this.getInstitutionName) {
+            const dynamicName = this.getInstitutionName();
+            if (typeof dynamicName === 'string' && dynamicName.trim()) {
+                return dynamicName.trim();
+            }
+        }
+        return typeof this.institutionName === 'string' ? this.institutionName.trim() : '';
+    }
+
+    _formatHeaderTitle(institutionName, subtitle) {
+        return institutionName ? `${institutionName} | ${subtitle}` : subtitle;
+    }
+
+    _formatIssuerLabel(institutionName, centerEnglish) {
+        if (institutionName && centerEnglish) {
+            return `발급기관: ${institutionName} (${centerEnglish})`;
+        }
+        if (institutionName) {
+            return `발급기관: ${institutionName}`;
+        }
+        if (centerEnglish) {
+            return `발급기관: ${centerEnglish}`;
+        }
+        return '발급기관: 미설정';
     }
 
     /**
@@ -244,8 +275,16 @@ export class SurveyReportGenerator {
             referralId = '',
             payload = {},
             consentEvidence = {},
-            actorId = 'system'
+            actorId = 'system',
+            institutionName: overrideInstitutionName,
+            centerEnglish: overrideCenterEnglish
         } = params;
+
+        const institutionName = this._resolveInstitutionName(overrideInstitutionName);
+        const centerEnglish = typeof overrideCenterEnglish === 'string'
+            ? overrideCenterEnglish.trim()
+            : (typeof this.centerEnglish === 'string' ? this.centerEnglish.trim() : '');
+        const issuerLabel = this._formatIssuerLabel(institutionName, centerEnglish);
 
         const doc = new jsPDF({
             orientation: 'portrait',
@@ -294,7 +333,7 @@ export class SurveyReportGenerator {
         doc.rect(13, 13, 184, 18, 'F');
         doc.setTextColor(255, 255, 255);
         doc.setFontSize(13);
-        doc.text(`${this.institutionName} | 온라인 마음건강 선별검진 및 상담접수 결과지`, 18, 24);
+        doc.text(this._formatHeaderTitle(institutionName, '온라인 마음건강 선별검진 및 상담접수 결과지'), 18, 24);
 
         // Subtitle & Header Meta (Strictly excludes internalSurveyId / surveyId)
         doc.setTextColor(51, 65, 85);
@@ -501,7 +540,7 @@ export class SurveyReportGenerator {
         // Page 1 Footer
         doc.setFontSize(7.5);
         doc.setTextColor(148, 163, 184);
-        doc.text(`발급기관: ${this.institutionName} (${this.centerEnglish}) | [1 / 4 페이지]`, 18, 275);
+        doc.text(`${issuerLabel} | [1 / 4 페이지]`, 18, 275);
 
         // =========================================================================
         // PAGE 2: PHQ-9, GAD-7, ISI-K 상세 내역
@@ -517,7 +556,7 @@ export class SurveyReportGenerator {
         doc.rect(13, 13, 184, 14, 'F');
         doc.setTextColor(255, 255, 255);
         doc.setFontSize(11);
-        doc.text(`${this.institutionName} | 온라인 선별검진 세부 결과 (우울·불안·수면)`, 18, 22);
+        doc.text(this._formatHeaderTitle(institutionName, '온라인 선별검진 세부 결과 (우울·불안·수면)'), 18, 22);
 
         doc.setTextColor(71, 85, 105);
         doc.setFontSize(8.5);
@@ -732,7 +771,7 @@ export class SurveyReportGenerator {
 
         doc.setFontSize(7.5);
         doc.setTextColor(148, 163, 184);
-        doc.text(`발급기관: ${this.institutionName} (${this.centerEnglish}) | [2 / 4 페이지]`, 18, 275);
+        doc.text(`${issuerLabel} | [2 / 4 페이지]`, 18, 275);
 
         doc.addPage();
         doc.setFont('NotoSansKR', 'normal');
@@ -744,7 +783,7 @@ export class SurveyReportGenerator {
         doc.rect(13, 13, 184, 14, 'F');
         doc.setTextColor(255, 255, 255);
         doc.setFontSize(11);
-        doc.text(`${this.institutionName} | 온라인 선별검진 세부 결과 (정신병리·우울역학)`, 18, 22);
+        doc.text(this._formatHeaderTitle(institutionName, '온라인 선별검진 세부 결과 (정신병리·우울역학)'), 18, 22);
 
         doc.setTextColor(71, 85, 105);
         doc.setFontSize(8.5);
@@ -758,7 +797,7 @@ export class SurveyReportGenerator {
 
         doc.setFontSize(7.5);
         doc.setTextColor(148, 163, 184);
-        doc.text(`발급기관: ${this.institutionName} (${this.centerEnglish}) | [3 / 4 페이지]`, 18, 275);
+        doc.text(`${issuerLabel} | [3 / 4 페이지]`, 18, 275);
 
         doc.addPage();
         doc.setFont('NotoSansKR', 'normal');
@@ -771,7 +810,7 @@ export class SurveyReportGenerator {
         doc.rect(13, 13, 184, 14, 'F');
         doc.setTextColor(255, 255, 255);
         doc.setFontSize(11);
-        doc.text(`${this.institutionName} | 온라인 선별검진 세부 결과 (스트레스·자살행동선별)`, 18, 22);
+        doc.text(this._formatHeaderTitle(institutionName, '온라인 선별검진 세부 결과 (스트레스·자살행동선별)'), 18, 22);
 
         doc.setTextColor(71, 85, 105);
         doc.setFontSize(8.5);
@@ -926,7 +965,7 @@ export class SurveyReportGenerator {
         // Page 4 Footer
         doc.setFontSize(7.5);
         doc.setTextColor(148, 163, 184);
-        doc.text(`발급기관: ${this.institutionName} (${this.centerEnglish}) | [4 / 4 페이지]`, 18, 260);
+        doc.text(`${issuerLabel} | [4 / 4 페이지]`, 18, 260);
         doc.text(`발급자 ID: ${actorId} | 처리엔진: ${this.systemName} v3.1 | 문서식별자: ${reportUuid}`, 18, 265);
 
         // Output Buffer

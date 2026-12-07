@@ -2659,7 +2659,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 예산관리
                             </h1>
                             <p className="text-[10px] md:text-xs font-bold text-gray-400 tracking-widest mt-1 uppercase">
-                                {getOrgShortName()} Management
+                                {getOrgShortName().trim() ? `${getOrgShortName().trim()} Management` : 'Budget Management'}
                             </p>
                         </div>
                     </div>

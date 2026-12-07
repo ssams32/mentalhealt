@@ -37,8 +37,27 @@ export class SurveyImportRepository {
         this.sourceEnvironment = deps.sourceEnvironment || 'mock';
         this.attachmentsDir = deps.attachmentsDir || null;
         this.auditLogger = deps.auditLogger || null;
+        this.getDefaultRegion = typeof deps.getDefaultRegion === 'function' ? deps.getDefaultRegion : null;
+        this.defaultRegion = typeof deps.defaultRegion === 'string' ? deps.defaultRegion.trim() : '';
         // Campaign-specific Promise mutex for strict serial atomic execution (Calibration 2)
         this._campaignMutex = Promise.resolve();
+    }
+
+    _resolveDefaultRegion() {
+        if (this.getDefaultRegion) {
+            const dynamicRegion = this.getDefaultRegion();
+            if (typeof dynamicRegion === 'string' && dynamicRegion.trim()) {
+                return dynamicRegion.trim();
+            }
+        }
+        if (this.defaultRegion) {
+            return this.defaultRegion;
+        }
+        const settings = this.getData('Settings', null);
+        if (settings && typeof settings === 'object' && !Array.isArray(settings) && typeof settings.region === 'string' && settings.region.trim()) {
+            return settings.region.trim();
+        }
+        return '미입력';
     }
 
     _nowIso() {
@@ -1369,13 +1388,14 @@ export class SurveyImportRepository {
         let pendingReferralId = null;
         if (!isScreeningOnly && !isSbqrQuarantined && payload.contact && (payload.contact.clientName || payload.contact.phone)) {
             pendingReferralId = `pref_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+            const contactRegion = typeof payload.contact.region === 'string' ? payload.contact.region.trim() : '';
             const pendingEntry = {
                 id: pendingReferralId,
                 name: payload.contact.clientName || '온라인 설문 접수자',
                 phone: payload.contact.phone || '',
                 gender: payload.contact.gender || '미상',
                 birthDate: payload.contact.birthDate || '',
-                region: payload.contact.region || '이천시',
+                region: contactRegion || this._resolveDefaultRegion(),
                 problem: `[온라인 ${payload.assessmentId.toUpperCase()} 설문] 총점: ${payload.assessment?.totalScore ?? 'N/A'} (${payload.assessment?.severity ?? '미분류'})`,
                 reason: payload.contact.counselingRequestText || '온라인 자가검진 후 상담 신청 접수',
                 status: 'pending',

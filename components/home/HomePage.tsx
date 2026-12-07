@@ -176,10 +176,12 @@ const HomePage: React.FC<HomePageProps> = ({
             <div className="mb-[var(--space-7)] pl-1">
                 <div className="flex items-center gap-3 mb-6">
                     <div className="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center shadow-lg text-white font-black text-xl">
-                        {(getOrgShortName() || 'IC').slice(0, 2)}
+                        {(getOrgShortName().trim() || '센터').slice(0, 2)}
                     </div>
                     <div>
-                        <h2 className="text-sm font-bold text-indigo-600 uppercase tracking-widest">{getOrgShortName()}</h2>
+                        {getOrgShortName().trim() ? (
+                            <h2 className="text-sm font-bold text-indigo-600 uppercase tracking-widest">{getOrgShortName().trim()}</h2>
+                        ) : null}
                         <h1 className="text-[length:var(--font-3xl)] font-black text-slate-900 tracking-tight">의뢰관리 시스템 대시보드</h1>
                     </div>
                 </div>
@@ -275,7 +277,7 @@ const HomePage: React.FC<HomePageProps> = ({
                 <StatCard
                     title="이번 달 신규"
                     value={stats.thisMonth}
-                    subValue={`${getOrgShortName()} 당월 접수`}
+                    subValue={getOrgShortName().trim() ? `${getOrgShortName().trim()} 당월 접수` : '당월 접수'}
                     icon={TrendingUp}
                     color="indigo"
                     onClick={() => onNavigate('referrals')}

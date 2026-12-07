@@ -1,9 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Referral, SuicideAttempterReferral, Team, User } from '../../types';
 import { DIAGNOSIS_OPTIONS } from '../../constants';
-import { getSubTeamParent } from '../../services/orgConfig';
+import { getOrgName, getSubTeamParent } from '../../services/orgConfig';
 import { branchWordOf, mentionsBranch } from '../../utils/branchName';
 import { deduplicateReferrals, normalizeAge } from '../../utils/clientIdentity';
+import { todayKST } from '../../utils/date';
+import { buildReportsPrintSummary, resolveReportsBulkExport } from '../../utils/reportsExport';
 import {
     PieChart, Pie, Cell, Tooltip, Legend,
     BarChart, Bar, XAxis, YAxis, CartesianGrid,
@@ -14,12 +17,12 @@ import html2canvas from 'html2canvas';
 
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
-import { Printer, FileDown, LayoutDashboard, Calendar, Users, TrendingUp } from 'lucide-react';
+import { Printer, FileDown, LayoutDashboard, Calendar, Users, TrendingUp, AlertCircle, X, ClipboardList } from 'lucide-react';
 import { sanitizeExcelRows, sanitizeWorksheetStrings } from '../../utils/excelSanitize';
 import { apiClient } from '../../services/apiClient';
-import { AlertCircle, CheckCircle2, XCircle, ClipboardList } from 'lucide-react';
 import PerformanceReportView from './PerformanceReportView';
 import CaseMeetingReportView from './CaseMeetingReportView';
+import ReportsPrintSummary from './ReportsPrintSummary';
 
 // --- Constants ---
 const POLICE_REGEX = /경찰|지구대|파출소|112|117|치안|순찰|수사|형사|순경|경장|경사|경위|경감|경정/;
@@ -727,27 +730,19 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         }
     };
 
+    const [exportNotice, setExportNotice] = useState<string>('');
+
     const downloadExcel = (data: any[], fileName: string) => {
+        if (!Array.isArray(data) || data.length === 0) {
+            setExportNotice('내보낼 데이터가 없습니다.');
+            return;
+        }
         const ws = XLSX.utils.json_to_sheet(sanitizeExcelRows(data));
         sanitizeWorksheetStrings(ws as any);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
         const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
         saveAs(new Blob([wbout], { type: 'application/octet-stream' }), `${fileName}.xlsx`);
-    };
-
-    const handleBulkExportReferrals = async (records: Referral[]) => {
-        if (!isAdmin) return;
-        downloadExcel(records, '전체데이터');
-        try {
-            await apiClient.logActivity(
-                '통계 및 보고서',
-                '전체 데이터 엑셀 다운로드',
-                `전체데이터.xlsx (${records.length}건, 팀: ${selectedTeam})`
-            );
-        } catch (err) {
-            console.warn('감사 로그 전송 실패:', err);
-        }
     };
 
     const downloadTableAsExcel = (tableId: string, fileName: string) => {
@@ -763,10 +758,19 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
     const [showCaseMeetingReport, setShowCaseMeetingReport] = useState(false);
     const [selectedTeam, setSelectedTeam] = useState<string>('전체');
 
-    // 기간 필터 상태 (대시보드와 정합성을 위해 기본값은 빈 값 = 전체 기간)
     const [startDate, setStartDate] = useState<string>('');
     const [endDate, setEndDate] = useState<string>('');
     const [selectedSaStatsYear, setSelectedSaStatsYear] = useState<string>('');
+
+    useEffect(() => {
+        setExportNotice('');
+    }, [activeTab, selectedTeam, startDate, endDate]);
+
+    useEffect(() => {
+        if (!exportNotice) return undefined;
+        const timer = window.setTimeout(() => setExportNotice(''), 5000);
+        return () => window.clearTimeout(timer);
+    }, [exportNotice]);
 
     const periodReferrals = useMemo(() => {
         if (!referrals || referrals.length === 0) return [];
@@ -1322,8 +1326,76 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         return { data, totalRow, ageGroups };
     }, [filteredReferrals]);
 
-    // Chart wrappers removed from component body and moved to top level as memoized components
+    const handleBulkExport = async () => {
+        if (!isAdmin) return;
+        const plan = resolveReportsBulkExport({
+            activeTab,
+            selectedTeam,
+            branchTeam,
+            filteredReferrals,
+            filteredSaReferrals,
+        });
+        if (plan.kind === 'empty') {
+            setExportNotice(plan.message);
+            return;
+        }
+        setExportNotice('');
+        downloadExcel(plan.rows, plan.fileName);
+        try {
+            await apiClient.logActivity(
+                '통계 및 보고서',
+                plan.logAction,
+                plan.logDetail
+            );
+        } catch (err) {
+            console.warn('감사 로그 전송 실패:', err);
+        }
+    };
 
+    const printSummary = useMemo(
+        () =>
+            buildReportsPrintSummary({
+                centerName: getOrgName(),
+                activeTab,
+                selectedTeam,
+                branchTeam,
+                startDate,
+                endDate,
+                printedDate: todayKST(),
+                totalReferrals: filteredReferrals.length,
+                closedReferrals: filteredReferrals.filter(r => r.closureStatus === '종결').length,
+                suicideReferralsCount: filteredSaReferrals.length,
+                pathData,
+                teamData,
+                subTeamData,
+                criData,
+                diagnosisData,
+                regionData,
+                ageData,
+                genderData,
+                actionResultData,
+                suicideStats,
+            }),
+        [
+            activeTab,
+            selectedTeam,
+            branchTeam,
+            startDate,
+            endDate,
+            filteredReferrals,
+            filteredSaReferrals,
+            pathData,
+            teamData,
+            subTeamData,
+            criData,
+            diagnosisData,
+            regionData,
+            ageData,
+            genderData,
+            actionResultData,
+            suicideStats,
+        ]
+    );
 
     return (
         <div className="h-full w-full overflow-y-auto bg-[#f1f5f9]/50 p-6 md:p-10 custom-scrollbar lg:max-w-7xl lg:mx-auto">
@@ -1387,7 +1459,7 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                         </button>
                         {isAdmin && (
                             <button
-                                onClick={() => handleBulkExportReferrals(filteredReferrals)}
+                                onClick={handleBulkExport}
                                 className="flex items-center gap-3 px-6 py-4 bg-indigo-600 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-indigo-100 hover:bg-indigo-700 transition-all hover:-translate-y-1 active:scale-95"
                             >
                                 <FileDown size={20} />
@@ -1398,11 +1470,37 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                 </div>
             </div>
 
+            {exportNotice && (
+                <div
+                    role="alert"
+                    className="mb-8 px-5 py-3.5 bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl flex items-center justify-between gap-3 text-sm font-bold no-print"
+                >
+                    <div className="flex items-center gap-2">
+                        <AlertCircle size={18} className="text-amber-600 shrink-0" />
+                        <span>{exportNotice}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setExportNotice('')}
+                        aria-label="안내 닫기"
+                        className="p-1 rounded-lg text-amber-600 hover:bg-amber-100 transition-colors"
+                    >
+                        <X size={16} />
+                    </button>
+                </div>
+            )}
+
             {showCaseMeetingReport && (
                 <CaseMeetingReportView referrals={referrals} suicideAttempters={suicideAttempterReferrals} onClose={() => setShowCaseMeetingReport(false)} />
             )}
             {showPerformanceReport && (
                 <PerformanceReportView referrals={referrals} suicideAttempters={suicideAttempterReferrals} onClose={() => setShowPerformanceReport(false)} />
+            )}
+            {!showCaseMeetingReport && !showPerformanceReport && typeof document !== 'undefined' && createPortal(
+                <div className="print-only">
+                    <ReportsPrintSummary summary={printSummary} />
+                </div>,
+                document.body
             )}
 
             {/* Quick Stats Grid */}

@@ -94,8 +94,14 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({ centerName, c
     return (
         <div style={{ fontFamily: FONT, fontSize: 13, lineHeight: 1.6, color: '#000', maxWidth: 720, margin: '0 auto' }}>
             <div style={{ color: NAVY, fontWeight: 900, fontSize: 25, letterSpacing: -0.5, lineHeight: 1.45, textShadow: `0.4px 0.4px 0 ${NAVY}` }}>
-                <div>{year}년 {month}월 {centerName}</div>
-                <div style={{ textAlign: 'right' }}>및 자살예방센터 사례회의 결과보고</div>
+                {centerName.trim() ? (
+                    <>
+                        <div>{year}년 {month}월 {centerName.trim()}</div>
+                        <div style={{ textAlign: 'right' }}>및 자살예방센터 사례회의 결과보고</div>
+                    </>
+                ) : (
+                    <div>{year}년 {month}월 사례회의 결과보고</div>
+                )}
             </div>
 
             <SectionTitle numeral="Ⅰ">목적</SectionTitle>

@@ -354,7 +354,7 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
             {plan && createPortal(
                 <div className="print-only" style={{ fontFamily: "'맑은 고딕','Malgun Gothic',sans-serif", fontSize: '10pt', color: '#000' }}>
                     <h1 style={{ textAlign: 'center', fontSize: '18pt', fontWeight: 700, margin: '0 0 4mm' }}>재물조사 결과표</h1>
-                    <p style={{ margin: '0 0 1mm' }}>{getOrgName()} · {plan.name}</p>
+                    <p style={{ margin: '0 0 1mm' }}>{getOrgName().trim() ? `${getOrgName().trim()} · ${plan.name}` : plan.name}</p>
                     <p style={{ margin: '0 0 4mm' }}>조사 기간: {dateOf(plan.startedAt)} ~ {dateOf(plan.completedAt) || '진행 중'}</p>
                     <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '5mm', textAlign: 'center' }}>
                         <thead>

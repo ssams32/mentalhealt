@@ -28,7 +28,14 @@ export class SurveyReferralService {
         this.getData = deps.getData;
         this.persistData = deps.persistData;
         this.attachmentsDir = deps.attachmentsDir;
-        this.reportGenerator = deps.reportGenerator || new SurveyReportGenerator();
+        this.reportGenerator = deps.reportGenerator || new SurveyReportGenerator({
+            getInstitutionName: () => {
+                const settings = this.getData('Settings', null);
+                return settings && typeof settings === 'object' && !Array.isArray(settings)
+                    ? (settings.orgName || '')
+                    : '';
+            }
+        });
         this.getUsers = deps.getUsers || (() => []);
         this.teamCodeOf = deps.teamCodeOf;
         this.defaultTeam = deps.defaultTeam;

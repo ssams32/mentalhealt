@@ -48,17 +48,22 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, users }) => {
         }
     };
 
+    const shortName = getOrgShortName().trim();
+    const fullName = getOrgName().trim();
+
     return (
         <div className="min-h-screen flex items-center justify-center ios-mesh-bg relative overflow-hidden font-sans">
             <div className="w-full max-w-md p-6 relative z-10">
                 <div className="glass rounded-[2.5rem] shadow-2xl p-10 text-center relative overflow-hidden border border-white/60">
                     <div className="mb-12">
                         <h1 className="text-3xl font-extrabold tracking-tight mb-2 text-slate-800">
-                            {getOrgShortName()} 의뢰관리 대장
+                            {shortName ? `${shortName} 의뢰관리 대장` : '의뢰관리 대장'}
                         </h1>
-                        <p className="text-slate-500 text-sm font-medium">
-                            {getOrgName()}
-                        </p>
+                        {fullName && (
+                            <p className="text-slate-500 text-sm font-medium">
+                                {fullName}
+                            </p>
+                        )}
                     </div>
 
                     <form onSubmit={handleLogin} className="space-y-5">

@@ -79,12 +79,12 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
                         <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-3">
                                 <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center shadow-lg text-white font-black text-lg shrink-0">
-                                    {(getOrgShortName() || 'IC').slice(0, 2)}
+                                    {(getOrgShortName().trim() || '센터').slice(0, 2)}
                                 </div>
                                 {!isCollapsed && (
                                     <div className="animate-entrance">
                                         <h2 className="text-lg font-black text-slate-900 tracking-tight leading-none">
-                                            {getOrgShortName()}<br />
+                                            {getOrgShortName().trim() ? <>{getOrgShortName().trim()}<br /></> : null}
                                             <span className="text-[var(--brand-primary)]">의뢰관리</span>
                                         </h2>
                                     </div>

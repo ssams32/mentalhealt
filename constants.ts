@@ -20,7 +20,6 @@ export const STAFF_LIST: Staff[] = [
 ];
 
 
-export const ICHEON_REGIONS = ["장호원읍", "부발읍", "신둔면", "백사면", "호법면", "마장면", "대월면", "모가면", "설성면", "율면", "창전동", "증포동", "중리동", "관고동", "기타"];
 export const DIAGNOSIS_OPTIONS = ['우울증', '조현병', '조울증', '물질중독', '불안장애', '아동기정신질환 및 정신건강문제', '행위중독', '치매', '구분하기 어려움', '기타질환'];
 export const CRI_LEVELS: Record<'a' | 'b' | 'c' | 'd' | 'e', string> = { a: 'A등급(위기)', b: 'B등급(고위험)', c: 'C등급(중위험)', d: 'D등급(저위험)', e: 'E등급(관찰)' };
 export const GENDER_OPTIONS: ('남성' | '여성' | '기타')[] = ['남성', '여성', '기타'];

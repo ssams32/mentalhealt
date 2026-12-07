@@ -229,7 +229,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 requestAgency: referralData.requestAgency || referralData.agency || '',
                 requesterName: referralData.requesterName || (referralData as any).requestorName || '',
                 requestorName: referralData.requesterName || (referralData as any).requestorName || '',
-                region: detectedRegion || referralData.region || getRegions()[0]
+                region: detectedRegion || referralData.region || getRegions()[0] || ''
             });
 
             setPreviewFile(null);
@@ -248,7 +248,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 requestDate: todayKST(),
                 referralPath: defaultReferralPath,
                 team: defaultTeam,
-                region: getRegions()[0],
+                region: getRegions()[0] || '',
                 closureStatus: '미종결',
                 diagnosisProtectionRequest: false,
                 writtenRequest: false,
@@ -933,8 +933,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                     </div>
                     <div className="col-span-2 lg:col-span-2">
                         <label className={`${labelClass} text-rose-800`}>거주 지역 <span className="text-rose-500">*</span></label>
-                        <select name="region" value={formData.region || getRegions()[0]} onChange={handleInputChange} className={`${inputClass} border-rose-200 focus:ring-rose-500/20 shadow-sm`}>
-                            {getRegions().map(r => <option key={r} value={r}>{r}</option>)}
+                        <select name="region" value={formData.region || getRegions()[0] || ''} onChange={handleInputChange} className={`${inputClass} border-rose-200 focus:ring-rose-500/20 shadow-sm`}>
+                            {getRegions().length > 0 ? getRegions().map(r => <option key={r} value={r}>{r}</option>) : <option value="">미지정</option>}
                         </select>
                     </div>
 
