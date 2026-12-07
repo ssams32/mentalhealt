@@ -61,7 +61,6 @@ sudo docker run -d \
   -e REPO_USER=YOUR_GITHUB_USERNAME \
   -e REPO_PASS=your_github_token \
   containrrr/watchtower \
-  --cleanup \
   --include-stopped \
   --interval 86400 \
   referral-system-v3
@@ -71,9 +70,76 @@ sudo docker run -d \
 - `--interval 86400`: 24시간마다 업데이트 여부를 체크합니다 (초 단위).
 - `referral-system-v3`: `docker-compose.yml`에 설정된 `container_name`입니다.
 
+> **옛 이미지 보존 (롤백용)**: 문제 생긴 업데이트에서 손으로 이전 이미지로 되돌릴 수 있게 `--cleanup`을 쓰지 않습니다 (Watchtower에는 자동 롤백 기능이 없습니다). 대신 한 달에 한 번 정도 아래 명령으로 30일 지난 이미지를 정리하세요.
+>
+> ```bash
+> sudo docker image prune -a --filter "until=720h" --force
+> ```
+
 ---
 
-## 5. 최종 확인 (Troubleshooting)
+## 5. Watchtower 업데이트 알림 설정 (이메일 / Slack / Telegram)
+
+실제 비밀번호·웹훅 주소·봇 토큰은 `docker-compose.yml`(또는 `docker-compose.deploy.yml`)에 직접 적지 않고, 같은 폴더의 `.env` 파일(저장소 커밋 제외)에 넣어 주입합니다.
+
+### 1) `.env` 파일 생성 및 권한 제한
+```bash
+cd /volume2/docker/imhc
+sudo touch .env
+sudo chmod 600 .env
+```
+
+### 2) 채널별 필수 환경변수 (`.env`에 택 1 입력)
+
+공통 선택 변수:
+- `WATCHTOWER_NOTIFICATIONS_HOSTNAME`: 알림 제목에 표시할 서버 식별 이름 (예: `icheon-nas`)
+- `WATCHTOWER_NOTIFICATION_REPORT=true`: 업데이트 성공·실패 요약 리포트 형식 사용
+
+#### 채널 1 — 이메일 (SMTP)
+`.env` 예시:
+```dotenv
+WATCHTOWER_NOTIFICATIONS_HOSTNAME=icheon-nas
+WATCHTOWER_NOTIFICATION_EMAIL_FROM=여기에_발신_이메일_입력
+WATCHTOWER_NOTIFICATION_EMAIL_TO=여기에_수신_이메일_입력
+WATCHTOWER_NOTIFICATION_EMAIL_SERVER=여기에_SMTP_서버주소_입력
+WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT=587
+WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER=여기에_SMTP_계정_입력
+WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD=여기에_SMTP_비밀번호_입력
+WATCHTOWER_NOTIFICATION_EMAIL_SUBJECTTAG=IMHC-NAS
+```
+`docker-compose.yml`의 `watchtower.environment`에서 `[공통]` 및 `[채널 1: 이메일(SMTP)]` 블록의 주석(`#`)을 해제합니다.
+
+#### 채널 2 — Slack (Incoming Webhook)
+`.env` 예시:
+```dotenv
+WATCHTOWER_NOTIFICATIONS_HOSTNAME=icheon-nas
+WATCHTOWER_NOTIFICATION_SLACK_HOOK_URL=여기에_슬랙_웹훅_주소_입력
+WATCHTOWER_NOTIFICATION_SLACK_IDENTIFIER=referral-watchtower
+```
+`docker-compose.yml`의 `watchtower.environment`에서 `[공통]` 및 `[채널 2: Slack(웹훅)]` 블록의 주석(`#`)을 해제합니다.
+
+#### 채널 3 — Telegram (봇 토큰 + 채팅 ID, Shoutrrr 방식)
+`.env` 예시:
+```dotenv
+WATCHTOWER_NOTIFICATIONS_HOSTNAME=icheon-nas
+WATCHTOWER_NOTIFICATION_URL=telegram://여기에_텔레그램_봇토큰_입력@telegram?chats=여기에_채팅ID_또는_@채널명_입력
+```
+`docker-compose.yml`의 `watchtower.environment`에서 `[공통]` 및 `[채널 3: Telegram]` 블록(`WATCHTOWER_NOTIFICATIONS=shoutrrr`, `WATCHTOWER_NOTIFICATION_URL=${WATCHTOWER_NOTIFICATION_URL}`)의 주석(`#`)을 해제합니다.
+
+> [!TIP]
+> 두 개 이상의 채널로 동시에 알림을 보내려면 `[채널 3]`의 `shoutrrr` 방식을 켜고, `WATCHTOWER_NOTIFICATION_URL`에 Shoutrrr URL(`smtp://...`, `slack://...`, `telegram://...`)을 공백으로 구분해 넣습니다.
+
+### 3) 적용 및 수신 확인
+```bash
+cd /volume2/docker/imhc
+sudo docker compose up -d watchtower
+sudo docker logs --tail 30 watchtower
+```
+Watchtower는 기본적으로 시작할 때 시작 알림 메시지를 1회 발송하므로, 재기동 직후 선택한 채널로 시작 알림이 도착하는지와 로그에 `Failed to send shoutrrr notification` 오류가 없는지 확인합니다.
+
+---
+
+## 6. 최종 확인 (Troubleshooting)
 
 ### 컨테이너 상태 확인
 ```bash
