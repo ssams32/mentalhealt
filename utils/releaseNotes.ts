@@ -9,7 +9,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.3.6';
+export const APP_VERSION = '3.4.0';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -18,6 +18,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-07',
+        changes: [
+            '홈 화면 위쪽 신규 의뢰 배너를 없애고 하단 알림으로 합쳤습니다.',
+        ],
+    },
+    {
+        version: '3.3.6',
         date: '2026-12-07',
         changes: [
             '메일로 받은 의뢰 검토 화면에서 근거가 항목마다 짧게 나오도록 고쳤습니다.',
