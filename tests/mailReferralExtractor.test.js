@@ -145,6 +145,53 @@ describe('extractReferral: edge cases', () => {
     });
 });
 
+describe('extractReferral: evidence narrowing', () => {
+    it('narrows each field evidence to its matched label-value span on a single-line PDF paragraph', () => {
+        const singleLinePdf = [
+            '# 의뢰서 (테스트용)',
+            '',
+            '아래 내용은 테스트용 가짜 정보입니다. 성명: 홍길동 생년월일: 1990-01-01 연락처: 010-0000-0000 주소: 경기도 이천시 테스트로 123 의뢰기관: 테스트보건소 의뢰사유: 우울감 지속으로 인한 상담 의뢰 담당자: 김테스트 의뢰일: 2026-12-05',
+        ].join('\n');
+        const { evidence } = fromText(singleLinePdf, '테스트-의뢰서.pdf');
+
+        assert.deepEqual(evidence.name, { source: '테스트-의뢰서.pdf', text: '성명: 홍길동' });
+        assert.deepEqual(evidence.birthDate, { source: '테스트-의뢰서.pdf', text: '생년월일: 1990-01-01' });
+        assert.deepEqual(evidence.age, evidence.birthDate);
+        assert.deepEqual(evidence.phone, { source: '테스트-의뢰서.pdf', text: '연락처: 010-0000-0000' });
+        assert.deepEqual(evidence.address, { source: '테스트-의뢰서.pdf', text: '주소: 경기도 이천시 테스트로 123' });
+        assert.deepEqual(evidence.agency, { source: '테스트-의뢰서.pdf', text: '의뢰기관: 테스트보건소' });
+        assert.deepEqual(evidence.reason, { source: '테스트-의뢰서.pdf', text: '의뢰사유: 우울감 지속으로 인한 상담' });
+        assert.deepEqual(evidence.requesterName, { source: '테스트-의뢰서.pdf', text: '의뢰 담당자: 김테스트' });
+        assert.deepEqual(evidence.requestDate, { source: '테스트-의뢰서.pdf', text: '의뢰일: 2026-12-05' });
+
+        for (const entry of Object.values(evidence)) {
+            assert.ok(entry.text.length <= 30, `expected <= 30 chars, got ${entry.text.length}: ${entry.text}`);
+            assert.equal(entry.text.includes('아래 내용은'), false);
+        }
+    });
+
+    it('keeps short table row and multi-line evidence while narrowing wide table rows and isolating masked RRNs', () => {
+        const tableResult = fromText(PDF_TABLE);
+        assert.equal(tableResult.evidence.name.text, '| 성명 | 홍길동 | 성별 | 남 |');
+        assert.equal(tableResult.evidence.address.text, '| 주소 | 경기도 | 이천시 부발읍 | 경충대로 1 |');
+        assert.equal(tableResult.evidence.reason.text, '| 의뢰사유 자살 | 시도 후 | 귀가 조치, | 우울감 호소 |');
+
+        const wideTable = '| 성명 | 홍길동 | 생년월일 | 1990-01-01 | 연락처 | 010-0000-0000 | 주소 | 경기도 이천시 테스트로 123 | 의뢰기관 | 테스트보건소 |';
+        const wideResult = fromText(wideTable);
+        assert.equal(wideResult.evidence.name.text, '| 성명 | 홍길동 |');
+        assert.equal(wideResult.evidence.address.text, '| 주소 | 경기도 이천시 테스트로 123 |');
+
+        const hwpResult = fromText('의뢰사유\n수면 곤란,\n우울감 호소\n비고 가가가', 'attachment-1.hwp');
+        assert.equal(hwpResult.evidence.reason.text, '의뢰사유\n수면 곤란,\n우울감 호소');
+
+        const rrnParagraph = fromText('성명: 홍길동 주민등록번호: 850312-2345678 연락처: 010-1234-5678');
+        assert.equal(rrnParagraph.evidence.name.text, '성명: 홍길동');
+        assert.equal(rrnParagraph.evidence.birthDate.text, '주민등록번호: 850312-*******');
+        assert.equal(rrnParagraph.evidence.phone.text, '연락처: 010-1234-5678');
+        assert.equal(JSON.stringify(rrnParagraph).includes('2345678'), false);
+    });
+});
+
 describe('classifyReferralPath', () => {
     it('maps agency names to the ledger referral paths', () => {
         assert.equal(classifyReferralPath('이천시 보건소'), '보건소');

@@ -18,6 +18,7 @@ const FIELD_LABELS = {
 const STOP_LABELS = ['보호자연락처', '보호자', '관계', '비고', '특이사항', '서명', '진단명', '기타사항', '첨부'];
 const MULTI_VALUE_FIELDS = new Set(['address', 'reason']);
 const MAX_FOLLOWING_LINES = 10;
+const MAX_TABLE_ROW_EVIDENCE = 80;
 const REQUIRED_FOR_REVIEW = ['name', 'phone', 'age', 'gender', 'address', 'agency', 'reason'];
 
 const HIGH_PRIORITY_LABELS = new Set([
@@ -54,6 +55,17 @@ function labelAt(text, index, atCellStart) {
     return null;
 }
 
+function cleanSegmentSpan(span) {
+    let trimmed = span.replace(/[\s,;/(]+$/, '').trim();
+    const opens = (trimmed.match(/\(/g) || []).length;
+    let closes = (trimmed.match(/\)/g) || []).length;
+    while (closes > opens && trimmed.endsWith(')')) {
+        trimmed = trimmed.slice(0, -1).trimEnd();
+        closes -= 1;
+    }
+    return trimmed;
+}
+
 function cellSegments(cell) {
     const marks = [];
     for (let i = 0; i < cell.length; i += 1) {
@@ -67,22 +79,29 @@ function cellSegments(cell) {
     }
     const segments = [];
     const lead = cell.slice(0, marks[0]?.start ?? cell.length).trim();
-    if (lead) segments.push({ field: undefined, rest: lead });
+    if (lead) segments.push({ field: undefined, rest: lead, raw: lead });
+    const inMultiSegmentCell = (lead ? 1 : 0) + marks.length > 1;
     marks.forEach((mark, k) => {
-        const rest = cell.slice(mark.end, marks[k + 1]?.start ?? cell.length).replace(/^\s*[:：]?\s*/, '').replace(/[\s,;/]+$/, '');
-        segments.push({ field: mark.field, priority: mark.priority ?? 1, isLabel: true, rest });
+        const nextStart = marks[k + 1]?.start ?? cell.length;
+        const raw = cleanSegmentSpan(cell.slice(mark.start, nextStart));
+        const rest = cell.slice(mark.end, nextStart).replace(/^\s*[:：]?\s*/, '').replace(/[\s,;/]+$/, '');
+        segments.push({ field: mark.field, priority: mark.priority ?? 1, isLabel: true, rest, raw, inMultiSegmentCell });
     });
     return segments;
 }
 
-function splitCells(line) {
-    const trimmed = line.trim().replace(/^#+\s*/, '');
-    if (/^\|?\s*:?-{3,}/.test(trimmed)) return [];
-    const cells = trimmed.startsWith('|') ? trimmed.replace(/^\||\|$/g, '').split('|') : trimmed.split('\t');
-    return cells.map(cell => cell.trim()).filter(Boolean);
+function tokenizeLine(line) {
+    const raw = line.trim();
+    const withoutHeading = raw.replace(/^#+\s*/, '');
+    if (/^\|?\s*:?-{3,}/.test(withoutHeading)) return { raw, isTable: false, items: [] };
+    const isTable = withoutHeading.startsWith('|');
+    const cells = (isTable ? withoutHeading.replace(/^\||\|$/g, '').split('|') : withoutHeading.split('\t'))
+        .map(cell => cell.trim())
+        .filter(Boolean);
+    return { raw, isTable, items: cells.flatMap(cellSegments) };
 }
 
-const tokenize = (text) => text.split('\n').map(line => ({ raw: line.trim(), items: splitCells(line).flatMap(cellSegments) }));
+const tokenize = (text) => text.split('\n').map(tokenizeLine);
 
 function valueFor(lines, lineIndex, itemIndex, field) {
     const items = lines[lineIndex].items;
@@ -92,7 +111,7 @@ function valueFor(lines, lineIndex, itemIndex, field) {
         parts.push(items[j].rest);
         j += 1;
     }
-    if (parts.length > 0) return { value: parts.join(' '), lastLine: lineIndex };
+    if (parts.length > 0) return { value: parts.join(' '), lastLine: lineIndex, lastItem: j - 1 };
     if (itemIndex !== items.length - 1) return null;
 
     const following = [];
@@ -104,7 +123,27 @@ function valueFor(lines, lineIndex, itemIndex, field) {
         k += 1;
         if (!MULTI_VALUE_FIELDS.has(field)) break;
     }
-    return following.length > 0 ? { value: following.join('\n'), lastLine: k - 1 } : null;
+    return following.length > 0 ? { value: following.join('\n'), lastLine: k - 1, lastItem: itemIndex } : null;
+}
+
+function evidenceTextFor(lines, lineIndex, itemIndex, found) {
+    const firstLine = lines[lineIndex];
+    const item = firstLine.items[itemIndex];
+    if (
+        firstLine.isTable
+        && firstLine.raw.length <= MAX_TABLE_ROW_EVIDENCE
+        && !item.inMultiSegmentCell
+        && found.lastLine === lineIndex
+    ) {
+        return firstLine.raw;
+    }
+    const matchedItems = firstLine.items.slice(itemIndex, found.lastItem + 1).map(entry => entry.raw);
+    const firstLineSpan = firstLine.isTable && !item.inMultiSegmentCell
+        ? `| ${matchedItems.join(' | ')} |`
+        : matchedItems.join(' ');
+    if (found.lastLine === lineIndex) return firstLineSpan;
+    const followingLines = lines.slice(lineIndex + 1, found.lastLine + 1).map(line => line.raw);
+    return [firstLineSpan, ...followingLines].join('\n');
 }
 
 function isValidDate(y, m, d) {
@@ -179,7 +218,7 @@ export function extractReferral({ documents, receivedAt }) {
             const found = valueFor(lines, lineIndex, itemIndex, item.field);
             if (!found) return;
             const itemPriority = item.priority ?? 1;
-            const sourceText = maskRrn(lines.slice(lineIndex, found.lastLine + 1).map(l => l.raw).join('\n')).slice(0, 300);
+            const sourceText = maskRrn(evidenceTextFor(lines, lineIndex, itemIndex, found)).slice(0, 300);
             for (const [field, value] of Object.entries(NORMALIZERS[item.field](found.value))) {
                 if (value === undefined) continue;
                 const currentPriority = priorities[field] ?? 0;
