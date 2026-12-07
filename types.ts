@@ -1381,11 +1381,14 @@ export interface ExcelEmergency {
     assignee: string;
 }
 
+export type ContactsByAssignee = Record<string, Record<string, Partial<Record<ContactMethod, number>>>>;
+
 /** Figures kept from the analysed Excel files for the case-meeting report; names are masked. */
 export interface CaseMeetingSource {
     contacts: Record<string, Partial<Record<CaseGroup, Partial<Record<ContactMethod, number>>>>>;
+    contactsByAssignee?: ContactsByAssignee;
     roster: Pick<MemberSheetEntry, 'program' | 'birthDate' | 'gender'>[];
-    discharges: Pick<MemberSheetEntry, 'program' | 'date'>[];
+    discharges: (Pick<MemberSheetEntry, 'program' | 'date'> & { assignee?: string })[];
     emergencies: ExcelEmergency[];
 }
 

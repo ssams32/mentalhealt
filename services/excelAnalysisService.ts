@@ -9,7 +9,7 @@ import {
     FileCountDiagnostics
 } from '../types';
 import { ISP_NEED_LABELS, normalizePersonName } from '../utils/briefingUtils';
-import { addContact, caseGroupOf, maskName, parseMemberSheet, parseRegistrationSheet } from '../utils/caseMeetingReport';
+import { addAssigneeContact, addContact, caseGroupOf, maskName, parseMemberSheet, parseRegistrationSheet } from '../utils/caseMeetingReport';
 import type { CaseMeetingSource, ContactMethod } from '../types';
 import { resolveColumnsByTitles, resolveSessionColumns, SessionField } from '../utils/sessionColumns';
 import { createCrossFileDuplicateCheck } from '../utils/crossFileDuplicates';
@@ -371,7 +371,7 @@ export const analyzeAllFiles = async (
         fileLabel, totalRows: 0, counted: 0, absentCounted: 0,
         dropNoCounselor: 0, dropCounselorNotInTeam: 0, dropBadDate: 0, dropTypeUnknown: 0, dropDuplicate: 0
     });
-    const caseMeeting: CaseMeetingSource = { contacts: {}, roster: [], discharges: [], emergencies: [] };
+    const caseMeeting: CaseMeetingSource = { contacts: {}, contactsByAssignee: {}, roster: [], discharges: [], emergencies: [] };
 
     const diagIndividual = newDiag('1.개별상담');
     const diagResource = newDiag('2.자원조정');
@@ -482,6 +482,9 @@ export const analyzeAllFiles = async (
             if (method) {
                 const group = caseGroupOf({ department: counselorMap[counselor], division: String(titled('division') ?? (row._columns ? '' : row['C']) ?? '') });
                 addContact(caseMeeting.contacts, { date: isoDate, group, method });
+                if (caseMeeting.contactsByAssignee) {
+                    addAssigneeContact(caseMeeting.contactsByAssignee, { date: isoDate, assignee: counselor, method });
+                }
             }
             if (isEmergency) {
                 caseMeeting.emergencies.push({
@@ -995,7 +998,7 @@ export const analyzeAllFiles = async (
             );
             caseMeeting.discharges.push(
                 ...parseMemberSheet(await readSheetRows(ledger, '퇴록_리스트'), '퇴록일')
-                    .map(({ program, date }) => ({ program, date }))
+                    .map(({ assignee, program, date }) => ({ assignee, program, date }))
             );
         }
 

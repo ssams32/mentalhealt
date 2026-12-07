@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -14,8 +16,39 @@ const tmpFile = path.join(tmpDir, 'caseMeetingReport.mjs');
 fs.writeFileSync(tmpFile, outputText);
 const {
     programOf, maskName, buildCaseMeetingReport, caseManagementTotals, parseRegistrationSheet,
-    caseGroupOf, parseMemberSheet, addContact, buildCaseManagementAuto, emergencyCandidatesOf, selectedEmergencyKeys,
+    caseGroupOf, parseMemberSheet, addContact, addAssigneeContact, buildCaseManagementAuto,
+    UNASSIGNED_TEAM, resolveTeamForAssignee, buildTeamCaseManagementSummary,
+    emptyCaseManagementNumbers, emergencyCandidatesOf, selectedEmergencyKeys,
 } = await import(pathToFileURL(tmpFile).href);
+const docSrc = fs.readFileSync(path.join(__dirname, '../components/reports/CaseMeetingDocument.tsx'), 'utf8');
+const docTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'case-meeting-doc-'));
+fs.symlinkSync(path.join(__dirname, '../node_modules'), path.join(docTmpDir, 'node_modules'), 'dir');
+fs.mkdirSync(path.join(docTmpDir, 'utils'), { recursive: true });
+fs.mkdirSync(path.join(docTmpDir, 'components/reports'), { recursive: true });
+fs.writeFileSync(path.join(docTmpDir, 'types.mjs'), 'export {};');
+fs.writeFileSync(path.join(docTmpDir, 'utils/caseMeetingReport.mjs'), outputText);
+const perfSrc = fs.readFileSync(path.join(__dirname, '../utils/performanceReport.ts'), 'utf8');
+const perfTranspiled = ts.transpileModule(perfSrc, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText
+    .replace('../types', '../types.mjs');
+fs.writeFileSync(path.join(docTmpDir, 'utils/performanceReport.mjs'), perfTranspiled);
+const chartsSrc = fs.readFileSync(path.join(__dirname, '../components/reports/ReportCharts.tsx'), 'utf8');
+const chartsTranspiled = ts.transpileModule(chartsSrc, {
+    fileName: 'ReportCharts.tsx',
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
+}).outputText;
+fs.writeFileSync(path.join(docTmpDir, 'components/reports/ReportCharts.mjs'), chartsTranspiled);
+const docTranspiled = ts.transpileModule(docSrc, {
+    fileName: 'CaseMeetingDocument.tsx',
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
+}).outputText
+    .replace('../../types', '../../types.mjs')
+    .replace('../../utils/caseMeetingReport', '../../utils/caseMeetingReport.mjs')
+    .replace('../../utils/performanceReport', '../../utils/performanceReport.mjs')
+    .replace('./ReportCharts', './ReportCharts.mjs');
+const docTmpFile = path.join(docTmpDir, 'components/reports/CaseMeetingDocument.mjs');
+fs.writeFileSync(docTmpFile, docTranspiled);
+const { default: CaseMeetingDocument } = await import(pathToFileURL(docTmpFile).href);
+fs.rmSync(docTmpDir, { recursive: true, force: true });
 fs.rmSync(tmpDir, { recursive: true, force: true });
 const ICHEON = {
     teams: [
@@ -323,5 +356,310 @@ describe('emergency candidates', () => {
         const keys = candidates.map(c => c.key);
         assert.deepEqual(selectedEmergencyKeys(candidates, { emergencyRefNos: [], emergencyExcluded: [] }), keys.slice(1));
         assert.deepEqual(selectedEmergencyKeys(candidates, { emergencyRefNos: ['R-1'], emergencyExcluded: [keys[2]] }), [keys[0], keys[1], keys[3]]);
+    });
+});
+
+describe('buildTeamCaseManagementSummary', () => {
+    const defaultTeams = ['증진팀', '회복팀', '자살예방센터', '아동청소년'];
+    const users = [
+        { name: '김증진', team: '증진팀', status: 'active' },
+        { name: '이회복', team: '회복팀', status: 'suspended' },
+        { name: '이회복', team: '증진팀', status: 'active' },
+        { name: '박회복', team: '회복팀', status: 'active' },
+        { name: '최자살', team: '자살예방센터', status: 'active' },
+        { name: '정아청', team: '아동청소년', status: 'active' },
+        { name: '한옛팀', team: '폐지된팀', status: 'active' },
+    ];
+    const extraStaff = [
+        { name: '강파견', team: '회복팀' },
+    ];
+
+    it('matches team totals plus unassigned exactly to the 4·5·6 center-wide totals', () => {
+        const contacts = {};
+        const contactsByAssignee = {};
+        const recordSession = (date, assignee, group, method, count = 1) => {
+            for (let i = 0; i < count; i += 1) {
+                addContact(contacts, { date, group, method });
+                addAssigneeContact(contactsByAssignee, { date, assignee, method });
+            }
+        };
+
+        recordSession('2026-11-03', '김증진', 'adult', 'phone', 5);
+        recordSession('2026-11-04', '이회복', 'adult', 'visit', 2);
+        recordSession('2026-11-08', '박회복', 'adult', 'walkIn', 4);
+        recordSession('2026-11-10', '강파견', 'adult', 'online', 3);
+        recordSession('2026-11-12', '최자살', 'suicide', 'phone', 7);
+        recordSession('2026-11-15', '정아청', 'youth', 'visit', 6);
+        recordSession('2026-11-18', '', 'adult', 'phone', 2);
+        recordSession('2026-11-20', '미등록담당', 'suicide', 'walkIn', 1);
+        recordSession('2026-11-22', '한옛팀', 'adult', 'online', 1);
+        recordSession('2026-10-31', '김증진', 'adult', 'phone', 9);
+
+        const registrations = [
+            { assignee: '김증진', name: '가0가', gender: '남성', program: '청년', birthDate: '1999-01-01', registeredDate: '2026-11-02', diagnosis: '' },
+            { assignee: '박회복', name: '나0나', gender: '여성', program: '중증정신질환', birthDate: '1985-05-05', registeredDate: '2026-11-05', diagnosis: '' },
+            { assignee: '최자살', name: '다0다', gender: '여성', program: '자살예방', birthDate: '1992-03-03', registeredDate: '2026-11-11', diagnosis: '' },
+            { assignee: '정아청', name: '라0라', gender: '남', program: '아동·청소년', birthDate: '2013-07-07', registeredDate: '2026-11-14', diagnosis: '' },
+            { assignee: '', name: '마0마', gender: '남성', program: '중증정신질환', birthDate: '1970-01-01', registeredDate: '2026-11-19', diagnosis: '' },
+            { assignee: '없는직원', name: '바0바', gender: '여', program: '자살예방', birthDate: '1988-08-08', registeredDate: '2026-11-25', diagnosis: '' },
+            { assignee: '김증진', name: '사0사', gender: '남성', program: '청년', birthDate: '1999-01-01', registeredDate: '2026-10-30', diagnosis: '' },
+        ];
+
+        const source = {
+            contacts,
+            contactsByAssignee,
+            roster: [
+                { program: '중증정신질환', birthDate: '1980-01-01', gender: '남성' },
+                { program: '자살예방', birthDate: '1990-01-01', gender: '여성' },
+            ],
+            discharges: [
+                { assignee: '박회복', program: '중증정신질환', date: '2026-11-09' },
+                { assignee: '최자살', program: '자살예방', date: '2026-11-16' },
+                { assignee: '', program: '청년', date: '2026-11-27' },
+                { assignee: '박회복', program: '중증정신질환', date: '2026-10-15' },
+            ],
+            emergencies: [],
+        };
+
+        const auto = buildCaseManagementAuto({ source, registrations, month: '2026-11' });
+        const summary = buildTeamCaseManagementSummary({
+            source,
+            registrations,
+            month: '2026-11',
+            teams: defaultTeams,
+            users,
+            extraStaff,
+        });
+
+        assert.deepEqual(summary.rows.map(r => r.team), ['증진팀', '회복팀', '자살예방센터', '아동청소년', UNASSIGNED_TEAM]);
+
+        const rowOf = (team) => summary.rows.find(r => r.team === team);
+        assert.deepEqual(rowOf('증진팀'), {
+            team: '증진팀',
+            registered: 1,
+            registeredMale: 1,
+            registeredFemale: 0,
+            discharged: 0,
+            contacts: 7,
+            phone: 5,
+            online: 0,
+            visit: 2,
+            walkIn: 0,
+        });
+        assert.deepEqual(rowOf('회복팀'), {
+            team: '회복팀',
+            registered: 1,
+            registeredMale: 0,
+            registeredFemale: 1,
+            discharged: 1,
+            contacts: 7,
+            phone: 0,
+            online: 3,
+            visit: 0,
+            walkIn: 4,
+        });
+        assert.deepEqual(rowOf('자살예방센터'), {
+            team: '자살예방센터',
+            registered: 1,
+            registeredMale: 0,
+            registeredFemale: 1,
+            discharged: 1,
+            contacts: 7,
+            phone: 7,
+            online: 0,
+            visit: 0,
+            walkIn: 0,
+        });
+        assert.deepEqual(rowOf('아동청소년'), {
+            team: '아동청소년',
+            registered: 1,
+            registeredMale: 1,
+            registeredFemale: 0,
+            discharged: 0,
+            contacts: 6,
+            phone: 0,
+            online: 0,
+            visit: 6,
+            walkIn: 0,
+        });
+        assert.deepEqual(rowOf(UNASSIGNED_TEAM), {
+            team: UNASSIGNED_TEAM,
+            isUnassigned: true,
+            registered: 2,
+            registeredMale: 1,
+            registeredFemale: 1,
+            discharged: 1,
+            contacts: 4,
+            phone: 2,
+            online: 1,
+            visit: 0,
+            walkIn: 1,
+        });
+
+        const groups = ['adult', 'youth', 'suicide'];
+        const centerSum = (field) => groups.reduce((sum, g) => sum + (auto.numbers[g][field] ?? 0), 0);
+        const centerContacts = groups.reduce((sum, g) => sum + caseManagementTotals(auto.numbers[g]).contacts, 0);
+
+        for (const field of ['registered', 'registeredMale', 'registeredFemale', 'discharged', 'contacts', 'phone', 'online', 'visit', 'walkIn']) {
+            const sumAcrossRows = summary.rows.reduce((sum, r) => sum + r[field], 0);
+            assert.equal(sumAcrossRows, summary.total[field], `sum of rows must equal total for ${field}`);
+        }
+
+        assert.equal(summary.total.registered, centerSum('registered'));
+        assert.equal(summary.total.discharged, centerSum('discharged'));
+        assert.equal(summary.total.contacts, centerContacts);
+        assert.equal(summary.total.phone, centerSum('phone'));
+        assert.equal(summary.total.online, centerSum('online'));
+        assert.equal(summary.total.visit, centerSum('visit'));
+        assert.equal(summary.total.walkIn, centerSum('walkIn'));
+    });
+
+    it('uses whatever team list another centre configured without hardcoding default team names', () => {
+        const customTeams = ['정신건강증진팀', '만성사례관리팀', '생명존중팀'];
+        const customUsers = [
+            { name: '오사상', team: '만성사례관리팀', status: 'active' },
+            { name: '유생명', team: '생명존중팀', status: 'active' },
+        ];
+        const registrations = [
+            { assignee: '오사상', gender: '남성', registeredDate: '2026-11-03' },
+            { assignee: '유생명', gender: '여성', registeredDate: '2026-11-10' },
+            { assignee: '   ', gender: '남성', registeredDate: '2026-11-12' },
+        ];
+        const summary = buildTeamCaseManagementSummary({
+            source: null,
+            registrations,
+            month: '2026-11',
+            teams: customTeams,
+            users: customUsers,
+        });
+
+        assert.deepEqual(summary.rows.map(r => r.team), ['정신건강증진팀', '만성사례관리팀', '생명존중팀', UNASSIGNED_TEAM]);
+        assert.equal(summary.rows.some(r => defaultTeams.includes(r.team)), false);
+        assert.equal(summary.rows.find(r => r.team === '정신건강증진팀').registered, 0);
+        assert.equal(summary.rows.find(r => r.team === '만성사례관리팀').registered, 1);
+        assert.equal(summary.rows.find(r => r.team === '생명존중팀').registered, 1);
+        assert.equal(summary.rows.find(r => r.team === UNASSIGNED_TEAM).registered, 1);
+        assert.equal(summary.total.registered, 3);
+        assert.equal(summary.total.discharged, null);
+        assert.equal(summary.total.contacts, null);
+    });
+
+    it('recovers contacts from counselorPerformance for legacy snapshots only when totals match center contacts', () => {
+        const contacts = {};
+        addContact(contacts, { date: '2026-11-05', group: 'adult', method: 'phone' });
+        addContact(contacts, { date: '2026-11-06', group: 'suicide', method: 'visit' });
+        const legacySource = {
+            contacts,
+            roster: [],
+            discharges: [{ program: '청년', date: '2026-11-07' }],
+            emergencies: [],
+        };
+        const counselorPerformance = [
+            {
+                counselorName: '김증진',
+                allSessions: [
+                    { date: '2026-11-05', type: 'phone', category: 'individual' },
+                    { date: '2026-11-05', type: 'phone', category: 'general' },
+                ],
+            },
+            {
+                counselorName: '최자살',
+                allSessions: [{ date: '2026-11-06', type: 'visit', category: 'resource' }],
+            },
+        ];
+
+        const matched = buildTeamCaseManagementSummary({
+            source: legacySource,
+            registrations: [],
+            counselorPerformance,
+            month: '2026-11',
+            teams: defaultTeams,
+            users,
+        });
+        assert.equal(matched.rows.find(r => r.team === '증진팀').phone, 1);
+        assert.equal(matched.rows.find(r => r.team === '자살예방센터').visit, 1);
+        assert.equal(matched.total.contacts, 2);
+        assert.equal(matched.total.discharged, null);
+
+        const mismatchedPerf = [
+            {
+                counselorName: '김증진',
+                allSessions: [{ date: '2026-11-05', type: 'emergency', category: 'individual' }],
+            },
+        ];
+        const mismatched = buildTeamCaseManagementSummary({
+            source: legacySource,
+            registrations: [],
+            counselorPerformance: mismatchedPerf,
+            month: '2026-11',
+            teams: defaultTeams,
+            users,
+        });
+        assert.equal(mismatched.total.contacts, null);
+        assert.equal(mismatched.rows[0].phone, null);
+    });
+
+    it('maps sub-team staff entries to subTeamParent when configured', () => {
+        assert.equal(
+            resolveTeamForAssignee('남부담당', {
+                teams: ['증진팀', '남부분소'],
+                users: [{ name: '남부담당', team: '청년', status: 'active' }],
+                subTeamParent: '남부분소',
+                subTeams: ['회복', '청년'],
+            }),
+            '남부분소',
+        );
+    });
+
+    it('renders the team summary table after table 6 and before table 7 with configured teams and unassigned row', () => {
+        const customTeams = ['정신건강증진팀', '만성사례관리팀', '생명존중팀'];
+        const registrations = [
+            { assignee: '오사상', name: '홍0동', gender: '남성', program: '중증정신질환', birthDate: '1990-01-01', registeredDate: '2026-11-05', diagnosis: '' },
+            { assignee: '', name: '김0정', gender: '여성', program: '자살예방', birthDate: '1995-02-02', registeredDate: '2026-11-12', diagnosis: '' },
+        ];
+        const summary = buildTeamCaseManagementSummary({
+            source: null,
+            registrations,
+            month: '2026-11',
+            teams: customTeams,
+            users: [{ name: '오사상', team: '만성사례관리팀', status: 'active' }],
+        });
+        const computed = buildCaseMeetingReport({
+            referrals: [],
+            suicideAttempters: [],
+            registrations,
+            excelEmergencies: [],
+            month: '2026-11',
+            grouping: { teams: customTeams.map(name => ({ name, report: '' })), subTeamParent: '', subTeamReports: {} },
+        });
+        const html = renderToStaticMarkup(React.createElement(CaseMeetingDocument, {
+            centerName: '가상센터',
+            computed,
+            teamSummary: summary,
+            input: {
+                overview: { regularMeetings: '', advisoryMeetings: '', place: '', attendees: '', method: '' },
+                caseManagement: {
+                    adult: emptyCaseManagementNumbers(),
+                    youth: emptyCaseManagementNumbers(),
+                    suicide: emptyCaseManagementNumbers(),
+                },
+                emergencyRefNos: [],
+                emergencyExcluded: [],
+                emergencyNotes: {},
+            },
+            photos: [],
+            editable: false,
+            onInput: () => {},
+            onPhoto: () => {},
+        }));
+
+        const idx6 = html.indexOf('6. 11월 당반기말 자살 등록대상자 사례관리 현황');
+        const idxSummary = html.indexOf('팀별 사례관리 현황 요약 (11월)');
+        const idx7 = html.indexOf('7. 응급개입 현황');
+        assert.ok(idx6 > 0 && idxSummary > idx6 && idx7 > idxSummary);
+        assert.ok(html.includes('담당자 소속팀 기준'));
+        for (const team of [...customTeams, UNASSIGNED_TEAM, '합계']) {
+            assert.ok(html.includes(team), `expected rendered summary to include ${team}`);
+        }
     });
 });

@@ -1,6 +1,6 @@
 import React from 'react';
 import { CaseManagementNumbers, CaseMeetingOverview, CaseMeetingReportInput } from '../../types';
-import { AGE_BANDS, CaseMeetingReport, EmergencyCandidate, caseManagementTotals, selectedEmergencyKeys } from '../../utils/caseMeetingReport';
+import { AGE_BANDS, CaseMeetingReport, EmergencyCandidate, TeamCaseManagementSummary, buildTeamCaseManagementSummary, caseManagementTotals, selectedEmergencyKeys } from '../../utils/caseMeetingReport';
 import { MonthlyReferralCharts, emptyPerformanceReportCharts, monthDateRange } from '../../utils/performanceReport';
 import { AGE_BAR_CHART_COLOR, ReportBarChart, ReportPieChart } from './ReportCharts';
 
@@ -48,6 +48,7 @@ interface CaseMeetingDocumentProps {
     centerName: string;
     computed: CaseMeetingReport;
     monthlyCharts?: MonthlyReferralCharts;
+    teamSummary?: TeamCaseManagementSummary;
     input: CaseMeetingReportInput;
     photos: Photo[];
     editable: boolean;
@@ -59,7 +60,7 @@ interface CaseMeetingDocumentProps {
  * The monthly case-meeting report laid out like the centre's own form. With `editable` the
  * hand-entered parts are inputs; without it the same layout renders as plain text for printing.
  */
-const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({ centerName, computed, monthlyCharts, input, photos, editable, onInput, onPhoto }) => {
+const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({ centerName, computed, monthlyCharts, teamSummary, input, photos, editable, onInput, onPhoto }) => {
     const [year, month] = computed.month.split('-').map(Number);
     const chartSection: MonthlyReferralCharts = monthlyCharts ?? (() => {
         const { from, to, monthNumber, lastDay } = monthDateRange(computed.month);
@@ -70,6 +71,7 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({ centerName, c
         };
     })();
     const ageBarHeight = Math.max(160, chartSection.charts.age.length * 30 + 40);
+    const resolvedTeamSummary = teamSummary ?? buildTeamCaseManagementSummary({ source: null, registrations: [], month: computed.month, teams: [] });
     const selectedKeys = selectedEmergencyKeys(computed.emergencyCandidates, input);
     const selected = computed.emergencyCandidates.filter(candidate => selectedKeys.includes(candidate.key));
     const noteOf = (candidate: EmergencyCandidate) => ({
@@ -226,6 +228,8 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({ centerName, c
                     );
                 })}
 
+                <TeamCaseManagementTable month={month} summary={resolvedTeamSummary} />
+
                 <div style={{ ...Bar, background: PINK_BAR, textAlign: 'center' }}>7. 응급개입 현황 ({selected.length}건)</div>
                 <table style={{ ...table, margin: '-1px 0 -1px -1px', width: 'calc(100% + 2px)' }}>
                     <colgroup>{['6%', '13%', '9%', '12%', '19%', '7%', '17%', '11%', '6%'].map((width, i) => <col key={i} style={{ width }} />)}</colgroup>
@@ -358,6 +362,70 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({ centerName, c
                     </div>
                 </div>
             )}
+        </div>
+    );
+};
+
+const TEAM_SUMMARY_BAR = '#dce6f1';
+const TEAM_SUMMARY_HEAD = '#edf2f8';
+const TEAM_SUMMARY_WIDTHS = ['18%', '8%', '8%', '8%', '8%', '10%', '10%', '10%', '10%', '10%'];
+const formatSummaryValue = (value: number | null) => (value === null ? '-' : value.toLocaleString('ko-KR'));
+
+const TeamCaseManagementTable: React.FC<{ month: number; summary: TeamCaseManagementSummary }> = ({ month, summary }) => {
+    const summaryHead: React.CSSProperties = { ...headCell, background: TEAM_SUMMARY_HEAD };
+    return (
+        <div style={{ breakInside: 'avoid' }}>
+            <div style={{ ...Bar, background: TEAM_SUMMARY_BAR, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>팀별 사례관리 현황 요약 ({month}월)</span>
+                <span style={{ fontSize: 12, fontWeight: 600, paddingRight: 6 }}>(단위: 명, 건)</span>
+            </div>
+            <div style={{ borderBottom: LINE, padding: '3px 10px', fontSize: 11, color: '#334155', background: '#f8fafc' }}>
+                담당자 소속팀 기준 · 팀을 알 수 없는 건은 팀 미지정으로 표시 · 당반기말 실인원(연령별·남/여)과 치료비 지원은 담당자 구분이 없어 위 전체 표에만 표시
+            </div>
+            <table aria-label="팀별 사례관리 현황 요약" style={{ ...table, margin: '-1px 0 -1px -1px', width: 'calc(100% + 2px)' }}>
+                <colgroup>{TEAM_SUMMARY_WIDTHS.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>
+                <thead>
+                    <tr>
+                        <th rowSpan={2} style={summaryHead}>팀 구분</th>
+                        <th colSpan={3} style={summaryHead}>{month}월 등록 (명)</th>
+                        <th rowSpan={2} style={{ ...summaryHead, whiteSpace: 'pre-line' }}>{`${month}월\n퇴록 (명)`}</th>
+                        <th colSpan={5} style={summaryHead}>사례관리 건수 (연인원)</th>
+                    </tr>
+                    <tr>
+                        {['계', '남', '여', '소계', '전화', '온라인', '방문', '내소'].map(title => <th key={title} style={summaryHead}>{title}</th>)}
+                    </tr>
+                </thead>
+                <tbody>
+                    {summary.rows.map(row => (
+                        <tr key={row.team} style={{ breakInside: 'avoid', background: row.isUnassigned ? '#fffaf5' : undefined }}>
+                            <th scope="row" style={{ ...headCell, background: row.isUnassigned ? '#fff7ed' : '#fafafa', color: row.isUnassigned ? '#9a3412' : '#000' }}>{row.team}</th>
+                            <td style={{ ...cell, fontWeight: 700 }}>{formatSummaryValue(row.registered)}</td>
+                            <td style={cell}>{formatSummaryValue(row.registeredMale)}</td>
+                            <td style={cell}>{formatSummaryValue(row.registeredFemale)}</td>
+                            <td style={cell}>{formatSummaryValue(row.discharged)}</td>
+                            <td style={{ ...cell, fontWeight: 700 }}>{formatSummaryValue(row.contacts)}</td>
+                            <td style={cell}>{formatSummaryValue(row.phone)}</td>
+                            <td style={cell}>{formatSummaryValue(row.online)}</td>
+                            <td style={cell}>{formatSummaryValue(row.visit)}</td>
+                            <td style={cell}>{formatSummaryValue(row.walkIn)}</td>
+                        </tr>
+                    ))}
+                </tbody>
+                <tfoot>
+                    <tr style={{ breakInside: 'avoid', background: TEAM_SUMMARY_HEAD, fontWeight: 700 }}>
+                        <th scope="row" style={summaryHead}>{summary.total.team}</th>
+                        <td style={summaryHead}>{formatSummaryValue(summary.total.registered)}</td>
+                        <td style={summaryHead}>{formatSummaryValue(summary.total.registeredMale)}</td>
+                        <td style={summaryHead}>{formatSummaryValue(summary.total.registeredFemale)}</td>
+                        <td style={summaryHead}>{formatSummaryValue(summary.total.discharged)}</td>
+                        <td style={summaryHead}>{formatSummaryValue(summary.total.contacts)}</td>
+                        <td style={summaryHead}>{formatSummaryValue(summary.total.phone)}</td>
+                        <td style={summaryHead}>{formatSummaryValue(summary.total.online)}</td>
+                        <td style={summaryHead}>{formatSummaryValue(summary.total.visit)}</td>
+                        <td style={summaryHead}>{formatSummaryValue(summary.total.walkIn)}</td>
+                    </tr>
+                </tfoot>
+            </table>
         </div>
     );
 };

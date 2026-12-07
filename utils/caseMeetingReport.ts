@@ -1,6 +1,6 @@
 import type {
-    CaseGroup, CaseManagementNumbers, CaseMeetingSource, ContactMethod, ExcelEmergency, MemberSheetEntry,
-    Referral, RegistrationEntry, SuicideAttempterReferral,
+    CaseGroup, CaseManagementNumbers, CaseMeetingSource, ContactMethod, ContactsByAssignee, CounselorPerformance,
+    ExcelEmergency, MemberSheetEntry, Referral, RegistrationEntry, SuicideAttempterReferral,
 } from '../types';
 
 export const PROGRAMS = ['회복', '청년', '아동/청소년', '자살'] as const;
@@ -23,8 +23,34 @@ export interface ReportGrouping {
 type MonthCells<T> = (T | null)[];
 
 export const CASE_GROUPS: CaseGroup[] = ['adult', 'youth', 'suicide'];
+export const UNASSIGNED_TEAM = '팀 미지정';
 const CONTACT_METHODS: ContactMethod[] = ['phone', 'online', 'visit', 'walkIn'];
 const REFERRAL_ORIGIN = '의뢰대장';
+
+export interface StaffTeamMember {
+    name: string;
+    team: string;
+    status?: string;
+}
+
+export interface TeamCaseManagementRow {
+    team: string;
+    isUnassigned?: boolean;
+    registered: number | null;
+    registeredMale: number | null;
+    registeredFemale: number | null;
+    discharged: number | null;
+    contacts: number | null;
+    phone: number | null;
+    online: number | null;
+    visit: number | null;
+    walkIn: number | null;
+}
+
+export interface TeamCaseManagementSummary {
+    rows: TeamCaseManagementRow[];
+    total: TeamCaseManagementRow;
+}
 
 export interface EmergencyCandidate {
     key: string;
@@ -148,6 +174,14 @@ export function addContact(contacts: CaseMeetingSource['contacts'], { date, grou
     const month = date.slice(0, 7);
     const byGroup = (contacts[month] ||= {});
     const byMethod = (byGroup[group] ||= {});
+    byMethod[method] = (byMethod[method] || 0) + 1;
+}
+
+export function addAssigneeContact(contactsByAssignee: ContactsByAssignee, { date, assignee, method }: { date: string; assignee: string; method: ContactMethod }): void {
+    const month = date.slice(0, 7);
+    const byAssignee = (contactsByAssignee[month] ||= {});
+    const key = String(assignee ?? '').trim();
+    const byMethod = (byAssignee[key] ||= {});
     byMethod[method] = (byMethod[method] || 0) + 1;
 }
 
@@ -315,4 +349,243 @@ export function caseManagementTotals(numbers: Partial<CaseManagementNumbers>): {
 
 export function emptyCaseManagementNumbers(): CaseManagementNumbers {
     return { ages: AGE_BANDS.map(() => null), registered: null, discharged: null, male: null, female: null, phone: null, online: null, visit: null, walkIn: null, treatmentSupport: null };
+}
+
+const normalizeStaffName = (value: string): string =>
+    value.normalize('NFC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, '');
+
+export function resolveTeamForAssignee(
+    assignee: string | null | undefined,
+    {
+        teams,
+        users = [],
+        extraStaff = [],
+        subTeamParent = '',
+        subTeams = [],
+    }: {
+        teams: readonly string[];
+        users?: readonly StaffTeamMember[];
+        extraStaff?: readonly StaffTeamMember[];
+        subTeamParent?: string;
+        subTeams?: readonly string[];
+    },
+): string {
+    const trimmed = String(assignee ?? '').trim();
+    if (!trimmed) return UNASSIGNED_TEAM;
+    const normalized = normalizeStaffName(trimmed);
+    const validTeams = new Set(teams.map(t => String(t ?? '').trim()).filter(Boolean));
+    const validSubTeams = new Set(subTeams.map(t => String(t ?? '').trim()).filter(Boolean));
+    const parentTrimmed = String(subTeamParent ?? '').trim();
+
+    const toConfiguredTeam = (rawTeam: string | undefined): string | null => {
+        const candidate = String(rawTeam ?? '').trim();
+        if (!candidate) return null;
+        if (validTeams.has(candidate)) return candidate;
+        if (parentTrimmed && validTeams.has(parentTrimmed) && validSubTeams.has(candidate)) return parentTrimmed;
+        return null;
+    };
+
+    const matchByName = <T extends StaffTeamMember>(list: readonly T[]): T[] => {
+        const exact = list.filter(s => s && typeof s.name === 'string' && s.name.trim() === trimmed);
+        if (exact.length > 0) return exact;
+        if (!normalized) return [];
+        return list.filter(s => s && typeof s.name === 'string' && normalizeStaffName(s.name) === normalized);
+    };
+
+    const extraMatches = matchByName(extraStaff);
+    if (extraMatches.length > 0) {
+        const fromExtra = toConfiguredTeam(extraMatches[extraMatches.length - 1]?.team);
+        if (fromExtra) return fromExtra;
+    }
+
+    const userMatches = matchByName(users);
+    if (userMatches.length > 0) {
+        const active = userMatches.filter(u => (u.status || 'active') === 'active');
+        const pool = active.length > 0 ? active : userMatches;
+        const fromUser = toConfiguredTeam(pool[0]?.team);
+        if (fromUser) return fromUser;
+    }
+
+    return UNASSIGNED_TEAM;
+}
+
+function sessionTypeToContactMethod(type: string): ContactMethod | null {
+    if (type === 'phone') return 'phone';
+    if (type === 'online') return 'online';
+    if (type === 'visit') return 'visit';
+    if (type === 'inOffice') return 'walkIn';
+    return null;
+}
+
+function resolveMonthAssigneeContacts(
+    source: CaseMeetingSource | null | undefined,
+    counselorPerformance: readonly Pick<CounselorPerformance, 'counselorName' | 'allSessions'>[],
+    month: string,
+): Record<string, Partial<Record<ContactMethod, number>>> | null {
+    if (!source) return null;
+    if (source.contactsByAssignee !== undefined) {
+        const hasAny = Object.keys(source.contacts).length > 0 || Object.keys(source.contactsByAssignee).length > 0;
+        return hasAny ? (source.contactsByAssignee[month] || {}) : null;
+    }
+    if (Object.keys(source.contacts).length === 0 || counselorPerformance.length === 0) return null;
+
+    const derived: Record<string, Partial<Record<ContactMethod, number>>> = {};
+    for (const perf of counselorPerformance) {
+        if (!perf) continue;
+        const assigneeKey = String(perf.counselorName ?? '').trim();
+        for (const session of perf.allSessions || []) {
+            if (!session || (session.category !== 'individual' && session.category !== 'resource')) continue;
+            if (!toDateKey(session.date).startsWith(`${month}-`)) continue;
+            const method = sessionTypeToContactMethod(session.type);
+            if (!method) continue;
+            const bucket = (derived[assigneeKey] ||= {});
+            bucket[method] = (bucket[method] || 0) + 1;
+        }
+    }
+
+    const matchesCenterTotals = CONTACT_METHODS.every(method => {
+        const centerTotal = CASE_GROUPS.reduce((sum, group) => sum + (source.contacts[month]?.[group]?.[method] || 0), 0);
+        const derivedTotal = Object.values(derived).reduce((sum, byMethod) => sum + (byMethod[method] || 0), 0);
+        return derivedTotal === centerTotal;
+    });
+    return matchesCenterTotals ? derived : null;
+}
+
+export function buildTeamCaseManagementSummary({
+    source,
+    registrations,
+    counselorPerformance = [],
+    month,
+    teams,
+    users = [],
+    extraStaff = [],
+    subTeamParent = '',
+    subTeams = [],
+}: {
+    source: CaseMeetingSource | null | undefined;
+    registrations: readonly Pick<RegistrationEntry, 'assignee' | 'gender' | 'registeredDate'>[];
+    counselorPerformance?: readonly Pick<CounselorPerformance, 'counselorName' | 'allSessions'>[];
+    month: string;
+    teams: readonly string[];
+    users?: readonly StaffTeamMember[];
+    extraStaff?: readonly StaffTeamMember[];
+    subTeamParent?: string;
+    subTeams?: readonly string[];
+}): TeamCaseManagementSummary {
+    const [year, monthNumber] = month.split('-').map(Number);
+    const from = `${month}-01`;
+    const to = `${month}-${String(new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()).padStart(2, '0')}`;
+    const inPeriod = (value: string) => {
+        const key = toDateKey(value);
+        return Boolean(key && key >= from && key <= to);
+    };
+
+    const orderedTeams: string[] = [];
+    for (const raw of teams) {
+        const name = String(raw ?? '').trim();
+        if (name && name !== UNASSIGNED_TEAM && !orderedTeams.includes(name)) orderedTeams.push(name);
+    }
+
+    const staffLookup = { teams: orderedTeams, users, extraStaff, subTeamParent, subTeams };
+    const hasRegistrations = registrations.length > 0;
+    const hasDischarges = Boolean(source && source.discharges.length > 0 && source.discharges.some(d => d && typeof d.assignee === 'string'));
+    const monthContactsByAssignee = resolveMonthAssigneeContacts(source, counselorPerformance, month);
+    const hasContacts = monthContactsByAssignee !== null;
+
+    interface MutableCounts {
+        registered: number;
+        registeredMale: number;
+        registeredFemale: number;
+        discharged: number;
+        phone: number;
+        online: number;
+        visit: number;
+        walkIn: number;
+    }
+
+    const buckets = new Map<string, MutableCounts>(
+        [...orderedTeams, UNASSIGNED_TEAM].map(team => [team, {
+            registered: 0,
+            registeredMale: 0,
+            registeredFemale: 0,
+            discharged: 0,
+            phone: 0,
+            online: 0,
+            visit: 0,
+            walkIn: 0,
+        }]),
+    );
+
+    const bucketOf = (assignee: string | undefined) => {
+        const team = resolveTeamForAssignee(assignee, staffLookup);
+        return buckets.get(team) || buckets.get(UNASSIGNED_TEAM)!;
+    };
+
+    if (hasRegistrations) {
+        for (const entry of registrations) {
+            if (!entry || !inPeriod(entry.registeredDate)) continue;
+            const bucket = bucketOf(entry.assignee);
+            bucket.registered += 1;
+            const gender = String(entry.gender ?? '').trim();
+            if (gender.startsWith('남')) bucket.registeredMale += 1;
+            else if (gender.startsWith('여')) bucket.registeredFemale += 1;
+        }
+    }
+
+    if (hasDischarges && source) {
+        for (const discharge of source.discharges) {
+            if (!discharge || !inPeriod(discharge.date)) continue;
+            bucketOf(discharge.assignee).discharged += 1;
+        }
+    }
+
+    if (monthContactsByAssignee) {
+        for (const [assignee, byMethod] of Object.entries(monthContactsByAssignee)) {
+            if (!byMethod) continue;
+            const bucket = bucketOf(assignee);
+            for (const method of CONTACT_METHODS) {
+                bucket[method] += byMethod[method] || 0;
+            }
+        }
+    }
+
+    const toRow = (team: string, counts: MutableCounts, isUnassigned = false): TeamCaseManagementRow => {
+        const contactsTotal = counts.phone + counts.online + counts.visit + counts.walkIn;
+        return {
+            team,
+            ...(isUnassigned ? { isUnassigned: true } : {}),
+            registered: hasRegistrations ? counts.registered : null,
+            registeredMale: hasRegistrations ? counts.registeredMale : null,
+            registeredFemale: hasRegistrations ? counts.registeredFemale : null,
+            discharged: hasDischarges ? counts.discharged : null,
+            contacts: hasContacts ? contactsTotal : null,
+            phone: hasContacts ? counts.phone : null,
+            online: hasContacts ? counts.online : null,
+            visit: hasContacts ? counts.visit : null,
+            walkIn: hasContacts ? counts.walkIn : null,
+        };
+    };
+
+    const rows = [
+        ...orderedTeams.map(team => toRow(team, buckets.get(team)!)),
+        toRow(UNASSIGNED_TEAM, buckets.get(UNASSIGNED_TEAM)!, true),
+    ];
+
+    const sumField = (available: boolean, pick: (row: TeamCaseManagementRow) => number | null): number | null =>
+        available ? rows.reduce((sum, row) => sum + (pick(row) ?? 0), 0) : null;
+
+    const total: TeamCaseManagementRow = {
+        team: '합계',
+        registered: sumField(hasRegistrations, r => r.registered),
+        registeredMale: sumField(hasRegistrations, r => r.registeredMale),
+        registeredFemale: sumField(hasRegistrations, r => r.registeredFemale),
+        discharged: sumField(hasDischarges, r => r.discharged),
+        contacts: sumField(hasContacts, r => r.contacts),
+        phone: sumField(hasContacts, r => r.phone),
+        online: sumField(hasContacts, r => r.online),
+        visit: sumField(hasContacts, r => r.visit),
+        walkIn: sumField(hasContacts, r => r.walkIn),
+    };
+
+    return { rows, total };
 }

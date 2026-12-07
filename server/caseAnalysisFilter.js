@@ -103,16 +103,45 @@ function filterCaseMeetingForTeam(caseMeeting, allowedDepts, settings, isAllowed
         return items.filter(item => item && allowedGroups.has(caseGroupOfProgramOrDept(item.program)));
     };
 
+    const filteredDischarges = Array.isArray(caseMeeting.discharges)
+        ? caseMeeting.discharges.filter(item => {
+            if (!item) return false;
+            if (typeof item.assignee === 'string' && item.assignee.trim()) {
+                return isAllowedCounselor(item.assignee);
+            }
+            return allowedGroups.size > 0 && allowedGroups.has(caseGroupOfProgramOrDept(item.program));
+        })
+        : [];
+
     const filteredEmergencies = Array.isArray(caseMeeting.emergencies)
         ? caseMeeting.emergencies.filter(e => e && isAllowedCounselor(e.assignee))
         : [];
 
-    return {
+    const result = {
         contacts: filteredContacts,
         roster: filterByProgramGroup(caseMeeting.roster),
-        discharges: filterByProgramGroup(caseMeeting.discharges),
+        discharges: filteredDischarges,
         emergencies: filteredEmergencies,
     };
+
+    if (caseMeeting.contactsByAssignee && typeof caseMeeting.contactsByAssignee === 'object') {
+        const filteredByAssignee = {};
+        for (const [monthKey, assigneeCounts] of Object.entries(caseMeeting.contactsByAssignee)) {
+            if (!assigneeCounts || typeof assigneeCounts !== 'object') continue;
+            const monthFiltered = {};
+            for (const [assignee, counts] of Object.entries(assigneeCounts)) {
+                if (isAllowedCounselor(assignee)) {
+                    monthFiltered[assignee] = counts;
+                }
+            }
+            if (Object.keys(monthFiltered).length > 0) {
+                filteredByAssignee[monthKey] = monthFiltered;
+            }
+        }
+        result.contactsByAssignee = filteredByAssignee;
+    }
+
+    return result;
 }
 
 export function filterAnalysisForUser(data, { role, userTeam, users = [], settings = null } = {}) {

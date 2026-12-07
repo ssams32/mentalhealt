@@ -502,6 +502,8 @@ describe('Case meeting report charts: 1:1 table alignment, out-of-period exclusi
                             },
                         }),
                         getCaseMeetingReport: async () => ({ report: null, carryOver: null }),
+                        getUsers: async () => [],
+                        getSettings: async () => null,
                         saveCaseMeetingReport: async (_m, input) => ({ report: input }),
                     };
                 `,

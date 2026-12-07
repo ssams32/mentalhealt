@@ -89,12 +89,19 @@ describe('caseAnalysisFilter unit (C-01 & H-01)', () => {
                         suicide: { phone: 9, online: 0, visit: 0, walkIn: 0 },
                     },
                 },
+                contactsByAssignee: {
+                    '2026-09': {
+                        김증진: { phone: 3, visit: 1 },
+                        박회복: { phone: 9 },
+                    },
+                },
                 roster: [
                     { program: '청년', birthDate: '1998-01-01', gender: '남성' },
                     { program: '자살예방', birthDate: '1991-02-02', gender: '여성' },
                 ],
                 discharges: [
-                    { program: '청년', date: '2026-09-10' },
+                    { assignee: '김증진', program: '청년', date: '2026-09-10' },
+                    { assignee: '박회복', program: '청년', date: '2026-09-12' },
                     { program: '자살예방', date: '2026-09-11' },
                 ],
                 emergencies: [
@@ -132,6 +139,8 @@ describe('caseAnalysisFilter unit (C-01 & H-01)', () => {
         assert.equal(filtered.caseMeeting.emergencies.length, 1);
         assert.equal(filtered.caseMeeting.emergencies[0].assignee, '김증진');
         assert.equal('suicide' in (filtered.caseMeeting.contacts['2026-09'] || {}), false);
+        assert.deepEqual(filtered.caseMeeting.contactsByAssignee, { '2026-09': { 김증진: { phone: 3, visit: 1 } } });
+        assert.deepEqual(filtered.caseMeeting.discharges, [{ assignee: '김증진', program: '청년', date: '2026-09-10' }]);
         assert.equal(filtered.caseMeeting.roster.some(r => r.program === '자살예방'), false);
 
         const staffNoTeam = filterAnalysisForUser(raw, { role: 'staff', userTeam: '', users: [], settings });

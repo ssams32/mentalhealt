@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, RefreshCw, Save, X } from 'lucide-react';
-import { CaseMeetingOverview, CaseMeetingReportInput, CaseMeetingSource, Referral, RegistrationEntry, SuicideAttempterReferral } from '../../types';
+import { CaseMeetingOverview, CaseMeetingReportInput, CaseMeetingSource, CounselorPerformance, Referral, RegistrationEntry, SuicideAttempterReferral } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import { getOrgConfig, getOrgName } from '../../services/orgConfig';
 import { todayKST } from '../../utils/date';
 import {
-    CASE_GROUPS, EmergencyCandidate,
-    buildCaseManagementAuto, buildCaseMeetingReport, emptyCaseManagementNumbers, selectedEmergencyKeys,
+    CASE_GROUPS, EmergencyCandidate, StaffTeamMember,
+    buildCaseManagementAuto, buildCaseMeetingReport, buildTeamCaseManagementSummary, emptyCaseManagementNumbers, selectedEmergencyKeys,
 } from '../../utils/caseMeetingReport';
 import { buildMonthlyReferralCharts } from '../../utils/performanceReport';
 import CaseMeetingDocument, { Photo } from './CaseMeetingDocument';
@@ -17,6 +17,7 @@ const PHOTO_SLOTS = 4;
 interface AnalysisData {
     registrations: RegistrationEntry[];
     source: CaseMeetingSource | null;
+    counselorPerformance: CounselorPerformance[];
 }
 
 const emptyInput = (overview?: CaseMeetingOverview | null): CaseMeetingReportInput => ({
@@ -42,18 +43,46 @@ interface CaseMeetingReportViewProps {
 const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals, suicideAttempters, onClose }) => {
     const [month, setMonth] = useState(previousMonth);
     const [analysis, setAnalysis] = useState<AnalysisData | null>(null);
+    const [staffUsers, setStaffUsers] = useState<StaffTeamMember[]>([]);
+    const [extraStaff, setExtraStaff] = useState<StaffTeamMember[]>([]);
+    const [liveOrgTeams, setLiveOrgTeams] = useState<string[] | null>(null);
     const [input, setInput] = useState<CaseMeetingReportInput | null>(null);
     const [savedJson, setSavedJson] = useState('');
     const [photos, setPhotos] = useState<Photo[]>(() => Array.from({ length: PHOTO_SLOTS }, () => ({ url: '', caption: '' })));
     const [message, setMessage] = useState('');
     const [saving, setSaving] = useState(false);
+    const orgConfig = getOrgConfig();
     const centerName = getOrgName();
 
     useEffect(() => {
-        apiClient.getAnalysisCurrent().then(res => setAnalysis({
-            registrations: res?.data?.registrations || [],
-            source: res?.data?.caseMeeting || null,
-        }));
+        let active = true;
+        Promise.all([
+            apiClient.getAnalysisCurrent().catch(() => null),
+            apiClient.getUsers().catch(() => []),
+            apiClient.getSettings().catch(() => null),
+        ]).then(([analysisRes, usersRes, settingsRes]) => {
+            if (!active) return;
+            const users = Array.isArray(usersRes) ? usersRes : ((usersRes as any)?.users || []);
+            setStaffUsers(users
+                .filter((u: any) => u && typeof u.name === 'string' && u.name.trim())
+                .map((u: any) => ({ name: String(u.name).trim(), team: String(u.team ?? '').trim(), status: u.status })));
+            if (settingsRes && typeof settingsRes === 'object') {
+                const extra = Array.isArray(settingsRes.caseAnalysisExtraStaff) ? settingsRes.caseAnalysisExtraStaff : [];
+                setExtraStaff(extra
+                    .filter((s: any) => s && typeof s.name === 'string' && s.name.trim())
+                    .map((s: any) => ({ name: String(s.name).trim(), team: String(s.team ?? '').trim() })));
+                if (Array.isArray(settingsRes.teams) && settingsRes.teams.length > 0) {
+                    const names = settingsRes.teams.map((t: any) => String(t?.name ?? '').trim()).filter(Boolean);
+                    if (names.length > 0) setLiveOrgTeams(names);
+                }
+            }
+            setAnalysis({
+                registrations: analysisRes?.data?.registrations || [],
+                source: analysisRes?.data?.caseMeeting || null,
+                counselorPerformance: analysisRes?.data?.counselorPerformance || [],
+            });
+        });
+        return () => { active = false; };
     }, []);
 
     const auto = useMemo(
@@ -85,9 +114,23 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
             registrations: analysis?.registrations || [],
             excelEmergencies: analysis?.source?.emergencies || [],
             month,
-            grouping: getOrgConfig(),
+            grouping: orgConfig,
         }),
-        [referrals, suicideAttempters, analysis, month],
+        [referrals, suicideAttempters, analysis, month, orgConfig],
+    );
+    const teamSummary = useMemo(
+        () => buildTeamCaseManagementSummary({
+            source: analysis?.source,
+            registrations: analysis?.registrations || [],
+            counselorPerformance: analysis?.counselorPerformance || [],
+            month,
+            teams: liveOrgTeams ?? orgConfig.teams.map(t => t.name),
+            users: staffUsers,
+            extraStaff,
+            subTeamParent: orgConfig.subTeamParent,
+            subTeams: orgConfig.subTeams,
+        }),
+        [analysis, month, liveOrgTeams, orgConfig, staffUsers, extraStaff],
     );
     const monthlyCharts = useMemo(
         () => buildMonthlyReferralCharts({ referrals, month }),
@@ -128,7 +171,7 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
     const close = () => { if (!dirty || window.confirm('저장하지 않은 입력이 있습니다. 닫을까요?')) onClose(); };
 
     const buttonClass = 'px-4 py-2 rounded-xl text-sm font-black flex items-center gap-1 disabled:opacity-40';
-    const documentProps = input && { centerName, computed, monthlyCharts, input, photos, onInput: setInput, onPhoto: setPhoto };
+    const documentProps = input && { centerName, computed, monthlyCharts, teamSummary, input, photos, onInput: setInput, onPhoto: setPhoto };
     const source = analysis?.source;
     const missingSources = analysis && [
         analysis.registrations.length === 0 && '등록_리스트',
