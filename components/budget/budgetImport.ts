@@ -13,7 +13,8 @@ export function parseAmount(value: unknown): number {
 
 /** Date (YYYY-MM-DD) from the first 8 digits of an approval number, or '' when they are not a date. */
 export function parseApprovalDate(approvalNo: string): string {
-    const match = approvalNo.match(/^(\d{4})(\d{2})(\d{2})/);
+    const trimmed = approvalNo.trim();
+    const match = trimmed.match(/^(\d{4})(\d{2})(\d{2})/) || trimmed.match(/^(\d{4})[-./](\d{2})[-./](\d{2})(?:\D|$)/);
     if (!match) return '';
     const [, year, month, day] = match;
     const isCalendarDate = Number(year) >= 1900 && Number(year) <= 2100
@@ -300,8 +301,9 @@ export function parseBudgetUploadRows(
         const budgetItem = readCell(row, idx.budgetItem);
         const dept = readCell(row, idx.department).trim() || inferDepartment(projectName, budgetItem);
 
+        const safeApprovalId = approvalNo.replace(/[/%?#\\]/g, '_');
         transactions.push({
-            id: `trans_${approvalNo}_${i}`,
+            id: `trans_${safeApprovalId}_${i}`,
             approvalNo,
             type: readCell(row, idx.type),
             description: desc,

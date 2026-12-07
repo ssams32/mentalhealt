@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Edit2, Plus, Trash2 } from 'lucide-react';
 import type { BudgetTransaction } from '../../types';
 import type {
     BudgetItemMappings,
@@ -27,6 +27,8 @@ interface ResolutionUnclassifiedPanelProps {
     onCreateItemForRow: (rowKey: string, transaction: BudgetTransaction, department: string, itemName: string) => Promise<void>;
     onRemoveGroupRule: (groupKey: string) => Promise<void>;
     onRemoveRowOverride: (rowKey: string) => Promise<void>;
+    onEditTransaction?: (transaction: BudgetTransaction) => void;
+    onDeleteTransaction?: (transaction: BudgetTransaction) => Promise<void>;
     zeroBudgetHint: string | null;
     onDismissZeroBudgetHint: () => void;
     panelRef?: React.RefObject<HTMLDivElement | null>;
@@ -54,6 +56,8 @@ export default function ResolutionUnclassifiedPanel({
     onCreateItemForRow,
     onRemoveGroupRule,
     onRemoveRowOverride,
+    onEditTransaction,
+    onDeleteTransaction,
     zeroBudgetHint,
     onDismissZeroBudgetHint,
     panelRef,
@@ -480,6 +484,30 @@ export default function ResolutionUnclassifiedPanel({
                                                                                         className="px-2.5 py-1 rounded-lg bg-gray-900 text-white text-[11px] font-bold hover:bg-black disabled:opacity-40"
                                                                                     >
                                                                                         행 지정
+                                                                                    </button>
+                                                                                )}
+                                                                                {onEditTransaction && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        disabled={rBusy}
+                                                                                        onClick={() => onEditTransaction(t)}
+                                                                                        className="p-1 rounded-lg text-gray-500 hover:text-black hover:bg-gray-100 disabled:opacity-40"
+                                                                                        title="내역 수정"
+                                                                                        aria-label={`${t.approvalNo || t.description || '거래'} 수정`}
+                                                                                    >
+                                                                                        <Edit2 size={13} />
+                                                                                    </button>
+                                                                                )}
+                                                                                {onDeleteTransaction && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        disabled={rBusy}
+                                                                                        onClick={() => runBusy(`row-${rowKey}`, () => onDeleteTransaction(t))}
+                                                                                        className="p-1 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
+                                                                                        title="내역 삭제"
+                                                                                        aria-label={`${t.approvalNo || t.description || '거래'} 삭제`}
+                                                                                    >
+                                                                                        <Trash2 size={13} />
                                                                                     </button>
                                                                                 )}
                                                                             </div>

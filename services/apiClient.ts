@@ -352,6 +352,20 @@ class ApiClient {
         if (expectedVersion !== undefined) headers['X-Expected-Version'] = String(expectedVersion);
         return this.request('/budget/transactions', { method: 'POST', headers, body: JSON.stringify(transactions) });
     }
+    async updateBudgetTransaction(id: string, changes: Record<string, any>, expectedVersion?: number): Promise<{ success: boolean; data: any }> {
+        const body = expectedVersion !== undefined && changes.version === undefined
+            ? { ...changes, version: expectedVersion }
+            : changes;
+        return this.request(`/budget/transactions/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify(body),
+        });
+    }
+    async deleteBudgetTransaction(id: string): Promise<{ success: boolean }> {
+        return this.request(`/budget/transactions/${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+        });
+    }
     async getBudgetMetadata(): Promise<any> { return this.request('/budget/metadata'); }
     async saveBudgetMetadata(metadata: any, expectedVersion?: number): Promise<any> {
         const headers: Record<string, string> = {};

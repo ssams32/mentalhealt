@@ -53,6 +53,14 @@ import {
 } from './budgetImport';
 import type { GridField } from './budgetImport';
 import {
+    clearYearTransactionsWorkflow,
+    deleteTransactionWorkflow,
+    updateTransactionWorkflow,
+    deriveTransactionDateFields,
+    formatBudgetSaveError,
+} from './budgetTransactions';
+import type { BudgetTransactionEditDraft } from './budgetTransactions';
+import {
     normalizeBudgetItem,
     normalizeDepartmentName,
     buildBudgetTeams,
@@ -930,6 +938,14 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const [emojiModal, setEmojiModal] = useState<{ isOpen: boolean; item: string; currentEmoji: string } | null>(null);
     const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set());
     const [transactionModalOpen, setTransactionModalOpen] = useState(false);
+    const [isClearingTransactions, setIsClearingTransactions] = useState(false);
+    const [mutatingTransactionId, setMutatingTransactionId] = useState<string | null>(null);
+    const [editingTransaction, setEditingTransaction] = useState<{
+        id: string;
+        approvalNo: string;
+        draft: BudgetTransactionEditDraft;
+    } | null>(null);
+    const [editAmountText, setEditAmountText] = useState('');
 
     const [hierarchyData, setHierarchyData] = useState<BudgetItem[]>([]);
     const [itemMappings, setItemMappings] = useState<BudgetItemMappings>(EMPTY_BUDGET_ITEM_MAPPINGS);
@@ -2038,24 +2054,29 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 return;
             }
 
+            const prevTransactions = transactions;
+            const prevUploadDate = uploadDate;
             const { merged, replacedYears, keptCount } = mergeTransactionsByYear(transactions, newTransactions, getTransactionYear);
+            const nowLabel = new Date().toLocaleString('ko-KR');
+            const nextUploadLabel = `${nowLabel} (업로더: ${currentUser.name})`;
 
-            setTransactions(merged);
-            safeLocalStorage.setItem('budget_transactions', JSON.stringify(merged));
-            const uploadDate = new Date().toLocaleString('ko-KR');
-            setUploadDate(`${uploadDate} (업로더: ${currentUser.name})`);
+            applyLocalTransactions(merged, nextUploadLabel);
 
             if (apiClient.isAvailable()) {
-                await Promise.all([
-                    apiClient.saveBudgetTransactions(merged),
-                    apiClient.saveBudgetMetadata({
-                        uploadDate: uploadDate,
-                        uploader: currentUser.name,
-                        recordCount: merged.length,
-                        customEmojis: JSON.stringify(customEmojis),
-                        customGroupNames: JSON.stringify(customGroupNames),
-                    })
-                ]);
+                try {
+                    await apiClient.saveBudgetTransactions(merged);
+                } catch (saveError) {
+                    applyLocalTransactions(prevTransactions, prevUploadDate);
+                    showToast(formatBudgetSaveError('업로드한 내역을 서버에 저장하지 못했습니다', saveError));
+                    return;
+                }
+                await apiClient.saveBudgetMetadata({
+                    uploadDate: nowLabel,
+                    uploader: currentUser.name,
+                    recordCount: merged.length,
+                    customEmojis: JSON.stringify(customEmojis),
+                    customGroupNames: JSON.stringify(customGroupNames),
+                }).catch(() => {});
             }
 
             if (isResolution) {
@@ -2582,7 +2603,127 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     );
 
 
-    // History Logic
+    const applyLocalTransactions = (nextTransactions: BudgetTransaction[], nextUploadDate: string | null) => {
+        setTransactions(nextTransactions);
+        setUploadDate(nextUploadDate);
+        if (nextTransactions.length > 0) {
+            safeLocalStorage.setItem('budget_transactions', JSON.stringify(nextTransactions));
+        } else {
+            safeLocalStorage.removeItem('budget_transactions');
+        }
+    };
+
+    const canMutateTransaction = (t: BudgetTransaction) => canEditBudget || t.type === '수기입력';
+
+    const handleClearYearTransactions = async () => {
+        if (isClearingTransactions || yearTransactions.length === 0) return;
+        if (!window.confirm(`${selectedYear}년 예산 내역(${yearTransactions.length}건)을 초기화하시겠습니까?\n다른 연도 내역은 유지되며, 이 작업은 되돌릴 수 없습니다.`)) {
+            return;
+        }
+        setIsClearingTransactions(true);
+        try {
+            const result = await clearYearTransactionsWorkflow({
+                transactions,
+                selectedYear,
+                uploadDate,
+                uploaderName: currentUser.name,
+                customEmojis,
+                customGroupNames,
+                applyLocal: applyLocalTransactions,
+                api: apiClient.isAvailable()
+                    ? {
+                        saveTransactions: (txs) => apiClient.saveBudgetTransactions(txs),
+                        saveMetadata: (meta) => apiClient.saveBudgetMetadata(meta),
+                    }
+                    : null,
+            });
+            if (result.ok) {
+                setZeroBudgetHint(null);
+            }
+            showToast(result.message);
+        } finally {
+            setIsClearingTransactions(false);
+        }
+    };
+
+    const handleDeleteTransaction = async (t: BudgetTransaction) => {
+        if (!canMutateTransaction(t) || mutatingTransactionId === t.id || isClearingTransactions) return;
+        const summaryLabel = `${t.description || t.approvalNo || '항목'} (${t.amount.toLocaleString()}원)`;
+        if (!window.confirm(`선택한 내역 '${summaryLabel}'을(를) 삭제하시겠습니까?\n이 작업은 되돌릴 수 없습니다.`)) {
+            return;
+        }
+        setMutatingTransactionId(t.id);
+        try {
+            const result = await deleteTransactionWorkflow({
+                transactions,
+                targetId: t.id,
+                uploadDate,
+                customEmojis,
+                customGroupNames,
+                applyLocal: applyLocalTransactions,
+                api: apiClient.isAvailable()
+                    ? {
+                        deleteTransaction: (id) => apiClient.deleteBudgetTransaction(id),
+                        saveMetadata: canEditBudget ? (meta) => apiClient.saveBudgetMetadata(meta) : undefined,
+                    }
+                    : null,
+            });
+            showToast(result.message);
+        } finally {
+            setMutatingTransactionId(null);
+        }
+    };
+
+    const openEditTransactionModal = (t: BudgetTransaction) => {
+        if (!canMutateTransaction(t)) return;
+        setEditingTransaction({
+            id: t.id,
+            approvalNo: t.approvalNo || '',
+            draft: {
+                date: t.date || '',
+                writer: t.writer || '',
+                department: t.department || '공통',
+                budgetItem: t.budgetItem || '',
+                description: t.description || '',
+                vendor: t.vendor || '',
+                amount: t.amount,
+            },
+        });
+        setEditAmountText(String(t.amount));
+    };
+
+    const handleSaveTransactionEdit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!editingTransaction || mutatingTransactionId === editingTransaction.id) return;
+        const parsedAmount = parseAmount(editAmountText);
+        const draft: BudgetTransactionEditDraft = {
+            ...editingTransaction.draft,
+            amount: parsedAmount,
+        };
+        setMutatingTransactionId(editingTransaction.id);
+        try {
+            const result = await updateTransactionWorkflow({
+                transactions,
+                targetId: editingTransaction.id,
+                draft,
+                uploadDate,
+                applyLocal: applyLocalTransactions,
+                api: apiClient.isAvailable()
+                    ? {
+                        updateTransaction: (id, changes, expectedVersion) =>
+                            apiClient.updateBudgetTransaction(id, changes, expectedVersion),
+                    }
+                    : null,
+            });
+            showToast(result.message);
+            if (result.ok) {
+                setEditingTransaction(null);
+            }
+        } finally {
+            setMutatingTransactionId(null);
+        }
+    };
+
     const filteredTotalAmount = useMemo(() => {
         return filteredData.reduce((sum, t) => sum + t.amount, 0);
     }, [filteredData]);
@@ -2590,9 +2731,11 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const handleManualTransactionSave = async (entries: ManualEntry[]) => {
         const entry = firstFilledEntry(entries);
         if (!entry) return;
+        const dateFields = deriveTransactionDateFields(entry.date, { year: selectedYear });
+        const nowTs = Date.now();
         const newTransaction: BudgetTransaction = {
-            id: `manual_${Date.now()}`,
-            approvalNo: `MANUAL-${Date.now()}`, // Temporary ID
+            id: `manual_${nowTs}`,
+            approvalNo: `MANUAL-${nowTs}`,
             type: '수기입력',
             description: entry.description,
             amount: Number(entry.amount),
@@ -2601,22 +2744,28 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             projectCode: '',
             projectName: '',
             fundingSource: '',
-            budgetItem: '', // Optional or allow user to select? For now empty as per request format
+            budgetItem: '',
             approvalStatus: '완료',
             writer: entry.writer,
-            date: entry.date,
-            year: new Date(entry.date).getFullYear(),
-            month: new Date(entry.date).getMonth() + 1,
-            quarter: Math.ceil((new Date(entry.date).getMonth() + 1) / 3),
+            date: dateFields.date,
+            year: dateFields.year,
+            month: dateFields.month,
+            quarter: dateFields.quarter,
             vendor: '',
-            department: '공통' // Default
+            department: '공통'
         };
 
+        const prevTransactions = transactions;
         const updatedTransactions = [newTransaction, ...transactions];
-        setTransactions(updatedTransactions);
+        applyLocalTransactions(updatedTransactions, uploadDate);
 
         if (apiClient.isAvailable()) {
-            await apiClient.saveBudgetTransactions(updatedTransactions);
+            try {
+                await apiClient.saveBudgetTransactions(updatedTransactions);
+            } catch (error) {
+                applyLocalTransactions(prevTransactions, uploadDate);
+                throw error;
+            }
         }
         showToast('지출 내역이 추가되었습니다.');
         setTransactionModalOpen(false);
@@ -2682,33 +2831,15 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
                         {canEditBudget && yearTransactions.length > 0 && (
                             <button
-                                onClick={async () => {
-                                    if (confirm(`${selectedYear}년 예산 내역(${yearTransactions.length}건)을 초기화하시겠습니까?\n다른 연도 내역은 유지되며, 이 작업은 되돌릴 수 없습니다.`)) {
-                                        const remaining = transactions.filter(t => getTransactionYear(t) !== selectedYear);
-                                        setTransactions(remaining);
-                                        if (remaining.length > 0) {
-                                            safeLocalStorage.setItem('budget_transactions', JSON.stringify(remaining));
-                                        } else {
-                                            safeLocalStorage.removeItem('budget_transactions');
-                                            setUploadDate(null);
-                                        }
-                                        if (apiClient.isAvailable()) {
-                                            await apiClient.saveBudgetTransactions(remaining);
-                                            await apiClient.saveBudgetMetadata({
-                                                uploadDate: remaining.length > 0 ? (uploadDate?.split(' (')[0] || '') : '',
-                                                uploader: remaining.length > 0 ? currentUser.name : '',
-                                                recordCount: remaining.length,
-                                                customEmojis: JSON.stringify(customEmojis),
-                                                customGroupNames: JSON.stringify(customGroupNames),
-                                            });
-                                        }
-                                        showToast(`${selectedYear}년 내역이 초기화되었습니다.`);
-                                    }
-                                }}
-                                className="px-3 py-2 md:px-4 md:py-3 bg-red-50 text-red-600 text-[10px] md:text-xs font-bold rounded-lg hover:bg-red-100 transition-all flex items-center gap-1.5"
+                                type="button"
+                                data-testid="budget-clear-button"
+                                disabled={isClearingTransactions || isLoading || isLoadingData}
+                                onClick={handleClearYearTransactions}
+                                title={`${selectedYear}년 예산 내역 초기화`}
+                                className="px-3 py-2 md:px-4 md:py-3 bg-red-50 text-red-600 text-[10px] md:text-xs font-bold rounded-lg hover:bg-red-100 transition-all flex items-center gap-1.5 disabled:opacity-50"
                             >
                                 <Trash2 size={16} />
-                                <span className="hidden md:inline">CLEAR</span>
+                                <span>{isClearingTransactions ? '초기화 중...' : 'CLEAR'}</span>
                             </button>
                         )}
 
@@ -2991,6 +3122,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     onCreateItemForRow={handleCreateItemForRow}
                                     onRemoveGroupRule={handleRemoveGroupRule}
                                     onRemoveRowOverride={handleRemoveRowOverride}
+                                    onEditTransaction={canEditBudget ? openEditTransactionModal : undefined}
+                                    onDeleteTransaction={canEditBudget ? handleDeleteTransaction : undefined}
                                     zeroBudgetHint={zeroBudgetHint}
                                     onDismissZeroBudgetHint={() => setZeroBudgetHint(null)}
                                     panelRef={unclassifiedPanelRef}
@@ -3408,24 +3541,28 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     )}
                                 </div>
 
-                                {/* Desktop Table */}
                                 <div className="hidden md:block flex-1 overflow-y-auto custom-scrollbar bg-white pb-40">
+                                    {(() => {
+                                        const showHistoryActions = activeTab === 'history' && (canEditBudget || filteredData.some(t => t.type === '수기입력'));
+                                        const historyColumns = [
+                                            { key: 'date', label: '날짜', width: 'w-32', sortable: true },
+                                            { key: 'writer', label: '작성자', width: 'w-24', sortable: true },
+                                            { key: 'description', label: '적요 (내용)', width: 'w-auto', sortable: true },
+                                            { key: 'amount', label: '금액', width: 'w-32 text-right', sortable: true },
+                                            ...(!isResolution ? [{ key: 'manualEntry', label: '수기 입력', width: 'w-28 text-center', sortable: false }] : []),
+                                            ...(showHistoryActions ? [{ key: 'rowActions', label: '관리', width: 'w-24 text-center', sortable: false }] : []),
+                                        ];
+                                        return (
                                     <table className="w-full text-xs text-left whitespace-nowrap border-collapse">
                                         <thead className="bg-gray-50 sticky top-0 z-10 border-b border-gray-200">
                                             <tr>
-                                                {[
-                                                        { key: 'date', label: '날짜', width: 'w-32', sortable: true },
-                                                        { key: 'writer', label: '작성자', width: 'w-24', sortable: true },
-                                                        { key: 'description', label: '적요 (내용)', width: 'w-auto', sortable: true },
-                                                        { key: 'amount', label: '금액', width: 'w-32 text-right', sortable: true },
-                                                        ...(!isResolution ? [{ key: 'manualEntry', label: '수기 입력', width: 'w-28 text-center', sortable: false }] : []),
-                                                    ].map(col => (
+                                                {historyColumns.map(col => (
                                                         <th
                                                             key={col.key}
                                                             className={`px-4 py-3 font-bold text-gray-500 ${col.sortable ? 'cursor-pointer hover:bg-gray-100 transition-colors' : ''} ${col.width}`}
                                                             onClick={col.sortable ? () => handleSort(col.key as keyof BudgetTransaction) : undefined}
                                                         >
-                                                            <div className={`flex items-center gap-1 ${col.key === 'amount' ? 'justify-end' : ''} ${col.key === 'manualEntry' ? 'justify-center' : ''}`}>
+                                                            <div className={`flex items-center gap-1 ${col.key === 'amount' ? 'justify-end' : ''} ${col.key === 'manualEntry' || col.key === 'rowActions' ? 'justify-center' : ''}`}>
                                                                 {col.label}
                                                                 {col.sortable && sortConfig.key === col.key && (
                                                                     sortConfig.direction === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />
@@ -3480,11 +3617,41 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                 {renderOneClickEntryButton(t)}
                                                             </td>
                                                         )}
+                                                        {showHistoryActions && (
+                                                            <td className="px-4 py-3 text-center">
+                                                                {canMutateTransaction(t) && (
+                                                                    <div className="inline-flex items-center justify-center gap-1">
+                                                                        <button
+                                                                            type="button"
+                                                                            data-testid={`edit-transaction-${t.id}`}
+                                                                            disabled={mutatingTransactionId === t.id || isClearingTransactions}
+                                                                            onClick={() => openEditTransactionModal(t)}
+                                                                            className="p-1.5 rounded-lg text-gray-500 hover:text-black hover:bg-gray-100 transition-colors disabled:opacity-40"
+                                                                            title="내역 수정"
+                                                                            aria-label={`${t.approvalNo || t.description || '거래'} 수정`}
+                                                                        >
+                                                                            <Edit2 size={14} />
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            data-testid={`delete-transaction-${t.id}`}
+                                                                            disabled={mutatingTransactionId === t.id || isClearingTransactions}
+                                                                            onClick={() => handleDeleteTransaction(t)}
+                                                                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-40"
+                                                                            title="내역 삭제"
+                                                                            aria-label={`${t.approvalNo || t.description || '거래'} 삭제`}
+                                                                        >
+                                                                            <Trash2 size={14} />
+                                                                        </button>
+                                                                    </div>
+                                                                )}
+                                                            </td>
+                                                        )}
                                                     </tr>
                                                 ))}
                                                 {filteredData.length === 0 && (
                                                     <tr>
-                                                        <td colSpan={isResolution ? 4 : 5} className="p-12 text-center">
+                                                        <td colSpan={historyColumns.length} className="p-12 text-center">
                                                             <div className="flex flex-col items-center justify-center text-gray-300">
                                                                 <Search size={48} className="mb-4 opacity-50" />
                                                                 <p className="text-lg font-bold">검색 결과가 없습니다.</p>
@@ -3495,9 +3662,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                 )}
                                             </tbody>
                                         </table>
+                                        );
+                                    })()}
                                     </div>
 
-                                {/* Mobile List View */}
                                 <div className="md:hidden flex-1 flex flex-col gap-3 pb-60 overflow-y-auto custom-scrollbar">
                                     {filteredData.map((t) => (
                                         <div key={t.id} className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col gap-3">
@@ -3511,16 +3679,41 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                         <p className="text-[10px] text-gray-400 font-mono">{t.date}</p>
                                                     </div>
                                                 </div>
-                                                {t.department !== '공통' && (
-                                                    <span className="text-[10px] bg-blue-50 text-blue-600 px-2 py-1 rounded font-bold">
-                                                        {t.department}
-                                                    </span>
-                                                )}
+                                                <div className="flex items-center gap-1.5">
+                                                    {t.department !== '공통' && (
+                                                        <span className="text-[10px] bg-blue-50 text-blue-600 px-2 py-1 rounded font-bold">
+                                                            {t.department}
+                                                        </span>
+                                                    )}
+                                                    {activeTab === 'history' && canMutateTransaction(t) && (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                disabled={mutatingTransactionId === t.id || isClearingTransactions}
+                                                                onClick={() => openEditTransactionModal(t)}
+                                                                className="p-1.5 rounded-lg text-gray-500 hover:text-black hover:bg-gray-100 disabled:opacity-40"
+                                                                title="내역 수정"
+                                                                aria-label={`${t.approvalNo || t.description || '거래'} 수정`}
+                                                            >
+                                                                <Edit2 size={14} />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                disabled={mutatingTransactionId === t.id || isClearingTransactions}
+                                                                onClick={() => handleDeleteTransaction(t)}
+                                                                className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
+                                                                title="내역 삭제"
+                                                                aria-label={`${t.approvalNo || t.description || '거래'} 삭제`}
+                                                            >
+                                                                <Trash2 size={14} />
+                                                            </button>
+                                                        </>
+                                                    )}
+                                                </div>
                                             </div>
                                             <div>
                                                 <span className="block text-[10px] text-gray-400 font-bold mb-0.5">적요 (내용)</span>
                                                 <p className="text-sm font-medium text-gray-800 break-words leading-snug">{t.description}</p>
-                                                {/* Category 2 (BudgetItem) Display */}
                                                 {t.budgetItem && (
                                                     <div className="mt-2 text-xs">
                                                         <span className="text-[10px] text-gray-400 font-bold mr-1">세목:</span>
@@ -3566,7 +3759,6 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
                     }
 
-                    {/* Manual Entry Modal */}
                     {
                         modalState && (
                             <ManualEntryModal
@@ -3584,6 +3776,153 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             />
                         )
                     }
+
+                    {editingTransaction && (
+                        <div
+                            className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[100] p-4 animate-fade-in"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby="edit-transaction-modal-title"
+                            data-testid="edit-transaction-modal"
+                        >
+                            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
+                                <div className="p-5 bg-black text-white flex justify-between items-center">
+                                    <div>
+                                        <h3 id="edit-transaction-modal-title" className="font-bold text-lg">
+                                            {docLabels.docShortName} 내역 수정
+                                        </h3>
+                                        {editingTransaction.approvalNo && (
+                                            <p className="text-xs text-gray-400 font-mono mt-0.5">{editingTransaction.approvalNo}</p>
+                                        )}
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditingTransaction(null)}
+                                        disabled={mutatingTransactionId === editingTransaction.id}
+                                        className="text-gray-400 hover:text-white transition-colors"
+                                    >
+                                        <X size={20} />
+                                    </button>
+                                </div>
+                                <form onSubmit={handleSaveTransactionEdit} className="p-6 flex flex-col gap-4">
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <label className="flex flex-col gap-1">
+                                            <span className="text-xs font-bold text-gray-500">날짜</span>
+                                            <input
+                                                type="date"
+                                                value={editingTransaction.draft.date}
+                                                onChange={(e) =>
+                                                    setEditingTransaction((prev) =>
+                                                        prev ? { ...prev, draft: { ...prev.draft, date: e.target.value } } : prev
+                                                    )
+                                                }
+                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-bold text-gray-800 focus:ring-2 focus:ring-black outline-none"
+                                            />
+                                        </label>
+                                        <label className="flex flex-col gap-1">
+                                            <span className="text-xs font-bold text-gray-500">작성자</span>
+                                            <input
+                                                type="text"
+                                                value={editingTransaction.draft.writer}
+                                                onChange={(e) =>
+                                                    setEditingTransaction((prev) =>
+                                                        prev ? { ...prev, draft: { ...prev.draft, writer: e.target.value } } : prev
+                                                    )
+                                                }
+                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-bold text-gray-800 focus:ring-2 focus:ring-black outline-none"
+                                            />
+                                        </label>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <label className="flex flex-col gap-1">
+                                            <span className="text-xs font-bold text-gray-500">부서</span>
+                                            <select
+                                                value={editingTransaction.draft.department}
+                                                onChange={(e) =>
+                                                    setEditingTransaction((prev) =>
+                                                        prev ? { ...prev, draft: { ...prev.draft, department: e.target.value } } : prev
+                                                    )
+                                                }
+                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-bold text-gray-800 bg-white focus:ring-2 focus:ring-black outline-none"
+                                            >
+                                                {Array.from(new Set([...budgetTeams, editingTransaction.draft.department || '공통'])).map((team) => (
+                                                    <option key={team} value={team}>{team}</option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                        <label className="flex flex-col gap-1">
+                                            <span className="text-xs font-bold text-gray-500">예산과목</span>
+                                            <input
+                                                type="text"
+                                                value={editingTransaction.draft.budgetItem}
+                                                onChange={(e) =>
+                                                    setEditingTransaction((prev) =>
+                                                        prev ? { ...prev, draft: { ...prev.draft, budgetItem: e.target.value } } : prev
+                                                    )
+                                                }
+                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-bold text-gray-800 focus:ring-2 focus:ring-black outline-none"
+                                            />
+                                        </label>
+                                    </div>
+                                    <label className="flex flex-col gap-1">
+                                        <span className="text-xs font-bold text-gray-500">적요 (내용)</span>
+                                        <input
+                                            type="text"
+                                            value={editingTransaction.draft.description}
+                                            onChange={(e) =>
+                                                setEditingTransaction((prev) =>
+                                                    prev ? { ...prev, draft: { ...prev.draft, description: e.target.value } } : prev
+                                                )
+                                            }
+                                            className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-medium text-gray-800 focus:ring-2 focus:ring-black outline-none"
+                                        />
+                                    </label>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <label className="flex flex-col gap-1">
+                                            <span className="text-xs font-bold text-gray-500">거래처</span>
+                                            <input
+                                                type="text"
+                                                value={editingTransaction.draft.vendor}
+                                                onChange={(e) =>
+                                                    setEditingTransaction((prev) =>
+                                                        prev ? { ...prev, draft: { ...prev.draft, vendor: e.target.value } } : prev
+                                                    )
+                                                }
+                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-medium text-gray-800 focus:ring-2 focus:ring-black outline-none"
+                                            />
+                                        </label>
+                                        <label className="flex flex-col gap-1">
+                                            <span className="text-xs font-bold text-gray-500">금액 (원)</span>
+                                            <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                value={editAmountText}
+                                                onChange={(e) => setEditAmountText(e.target.value)}
+                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-mono font-bold text-right text-gray-900 focus:ring-2 focus:ring-black outline-none"
+                                            />
+                                        </label>
+                                    </div>
+                                    <div className="flex justify-end gap-2 pt-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setEditingTransaction(null)}
+                                            disabled={mutatingTransactionId === editingTransaction.id}
+                                            className="px-4 py-2.5 rounded-xl bg-gray-100 text-gray-700 text-sm font-bold hover:bg-gray-200 transition-colors disabled:opacity-50"
+                                        >
+                                            취소
+                                        </button>
+                                        <button
+                                            type="submit"
+                                            disabled={mutatingTransactionId === editingTransaction.id}
+                                            className="px-6 py-2.5 rounded-xl bg-black text-white text-sm font-bold hover:bg-gray-800 transition-colors disabled:opacity-50"
+                                        >
+                                            {mutatingTransactionId === editingTransaction.id ? '저장 중...' : '저장'}
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
 
                     {emojiModal && (
                         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[100] animate-fade-in">
