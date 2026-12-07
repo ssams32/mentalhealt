@@ -424,7 +424,17 @@ const MailIntakePanel: React.FC<{ showToast?: (message: string) => void }> = ({ 
                 <dl className="mt-4 grid gap-2 sm:grid-cols-3 text-xs font-bold">
                     <div className="bg-slate-50 rounded-xl p-3"><dt className="text-slate-400">마지막 확인</dt><dd className="text-slate-800 mt-1">{formatAt(status.lastRun?.finishedAt)}</dd></div>
                     <div className="bg-slate-50 rounded-xl p-3"><dt className="text-slate-400">마지막 결과</dt><dd className="text-slate-800 mt-1">{summary ? describeRun(summary) : (status.lastRun?.error ? describe(status.lastRun.error) : '-')}</dd></div>
-                    <div className="bg-slate-50 rounded-xl p-3"><dt className="text-slate-400">지금까지 받은 메일</dt><dd className="text-slate-800 mt-1">{counts.length ? counts.map(([key, n]) => `${STATUS_LABELS[key] || key} ${n}`).join(' · ') : '없음'}</dd></div>
+                    <div className="bg-slate-50 rounded-xl p-3">
+                        <dt className="text-slate-400">지금까지 받은 메일</dt>
+                        <dd className="text-slate-800 mt-1">
+                            <div>{counts.length ? counts.map(([key, n]) => `${STATUS_LABELS[key] || key} ${n}`).join(' · ') : '없음'}</div>
+                            {(status.counts.not_referral ?? 0) > 0 && (
+                                <p className="text-[11px] font-medium text-slate-500 mt-1.5 leading-relaxed">
+                                    항목이 하나도 안 뽑힌 메일과 noreply 메일은 여기에 들어갑니다. 의뢰서 파일을 첨부하거나 본문에 항목을 적어 보내면 읽힙니다.
+                                </p>
+                            )}
+                        </dd>
+                    </div>
                 </dl>
             </section>
             {status.providers.map(provider => (

@@ -55,6 +55,8 @@ function fileNote(file?: MailFile): { text: string; warn: boolean } | null {
 const MailReferralDetails: React.FC<{ item: MailReferralItem }> = ({ item }) => {
     const { mail } = item;
     const needsCheck = new Set(mail.needsCheck || []);
+    const hasNoAttachment = (mail.files || []).length === 0;
+    const hasNeedsCheck = needsCheck.size > 0;
     const receivedAt = mail.receivedAt ? new Date(mail.receivedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : '';
 
     return (
@@ -90,6 +92,22 @@ const MailReferralDetails: React.FC<{ item: MailReferralItem }> = ({ item }) => 
                     </ul>
                 </div>
             )}
+
+            {hasNoAttachment ? (
+                <div role="note" className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
+                    <div className="flex items-center gap-1.5 font-black text-amber-800">
+                        <AlertTriangle size={14} className="shrink-0" />
+                        <span>의뢰서 파일이 첨부되지 않았어요.</span>
+                    </div>
+                    <p className="font-bold leading-relaxed text-amber-800/90">
+                        메일 본문에서도 항목을 찾지 못했습니다. 보낸 기관에 의뢰서 파일(HWP·PDF)을 첨부해 다시 보내달라고 요청하세요. 본문에 '성명: 홍길동'처럼 항목을 적어 보내도 읽을 수 있습니다.
+                    </p>
+                </div>
+            ) : hasNeedsCheck ? (
+                <div role="note" className="px-3 py-2 bg-amber-50/70 border border-amber-200/80 rounded-xl text-xs font-bold text-amber-800 leading-relaxed">
+                    메일이 읽히려면: 의뢰서 파일(HWP·HWPX·PDF)을 첨부하거나, 본문에 '성명: / 생년월일: / 연락처: / 의뢰기관: / 의뢰사유:'처럼 항목을 적어 보내주세요.
+                </div>
+            ) : null}
 
             <div className="p-3 bg-slate-50 rounded-xl">
                 <span className="text-[10px] font-black text-slate-400">자동으로 읽은 항목 · 등록 전에 원본과 대조하세요</span>

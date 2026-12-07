@@ -243,6 +243,11 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, mailInt
                                             ({referral.gender || '성별미상'}{referral.age ? `, ${String(referral.age).replace('세', '')}세` : ''})
                                         </span>
                                     </div>
+                                    {referral.source === 'mail' && !String(referral.name || '').trim() && (
+                                        <p className="text-[11px] font-bold text-amber-600 mt-0.5">
+                                            항목을 읽지 못했어요 · 원본 확인 필요
+                                        </p>
+                                    )}
                                     <div className="flex items-center gap-2 sm:gap-3 flex-wrap text-xs font-bold text-slate-500">
                                         {referral.phone && <span className="flex items-center gap-1"><Phone size={10} />{referral.phone}</span>}
                                         {referral.agency && <span className="flex items-center gap-1"><Building2 size={10} />{referral.agency}</span>}
