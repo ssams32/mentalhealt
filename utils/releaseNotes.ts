@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.0';
+export const APP_VERSION = '3.4.1';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,16 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-08',
+        changes: [
+            '사례회의 결과보고 테스트 준비 코드를 한 곳으로 모으고, 문서가 새로 가져오는 파일이 빠지면 테스트가 먼저 알려주도록 고쳤습니다.',
+            '예산관리에서 초기화(CLEAR)·삭제 뒤 마지막 업데이트 정보 저장이 실패하면 안내가 뜨도록 하고, 한 번 다시 시도하도록 고쳤습니다.',
+            '사례회의 결과보고에서 직원 목록이나 기관 설정을 불러오지 못하면 팀별 요약이 팀 미지정으로 표시될 수 있다는 안내가 뜹니다.',
+            '옛날 엑셀 분석본은 팀별 상담 건수가 비어 보일 때 엑셀을 다시 분석하라는 안내가 나옵니다.',
+        ],
+    },
+    {
+        version: '3.4.0',
         date: '2026-12-07',
         changes: [
             '예산관리에서 업로드한 내역을 한 건씩 수정·삭제할 수 있게 하고, 초기화(CLEAR)·삭제 저장이 실패하면 안내 후 화면 내역을 되돌리도록 고쳤습니다.',

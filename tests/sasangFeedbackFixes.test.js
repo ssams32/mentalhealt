@@ -5,11 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import ts from 'typescript';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as XLSX from 'xlsx';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { transpileGraph, CASE_MEETING_DOCUMENT_FILES } from './caseMeetingTranspile.js';
 import { SurveyImportRepository } from '../server/survey/surveyImportRepository.js';
 import { SurveyReportGenerator } from '../server/survey/surveyReportGenerator.js';
 import { SurveyReferralService } from '../server/survey/surveyReferralService.js';
@@ -17,60 +17,6 @@ import { parseDocument } from '../server/mail-intake/documentParser.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(__dirname, '..');
-
-function transpileGraph(files, stubs = {}) {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sasang-fixes-'));
-    const nodeModulesLink = path.join(tmpDir, 'node_modules');
-    fs.symlinkSync(path.join(repoRoot, 'node_modules'), nodeModulesLink, 'dir');
-
-    for (const [relStub, stubCode] of Object.entries(stubs)) {
-        const dest = path.join(tmpDir, relStub);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, stubCode);
-    }
-
-    for (const relFile of files) {
-        const srcPath = path.join(repoRoot, relFile);
-        if (relFile.endsWith('.json')) {
-            const dest = path.join(tmpDir, relFile);
-            fs.mkdirSync(path.dirname(dest), { recursive: true });
-            fs.copyFileSync(srcPath, dest);
-            continue;
-        }
-        const rawSrc = fs.readFileSync(srcPath, 'utf8');
-        const isTsx = relFile.endsWith('.tsx');
-        const { outputText } = ts.transpileModule(rawSrc, {
-            fileName: relFile,
-            compilerOptions: {
-                module: ts.ModuleKind.ESNext,
-                target: ts.ScriptTarget.ES2020,
-                jsx: isTsx ? ts.JsxEmit.ReactJSX : ts.JsxEmit.Preserve,
-            },
-        });
-        const rewritten = outputText.replace(
-            /(from\s+['"])(\.[^'"]+)(['"])/g,
-            (_, pre, spec, post) => {
-                if (spec.endsWith('.mjs') || spec.endsWith('.js') || spec.endsWith('.json')) {
-                    if (spec.endsWith('.json')) {
-                        return `${pre}${spec}${post}`;
-                    }
-                    return `${pre}${spec}${post}`;
-                }
-                return `${pre}${spec}.mjs${post}`;
-            }
-        );
-        const outRel = relFile.replace(/\.tsx?$/, '.mjs').replace(/\.js$/, '.mjs');
-        const dest = path.join(tmpDir, outRel);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, rewritten);
-    }
-
-    return {
-        tmpDir,
-        importModule: async (relOut) => import(pathToFileURL(path.join(tmpDir, relOut)).href),
-        cleanup: () => fs.rmSync(tmpDir, { recursive: true, force: true }),
-    };
-}
 
 function getFreePort() {
     return new Promise((resolve, reject) => {
@@ -143,14 +89,11 @@ describe('A. Neutral default org settings and SetupWizard empty regions', () => 
         );
         const graph = transpileGraph(
             [
+                ...CASE_MEETING_DOCUMENT_FILES,
                 'constants.ts',
                 'shared/referralDomain.js',
                 'services/orgConfig.ts',
-                'utils/caseMeetingReport.ts',
-                'utils/performanceReport.ts',
-                'components/reports/ReportCharts.tsx',
                 'components/setup/SetupWizard.tsx',
-                'components/reports/CaseMeetingDocument.tsx',
                 'components/auth/LoginScreen.tsx',
             ],
             {

@@ -36,6 +36,25 @@ export function formatBudgetSaveError(prefix: string, error: unknown): string {
     return `${prefix}. 서버 연결 상태를 확인한 뒤 다시 시도해 주세요.`;
 }
 
+// 부가 정보(마지막 업데이트 날짜·업로더·건수) 저장은 내역 저장과 달리
+// 실패해도 되돌릴 게 없어서, 한 번 다시 시도한 뒤 결과를 돌려준다.
+// 실패를 조용히 넘기면 내역은 지워졌는데 날짜 표시만 옛날 그대로 남아
+// 직원에게 혼란을 주기 때문에, 호출 쪽에서 안내 문구를 붙인다.
+async function saveBudgetMetadataWithRetry(
+    saveMetadata: (metadata: Record<string, unknown>) => Promise<unknown>,
+    metadata: Record<string, unknown>,
+): Promise<boolean> {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+            await saveMetadata(metadata);
+            return true;
+        } catch {
+            // 한 번만 다시 시도한다.
+        }
+    }
+    return false;
+}
+
 export function deriveTransactionDateFields(
     dateStr: string,
     fallback: { year: number; month?: number; quarter?: number }
@@ -134,6 +153,7 @@ export async function clearYearTransactionsWorkflow(params: {
 
     applyLocal(remaining, nextUploadDate);
 
+    let metadataOk = true;
     if (api) {
         try {
             await api.saveTransactions(remaining);
@@ -148,13 +168,13 @@ export async function clearYearTransactionsWorkflow(params: {
         }
 
         if (api.saveMetadata) {
-            await api.saveMetadata({
+            metadataOk = await saveBudgetMetadataWithRetry(api.saveMetadata, {
                 uploadDate: remaining.length > 0 ? (uploadDate?.split(' (')[0] || '') : '',
                 uploader: remaining.length > 0 ? uploaderName : '',
                 recordCount: remaining.length,
                 customEmojis: JSON.stringify(customEmojis),
                 customGroupNames: JSON.stringify(customGroupNames),
-            }).catch(() => {});
+            });
         }
     }
 
@@ -163,7 +183,9 @@ export async function clearYearTransactionsWorkflow(params: {
         transactions: remaining,
         uploadDate: nextUploadDate,
         removedCount,
-        message: `${selectedYear}년 내역이 초기화되었습니다.`,
+        message: metadataOk
+            ? `${selectedYear}년 내역이 초기화되었습니다.`
+            : `${selectedYear}년 내역은 초기화되었지만 마지막 업데이트 정보 저장에 실패했습니다. 새로고침하면 날짜 표시가 이전 값일 수 있습니다.`,
     };
 }
 
@@ -203,6 +225,7 @@ export async function deleteTransactionWorkflow(params: {
 
     applyLocal(remaining, nextUploadDate);
 
+    let metadataOk = true;
     if (api) {
         try {
             await api.deleteTransaction(targetId);
@@ -217,13 +240,13 @@ export async function deleteTransactionWorkflow(params: {
         }
 
         if (remaining.length === 0 && api.saveMetadata) {
-            await api.saveMetadata({
+            metadataOk = await saveBudgetMetadataWithRetry(api.saveMetadata, {
                 uploadDate: '',
                 uploader: '',
                 recordCount: 0,
                 customEmojis: JSON.stringify(customEmojis),
                 customGroupNames: JSON.stringify(customGroupNames),
-            }).catch(() => {});
+            });
         }
     }
 
@@ -232,7 +255,9 @@ export async function deleteTransactionWorkflow(params: {
         transactions: remaining,
         uploadDate: nextUploadDate,
         removedCount: 1,
-        message: '내역이 삭제되었습니다.',
+        message: metadataOk
+            ? '내역이 삭제되었습니다.'
+            : '내역은 삭제되었지만 마지막 업데이트 정보 저장에 실패했습니다. 새로고침하면 날짜 표시가 이전 값일 수 있습니다.',
     };
 }
 

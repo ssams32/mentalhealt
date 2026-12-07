@@ -1,64 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import ts from 'typescript';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.join(__dirname, '..');
-
-function transpileGraph(files, stubs = {}) {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-report-charts-'));
-    fs.symlinkSync(path.join(repoRoot, 'node_modules'), path.join(tmpDir, 'node_modules'), 'dir');
-
-    for (const [relStub, stubCode] of Object.entries(stubs)) {
-        const dest = path.join(tmpDir, relStub);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, stubCode);
-    }
-
-    for (const relFile of files) {
-        const rawSrc = fs.readFileSync(path.join(repoRoot, relFile), 'utf8');
-        const isTsx = relFile.endsWith('.tsx');
-        const { outputText } = ts.transpileModule(rawSrc, {
-            fileName: relFile,
-            compilerOptions: {
-                module: ts.ModuleKind.ESNext,
-                target: ts.ScriptTarget.ES2020,
-                jsx: isTsx ? ts.JsxEmit.ReactJSX : ts.JsxEmit.Preserve,
-            },
-        });
-        let rewritten = outputText.replace(
-            /(from\s+['"])(\.[^'"]+)(['"])/g,
-            (_, pre, spec, post) => {
-                if (spec.endsWith('.mjs') || spec.endsWith('.js') || spec.endsWith('.json')) {
-                    return `${pre}${spec}${post}`;
-                }
-                return `${pre}${spec}.mjs${post}`;
-            }
-        );
-        for (const pkgStub of Object.keys(stubs)) {
-            if (pkgStub.startsWith('__pkg__/')) {
-                const pkgName = pkgStub.slice('__pkg__/'.length).replace(/\.mjs$/, '');
-                const absStubUrl = pathToFileURL(path.join(tmpDir, pkgStub)).href;
-                rewritten = rewritten.replaceAll(`'${pkgName}'`, `'${absStubUrl}'`).replaceAll(`"${pkgName}"`, `"${absStubUrl}"`);
-            }
-        }
-        const outRel = relFile.replace(/\.tsx?$/, '.mjs').replace(/\.js$/, '.mjs');
-        const dest = path.join(tmpDir, outRel);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, rewritten);
-    }
-
-    return {
-        importModule: async (relOut) => import(pathToFileURL(path.join(tmpDir, relOut)).href),
-        cleanup: () => fs.rmSync(tmpDir, { recursive: true, force: true }),
-    };
-}
+import { transpileGraph } from './caseMeetingTranspile.js';
 
 function createZeroSizeDomEnvironment() {
     class MiniIFrame {}

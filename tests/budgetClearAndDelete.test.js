@@ -130,6 +130,69 @@ describe('budgetTransactions CLEAR, single-row delete, edit, and rollback workfl
         assert.equal(savedMeta.recordCount, 1);
     });
 
+    it('warns in the success notice when CLEAR metadata save keeps failing, instead of hiding it', async () => {
+        const tx2026 = makeFakeTx();
+        let localTx = [tx2026];
+        let localUploadDate = '2026. 12. 7. (업로더: 가짜담당A)';
+        let metadataAttempts = 0;
+
+        const result = await budgetTransactions.clearYearTransactionsWorkflow({
+            transactions: localTx,
+            selectedYear: 2026,
+            uploadDate: localUploadDate,
+            uploaderName: '가짜담당A',
+            customEmojis: {},
+            customGroupNames: {},
+            applyLocal: (nextTx, nextDate) => {
+                localTx = nextTx;
+                localUploadDate = nextDate;
+            },
+            api: {
+                saveTransactions: async () => {},
+                saveMetadata: async () => {
+                    metadataAttempts += 1;
+                    throw new Error('메타데이터 저장 실패');
+                },
+            },
+        });
+
+        assert.equal(result.ok, true);
+        assert.deepEqual(localTx, []);
+        assert.equal(metadataAttempts, 2);
+        assert.match(result.message, /초기화되었지만 마지막 업데이트 정보 저장에 실패했습니다/);
+    });
+
+    it('retries metadata save once and shows no warning when the retry succeeds', async () => {
+        const tx2026 = makeFakeTx();
+        let localTx = [tx2026];
+        let localUploadDate = '2026. 12. 7. (업로더: 가짜담당A)';
+        let metadataAttempts = 0;
+
+        const result = await budgetTransactions.clearYearTransactionsWorkflow({
+            transactions: localTx,
+            selectedYear: 2026,
+            uploadDate: localUploadDate,
+            uploaderName: '가짜담당A',
+            customEmojis: {},
+            customGroupNames: {},
+            applyLocal: (nextTx, nextDate) => {
+                localTx = nextTx;
+                localUploadDate = nextDate;
+            },
+            api: {
+                saveTransactions: async () => {},
+                saveMetadata: async () => {
+                    metadataAttempts += 1;
+                    if (metadataAttempts === 1) throw new Error('첫 시도 실패');
+                },
+            },
+        });
+
+        assert.equal(result.ok, true);
+        assert.equal(result.message, '2026년 내역이 초기화되었습니다.');
+        assert.equal(metadataAttempts, 2);
+    });
+
     it('rolls back screen transactions and uploadDate and returns failure notice when CLEAR server save fails', async () => {
         const tx2026 = makeFakeTx();
         const initialList = [tx2026];

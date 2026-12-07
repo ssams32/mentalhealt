@@ -373,6 +373,7 @@ const formatSummaryValue = (value: number | null) => (value === null ? '-' : val
 
 const TeamCaseManagementTable: React.FC<{ month: number; summary: TeamCaseManagementSummary }> = ({ month, summary }) => {
     const summaryHead: React.CSSProperties = { ...headCell, background: TEAM_SUMMARY_HEAD };
+    const hasUnknownContacts = summary.rows.some(row => row.contacts === null);
     return (
         <div style={{ breakInside: 'avoid' }}>
             <div style={{ ...Bar, background: TEAM_SUMMARY_BAR, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -381,6 +382,7 @@ const TeamCaseManagementTable: React.FC<{ month: number; summary: TeamCaseManage
             </div>
             <div style={{ borderBottom: LINE, padding: '3px 10px', fontSize: 11, color: '#334155', background: '#f8fafc' }}>
                 담당자 소속팀 기준 · 팀을 알 수 없는 건은 팀 미지정으로 표시 · 당반기말 실인원(연령별·남/여)과 치료비 지원은 담당자 구분이 없어 위 전체 표에만 표시
+                {hasUnknownContacts && ' · 팀별 건수가 비어 있으면 엑셀을 다시 분석해 주세요.'}
             </div>
             <table aria-label="팀별 사례관리 현황 요약" style={{ ...table, margin: '-1px 0 -1px -1px', width: 'calc(100% + 2px)' }}>
                 <colgroup>{TEAM_SUMMARY_WIDTHS.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>

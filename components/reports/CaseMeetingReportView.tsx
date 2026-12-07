@@ -45,6 +45,7 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
     const [analysis, setAnalysis] = useState<AnalysisData | null>(null);
     const [staffUsers, setStaffUsers] = useState<StaffTeamMember[]>([]);
     const [extraStaff, setExtraStaff] = useState<StaffTeamMember[]>([]);
+    const [staffLoadFailed, setStaffLoadFailed] = useState(false);
     const [liveOrgTeams, setLiveOrgTeams] = useState<string[] | null>(null);
     const [input, setInput] = useState<CaseMeetingReportInput | null>(null);
     const [savedJson, setSavedJson] = useState('');
@@ -58,11 +59,12 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
         let active = true;
         Promise.all([
             apiClient.getAnalysisCurrent().catch(() => null),
-            apiClient.getUsers().catch(() => []),
+            apiClient.getUsers().catch(() => null),
             apiClient.getSettings().catch(() => null),
         ]).then(([analysisRes, usersRes, settingsRes]) => {
             if (!active) return;
-            const users = Array.isArray(usersRes) ? usersRes : ((usersRes as any)?.users || []);
+            if (usersRes === null || settingsRes === null) setStaffLoadFailed(true);
+            const users = usersRes === null ? [] : (Array.isArray(usersRes) ? usersRes : ((usersRes as any)?.users || []));
             setStaffUsers(users
                 .filter((u: any) => u && typeof u.name === 'string' && u.name.trim())
                 .map((u: any) => ({ name: String(u.name).trim(), team: String(u.team ?? '').trim(), status: u.status })));
@@ -201,6 +203,7 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
                             ? <li>· 4·5·6번은 사례분석시스템에 올린 엑셀에서 채웁니다. 집계 기간 {auto.period.from} ~ {auto.period.to}(해당 월 한 달). 건수는 개별상담·자원조정의 상담형태, 실인원과 등록·퇴록은 등퇴록대장 기준입니다. 치료비 지원은 직접 입력합니다.</li>
                             : analysis && <li className="text-amber-600">· 4·5·6번을 채울 엑셀 자료가 없습니다. 사례분석시스템에서 엑셀을 다시 분석하면 자동으로 채워집니다.</li>}
                         {missingSources && missingSources.length > 0 && <li className="text-amber-600">· 등퇴록대장에서 읽지 못한 시트: {missingSources.join(', ')}. 해당 칸은 비어 있으니 직접 입력하세요.</li>}
+                        {staffLoadFailed && <li className="text-amber-600">· 직원 목록이나 기관 설정을 불러오지 못해 팀별 요약이 팀 미지정으로 표시될 수 있습니다. 네트워크를 확인한 뒤 다시 열어 주세요.</li>}
                         <li>· 사진은 저장되지 않고 지금 인쇄할 때만 들어갑니다.</li>
                     </ul>
 

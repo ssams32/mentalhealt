@@ -1,64 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import ts from 'typescript';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.join(__dirname, '..');
-
-function transpileGraph(files, stubs = {}) {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'case-meeting-charts-'));
-    fs.symlinkSync(path.join(repoRoot, 'node_modules'), path.join(tmpDir, 'node_modules'), 'dir');
-
-    for (const [relStub, stubCode] of Object.entries(stubs)) {
-        const dest = path.join(tmpDir, relStub);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, stubCode);
-    }
-
-    for (const relFile of files) {
-        const rawSrc = fs.readFileSync(path.join(repoRoot, relFile), 'utf8');
-        const isTsx = relFile.endsWith('.tsx');
-        const { outputText } = ts.transpileModule(rawSrc, {
-            fileName: relFile,
-            compilerOptions: {
-                module: ts.ModuleKind.ESNext,
-                target: ts.ScriptTarget.ES2020,
-                jsx: isTsx ? ts.JsxEmit.ReactJSX : ts.JsxEmit.Preserve,
-            },
-        });
-        let rewritten = outputText.replace(
-            /(from\s+['"])(\.[^'"]+)(['"])/g,
-            (_, pre, spec, post) => {
-                if (spec.endsWith('.mjs') || spec.endsWith('.js') || spec.endsWith('.json')) {
-                    return `${pre}${spec}${post}`;
-                }
-                return `${pre}${spec}.mjs${post}`;
-            }
-        );
-        for (const pkgStub of Object.keys(stubs)) {
-            if (pkgStub.startsWith('__pkg__/')) {
-                const pkgName = pkgStub.slice('__pkg__/'.length).replace(/\.mjs$/, '');
-                const absStubUrl = pathToFileURL(path.join(tmpDir, pkgStub)).href;
-                rewritten = rewritten.replaceAll(`'${pkgName}'`, `'${absStubUrl}'`).replaceAll(`"${pkgName}"`, `"${absStubUrl}"`);
-            }
-        }
-        const outRel = relFile.replace(/\.tsx?$/, '.mjs').replace(/\.js$/, '.mjs');
-        const dest = path.join(tmpDir, outRel);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, rewritten);
-    }
-
-    return {
-        importModule: async (relOut) => import(pathToFileURL(path.join(tmpDir, relOut)).href),
-        cleanup: () => fs.rmSync(tmpDir, { recursive: true, force: true }),
-    };
-}
+import { transpileGraph, CASE_MEETING_DOCUMENT_FILES, CASE_MEETING_VIEW_FILES } from './caseMeetingTranspile.js';
 
 function createZeroSizeDomEnvironment() {
     class MiniIFrame {}
@@ -471,14 +415,7 @@ describe('Case meeting report charts: 1:1 table alignment, out-of-period exclusi
     });
 
     it('renders 5 fixed-size charts in section IV between III and V in both modal preview and 0x0 .print-only portal', async () => {
-        const graph = transpileGraph(
-            [
-                'utils/performanceReport.ts',
-                'utils/caseMeetingReport.ts',
-                'components/reports/ReportCharts.tsx',
-                'components/reports/CaseMeetingDocument.tsx',
-                'components/reports/CaseMeetingReportView.tsx',
-            ],
+        const graph = transpileGraph(CASE_MEETING_VIEW_FILES,
             {
                 'types.mjs': 'export {};',
                 'utils/date.mjs': "export const todayKST = () => '2026-12-07';",
@@ -594,14 +531,65 @@ describe('Case meeting report charts: 1:1 table alignment, out-of-period exclusi
         }
     });
 
+    it('shows a staff-load warning when getUsers or getSettings fails, instead of silently marking every row unassigned', async () => {
+        const graph = transpileGraph(CASE_MEETING_VIEW_FILES,
+            {
+                'types.mjs': 'export {};',
+                'utils/date.mjs': "export const todayKST = () => '2026-12-07';",
+                'services/orgConfig.mjs': `
+                    export const getOrgName = () => '가짜정신건강복지센터';
+                    export const getOrgConfig = () => (${JSON.stringify(FAKE_GROUPING)});
+                `,
+                'services/apiClient.mjs': `
+                    export const apiClient = {
+                        getAnalysisCurrent: async () => ({ data: { registrations: [], caseMeeting: null } }),
+                        getCaseMeetingReport: async () => ({ report: null, carryOver: null }),
+                        getUsers: async () => { throw new Error('직원 목록 실패'); },
+                        getSettings: async () => { throw new Error('설정 실패'); },
+                        saveCaseMeetingReport: async (_m, input) => ({ report: input }),
+                    };
+                `,
+            }
+        );
+        const env = createZeroSizeDomEnvironment();
+        try {
+            const { default: CaseMeetingReportView } = await graph.importModule(
+                'components/reports/CaseMeetingReportView.mjs'
+            );
+
+            const mountNode = env.doc.createElement('div');
+            env.doc.body.appendChild(mountNode);
+            const root = createRoot(mountNode);
+
+            await act(async () => {
+                root.render(
+                    React.createElement(CaseMeetingReportView, {
+                        referrals: FAKE_REFERRALS,
+                        suicideAttempters: [],
+                        onClose: () => {},
+                    })
+                );
+            });
+            await act(async () => {
+                await new Promise(resolve => setTimeout(resolve, 20));
+            });
+
+            assert.equal(
+                mountNode.innerHTML.includes('직원 목록이나 기관 설정을 불러오지 못해 팀별 요약이 팀 미지정으로 표시될 수 있습니다.'),
+                true
+            );
+
+            await act(async () => {
+                root.unmount();
+            });
+        } finally {
+            env.restore();
+            graph.cleanup();
+        }
+    });
+
     it('renders "해당 월 의뢰가 없습니다" instead of empty chart boxes when the report month has 0 referrals', async () => {
-        const graph = transpileGraph(
-            [
-                'utils/performanceReport.ts',
-                'utils/caseMeetingReport.ts',
-                'components/reports/ReportCharts.tsx',
-                'components/reports/CaseMeetingDocument.tsx',
-            ],
+        const graph = transpileGraph(CASE_MEETING_DOCUMENT_FILES,
             { 'types.mjs': 'export {};' }
         );
         const env = createZeroSizeDomEnvironment();

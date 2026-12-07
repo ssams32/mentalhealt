@@ -1,55 +1,18 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import ts from 'typescript';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { transpileGraph, CASE_MEETING_DOCUMENT_FILES } from './caseMeetingTranspile.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const src = fs.readFileSync(path.join(__dirname, '../utils/caseMeetingReport.ts'), 'utf8');
-const { outputText } = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } });
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'case-meeting-'));
-const tmpFile = path.join(tmpDir, 'caseMeetingReport.mjs');
-fs.writeFileSync(tmpFile, outputText);
+const graph = transpileGraph(CASE_MEETING_DOCUMENT_FILES, { 'types.mjs': 'export {};' });
 const {
     programOf, maskName, buildCaseMeetingReport, caseManagementTotals, parseRegistrationSheet,
     caseGroupOf, parseMemberSheet, addContact, addAssigneeContact, buildCaseManagementAuto,
     UNASSIGNED_TEAM, resolveTeamForAssignee, buildTeamCaseManagementSummary,
     emptyCaseManagementNumbers, emergencyCandidatesOf, selectedEmergencyKeys,
-} = await import(pathToFileURL(tmpFile).href);
-const docSrc = fs.readFileSync(path.join(__dirname, '../components/reports/CaseMeetingDocument.tsx'), 'utf8');
-const docTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'case-meeting-doc-'));
-fs.symlinkSync(path.join(__dirname, '../node_modules'), path.join(docTmpDir, 'node_modules'), 'dir');
-fs.mkdirSync(path.join(docTmpDir, 'utils'), { recursive: true });
-fs.mkdirSync(path.join(docTmpDir, 'components/reports'), { recursive: true });
-fs.writeFileSync(path.join(docTmpDir, 'types.mjs'), 'export {};');
-fs.writeFileSync(path.join(docTmpDir, 'utils/caseMeetingReport.mjs'), outputText);
-const perfSrc = fs.readFileSync(path.join(__dirname, '../utils/performanceReport.ts'), 'utf8');
-const perfTranspiled = ts.transpileModule(perfSrc, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText
-    .replace('../types', '../types.mjs');
-fs.writeFileSync(path.join(docTmpDir, 'utils/performanceReport.mjs'), perfTranspiled);
-const chartsSrc = fs.readFileSync(path.join(__dirname, '../components/reports/ReportCharts.tsx'), 'utf8');
-const chartsTranspiled = ts.transpileModule(chartsSrc, {
-    fileName: 'ReportCharts.tsx',
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
-}).outputText;
-fs.writeFileSync(path.join(docTmpDir, 'components/reports/ReportCharts.mjs'), chartsTranspiled);
-const docTranspiled = ts.transpileModule(docSrc, {
-    fileName: 'CaseMeetingDocument.tsx',
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
-}).outputText
-    .replace('../../types', '../../types.mjs')
-    .replace('../../utils/caseMeetingReport', '../../utils/caseMeetingReport.mjs')
-    .replace('../../utils/performanceReport', '../../utils/performanceReport.mjs')
-    .replace('./ReportCharts', './ReportCharts.mjs');
-const docTmpFile = path.join(docTmpDir, 'components/reports/CaseMeetingDocument.mjs');
-fs.writeFileSync(docTmpFile, docTranspiled);
-const { default: CaseMeetingDocument } = await import(pathToFileURL(docTmpFile).href);
-fs.rmSync(docTmpDir, { recursive: true, force: true });
-fs.rmSync(tmpDir, { recursive: true, force: true });
+} = await graph.importModule('utils/caseMeetingReport.mjs');
+const { default: CaseMeetingDocument } = await graph.importModule('components/reports/CaseMeetingDocument.mjs');
+graph.cleanup();
 const ICHEON = {
     teams: [
         { name: '증진팀', report: '나이' },
