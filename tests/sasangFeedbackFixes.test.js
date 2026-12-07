@@ -147,6 +147,8 @@ describe('A. Neutral default org settings and SetupWizard empty regions', () => 
                 'shared/referralDomain.js',
                 'services/orgConfig.ts',
                 'utils/caseMeetingReport.ts',
+                'utils/performanceReport.ts',
+                'components/reports/ReportCharts.tsx',
                 'components/setup/SetupWizard.tsx',
                 'components/reports/CaseMeetingDocument.tsx',
                 'components/auth/LoginScreen.tsx',

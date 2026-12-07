@@ -151,11 +151,13 @@
   }
 
   @supports selector(body:has(> .performance-report-print)) {
-    body:has(> .performance-report-print) > #root {
+    body:has(> .performance-report-print) > #root,
+    body:has(> .case-meeting-report-print) > #root {
       display: none !important;
     }
 
-    body > .performance-report-print {
+    body > .performance-report-print,
+    body > .case-meeting-report-print {
       position: static !important;
     }
   }

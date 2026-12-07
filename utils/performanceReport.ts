@@ -185,6 +185,56 @@ export function buildPerformanceReportCharts(report: PerformanceReport): Perform
     };
 }
 
+export interface MonthlyReferralCharts {
+    period: { from: string; to: string; label: string };
+    totalReferrals: number;
+    charts: PerformanceReportCharts;
+}
+
+export function monthDateRange(month: string): { from: string; to: string; monthNumber: number; lastDay: number } {
+    const [year, monthNumber] = month.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+    return {
+        from: `${month}-01`,
+        to: `${month}-${String(lastDay).padStart(2, '0')}`,
+        monthNumber,
+        lastDay,
+    };
+}
+
+export function emptyPerformanceReportCharts(): PerformanceReportCharts {
+    return {
+        referralPath: [],
+        team: [],
+        crisisLevel: [],
+        diagnosis: [],
+        age: [],
+    };
+}
+
+export function buildMonthlyReferralCharts({ referrals, month }: {
+    referrals: Referral[];
+    month: string;
+}): MonthlyReferralCharts {
+    const { from, to, monthNumber, lastDay } = monthDateRange(month);
+    const report = buildPerformanceReport({
+        referrals,
+        suicideAttempters: [],
+        from,
+        to,
+    });
+    const totalReferrals = report.summary.find(item => item.label === '신규 접수')?.value ?? 0;
+    return {
+        period: {
+            from,
+            to,
+            label: `해당 월(${monthNumber}월 1일~${lastDay}일) 기준`,
+        },
+        totalReferrals,
+        charts: buildPerformanceReportCharts(report),
+    };
+}
+
 export function previousMonthRange(today: string): { from: string; to: string } {
     const [year, month] = today.split('-').map(Number);
     const first = new Date(Date.UTC(year, month - 2, 1));

@@ -1,6 +1,8 @@
 import React from 'react';
 import { CaseManagementNumbers, CaseMeetingOverview, CaseMeetingReportInput } from '../../types';
 import { AGE_BANDS, CaseMeetingReport, EmergencyCandidate, caseManagementTotals, selectedEmergencyKeys } from '../../utils/caseMeetingReport';
+import { MonthlyReferralCharts, emptyPerformanceReportCharts, monthDateRange } from '../../utils/performanceReport';
+import { AGE_BAR_CHART_COLOR, ReportBarChart, ReportPieChart } from './ReportCharts';
 
 export interface Photo { url: string; caption: string }
 
@@ -8,6 +10,8 @@ const NAVY = '#1f3864';
 const LINE = '1px solid #333';
 const PINK_BAR = '#f2dcdb';
 const FONT = "'맑은 고딕', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
+const CASE_MEETING_DONUT_SIZE = { width: 310, height: 185 };
+const CASE_MEETING_BAR_WIDTH = 580;
 
 const PURPOSE = [
     '정신적 어려움, 자살 위기, 경제적 문제 등 다양한 욕구를 가진 대상자에게 다각적인 대안을 모색하여 능동적으로 대응하고, 개별화된 맞춤형 서비스를 제공하여 지역사회 내에서 더 나은 삶을 살 수 있도록 지원',
@@ -43,6 +47,7 @@ const Bar: React.CSSProperties = { borderBottom: LINE, borderTop: LINE, fontWeig
 interface CaseMeetingDocumentProps {
     centerName: string;
     computed: CaseMeetingReport;
+    monthlyCharts?: MonthlyReferralCharts;
     input: CaseMeetingReportInput;
     photos: Photo[];
     editable: boolean;
@@ -54,8 +59,17 @@ interface CaseMeetingDocumentProps {
  * The monthly case-meeting report laid out like the centre's own form. With `editable` the
  * hand-entered parts are inputs; without it the same layout renders as plain text for printing.
  */
-const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({ centerName, computed, input, photos, editable, onInput, onPhoto }) => {
+const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({ centerName, computed, monthlyCharts, input, photos, editable, onInput, onPhoto }) => {
     const [year, month] = computed.month.split('-').map(Number);
+    const chartSection: MonthlyReferralCharts = monthlyCharts ?? (() => {
+        const { from, to, monthNumber, lastDay } = monthDateRange(computed.month);
+        return {
+            period: { from, to, label: `해당 월(${monthNumber}월 1일~${lastDay}일) 기준` },
+            totalReferrals: 0,
+            charts: emptyPerformanceReportCharts(),
+        };
+    })();
+    const ageBarHeight = Math.max(160, chartSection.charts.age.length * 30 + 40);
     const selectedKeys = selectedEmergencyKeys(computed.emergencyCandidates, input);
     const selected = computed.emergencyCandidates.filter(candidate => selectedKeys.includes(candidate.key));
     const noteOf = (candidate: EmergencyCandidate) => ({
@@ -242,6 +256,83 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({ centerName, c
                 </table>
             </div>
             <p style={{ fontWeight: 700, fontSize: 14, margin: '18px 0 0' }}>* 난이사례 브리핑 회의 자료(수퍼비전 내용 포함)는 별도 첨부</p>
+
+            <section aria-label="분포 그래프">
+                {chartSection.totalReferrals === 0 ? (
+                    <div style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
+                        <SectionTitle numeral="Ⅳ">분포 그래프</SectionTitle>
+                        <p style={{ fontSize: 13, color: '#475569', margin: '-6px 0 10px 4px' }}>{chartSection.period.label}</p>
+                        <div
+                            data-case-meeting-charts-empty="true"
+                            style={{ border: LINE, padding: '24px 12px', textAlign: 'center', fontSize: 13 }}
+                        >
+                            해당 월 의뢰가 없습니다
+                        </div>
+                    </div>
+                ) : (
+                    <div>
+                        <div style={{ breakInside: 'avoid', pageBreakInside: 'avoid', marginBottom: 12 }}>
+                            <SectionTitle numeral="Ⅳ">분포 그래프</SectionTitle>
+                            <p style={{ fontSize: 13, color: '#475569', margin: '-6px 0 10px 4px' }}>{chartSection.period.label}</p>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                                <ReportPieChart
+                                    title="의뢰경로별 분포"
+                                    data={chartSection.charts.referralPath}
+                                    colorIndexOffset={0}
+                                    fixedSize={CASE_MEETING_DONUT_SIZE}
+                                    showPercentLegend
+                                    titleColor={NAVY}
+                                />
+                                <ReportPieChart
+                                    title="팀별 분포"
+                                    data={chartSection.charts.team}
+                                    colorIndexOffset={4}
+                                    fixedSize={CASE_MEETING_DONUT_SIZE}
+                                    showPercentLegend
+                                    titleColor={NAVY}
+                                />
+                            </div>
+                        </div>
+                        <div
+                            style={{
+                                display: 'grid',
+                                gridTemplateColumns: '1fr 1fr',
+                                gap: 12,
+                                marginBottom: 12,
+                                breakInside: 'avoid',
+                                pageBreakInside: 'avoid',
+                            }}
+                        >
+                            <ReportPieChart
+                                title="위기등급별 분포"
+                                data={chartSection.charts.crisisLevel}
+                                colorIndexOffset={2}
+                                fixedSize={CASE_MEETING_DONUT_SIZE}
+                                showPercentLegend
+                                titleColor={NAVY}
+                            />
+                            <ReportPieChart
+                                title="진단명별 분포"
+                                data={chartSection.charts.diagnosis}
+                                colorIndexOffset={0}
+                                fixedSize={CASE_MEETING_DONUT_SIZE}
+                                showPercentLegend
+                                titleColor={NAVY}
+                            />
+                        </div>
+                        <div style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
+                            <ReportBarChart
+                                title="연령대별 분포"
+                                data={chartSection.charts.age}
+                                color={AGE_BAR_CHART_COLOR}
+                                fixedSize={{ width: CASE_MEETING_BAR_WIDTH, height: ageBarHeight }}
+                                showPercentLegend
+                                titleColor={NAVY}
+                            />
+                        </div>
+                    </div>
+                )}
+            </section>
 
             {(editable || photos.some(photo => photo.url)) && (
                 <div style={{ breakBefore: 'page' }}>

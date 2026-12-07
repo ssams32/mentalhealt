@@ -9,6 +9,7 @@ import {
     CASE_GROUPS, EmergencyCandidate,
     buildCaseManagementAuto, buildCaseMeetingReport, emptyCaseManagementNumbers, selectedEmergencyKeys,
 } from '../../utils/caseMeetingReport';
+import { buildMonthlyReferralCharts } from '../../utils/performanceReport';
 import CaseMeetingDocument, { Photo } from './CaseMeetingDocument';
 
 const PHOTO_SLOTS = 4;
@@ -88,6 +89,10 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
         }),
         [referrals, suicideAttempters, analysis, month],
     );
+    const monthlyCharts = useMemo(
+        () => buildMonthlyReferralCharts({ referrals, month }),
+        [referrals, month],
+    );
     const dirty = input !== null && JSON.stringify(input) !== savedJson;
     const selectedKeys = input ? selectedEmergencyKeys(computed.emergencyCandidates, input) : [];
 
@@ -123,7 +128,7 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
     const close = () => { if (!dirty || window.confirm('저장하지 않은 입력이 있습니다. 닫을까요?')) onClose(); };
 
     const buttonClass = 'px-4 py-2 rounded-xl text-sm font-black flex items-center gap-1 disabled:opacity-40';
-    const documentProps = input && { centerName, computed, input, photos, onInput: setInput, onPhoto: setPhoto };
+    const documentProps = input && { centerName, computed, monthlyCharts, input, photos, onInput: setInput, onPhoto: setPhoto };
     const source = analysis?.source;
     const missingSources = analysis && [
         analysis.registrations.length === 0 && '등록_리스트',
@@ -183,7 +188,7 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
                         : <p className="text-sm font-bold text-slate-400 p-4">{message || '불러오는 중...'}</p>}
                 </div>
             </div>
-            {documentProps && createPortal(<div className="print-only"><CaseMeetingDocument {...documentProps} editable={false} /></div>, document.body)}
+            {documentProps && createPortal(<div className="print-only case-meeting-report-print"><CaseMeetingDocument {...documentProps} editable={false} /></div>, document.body)}
         </>
     );
 };

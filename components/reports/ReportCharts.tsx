@@ -49,6 +49,58 @@ export function shouldShowPieLabel(percent: number): boolean {
     return percent >= 0.05;
 }
 
+export function formatChartPercent(value: number, total: number): string {
+    if (!total || total <= 0) return '0%';
+    return `${Number(((value / total) * 100).toFixed(1))}%`;
+}
+
+const ChartPercentLegend: React.FC<{
+    title: string;
+    data: ReportChartDatum[];
+    total: number;
+    colorOf: (index: number) => string;
+}> = ({ title, data, total, colorOf }) => (
+    <div
+        data-chart-legend={title}
+        style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'center',
+            gap: '4px 12px',
+            marginTop: 6,
+            paddingTop: 6,
+            borderTop: '1px solid #e2e8f0',
+            fontSize: 13,
+            lineHeight: 1.45,
+            color: '#111827',
+        }}
+    >
+        {data.map((item, index) => (
+            <span
+                key={`${item.name}-${index}`}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            >
+                <span
+                    aria-hidden="true"
+                    style={{
+                        width: 10,
+                        height: 10,
+                        display: 'inline-block',
+                        flexShrink: 0,
+                        backgroundColor: colorOf(index),
+                        border: '1px solid rgba(0, 0, 0, 0.25)',
+                        WebkitPrintColorAdjust: 'exact',
+                        printColorAdjust: 'exact',
+                    }}
+                />
+                <span>
+                    {item.name} {item.value}건 ({formatChartPercent(item.value, total)})
+                </span>
+            </span>
+        ))}
+    </div>
+);
+
 export const CustomTooltip = React.memo(({ active, payload, label }: any) => {
     if (active && payload && payload.length) {
         const dataItem = payload[0];
@@ -81,6 +133,8 @@ export interface ReportPieChartProps {
     downloadImage?: (elementId: string, title: string) => void;
     downloadExcel?: (data: ReportChartDatum[], title: string) => void;
     fixedSize?: FixedChartSize;
+    showPercentLegend?: boolean;
+    titleColor?: string;
 }
 
 export const ReportPieChart = React.memo(({
@@ -90,22 +144,35 @@ export const ReportPieChart = React.memo(({
     downloadImage,
     downloadExcel,
     fixedSize,
+    showPercentLegend = false,
+    titleColor,
 }: ReportPieChartProps) => {
     const chartId = `chart-${title.replace(/\s+/g, '-')}`;
     const total = Array.isArray(data) ? data.reduce((sum, item) => sum + (item.value || 0), 0) : 0;
     const isEmpty = fixedSize ? (!data || data.length === 0 || total === 0) : (!data || data.length === 0);
+    const colorOf = (index: number) => REPORT_CHART_COLORS[(index + colorIndexOffset) % REPORT_CHART_COLORS.length];
 
     const pieChart = (
         <PieChart
-            {...(fixedSize ? { width: fixedSize.width, height: fixedSize.height, style: { fontSize: 10 } } : {})}
-            margin={{ top: 10, right: 10, bottom: 30, left: 10 }}
+            {...(fixedSize
+                ? {
+                      width: fixedSize.width,
+                      height: fixedSize.height,
+                      style: { fontSize: showPercentLegend ? 13 : 10 },
+                  }
+                : {})}
+            margin={
+                showPercentLegend
+                    ? { top: 10, right: 14, bottom: 10, left: 14 }
+                    : { top: 10, right: 10, bottom: 30, left: 10 }
+            }
         >
             <Pie
                 data={data}
                 cx="50%"
-                cy="40%"
-                innerRadius={fixedSize ? '26%' : '35%'}
-                outerRadius={fixedSize ? '44%' : '55%'}
+                cy={showPercentLegend ? '50%' : '40%'}
+                innerRadius={fixedSize ? (showPercentLegend ? '21%' : '26%') : '35%'}
+                outerRadius={fixedSize ? (showPercentLegend ? '36%' : '44%') : '55%'}
                 paddingAngle={5}
                 dataKey="value"
                 isAnimationActive={!fixedSize}
@@ -119,22 +186,24 @@ export const ReportPieChart = React.memo(({
                 {(data || []).map((_, index) => (
                     <Cell
                         key={`cell-${index}`}
-                        fill={REPORT_CHART_COLORS[(index + colorIndexOffset) % REPORT_CHART_COLORS.length]}
+                        fill={colorOf(index)}
                     />
                 ))}
             </Pie>
             <Tooltip content={<CustomTooltip />} />
-            <Legend
-                verticalAlign="bottom"
-                align="center"
-                iconSize={8}
-                formatter={(value) => truncateLabel(String(value ?? ''), 8)}
-                wrapperStyle={{
-                    fontSize: 11,
-                    paddingTop: 10,
-                    lineHeight: '16px',
-                }}
-            />
+            {!showPercentLegend && (
+                <Legend
+                    verticalAlign="bottom"
+                    align="center"
+                    iconSize={8}
+                    formatter={(value) => truncateLabel(String(value ?? ''), 8)}
+                    wrapperStyle={{
+                        fontSize: 11,
+                        paddingTop: 10,
+                        lineHeight: '16px',
+                    }}
+                />
+            )}
         </PieChart>
     );
 
@@ -142,17 +211,41 @@ export const ReportPieChart = React.memo(({
         return (
             <div
                 data-report-chart={title}
-                className="border border-slate-300 bg-white p-2 flex flex-col"
-                style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
+                className={showPercentLegend ? undefined : 'border border-slate-300 bg-white p-2 flex flex-col'}
+                style={
+                    showPercentLegend
+                        ? {
+                              border: '1px solid #333',
+                              background: '#fff',
+                              padding: '10px 10px 8px',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              breakInside: 'avoid',
+                              pageBreakInside: 'avoid',
+                          }
+                        : { breakInside: 'avoid', pageBreakInside: 'avoid' }
+                }
             >
-                <h4 className="font-black text-xs text-slate-900 mb-1">{title}</h4>
-                <div className="flex items-center justify-center overflow-hidden">
+                <h4
+                    className={showPercentLegend ? undefined : 'font-black text-xs text-slate-900 mb-1'}
+                    style={
+                        showPercentLegend
+                            ? { fontWeight: 700, fontSize: 14, color: titleColor || '#1f3864', margin: '0 0 4px' }
+                            : undefined
+                    }
+                >
+                    {title}
+                </h4>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
                     {isEmpty ? (
                         <p className="text-slate-400 text-xs py-6">표시할 통계 데이터가 없습니다.</p>
                     ) : (
                         pieChart
                     )}
                 </div>
+                {showPercentLegend && !isEmpty && (
+                    <ChartPercentLegend title={title} data={data} total={total} colorOf={colorOf} />
+                )}
             </div>
         );
     }
@@ -193,6 +286,8 @@ export interface ReportBarChartProps {
     downloadImage?: (elementId: string, title: string) => void;
     downloadExcel?: (data: ReportChartDatum[], title: string) => void;
     fixedSize?: FixedChartSize;
+    showPercentLegend?: boolean;
+    titleColor?: string;
 }
 
 export const ReportBarChart = React.memo(({
@@ -202,6 +297,8 @@ export const ReportBarChart = React.memo(({
     downloadImage,
     downloadExcel,
     fixedSize,
+    showPercentLegend = false,
+    titleColor,
 }: ReportBarChartProps) => {
     const chartId = `chart-${title.replace(/\s+/g, '-')}`;
     const total = Array.isArray(data) ? data.reduce((sum, item) => sum + (item.value || 0), 0) : 0;
@@ -212,20 +309,20 @@ export const ReportBarChart = React.memo(({
             {...(fixedSize ? { width: fixedSize.width, height: fixedSize.height } : {})}
             data={data}
             layout="vertical"
-            margin={{ top: 10, right: fixedSize ? 48 : 45, left: 10, bottom: 10 }}
+            margin={{ top: 10, right: showPercentLegend ? 56 : fixedSize ? 48 : 45, left: 10, bottom: 10 }}
         >
             <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
             <XAxis
                 type="number"
                 allowDecimals={fixedSize ? false : undefined}
-                tick={{ fontSize: 10, fill: '#64748b' }}
+                tick={{ fontSize: showPercentLegend ? 13 : 10, fill: '#475569' }}
                 axisLine={{ stroke: '#cbd5e1' }}
             />
             <YAxis
                 dataKey="name"
                 type="category"
-                width={fixedSize ? 80 : 110}
-                tick={{ fontSize: 11, fill: '#475569', fontWeight: 600 }}
+                width={showPercentLegend ? 88 : fixedSize ? 80 : 110}
+                tick={{ fontSize: showPercentLegend ? 13 : 11, fill: '#1e293b', fontWeight: 600 }}
                 interval={0}
                 tickFormatter={(val) => truncateLabel(String(val ?? ''), 12)}
                 axisLine={{ stroke: '#cbd5e1' }}
@@ -234,16 +331,16 @@ export const ReportBarChart = React.memo(({
             <Bar
                 dataKey="value"
                 fill={color}
-                barSize={16}
+                barSize={showPercentLegend ? 18 : 16}
                 radius={[0, 4, 4, 0]}
                 isAnimationActive={!fixedSize}
             >
                 <LabelList
                     dataKey="value"
                     position="right"
-                    fontSize={11}
+                    fontSize={showPercentLegend ? 13 : 11}
                     fontWeight="bold"
-                    fill="#334155"
+                    fill="#1e293b"
                     formatter={(v: any) => `${v}건`}
                 />
             </Bar>
@@ -254,17 +351,41 @@ export const ReportBarChart = React.memo(({
         return (
             <div
                 data-report-chart={title}
-                className="border border-slate-300 bg-white p-2 flex flex-col"
-                style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
+                className={showPercentLegend ? undefined : 'border border-slate-300 bg-white p-2 flex flex-col'}
+                style={
+                    showPercentLegend
+                        ? {
+                              border: '1px solid #333',
+                              background: '#fff',
+                              padding: '10px 10px 8px',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              breakInside: 'avoid',
+                              pageBreakInside: 'avoid',
+                          }
+                        : { breakInside: 'avoid', pageBreakInside: 'avoid' }
+                }
             >
-                <h4 className="font-black text-xs text-slate-900 mb-1">{title}</h4>
-                <div className="flex items-center justify-center overflow-hidden">
+                <h4
+                    className={showPercentLegend ? undefined : 'font-black text-xs text-slate-900 mb-1'}
+                    style={
+                        showPercentLegend
+                            ? { fontWeight: 700, fontSize: 14, color: titleColor || '#1f3864', margin: '0 0 4px' }
+                            : undefined
+                    }
+                >
+                    {title}
+                </h4>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
                     {isEmpty ? (
                         <p className="text-slate-400 text-xs py-6">표시할 통계 데이터가 없습니다.</p>
                     ) : (
                         barChart
                     )}
                 </div>
+                {showPercentLegend && !isEmpty && (
+                    <ChartPercentLegend title={title} data={data} total={total} colorOf={() => color} />
+                )}
             </div>
         );
     }
