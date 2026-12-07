@@ -44,6 +44,7 @@ COPY --from=builder /app/dist-local ./dist
 # Copy backend source
 COPY server.js ./
 COPY server/ ./server/
+COPY shared/ ./shared/
 
 # Create directories for data persistence
 RUN mkdir -p /app/data
