@@ -13,14 +13,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+const budgetYearSrc = fs.readFileSync(path.join(__dirname, '../components/budget/budgetYear.ts'), 'utf8');
 const srcPath = path.join(__dirname, '../components/budget/proposalMatch.ts');
-const src = fs.readFileSync(srcPath, 'utf8');
-const { outputText } = ts.transpileModule(src, {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
-});
+const src = fs.readFileSync(srcPath, 'utf8').replace("from './budgetYear'", "from './budgetYear.mjs'");
+const compilerOptions = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 };
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'proposal-match-'));
+fs.writeFileSync(path.join(tmpDir, 'budgetYear.mjs'), ts.transpileModule(budgetYearSrc, { compilerOptions }).outputText);
 const tmpFile = path.join(tmpDir, 'proposalMatch.mjs');
-fs.writeFileSync(tmpFile, outputText);
+fs.writeFileSync(tmpFile, ts.transpileModule(src, { compilerOptions }).outputText);
 const { matchManualEntryToProposal, normalizeBudgetItem, isSameBudgetItem, buildManualEntryFromProposal, findManualEntryForProposal } = await import(pathToFileURL(tmpFile).href);
 fs.rmSync(tmpDir, { recursive: true, force: true });
 

@@ -1,4 +1,5 @@
 import type { BudgetTransaction } from '../../types';
+import type { BudgetDocType } from '../../services/orgConfig';
 import { getPlanYear, getTransactionYear, normalizeBudgetItem, normalizeBudgetItemBeforeSuffixOnlyRule, normalizeDepartmentName } from './budgetYear';
 
 export interface ReconcileEntry {
@@ -51,10 +52,15 @@ export const MANUAL_TRANSACTION_TYPE = '수기입력';
 const APPROVAL_TAG = /\[([^\]]+)\]/;
 const MAX_SUGGESTIONS = 3;
 
-const sameCell = (plan: ReconcilePlan, proposal: BudgetTransaction) => {
+export const EMPTY_RECONCILE_RESULT: ReconcileResult = {
+    proposals: [],
+    unlinkedSpendings: [],
+};
+
+const sameCell = (plan: ReconcilePlan, proposal: BudgetTransaction, configuredTeams: string[] = []) => {
     const planItem = normalizeBudgetItem(plan.budgetItem);
     const proposalItem = proposal.budgetItem || '';
-    return normalizeDepartmentName(plan.department) === normalizeDepartmentName(proposal.department) &&
+    return normalizeDepartmentName(plan.department, configuredTeams) === normalizeDepartmentName(proposal.department, configuredTeams) &&
         planItem !== '' &&
         (planItem === normalizeBudgetItem(proposalItem) || planItem === normalizeBudgetItemBeforeSuffixOnlyRule(proposalItem));
 };
@@ -88,7 +94,8 @@ export function linkedApprovalNo(entry: ReconcileEntry): string | null | undefin
 export function reconcileBudget(
     year: number,
     transactions: BudgetTransaction[],
-    plans: ReconcilePlan[]
+    plans: ReconcilePlan[],
+    configuredTeams: string[] = []
 ): ReconcileResult {
     const proposals = transactions.filter(t => t.type !== MANUAL_TRANSACTION_TYPE && getTransactionYear(t) === year);
     const yearPlans = plans.filter(p => getPlanYear(p) === year);
@@ -114,7 +121,7 @@ export function reconcileBudget(
         if (!candidates || candidates.length === 0) return undefined;
         if (candidates.length === 1) return candidates[0];
 
-        const cellMatches = candidates.filter(p => sameCell(row.plan, p));
+        const cellMatches = candidates.filter(p => sameCell(row.plan, p, configuredTeams));
         const pool = cellMatches.length > 0 ? cellMatches : candidates;
 
         const exactRemaining = pool.find(p => Number(p.amount) - currentSpentFor(p) === row.amount);
@@ -146,7 +153,7 @@ export function reconcileBudget(
         .forEach(row => {
             const target = proposals.find(p =>
                 !spendingsByProposal.get(p)!.some(s => s.linkSource === 'auto') &&
-                sameCell(row.plan, p) &&
+                sameCell(row.plan, p, configuredTeams) &&
                 (p.date || '').trim() === (row.entry.date || '').trim() &&
                 Number(p.amount) === row.amount
             );
@@ -159,14 +166,14 @@ export function reconcileBudget(
         const spent = spendings.reduce((sum, s) => sum + s.amount, 0);
         const difference = (Number(proposal.amount) || 0) - spent;
         const status: ProposalStatus = spendings.length === 0 ? 'proposal-only' : difference === 0 ? 'matched' : 'amount-diff';
-        return { proposal, status, spendings, spent, difference, hasPlan: yearPlans.some(plan => sameCell(plan, proposal)) };
+        return { proposal, status, spendings, spent, difference, hasPlan: yearPlans.some(plan => sameCell(plan, proposal, configuredTeams)) };
     });
 
     const remainingByProposal = new Map(proposalRows.map(r => [r.proposal, r.difference]));
     const unlinkedSpendings = [...unlinked].sort((a, b) => a.entry.date.localeCompare(b.entry.date)).map(row => ({
         ...row,
         suggestions: proposals
-            .filter(p => sameCell(row.plan, p))
+            .filter(p => sameCell(row.plan, p, configuredTeams))
             .sort((a, b) =>
                 Math.abs(remainingByProposal.get(a)! - row.amount) - Math.abs(remainingByProposal.get(b)! - row.amount) ||
                 daysBetween(a.date, row.entry.date) - daysBetween(b.date, row.entry.date))
@@ -174,4 +181,15 @@ export function reconcileBudget(
     }));
 
     return { proposals: proposalRows, unlinkedSpendings };
+}
+
+export function resolveReconcileResult(
+    docType: BudgetDocType,
+    year: number,
+    transactions: BudgetTransaction[],
+    plans: ReconcilePlan[],
+    configuredTeams: string[] = []
+): ReconcileResult {
+    if (docType === 'resolution') return EMPTY_RECONCILE_RESULT;
+    return reconcileBudget(year, transactions, plans, configuredTeams);
 }

@@ -24,9 +24,25 @@ import {
     migratePlansOnRename,
 } from './budgetTree';
 import type { DropPosition } from './budgetTree';
-import { reconcileBudget } from './reconcile';
+import { resolveReconcileResult } from './reconcile';
 import type { ReconcilePlan } from './reconcile';
 import BudgetReconcileTab from './BudgetReconcileTab';
+import ResolutionUnclassifiedPanel from './ResolutionUnclassifiedPanel';
+import {
+    EMPTY_BUDGET_ITEM_MAPPINGS,
+    sanitizeBudgetItemMappings,
+    collectHierarchyCells,
+    classifyResolutionTransactions,
+    filterUnclassifiedByDepartments,
+    applyBundleMapping,
+    applyRowOverride,
+    removeGroupRule,
+    removeRowOverride,
+    appendNewBudgetItemToHierarchy,
+    computeBudgetSummaryTotals,
+    formatResolutionUploadSummary,
+} from './budgetClassification';
+import type { BudgetItemMappings, UnclassifiedBundle } from './budgetClassification';
 import {
     parseAmount,
     mergeTransactionsByYear,
@@ -915,8 +931,13 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set());
     const [transactionModalOpen, setTransactionModalOpen] = useState(false);
 
-    // Hierarchy Budget Data
     const [hierarchyData, setHierarchyData] = useState<BudgetItem[]>([]);
+    const [itemMappings, setItemMappings] = useState<BudgetItemMappings>(EMPTY_BUDGET_ITEM_MAPPINGS);
+    const itemMappingsRef = useRef<BudgetItemMappings>(EMPTY_BUDGET_ITEM_MAPPINGS);
+    useEffect(() => { itemMappingsRef.current = itemMappings; }, [itemMappings]);
+    const [isUnclassifiedOpen, setIsUnclassifiedOpen] = useState(true);
+    const [zeroBudgetHint, setZeroBudgetHint] = useState<string | null>(null);
+    const unclassifiedPanelRef = useRef<HTMLDivElement | null>(null);
     const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
     const [isHierarchyEditMode, setIsHierarchyEditMode] = useState(false);
     const canEditBudget = currentUser.role === 'admin' || currentUser.role === 'manager' || Boolean(currentUser.budgetEditor);
@@ -976,11 +997,11 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
             try {
                 if (apiClient.isAvailable()) {
-                    // Parallel load with independent retries
-                    const [loadedTransactions, metadata, loadedPlans] = await Promise.all([
+                    const [loadedTransactions, metadata, loadedPlans, loadedMappings] = await Promise.all([
                         withRetry(() => apiClient.getBudgetTransactions(), 'Transactions'),
                         withRetry(() => apiClient.getBudgetMetadata(), 'Metadata'),
-                        withRetry(() => apiClient.getBudgetPlans(), 'Plans')
+                        withRetry(() => apiClient.getBudgetPlans(), 'Plans'),
+                        withRetry(() => apiClient.getBudgetItemMappings(), 'ItemMappings'),
                     ]);
 
                     if (!isMounted) return;
@@ -1029,9 +1050,33 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             }
                         }
                     }
+
+                    if (loadedMappings && typeof loadedMappings === 'object') {
+                        const cleanMappings = sanitizeBudgetItemMappings(loadedMappings);
+                        setItemMappings(cleanMappings);
+                        itemMappingsRef.current = cleanMappings;
+                        safeLocalStorage.setItem('budget_item_mappings', JSON.stringify(cleanMappings));
+                    } else {
+                        const savedM = safeLocalStorage.getItem('budget_item_mappings');
+                        if (savedM) {
+                            try {
+                                const cleanMappings = sanitizeBudgetItemMappings(JSON.parse(savedM));
+                                setItemMappings(cleanMappings);
+                                itemMappingsRef.current = cleanMappings;
+                            } catch { }
+                        }
+                    }
                 } else {
                     const saved = safeLocalStorage.getItem('budget_transactions');
                     if (saved) setTransactions(JSON.parse(saved));
+                    const savedM = safeLocalStorage.getItem('budget_item_mappings');
+                    if (savedM) {
+                        try {
+                            const cleanMappings = sanitizeBudgetItemMappings(JSON.parse(savedM));
+                            setItemMappings(cleanMappings);
+                            itemMappingsRef.current = cleanMappings;
+                        } catch { }
+                    }
                 }
             } catch (error) {
                 console.error('[BudgetPage] 전체 데이터 로딩 중 치명적 오류:', error);
@@ -2013,7 +2058,28 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 ]);
             }
 
-            showToast(`${newTransactions.length}건을 불러왔습니다 (${replacedYears.join(', ')}년 교체, 기존 ${keptCount}건 유지).`);
+            if (isResolution) {
+                const targetYearTx = newTransactions.filter(t => getTransactionYear(t) === selectedYear);
+                const summarySource = targetYearTx.length > 0 ? targetYearTx : newTransactions;
+                const uploadClassification = classifyResolutionTransactions(
+                    summarySource,
+                    hierarchyData,
+                    itemMappingsRef.current,
+                    configuredTeams
+                );
+                if (uploadClassification.unclassifiedCount > 0) {
+                    setIsUnclassifiedOpen(true);
+                }
+                showToast(
+                    formatResolutionUploadSummary(
+                        uploadClassification.totalCount,
+                        uploadClassification.matchedCount,
+                        uploadClassification.unclassifiedCount
+                    )
+                );
+            } else {
+                showToast(`${newTransactions.length}건을 불러왔습니다 (${replacedYears.join(', ')}년 교체, 기존 ${keptCount}건 유지).`);
+            }
 
         } catch (error) {
             console.error('Excel parsing error:', error);
@@ -2032,12 +2098,157 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         setSortConfig({ key, direction });
     };
 
-    // 선택 연도 관련 파생 데이터
     const yearOptions = useMemo(() => availableYears(transactions, budgetPlans), [transactions, budgetPlans]);
     const yearTransactions = useMemo(() => transactions.filter(t => getTransactionYear(t) === selectedYear), [transactions, selectedYear]);
     const selectedYearPlans = useMemo(() => (Object.values(budgetPlans) as BudgetPlan[]).filter(p => getPlanYear(p) === selectedYear), [budgetPlans, selectedYear]);
-    const reconcileResult = useMemo(() => reconcileBudget(selectedYear, transactions, selectedYearPlans), [selectedYear, transactions, selectedYearPlans]);
-    const reconcileIssueCount = reconcileResult.proposals.filter(r => r.status !== 'matched').length + reconcileResult.unlinkedSpendings.length;
+    const reconcileResult = useMemo(
+        () => resolveReconcileResult(budgetDocType, selectedYear, transactions, selectedYearPlans, configuredTeams),
+        [budgetDocType, selectedYear, transactions, selectedYearPlans, configuredTeams]
+    );
+    const reconcileIssueCount = isResolution
+        ? 0
+        : reconcileResult.proposals.filter(r => r.status !== 'matched').length + reconcileResult.unlinkedSpendings.length;
+
+    const hierarchyCells = useMemo(
+        () => collectHierarchyCells(hierarchyData, configuredTeams),
+        [hierarchyData, configuredTeams]
+    );
+
+    const yearClassification = useMemo(
+        () => isResolution
+            ? classifyResolutionTransactions(yearTransactions, hierarchyData, itemMappings, configuredTeams)
+            : null,
+        [isResolution, yearTransactions, hierarchyData, itemMappings, configuredTeams]
+    );
+
+    const visibleUnclassified = useMemo(
+        () => yearClassification
+            ? filterUnclassifiedByDepartments(yearClassification, filter.department, configuredTeams)
+            : { bundles: [], count: 0, amount: 0, quarters: { q1: 0, q2: 0, q3: 0, q4: 0 } },
+        [yearClassification, filter.department, configuredTeams]
+    );
+
+    const persistItemMappings = async (nextMappings: BudgetItemMappings) => {
+        setItemMappings(nextMappings);
+        itemMappingsRef.current = nextMappings;
+        safeLocalStorage.setItem('budget_item_mappings', JSON.stringify(nextMappings));
+        if (apiClient.isAvailable()) {
+            await apiClient.saveBudgetItemMappings(nextMappings);
+        }
+    };
+
+    const handleFocusUnclassified = () => {
+        if (activeTab !== 'status') setActiveTab('status');
+        if (yearClassification && visibleUnclassified.count < yearClassification.unclassifiedCount) {
+            setFilter(prev => ({ ...prev, department: undefined }));
+        }
+        setIsUnclassifiedOpen(true);
+        setTimeout(() => {
+            unclassifiedPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 50);
+    };
+
+    const handleAssignBundle = async (bundle: UnclassifiedBundle, target: { department: string; budgetItem: string }) => {
+        const nextMappings = applyBundleMapping(itemMappingsRef.current, bundle, target);
+        try {
+            await persistItemMappings(nextMappings);
+            showToast(`'${bundle.displayTitle}' ${bundle.count}건을 [${target.department}] ${target.budgetItem}에 연결했습니다.`);
+        } catch {
+            showToast('과목 연결을 서버에 저장하지 못했습니다. 다시 시도해 주세요.');
+        }
+    };
+
+    const handleAssignRow = async (rowKey: string, t: BudgetTransaction, target: { department: string; budgetItem: string }) => {
+        const label = `${t.approvalNo || t.date || '행'} (${t.amount.toLocaleString()}원)`;
+        const nextMappings = applyRowOverride(itemMappingsRef.current, rowKey, target, label);
+        try {
+            await persistItemMappings(nextMappings);
+            showToast(`${label}을 [${target.department}] ${target.budgetItem}에 연결했습니다.`);
+        } catch {
+            showToast('행 연결을 서버에 저장하지 못했습니다. 다시 시도해 주세요.');
+        }
+    };
+
+    const createBudgetItemAndPersist = async (department: string, itemName: string) => {
+        const created = appendNewBudgetItemToHierarchy<BudgetItem, BudgetPlan>({
+            hierarchy: hierarchyData,
+            plans: budgetPlansRef.current,
+            year: selectedYear,
+            department,
+            itemName,
+            configuredTeams,
+        });
+        setHierarchyData(created.tree);
+        setBudgetPlans(created.plans);
+        budgetPlansRef.current = created.plans;
+        safeLocalStorage.setItem('budget_plans', JSON.stringify(created.plans));
+        safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(created.tree));
+        if (selectedYear === LEGACY_PLAN_YEAR) {
+            safeLocalStorage.setItem('budget_hierarchy_backup', JSON.stringify(created.tree));
+        }
+        if (apiClient.isAvailable()) {
+            await Promise.all([
+                apiClient.saveBudgetHierarchy(created.tree, selectedYear),
+                apiClient.saveBudgetPlans(created.plans),
+            ]);
+            setTreeReadyYear(selectedYear);
+        }
+        setZeroBudgetHint(
+            `'[${created.departmentName}] ${created.itemName}' 과목을 예산 금액 0원으로 만들었습니다. 예산 금액은 나중에 부서 선택 후 톱니바퀴(예산 과목 설정)나 계층 편집 모드에서 채워 주세요.`
+        );
+        return created;
+    };
+
+    const handleCreateItemForBundle = async (bundle: UnclassifiedBundle, department: string, itemName: string) => {
+        try {
+            const created = await createBudgetItemAndPersist(department, itemName);
+            const nextMappings = applyBundleMapping(itemMappingsRef.current, bundle, {
+                department: created.departmentName,
+                budgetItem: created.itemName,
+            });
+            await persistItemMappings(nextMappings);
+            showToast(`'[${created.departmentName}] ${created.itemName}' 과목을 만들고 ${bundle.count}건을 연결했습니다 (예산액 0원).`);
+        } catch {
+            showToast('새 과목 생성·연결 중 오류가 발생했습니다.');
+        }
+    };
+
+    const handleCreateItemForRow = async (rowKey: string, t: BudgetTransaction, department: string, itemName: string) => {
+        try {
+            const created = await createBudgetItemAndPersist(department, itemName);
+            const label = `${t.approvalNo || t.date || '행'} (${t.amount.toLocaleString()}원)`;
+            const nextMappings = applyRowOverride(
+                itemMappingsRef.current,
+                rowKey,
+                { department: created.departmentName, budgetItem: created.itemName },
+                label
+            );
+            await persistItemMappings(nextMappings);
+            showToast(`'[${created.departmentName}] ${created.itemName}' 과목을 만들고 해당 행을 연결했습니다 (예산액 0원).`);
+        } catch {
+            showToast('새 과목 생성·연결 중 오류가 발생했습니다.');
+        }
+    };
+
+    const handleRemoveGroupRule = async (groupKey: string) => {
+        const nextMappings = removeGroupRule(itemMappingsRef.current, groupKey);
+        try {
+            await persistItemMappings(nextMappings);
+            showToast('과목 연결 규칙을 해제했습니다.');
+        } catch {
+            showToast('연결 규칙 해제 저장에 실패했습니다.');
+        }
+    };
+
+    const handleRemoveRowOverride = async (rowKey: string) => {
+        const nextMappings = removeRowOverride(itemMappingsRef.current, rowKey);
+        try {
+            await persistItemMappings(nextMappings);
+            showToast('개별 행 연결을 해제했습니다.');
+        } catch {
+            showToast('개별 행 연결 해제 저장에 실패했습니다.');
+        }
+    };
 
     const handleLinkSpending = async (plan: ReconcilePlan, entryId: string, approvalNo: string) => {
         const entries = (plan.manualEntries || []).map(e => e.id === entryId ? { ...e, approvalNo } : e);
@@ -2050,6 +2261,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     };
     const copySourceYear = useMemo(() => findLatestYearWithPlans(budgetPlans, selectedYear), [budgetPlans, selectedYear]);
     const hasSelectedYearPlans = selectedYearPlans.length > 0;
+    const hasSelectedYearContent = hasSelectedYearPlans || hierarchyData.length > 0 || (isResolution && yearTransactions.length > 0);
 
     // 선택 연도에 계획이 없을 때 이전 해 과목 구조를 복사한다 (금액 0, 수기 빈 배열, 이월 없음)
     const handleCopyPlansToYear = async () => {
@@ -2115,21 +2327,26 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
         let data = allData.filter(t => {
             if (getTransactionYear(t) !== selectedYear) return false;
+            const resolved = isResolution && yearClassification ? yearClassification.resolvedByTransaction.get(t) : undefined;
+            const effectiveDepartment = resolved?.cell?.department || t.department;
+            const effectiveBudgetItem = resolved?.cell?.budgetItem || t.budgetItem;
             if (
                 filter.department?.length &&
-                !filter.department.some(dept => normalizeDepartmentName(dept, configuredTeams) === normalizeDepartmentName(t.department, configuredTeams))
+                !filter.department.some(dept => normalizeDepartmentName(dept, configuredTeams) === normalizeDepartmentName(effectiveDepartment, configuredTeams))
             ) {
                 return false;
             }
             if (filter.startDate && t.date < filter.startDate) return false;
             if (filter.endDate && t.date > filter.endDate) return false;
-            if (filter.budgetItem?.length && !filter.budgetItem.includes(normalizeBudgetItem(t.budgetItem))) return false;
+            if (filter.budgetItem?.length && !filter.budgetItem.includes(normalizeBudgetItem(effectiveBudgetItem))) return false;
 
             if (historySearch) {
                 const searchLower = historySearch.toLowerCase();
                 return (
                     (t.description || '').toLowerCase().includes(searchLower) ||
                     (t.budgetItem || '').toLowerCase().includes(searchLower) ||
+                    (t.projectName || '').toLowerCase().includes(searchLower) ||
+                    (effectiveBudgetItem || '').toLowerCase().includes(searchLower) ||
                     (t.writer || '').toLowerCase().includes(searchLower) ||
                     (t.approvalNo || '').toLowerCase().includes(searchLower)
                 );
@@ -2137,7 +2354,6 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             return true;
         });
         
-        // Default sort by date DESC if no sort is active
         if (!sortConfig.key) {
             data = [...data].sort((a, b) => b.date.localeCompare(a.date));
         }
@@ -2153,7 +2369,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         }
 
         return data;
-    }, [transactions, budgetPlans, filter, historySearch, sortConfig, activeTab, selectedYear]);
+    }, [transactions, budgetPlans, filter, historySearch, sortConfig, activeTab, selectedYear, isResolution, yearClassification, configuredTeams]);
 
     const budgetItemOptions = useMemo(() => {
         return Array.from(new Set(transactions.map(t => normalizeBudgetItem(t.budgetItem)))).filter(Boolean).sort();
@@ -2173,12 +2389,13 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             const normName = normalizeBudgetItem(item.name);
             const normalizedDept = normalizeDepartmentName(dept, configuredTeams);
 
-            // Filter transactions by both item name AND department (선택 연도만)
-            const itemTransactions = transactions.filter(t =>
-                getTransactionYear(t) === selectedYear &&
-                normalizeBudgetItem(t.budgetItem) === normName &&
-                normalizeDepartmentName(t.department, configuredTeams) === normalizedDept
-            );
+            const itemTransactions = isResolution && yearClassification
+                ? (yearClassification.matchedByItemId.get(item.id) || [])
+                : transactions.filter(t =>
+                    getTransactionYear(t) === selectedYear &&
+                    normalizeBudgetItem(t.budgetItem) === normName &&
+                    normalizeDepartmentName(t.department, configuredTeams) === normalizedDept
+                );
 
             const originalItemName = item.originalName || item.name;
             const planKey = resolvePlanKey(budgetPlans, selectedYear, dept, originalItemName);
@@ -2317,7 +2534,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         });
 
         return flatList;
-    }, [hierarchyData, transactions, filter.department, budgetPlans, expandedRowKeys, customGroupNames, selectedYear, budgetDocType]);
+    }, [hierarchyData, transactions, filter.department, budgetPlans, expandedRowKeys, customGroupNames, selectedYear, budgetDocType, isResolution, yearClassification, configuredTeams]);
 
     // Selection Logic
     const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2359,24 +2576,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         return { totalBudget, totalSpent, totalDrafts, balance, ratio };
     }, [selectedItems, tableData]);
 
-    const totalSummary = useMemo(() => {
-        let totalBudget = 0;
-        let totalSpent = 0;
-        let totalDrafts = 0;
-
-        tableData.forEach(row => {
-            if (row.level === 0) {
-                totalBudget += (row.amount || 0);
-                totalSpent += (row.execution || 0);
-                totalDrafts += (row.pumiSum || 0);
-            }
-        });
-
-        const balance = totalBudget - totalSpent;
-        const ratio = totalBudget > 0 ? (totalSpent / totalBudget) * 100 : 0;
-
-        return { totalBudget, totalSpent, totalDrafts, balance, ratio };
-    }, [tableData]);
+    const totalSummary = useMemo(
+        () => computeBudgetSummaryTotals(tableData, isResolution ? visibleUnclassified.amount : 0),
+        [tableData, isResolution, visibleUnclassified.amount]
+    );
 
 
     // History Logic
@@ -2732,7 +2935,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 </div>
                             </div>
 
-                            {!hasSelectedYearPlans && !isLoadingData ? (
+                            {!hasSelectedYearContent && !isLoadingData ? (
                                 <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 flex flex-col items-center justify-center text-center gap-3 py-16">
                                     <Calculator size={40} className="text-gray-300" />
                                     <p className="text-lg font-black text-gray-800">{selectedYear}년 예산이 아직 없습니다.</p>
@@ -2752,7 +2955,48 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 </div>
                             ) : (
                             <>
-                            {/* Summary Cards */}
+                            {!hasSelectedYearPlans && copySourceYear != null && canEditBudget && (
+                                <div className="bg-white rounded-2xl px-5 py-3 shadow-sm border border-gray-100 flex items-center justify-between gap-3 shrink-0">
+                                    <span className="text-xs font-bold text-gray-600">
+                                        {copySourceYear}년 과목 구조를 복사해서 {selectedYear}년 예산을 시작할 수 있습니다.
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={handleCopyPlansToYear}
+                                        className="px-4 py-1.5 bg-black text-white text-xs font-bold rounded-lg hover:bg-gray-800"
+                                    >
+                                        {copySourceYear}년 과목 구조 복사하기
+                                    </button>
+                                </div>
+                            )}
+
+                            {isResolution && yearClassification && (
+                                <ResolutionUnclassifiedPanel
+                                    year={selectedYear}
+                                    totalCount={yearClassification.totalCount}
+                                    matchedCount={yearClassification.matchedCount}
+                                    unclassifiedCount={yearClassification.unclassifiedCount}
+                                    unclassifiedAmount={yearClassification.unclassifiedAmount}
+                                    bundles={visibleUnclassified.bundles}
+                                    cells={hierarchyCells}
+                                    budgetTeams={budgetTeams}
+                                    mappings={itemMappings}
+                                    canEditBudget={canEditBudget}
+                                    isOpen={isUnclassifiedOpen}
+                                    onToggleOpen={() => setIsUnclassifiedOpen(prev => !prev)}
+                                    onViewUnclassified={handleFocusUnclassified}
+                                    onAssignBundle={handleAssignBundle}
+                                    onCreateItemForBundle={handleCreateItemForBundle}
+                                    onAssignRow={handleAssignRow}
+                                    onCreateItemForRow={handleCreateItemForRow}
+                                    onRemoveGroupRule={handleRemoveGroupRule}
+                                    onRemoveRowOverride={handleRemoveRowOverride}
+                                    zeroBudgetHint={zeroBudgetHint}
+                                    onDismissZeroBudgetHint={() => setZeroBudgetHint(null)}
+                                    panelRef={unclassifiedPanelRef}
+                                />
+                            )}
+
                             <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 flex-none z-10 hidden md:block">
                                 <div className="flex items-center justify-between gap-4 mb-4 pb-4 border-b border-gray-100">
                                     <div className="flex items-center gap-4">
@@ -2784,7 +3028,14 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     </div>
                                     <div className="bg-gray-50 flex flex-col p-[21px] rounded-xl">
                                         <span className="text-xs font-bold mb-1 text-gray-400">총 지출액</span>
-                                        <span className="text-lg font-black font-mono tracking-tight text-red-500">{totalSummary.totalSpent.toLocaleString()}</span>
+                                        <span className="text-lg font-black font-mono tracking-tight text-red-500" data-testid="summary-total-spent">
+                                            {totalSummary.totalSpent.toLocaleString()}
+                                        </span>
+                                        {isResolution && totalSummary.unclassifiedSpent > 0 && (
+                                            <span className="text-[11px] font-bold text-amber-700 mt-0.5">
+                                                미분류 지출 {totalSummary.unclassifiedSpent.toLocaleString()}원 포함
+                                            </span>
+                                        )}
                                     </div>
                                     <div className="bg-gray-50 flex flex-col p-[21px] rounded-xl">
                                         <span className="text-xs font-bold mb-1 text-gray-400">잔액</span>
@@ -2848,8 +3099,51 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                             <td className="px-4 py-4"><div className="h-4 bg-gray-100 rounded w-full" /></td>
                                                         </tr>
                                                     ))
-                                                ) : tableData.length > 0 ? (
-                                                    tableData.map((row, index) => {
+                                                ) : (tableData.length > 0 || (isResolution && visibleUnclassified.count > 0)) ? (
+                                                    <>
+                                                    {isResolution && visibleUnclassified.count > 0 && (
+                                                        <tr
+                                                            data-testid="unclassified-spending-row"
+                                                            className="bg-amber-50/70 font-bold text-amber-950 border-l-4 border-l-amber-500"
+                                                        >
+                                                            <td className="px-4 py-3">
+                                                                <div className="flex items-center justify-between gap-2">
+                                                                    <div className="flex items-center gap-2 whitespace-nowrap">
+                                                                        <span className="text-base shrink-0">⚠️</span>
+                                                                        <span>미분류 지출</span>
+                                                                        <span className="px-2 py-0.5 rounded-full bg-amber-200/70 text-amber-900 text-[11px] font-bold">
+                                                                            {visibleUnclassified.count}건
+                                                                        </span>
+                                                                    </div>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={handleFocusUnclassified}
+                                                                        className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 whitespace-nowrap shrink-0"
+                                                                    >
+                                                                        과목 지정
+                                                                    </button>
+                                                                </div>
+                                                            </td>
+                                                            <td className="px-4 py-3 text-right font-mono text-gray-400">-</td>
+                                                            <td className="px-4 py-3 text-right font-mono font-bold text-red-600">
+                                                                {visibleUnclassified.amount.toLocaleString()}
+                                                            </td>
+                                                            <td className="px-4 py-3 text-right font-mono text-gray-400">-</td>
+                                                            <td className="px-4 py-3 text-center">
+                                                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">
+                                                                    미분류
+                                                                </span>
+                                                            </td>
+                                                            <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q1.toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q2.toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q3.toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q4.toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right font-mono font-black text-amber-950 bg-amber-100/40">
+                                                                {visibleUnclassified.amount.toLocaleString()}
+                                                            </td>
+                                                        </tr>
+                                                    )}
+                                                    {tableData.map((row) => {
                                                     const isGroup = row.type === 'group-header';
                                                     const hasChildren = row.children && row.children.length > 0;
                                                     const isExpanded = expandedRowKeys.includes(row.id);
@@ -2975,8 +3269,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                             </td>
                                                         </tr>
                                                     );
-                                                })
-                                            ) : (
+                                                    })}
+                                                    </>
+                                                ) : (
                                                     <tr>
                                                         <td colSpan={isResolution ? 10 : 11} className="py-24 text-center">
                                                             <div className="flex flex-col items-center justify-center text-gray-400">
@@ -3007,10 +3302,32 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     )}
 
                     {(activeTab === 'history' || (!isResolution && activeTab === 'manual')) &&
-                        // History or Manual Tab
                         <div className="flex-1 flex flex-col gap-4 overflow-hidden min-h-0">
+                            {isResolution && yearClassification && yearClassification.totalCount > 0 && (
+                                <div
+                                    className={`rounded-2xl px-5 py-3 border flex flex-wrap items-center justify-between gap-3 shrink-0 ${
+                                        yearClassification.unclassifiedCount > 0
+                                            ? 'bg-amber-50 border-amber-200 text-amber-950'
+                                            : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                    }`}
+                                >
+                                    <span className="text-sm font-bold">
+                                        {yearClassification.unclassifiedCount > 0
+                                            ? `${selectedYear}년 결의서 ${yearClassification.totalCount}건 중 ${yearClassification.matchedCount}건은 과목에 잡혔고, ${yearClassification.unclassifiedCount}건(${yearClassification.unclassifiedAmount.toLocaleString()}원)은 미분류예요`
+                                            : `${selectedYear}년 결의서 ${yearClassification.totalCount}건 중 ${yearClassification.matchedCount}건 모두 과목에 잡혔어요.`}
+                                    </span>
+                                    {yearClassification.unclassifiedCount > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={handleFocusUnclassified}
+                                            className="px-3.5 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
+                                        >
+                                            목록 보기
+                                        </button>
+                                    )}
+                                </div>
+                            )}
 
-                            {/* 1. Real-time Summary Box */}
                             <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 shrink-0">
                                 <div className="flex justify-between items-end">
                                     <div>
@@ -3133,10 +3450,26 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                         </td>
                                                         <td className="px-4 py-3 text-gray-900 border-r border-transparent group-hover:border-blue-100">
                                                             <span className="font-medium">{t.description}</span>
-                                                            {t.department !== '공통' && (
-                                                                <span className="ml-2 text-[10px] bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">
-                                                                    {t.department}
-                                                                </span>
+                                                            {isResolution && yearClassification ? (() => {
+                                                                const resolved = yearClassification.resolvedByTransaction.get(t);
+                                                                if (resolved?.matched && resolved.cell) {
+                                                                    return (
+                                                                        <span className="ml-2 text-[10px] bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded font-bold">
+                                                                            [{resolved.cell.department}] {resolved.cell.budgetItem}
+                                                                        </span>
+                                                                    );
+                                                                }
+                                                                return (
+                                                                    <span className="ml-2 text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold">
+                                                                        미분류 · {resolved?.bundleTitle || t.budgetItem}
+                                                                    </span>
+                                                                );
+                                                            })() : (
+                                                                t.department !== '공통' && (
+                                                                    <span className="ml-2 text-[10px] bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">
+                                                                        {t.department}
+                                                                    </span>
+                                                                )
                                                             )}
                                                         </td>
                                                         <td className="px-4 py-3 text-right font-mono font-bold text-black group-hover:text-blue-600">

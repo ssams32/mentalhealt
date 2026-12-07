@@ -346,6 +346,12 @@ class ApiClient {
         if (expectedVersion !== undefined) headers['X-Expected-Version'] = String(expectedVersion);
         return this.request('/budget/metadata', { method: 'POST', headers, body: JSON.stringify(metadata) });
     }
+    async getBudgetItemMappings(): Promise<any> { return this.request('/budget/item-mappings'); }
+    async saveBudgetItemMappings(mappings: any, expectedVersion?: number): Promise<any> {
+        const headers: Record<string, string> = {};
+        if (expectedVersion !== undefined) headers['X-Expected-Version'] = String(expectedVersion);
+        return this.request('/budget/item-mappings', { method: 'PUT', headers, body: JSON.stringify(mappings) });
+    }
 
     // Trash
     async getTrash(): Promise<any[]> { return this.request<any[]>('/trash'); }

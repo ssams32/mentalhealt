@@ -1,4 +1,7 @@
 import type { BudgetTransaction } from '../../types';
+import { normalizeBudgetItem, normalizeDepartmentName } from './budgetYear';
+
+export { normalizeBudgetItem, normalizeDepartmentName };
 
 export interface ManualEntryLike {
     id?: string;
@@ -27,39 +30,6 @@ export interface ProposalMatchResult {
     matchedCount: number;
 }
 
-/**
- * 예산과목 정규화 (앞뒤 공백 제거, '외 N건' 접미사 제거)
- */
-export function normalizeBudgetItem(name?: string): string {
-    if (!name) return '';
-    return name.trim().replace(/[\s\u00A0]*외[\s\u00A0]*\d+[\s\u00A0]*건.*$/, '').trim();
-}
-
-const OFFICE_ENDING = /(예방센터|분소|지소|센터|지원팀|팀)$/;
-
-function shortTeamLabel(teamName?: string): string {
-    const name = (teamName || '').trim();
-    return name.replace(OFFICE_ENDING, '').trim() || name;
-}
-
-function normalizeDepartmentName(name?: string, configuredTeams: string[] = []): string {
-    const text = (name || '').trim();
-    if (!text) return '';
-    for (const team of configuredTeams) {
-        const trimmedTeam = (team || '').trim();
-        const label = shortTeamLabel(trimmedTeam);
-        if (label && (text === trimmedTeam || text.includes(label))) return label;
-    }
-    if (text.includes('증진')) return '증진';
-    if (text.includes('회복')) return '회복';
-    if (text.includes('자살')) return '자살';
-    if (text.includes('아동')) return '아동청소년';
-    return shortTeamLabel(text);
-}
-
-/**
- * 두 예산과목이 실질적으로 동일한지 대조
- */
 export function isSameBudgetItem(a?: string, b?: string): boolean {
     if (!a || !b) return false;
     const normA = normalizeBudgetItem(a);

@@ -4753,6 +4753,62 @@ app.delete('/api/budget/transactions/:id', requireAuth, async (req, res, next) =
     }
 });
 
+const FORBIDDEN_MAPPING_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizeServerMappingTargetMap(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = Object.create(null);
+    let count = 0;
+    for (const [rawKey, val] of Object.entries(raw)) {
+        if (count >= 5000) break;
+        const key = String(rawKey || '').trim();
+        if (!key || key.length > 300 || FORBIDDEN_MAPPING_KEYS.has(key)) continue;
+        if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+        const department = typeof val.department === 'string' ? val.department.trim() : '';
+        const budgetItem = typeof val.budgetItem === 'string' ? val.budgetItem.trim() : '';
+        if (!department || !budgetItem || department.length > 200 || budgetItem.length > 200) continue;
+        const sourceLabel = typeof val.sourceLabel === 'string' ? val.sourceLabel.trim().slice(0, 200) : '';
+        out[key] = sourceLabel ? { department, budgetItem, sourceLabel } : { department, budgetItem };
+        count += 1;
+    }
+    return { ...out };
+}
+
+function sanitizeServerBudgetItemMappings(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return { groupRules: {}, rowOverrides: {} };
+    }
+    return {
+        groupRules: sanitizeServerMappingTargetMap(raw.groupRules),
+        rowOverrides: sanitizeServerMappingTargetMap(raw.rowOverrides),
+    };
+}
+
+app.get('/api/budget/item-mappings', requireAuth, (req, res) => {
+    res.setHeader('X-Resource-Version', String(getStoreVersion('BudgetItemMappings')));
+    res.json(sanitizeServerBudgetItemMappings(getData('BudgetItemMappings', { groupRules: {}, rowOverrides: {} })));
+});
+
+app.put('/api/budget/item-mappings', requireAuth, requireBudgetEditor, async (req, res, next) => {
+    try {
+        if (rejectUnexpectedShape(res, req.body, 'object')) return;
+        const { groupRules, rowOverrides } = req.body;
+        if (groupRules !== undefined && (!groupRules || typeof groupRules !== 'object' || Array.isArray(groupRules))) {
+            return res.status(400).json({ success: false, error: 'groupRules 형식이 올바르지 않습니다.' });
+        }
+        if (rowOverrides !== undefined && (!rowOverrides || typeof rowOverrides !== 'object' || Array.isArray(rowOverrides))) {
+            return res.status(400).json({ success: false, error: 'rowOverrides 형식이 올바르지 않습니다.' });
+        }
+        if (checkBulkStoreVersion(req, res, 'BudgetItemMappings')) return;
+        const sanitized = sanitizeServerBudgetItemMappings(req.body);
+        await persistData('BudgetItemMappings', sanitized);
+        const version = await bumpStoreVersion('BudgetItemMappings');
+        res.json({ success: true, mappings: sanitized, version });
+    } catch (err) {
+        next(err);
+    }
+});
+
 app.get('/api/budget/metadata', requireAuth, (req, res) => {
     res.setHeader('X-Resource-Version', String(getStoreVersion('BudgetMetadata')));
     res.json(getData('BudgetMetadata', {}));

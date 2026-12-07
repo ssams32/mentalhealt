@@ -40,13 +40,19 @@ export interface BudgetPlanLike {
     year?: number;
 }
 
-/**
- * 예산과목 정규화 (앞뒤 공백 제거, '외 N건' 접미사 제거).
- * proposalMatch.ts / BudgetPage.tsx의 기존 규칙과 동일하다.
- */
+function compactText(value?: string): string {
+    if (!value) return '';
+    return value.normalize('NFKC').replace(/[\s\u00A0\u200B-\u200D\uFEFF]+/g, '');
+}
+
 export function normalizeBudgetItem(name?: string): string {
     if (!name) return '';
-    return name.trim().replace(/[\s\u00A0]*외[\s\u00A0]*\d+[\s\u00A0]*건.*$/, '').trim();
+    const withoutExtraCount = name.normalize('NFKC').trim().replace(/[\s\u00A0]*외[\s\u00A0]*\d+[\s\u00A0]*건.*$/, '');
+    const compact = compactText(withoutExtraCount);
+    if (compact.endsWith('사업') && compact.length > 2) {
+        return compact.slice(0, -2);
+    }
+    return compact;
 }
 
 export function normalizeBudgetItemBeforeSuffixOnlyRule(name: string): string {
@@ -59,11 +65,12 @@ export function normalizeBudgetItemBeforeSuffixOnlyRule(name: string): string {
     return normalized;
 }
 
-const OFFICE_ENDING = /(예방센터|분소|지소|센터|지원팀|팀)$/;
+const OFFICE_ENDING = /(예방센터|분소|지소|센터|지원팀|사업팀|부서|팀)$/;
 
 export function shortTeamLabel(teamName?: string): string {
-    const name = (teamName || '').trim();
-    return name.replace(OFFICE_ENDING, '').trim() || name;
+    const name = compactText(teamName);
+    if (!name) return '';
+    return name.replace(OFFICE_ENDING, '') || name;
 }
 
 export function buildBudgetTeams(configuredTeams: string[] = [], subTeamParent: string = ''): string[] {
@@ -85,17 +92,18 @@ export function buildBudgetTeams(configuredTeams: string[] = [], subTeamParent: 
 }
 
 export function normalizeDepartmentName(name?: string, configuredTeams: string[] = []): string {
-    const text = (name || '').trim();
+    const text = compactText(name);
     if (!text) return '';
     for (const team of configuredTeams) {
-        const trimmedTeam = (team || '').trim();
-        const label = shortTeamLabel(trimmedTeam);
-        if (label && (text === trimmedTeam || text.includes(label))) return label;
+        const compactTeam = compactText(team);
+        const label = shortTeamLabel(compactTeam);
+        if (label && (text === compactTeam || text.includes(label))) return label;
     }
     if (text.includes('증진')) return '증진';
     if (text.includes('회복')) return '회복';
     if (text.includes('자살')) return '자살';
     if (text.includes('아동')) return '아동청소년';
+    if (text.includes('공통')) return '공통';
     return shortTeamLabel(text);
 }
 
@@ -104,7 +112,7 @@ export function inferDepartmentFromText(
     budgetItem?: string,
     configuredTeams: string[] = []
 ): string {
-    const combined = `${projectName || ''} ${budgetItem || ''}`;
+    const combined = compactText(`${projectName || ''} ${budgetItem || ''}`);
     for (const team of configuredTeams) {
         const label = shortTeamLabel(team);
         if (label && combined.includes(label)) return label;
@@ -128,10 +136,6 @@ export function toBudgetKey(year: number | string, department: string, item: str
     return dept && normalizedItem ? `${y}_${dept}_${normalizedItem}` : '';
 }
 
-/**
- * Key under which the plan for (year, department, item) is stored.
- * Plans saved before item names stopped being cut at ' 외 ' keep their old key, so that key wins when it holds a plan.
- */
 export function resolvePlanKey(
     plans: Record<string, unknown>,
     year: number,
@@ -139,8 +143,17 @@ export function resolvePlanKey(
     item: string
 ): string {
     const key = toBudgetKey(year, department, item);
-    const keyBeforeSuffixOnlyRule = toBudgetKey(year, department, normalizeBudgetItemBeforeSuffixOnlyRule(item.trim()));
-    return !plans[key] && plans[keyBeforeSuffixOnlyRule] ? keyBeforeSuffixOnlyRule : key;
+    if (plans[key]) return key;
+    const y = Number(year);
+    const dept = normalizeDepartmentName(department);
+    const trimmed = (item || '').trim();
+    if (!isValidYear(y) || !dept || !trimmed) return key;
+    const legacyTrimmed = trimmed.replace(/[\s\u00A0]*외[\s\u00A0]*\d+[\s\u00A0]*건.*$/, '').trim();
+    const legacyExactKey = legacyTrimmed ? `${y}_${dept}_${legacyTrimmed}` : '';
+    if (legacyExactKey && plans[legacyExactKey]) return legacyExactKey;
+    const beforeSuffixOnly = normalizeBudgetItemBeforeSuffixOnlyRule(trimmed);
+    const keyBeforeSuffixOnlyRule = beforeSuffixOnly ? `${y}_${dept}_${beforeSuffixOnly}` : '';
+    return keyBeforeSuffixOnlyRule && plans[keyBeforeSuffixOnlyRule] ? keyBeforeSuffixOnlyRule : key;
 }
 
 /** 연도 없는 옛 키: `증진_차량운영비` (숨김 항목 등 연도와 무관한 키에 쓴다). */

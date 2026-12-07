@@ -9,11 +9,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 async function loadTsModule(relPath) {
-    const src = fs.readFileSync(path.join(__dirname, relPath), 'utf8');
-    const { outputText } = ts.transpileModule(src, {
-        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
-    });
+    const compilerOptions = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 };
+    const src = fs.readFileSync(path.join(__dirname, relPath), 'utf8')
+        .replace("from './budgetYear'", "from './budgetYear.mjs'");
+    const { outputText } = ts.transpileModule(src, { compilerOptions });
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'budget-org-'));
+    if (relPath.endsWith('proposalMatch.ts')) {
+        const yearSrc = fs.readFileSync(path.join(__dirname, '../components/budget/budgetYear.ts'), 'utf8');
+        fs.writeFileSync(path.join(tmpDir, 'budgetYear.mjs'), ts.transpileModule(yearSrc, { compilerOptions }).outputText);
+    }
     const tmpFile = path.join(tmpDir, `${path.basename(relPath, '.ts')}.mjs`);
     fs.writeFileSync(tmpFile, outputText);
     const mod = await import(pathToFileURL(tmpFile).href);
