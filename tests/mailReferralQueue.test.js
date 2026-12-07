@@ -93,4 +93,157 @@ describe('createReferralQueue', () => {
         assert.deepEqual(pending.attachments.map(a => a.name), ['[메일 원본].eml']);
         assert.equal(pending.name, undefined);
     });
+
+    it('skips an empty non-referral mail even when requestDate is filled from receivedAt or a date label', async () => {
+        store.writeFile('empty01', 'message.eml', 'RAW NOTICE');
+        store.writeFile('empty01', 'body.txt', '[법적 변경사항] 서비스별 약관 업데이트 안내입니다.\n작성일: 2026-12-02');
+        store.writeFile('empty01', 'attachment-1.pdf', 'PDF');
+        store.writeFile('empty01', 'attachment-1.pdf.md', '약관 개정 안내문 본문 텍스트입니다. 의뢰 항목은 없습니다.');
+
+        const result = await queue.enqueue({
+            mailKey: 'empty01',
+            subject: '[법적 변경사항] 서비스별 약관 업데이트',
+            from: '안내팀 <notice@example.test>',
+            receivedAt: '2026-12-02T03:00:00.000Z',
+            status: 'parsed',
+            bodyFile: 'body.txt',
+            attachments: [
+                { fileName: '약관안내.pdf', storedName: 'attachment-1.pdf', contentType: 'application/pdf', size: 10, analysed: true, format: 'pdf', markdownFile: 'attachment-1.pdf.md', locked: false, needsManualReview: false },
+            ],
+        });
+
+        assert.equal(result.created, false);
+        assert.equal(result.notReferral, true);
+        assert.equal(result.pendingId, null);
+        assert.deepEqual(data.getData('PendingReferrals', []), []);
+        assert.equal(fs.existsSync(path.join(attachmentsDir, 'mail-empty01')), false);
+    });
+
+    it('skips mail from noreply, no-reply and donotreply senders without false positives on regular senders', async () => {
+        const noreplySenders = [
+            'Google Cloud <CloudPlatform-noreply@google.com>',
+            'no-reply@example.test',
+            '알림 <donotreply@example.test>',
+            '안내 <do-not-reply@example.test>',
+        ];
+        for (const [idx, from] of noreplySenders.entries()) {
+            const key = `nr_${idx}`;
+            store.writeFile(key, 'message.eml', 'RAW NOREPLY');
+            store.writeFile(key, 'body.txt', '연락처: 02-0000-0000\n주소: 서울특별시 테스트구 테스트로 1');
+            const res = await queue.enqueue({
+                mailKey: key,
+                subject: '자동 발송 공지',
+                from,
+                receivedAt: '2026-12-02T03:00:00.000Z',
+                status: 'parsed',
+                bodyFile: 'body.txt',
+                attachments: [],
+            });
+            assert.equal(res.notReferral, true, `expected noreply skip for ${from}`);
+            assert.equal(res.created, false);
+        }
+        assert.deepEqual(data.getData('PendingReferrals', []), []);
+
+        store.writeFile('ok_sender', 'message.eml', 'RAW OK');
+        store.writeFile('ok_sender', 'body.txt', '성명: 홍길동');
+        const okRes = await queue.enqueue({
+            mailKey: 'ok_sender',
+            subject: '의뢰',
+            from: '담당자 <reply@agency.example.test>',
+            receivedAt: '2026-12-02T03:00:00.000Z',
+            status: 'parsed',
+            bodyFile: 'body.txt',
+            attachments: [],
+        });
+        assert.equal(okRes.created, true);
+        assert.equal(data.tables.PendingReferrals.length, 1);
+    });
+
+    it('queues a real referral even when only partial fields (e.g. name and phone) are present', async () => {
+        store.writeFile('partial01', 'message.eml', 'RAW PARTIAL');
+        store.writeFile('partial01', 'body.txt', '대상자: 홍길동\n연락처: 010-0000-0000');
+
+        const result = await queue.enqueue({
+            mailKey: 'partial01',
+            subject: '상담 의뢰 건',
+            from: '이천시보건소 <staff@example.test>',
+            receivedAt: '2026-12-05T01:00:00.000Z',
+            status: 'parsed',
+            bodyFile: 'body.txt',
+            attachments: [],
+        });
+
+        assert.deepEqual(result, { pendingId: 'mail_partial01', created: true });
+        assert.equal(data.tables.PendingReferrals.length, 1);
+        assert.equal(data.tables.PendingReferrals[0].name, '홍길동');
+        assert.equal(data.tables.PendingReferrals[0].phone, '010-0000-0000');
+    });
+
+    it('queues a mail with a locked or manual-review attachment even when all extracted fields are empty', async () => {
+        store.writeFile('locked01', 'message.eml', 'RAW LOCKED');
+        store.writeFile('locked01', 'body.txt', '첨부파일 확인 부탁드립니다.');
+        store.writeFile('locked01', 'attachment-1.pdf', 'LOCKED PDF');
+        store.writeFile('locked01', 'attachment-1.pdf.md', '');
+
+        const result = await queue.enqueue({
+            mailKey: 'locked01',
+            subject: '의뢰서 송부',
+            from: '유관기관 <staff@example.test>',
+            receivedAt: '2026-12-05T02:00:00.000Z',
+            status: 'needs_review',
+            bodyFile: 'body.txt',
+            attachments: [
+                {
+                    fileName: '암호의뢰서.pdf',
+                    storedName: 'attachment-1.pdf',
+                    contentType: 'application/pdf',
+                    size: 100,
+                    analysed: true,
+                    format: 'pdf',
+                    markdownFile: 'attachment-1.pdf.md',
+                    locked: true,
+                    needsManualReview: true,
+                    error: 'PDF_PASSWORD_NOT_FOUND',
+                },
+            ],
+        });
+
+        assert.deepEqual(result, { pendingId: 'mail_locked01', created: true });
+        assert.equal(data.tables.PendingReferrals.length, 1);
+        assert.equal(data.tables.PendingReferrals[0].mail.files[0].locked, true);
+    });
+
+    it('queues a noreply mail with a locked attachment — unreadable attachment beats the noreply skip', async () => {
+        store.writeFile('nr_locked01', 'message.eml', 'RAW NR LOCKED');
+        store.writeFile('nr_locked01', 'body.txt', '첨부파일 확인 부탁드립니다.');
+        store.writeFile('nr_locked01', 'attachment-1.pdf', 'LOCKED PDF');
+        store.writeFile('nr_locked01', 'attachment-1.pdf.md', '');
+
+        const result = await queue.enqueue({
+            mailKey: 'nr_locked01',
+            subject: '의뢰서 송부',
+            from: '시스템 <noreply@example.test>',
+            receivedAt: '2026-12-05T02:00:00.000Z',
+            status: 'needs_review',
+            bodyFile: 'body.txt',
+            attachments: [
+                {
+                    fileName: '암호의뢰서.pdf',
+                    storedName: 'attachment-1.pdf',
+                    contentType: 'application/pdf',
+                    size: 100,
+                    analysed: true,
+                    format: 'pdf',
+                    markdownFile: 'attachment-1.pdf.md',
+                    locked: true,
+                    needsManualReview: true,
+                    error: 'PDF_PASSWORD_NOT_FOUND',
+                },
+            ],
+        });
+
+        assert.deepEqual(result, { pendingId: 'mail_nr_locked01', created: true });
+        assert.equal(data.tables.PendingReferrals.length, 1);
+        assert.equal(data.tables.PendingReferrals[0].mail.files[0].locked, true);
+    });
 });

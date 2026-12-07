@@ -6,8 +6,45 @@ import { mutatePendingReferrals } from '../referrals/pendingReferralsMutex.js';
 
 const PENDING = 'PendingReferrals';
 const BODY_SOURCE = '메일 본문';
+const MEANINGFUL_REFERRAL_FIELDS = [
+    'name',
+    'birthDate',
+    'phone',
+    'requesterPhone',
+    'address',
+    'agency',
+    'requesterName',
+    'reason',
+];
+const NO_REPLY_TOKEN = /(?:^|[^a-z])(?:no[-_.]?reply|do[-_.]?not[-_.]?reply)(?:$|[^a-z])/i;
 
 const safeFileName = (name) => name.replace(/[^a-z0-9가-힣._\-]/gi, '_');
+
+export function isNoReplySender(from) {
+    if (typeof from !== 'string' || from.length === 0) return false;
+    const addresses = from.match(/[^\s<>,"'();:]+@[^\s<>,"'();:]+/g);
+    if (!addresses) return false;
+    return addresses.some((address) => {
+        const [local, domain = ''] = address.split('@');
+        return NO_REPLY_TOKEN.test(local) || NO_REPLY_TOKEN.test(domain);
+    });
+}
+
+function hasMeaningfulReferralField(fields) {
+    return MEANINGFUL_REFERRAL_FIELDS.some((key) => {
+        const value = fields[key];
+        return typeof value === 'string' ? value.trim().length > 0 : value !== undefined && value !== null;
+    });
+}
+
+function hasUnreadableAttachment(attachments = []) {
+    return attachments.some((att) =>
+        att.analysed === false
+        || Boolean(att.locked)
+        || Boolean(att.error)
+        || Boolean(att.needsManualReview)
+    );
+}
 
 export function maskSensitiveMailText(rawText) {
     if (typeof rawText !== 'string' || rawText.length === 0) return '';
@@ -63,6 +100,14 @@ export function createReferralQueue({ getData, persistData, attachmentsDir, stor
         if (getData(PENDING, []).some(item => item && item.id === pendingId)) return { pendingId, created: false };
 
         const { fields, evidence, needsCheck } = extractReferral({ documents: documentsOf(record), receivedAt: record.receivedAt });
+        // 읽지 못한 첨부가 있으면 직원이 봐야 한다 — 발신자 판정보다 먼저 둔다.
+        // (noreply 발신 + 암호 잠긴 첨부 메일도 큐에 남긴다.)
+        if (record.status !== 'failed' && !hasUnreadableAttachment(record.attachments)) {
+            if (isNoReplySender(record.from)) return { pendingId: null, created: false, notReferral: true };
+            if (!hasMeaningfulReferralField(fields)) {
+                return { pendingId: null, created: false, notReferral: true };
+            }
+        }
         const now = new Date().toISOString();
         const pending = {
             id: pendingId,

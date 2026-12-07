@@ -52,7 +52,13 @@ const describeRun = (summary: RunSummary) => {
 
 const formatAt = (iso?: string) => (iso ? new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', hour12: false }) : '-');
 
-const STATUS_LABELS: Record<string, string> = { parsed: '분석 완료', needs_review: '확인 필요', failed: '실패', new: '대기' };
+const STATUS_LABELS: Record<string, string> = {
+    parsed: '분석 완료',
+    needs_review: '확인 필요',
+    not_referral: '의뢰 아님',
+    failed: '실패',
+    new: '대기',
+};
 
 interface ProviderCardProps {
     provider: MailProviderStatus;

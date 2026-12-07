@@ -100,8 +100,12 @@ async function analyse(record, { store, parse, parseTimeoutMs }) {
 
 async function queueAfterLastFailure(record, { queue, store, logger }) {
     try {
-        const { pendingId } = await queue.enqueue(record);
-        await store.upsert({ ...record, pendingId });
+        const queued = await queue.enqueue(record);
+        if (queued?.notReferral) {
+            await store.upsert({ ...record, status: 'not_referral', pendingId: null });
+            return;
+        }
+        await store.upsert({ ...record, pendingId: queued.pendingId });
     } catch {
         logger.error(`[mail-intake] mail ${record.mailKey} could not be queued for review`);
     }
@@ -136,8 +140,12 @@ export async function runMailCycle({ sources, store, parse, queue, logger = cons
         const updatedAt = new Date().toISOString();
         try {
             const analysed = { ...record, ...(await analyse(record, { store, parse, parseTimeoutMs })), attempts, error: null, updatedAt };
-            const { pendingId } = await queue.enqueue(analysed);
-            await store.upsert({ ...analysed, pendingId });
+            const queued = await queue.enqueue(analysed);
+            if (queued?.notReferral) {
+                await store.upsert({ ...analysed, status: 'not_referral', pendingId: null });
+            } else {
+                await store.upsert({ ...analysed, pendingId: queued.pendingId });
+            }
             summary.processed += 1;
         } catch (err) {
             const failed = { ...record, status: 'failed', attempts, error: err.message, updatedAt };

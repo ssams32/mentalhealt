@@ -7,14 +7,16 @@ import { fileURLToPath } from 'node:url';
 import { runMailCycle, MAX_ATTEMPTS } from '../server/mail-intake/intake.js';
 import { createMailStore } from '../server/mail-intake/mailStore.js';
 import { parseDocument } from '../server/mail-intake/documentParser.js';
+import { createReferralQueue } from '../server/mail-intake/referralQueue.js';
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'mail-intake');
 
-function buildRawMail({ messageId, subject = '의뢰서 송부', body = '의뢰서 보내드립니다.', attachments = [] }) {
+function buildRawMail({ messageId, from, subject = '의뢰서 송부', body = '의뢰서 보내드립니다.', attachments = [] }) {
     const boundary = 'BOUNDARY_TEST';
+    const fromHeader = from ?? ('=?UTF-8?B?' + Buffer.from('테스트기관').toString('base64') + '?= <sender@example.test>');
     const lines = [
         `Message-ID: <${messageId}>`,
-        'From: =?UTF-8?B?' + Buffer.from('테스트기관').toString('base64') + '?= <sender@example.test>',
+        `From: ${fromHeader}`,
         'To: center@example.test',
         'Subject: =?UTF-8?B?' + Buffer.from(subject).toString('base64') + '?=',
         'Date: Mon, 1 Dec 2026 09:00:00 +0900',
@@ -286,5 +288,91 @@ describe('runMailCycle: review queue', () => {
         assert.equal(calls.length, 1);
         assert.equal(calls[0].status, 'failed');
         assert.equal(calls[0].attempts, MAX_ATTEMPTS);
+    });
+
+    it('records empty and noreply mails as not_referral with original .eml and body.txt preserved, never re-processes them, and still queues real or locked mails', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mail-filter-cycle-'));
+        const data = memoryData();
+        const cycleStore = createMailStore({ dir: path.join(root, 'mail'), getData: data.getData, persistData: data.persistData });
+        const realQueue = createReferralQueue({
+            getData: data.getData,
+            persistData: data.persistData,
+            attachmentsDir: path.join(root, 'attachments'),
+            store: cycleStore,
+        });
+        const lockedPdf = fs.readFileSync(path.join(fixtures, 'form-table-locked.pdf'));
+        const source = fakeSource([
+            {
+                uid: 1,
+                raw: buildRawMail({
+                    messageId: 'gcloud-notice@test',
+                    from: 'Google Cloud <CloudPlatform-noreply@google.com>',
+                    subject: '[법적 변경사항] Google Cloud 서비스별 약관 업데이트',
+                    body: 'Google Cloud 서비스별 약관이 업데이트되었습니다. 시행일: 2026-12-02',
+                }),
+            },
+            {
+                uid: 2,
+                raw: buildRawMail({
+                    messageId: 'empty-notice@test',
+                    from: 'notice@example.test',
+                    subject: '센터 뉴스레터 안내',
+                    body: '이번 달 소식지를 보내드립니다. 감사합니다.',
+                }),
+            },
+            {
+                uid: 3,
+                raw: buildRawMail({
+                    messageId: 'real-partial@test',
+                    from: 'staff@example.test',
+                    subject: '대상자 상담 의뢰',
+                    body: '성명: 홍길동\n연락처: 010-0000-0000',
+                }),
+            },
+            {
+                uid: 4,
+                raw: buildRawMail({
+                    messageId: 'locked-empty-body@test',
+                    from: 'staff@example.test',
+                    subject: '암호 의뢰서 송부',
+                    body: '비밀번호는 유선 안내드리겠습니다.',
+                    attachments: [{ fileName: '의뢰서.pdf', content: lockedPdf }],
+                }),
+            },
+        ]);
+
+        const first = await runMailCycle({ queue: realQueue, sources: [source], store: cycleStore, parse, logger });
+        assert.equal(first.fetched, 4);
+        assert.equal(first.processed, 4);
+
+        const records = cycleStore.list();
+        const gcloud = records.find(r => r.messageId === 'gcloud-notice@test');
+        const emptyNotice = records.find(r => r.messageId === 'empty-notice@test');
+        const realPartial = records.find(r => r.messageId === 'real-partial@test');
+        const lockedMail = records.find(r => r.messageId === 'locked-empty-body@test');
+
+        assert.equal(gcloud.status, 'not_referral');
+        assert.equal(gcloud.pendingId, null);
+        assert.ok(fs.existsSync(cycleStore.filePath(gcloud.mailKey, 'message.eml')));
+        assert.match(fs.readFileSync(cycleStore.filePath(gcloud.mailKey, 'body.txt'), 'utf8'), /약관이 업데이트/);
+
+        assert.equal(emptyNotice.status, 'not_referral');
+        assert.equal(emptyNotice.pendingId, null);
+        assert.ok(fs.existsSync(cycleStore.filePath(emptyNotice.mailKey, 'message.eml')));
+        assert.match(fs.readFileSync(cycleStore.filePath(emptyNotice.mailKey, 'body.txt'), 'utf8'), /소식지/);
+
+        assert.equal(realPartial.status, 'parsed');
+        assert.equal(realPartial.pendingId, `mail_${realPartial.mailKey}`);
+
+        assert.equal(lockedMail.status, 'needs_review');
+        assert.equal(lockedMail.pendingId, `mail_${lockedMail.mailKey}`);
+
+        const pending = data.getData('PendingReferrals', []);
+        assert.deepEqual(pending.map(p => p.id), [`mail_${realPartial.mailKey}`, `mail_${lockedMail.mailKey}`]);
+
+        const second = await runMailCycle({ queue: realQueue, sources: [source], store: cycleStore, parse, logger });
+        assert.equal(second.processed, 0);
+        assert.equal(cycleStore.list().find(r => r.messageId === 'gcloud-notice@test').attempts, 1);
+        assert.equal(cycleStore.list().find(r => r.messageId === 'empty-notice@test').attempts, 1);
     });
 });

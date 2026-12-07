@@ -270,4 +270,42 @@ describe('mail intake admin API', () => {
             assert.deepEqual(fetchedBy[1], { id: 'gmail', folder: '기관 의뢰서' });
         } finally { api.close(); }
     });
+
+    it('reports not_referral count in GET /status without adding empty or noreply mails to PendingReferrals', async () => {
+        const makeRaw = (id, from, subject, body) => Buffer.from([
+            `Message-ID: <${id}>`,
+            `From: ${from}`,
+            'To: center@example.test',
+            `Subject: ${subject}`,
+            'Date: Wed, 2 Dec 2026 09:00:00 +0900',
+            'MIME-Version: 1.0',
+            'Content-Type: text/plain; charset=UTF-8',
+            '',
+            body,
+            '',
+        ].join('\r\n'));
+
+        const messages = [
+            { uid: 1, raw: makeRaw('n1@test', 'Google Cloud <CloudPlatform-noreply@google.com>', 'Terms update', 'Service terms updated.') },
+            { uid: 2, raw: makeRaw('n2@test', 'notice@example.test', 'Empty notice', 'General announcement without referral fields.') },
+            { uid: 3, raw: makeRaw('r1@test', 'staff@example.test', 'Referral', '성명: 홍길동\n연락처: 010-0000-0000') },
+        ];
+        const createSource = (id) => ({
+            id,
+            async fetchNew() { return { messages, cursor: { mailbox: '의뢰서', uidValidity: '1', lastUid: 3 } }; },
+            async testConnection() { return { messages: 3 }; },
+        });
+        const api = await serve({ env: GMAIL_ENV, createSource });
+        try {
+            await api.call('PUT', '/providers/gmail', { enabled: true, folder: '의뢰서' });
+            const run = await api.call('POST', '/run');
+            assert.equal(run.status, 200);
+
+            const status = await api.call('GET', '/status');
+            assert.equal(status.status, 200);
+            assert.deepEqual(status.json.counts, { not_referral: 2, parsed: 1 });
+            assert.equal(api.data.getData('PendingReferrals', []).length, 1);
+            assert.equal(api.data.getData('PendingReferrals', [])[0].name, '홍길동');
+        } finally { api.close(); }
+    });
 });

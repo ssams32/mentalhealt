@@ -1,7 +1,9 @@
 // 버전 관리 규칙:
 // - 오류 수정·개선만 있으면 patch 올림 (예: 3.2.0 -> 3.2.1)
 // - 새 기능이 들어가면 minor 올림 (예: 3.2.0 -> 3.3.0)
-// - 푸시할 때마다 APP_VERSION을 올리고 RELEASE_NOTES 맨 앞에 사용자 눈높이의 변경 내역을 추가합니다.
+// - 버전은 하루에 한 번만 올립니다. 그날 첫 푸시 때만 APP_VERSION을 올리고,
+//   같은 날 두 번째 이후 푸시는 버전을 그대로 두고 그날 버전 항목의 changes에
+//   변경 내역을 추가합니다.
 
 export interface ReleaseNote {
     readonly version: string;
@@ -20,6 +22,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
         version: APP_VERSION,
         date: '2026-12-07',
         changes: [
+            '의뢰가 아닌 빈 메일(공지 메일 등)은 신규 의뢰 목록에 안 뜨게 고쳤습니다.',
             '홈 화면 위쪽 신규 의뢰 배너를 없애고 하단 알림으로 합쳤습니다.',
         ],
     },
