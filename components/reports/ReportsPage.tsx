@@ -9,9 +9,7 @@ import { todayKST } from '../../utils/date';
 import { buildReportsPrintSummary, resolveReportsBulkExport } from '../../utils/reportsExport';
 import {
     PieChart, Pie, Cell, Tooltip, Legend,
-    BarChart, Bar, XAxis, YAxis, CartesianGrid,
-    ResponsiveContainer, TooltipProps, LabelList,
-    AreaChart, Area
+    ResponsiveContainer,
 } from 'recharts';
 import html2canvas from 'html2canvas';
 
@@ -23,24 +21,20 @@ import { apiClient } from '../../services/apiClient';
 import PerformanceReportView from './PerformanceReportView';
 import CaseMeetingReportView from './CaseMeetingReportView';
 import ReportsPrintSummary from './ReportsPrintSummary';
+import {
+    AGE_BAR_CHART_COLOR,
+    CustomTooltip,
+    ReportBarChart,
+    ReportPieChart,
+    shouldShowPieLabel,
+    truncateLabel,
+} from './ReportCharts';
 
-// --- Constants ---
 const POLICE_REGEX = /경찰|지구대|파출소|112|117|치안|순찰|수사|형사|순경|경장|경사|경위|경감|경정/;
 const FIRE_REGEX = /소방|119/;
 
 const COLORS_PROCESS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444'];
 const COLORS_REG = ['#f472b6', '#3b82f6', '#fbbf24', '#9ca3af'];
-
-// --- Top-level Helper Functions for Readability ---
-function truncateLabel(label: string, maxLength = 6) {
-    if (!label) return '미입력';
-    const s = String(label).trim();
-    return s.length > maxLength ? `${s.slice(0, maxLength)}…` : s;
-}
-
-function shouldShowPieLabel(percent: number) {
-    return percent >= 0.05;
-}
 
 // --- Segment Classification Utility Functions ---
 function normalizeReportText(value: unknown): string {
@@ -559,10 +553,7 @@ interface ReportsPageProps {
     currentUser?: User | null;
 }
 
-// --- Reports Page ---
 type TabType = 'all' | 'team' | 'suicide' | 'nambu';
-
-const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d', '#ffc658', '#8dd1e1', '#a4de6c', '#d0ed57'];
 
 const AGE_LABEL_MAP: Record<string, string> = {
     'tens': '10대',
@@ -575,143 +566,6 @@ const AGE_LABEL_MAP: Record<string, string> = {
     'eightiesOver': '80대↑',
     'unknown': '미상'
 };
-
-const CustomTooltip = React.memo(({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-        const dataItem = payload[0];
-        const name = dataItem.name || label || '미입력';
-        const value = dataItem.value ?? 0;
-        
-        let percentStr = '';
-        if (dataItem.percent !== undefined) {
-            percentStr = ` (${(dataItem.percent * 100).toFixed(1)}%)`;
-        } else if (dataItem.payload && dataItem.payload.percent !== undefined) {
-            percentStr = ` (${(dataItem.payload.percent * 100).toFixed(1)}%)`;
-        }
-
-        return (
-            <div className="bg-white p-3 border border-slate-200 shadow-lg rounded-xl">
-                <p className="font-bold text-slate-800 text-sm mb-1">{name}</p>
-                <p className="text-sm font-semibold text-indigo-600">
-                    {`건수 : ${value}건${percentStr}`}
-                </p>
-            </div>
-        );
-    }
-    return null;
-});
-
-const ReportPieChart = React.memo(({ title, data, colorIndexOffset = 0, downloadImage, downloadExcel }: any) => {
-    const chartId = `chart-${title.replace(/\s+/g, '-')}`;
-    const isEmpty = !data || data.length === 0;
-
-    return (
-        <div id={chartId} className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-200 flex flex-col h-[400px] chart-wrapper max-w-[100vw] overflow-hidden">
-            <div className="flex justify-between items-center mb-4">
-                <h3 className="text-sm md:text-lg font-bold text-slate-700 truncate">{title}</h3>
-                {!isEmpty && (
-                    <div className="flex gap-2">
-                        <button onClick={() => downloadImage(chartId, title)} className="text-xs text-slate-400 hover:text-slate-600">📷</button>
-                        <button onClick={() => downloadExcel(data, title)} className="text-xs text-slate-400 hover:text-slate-600">📥</button>
-                    </div>
-                )}
-            </div>
-            <div className="flex-1 min-h-0 relative flex items-center justify-center">
-                {isEmpty ? (
-                    <div className="flex flex-col items-center justify-center text-slate-400 text-sm gap-2">
-                        <span>📊</span>
-                        <span>표시할 통계 데이터가 없습니다.</span>
-                    </div>
-                ) : (
-                    <div className="w-full h-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <PieChart margin={{ top: 10, right: 10, bottom: 30, left: 10 }}>
-                                <Pie
-                                    data={data}
-                                    cx="50%"
-                                    cy="40%"
-                                    innerRadius="35%"
-                                    outerRadius="55%"
-                                    paddingAngle={5}
-                                    dataKey="value"
-                                    label={({ name, percent }) =>
-                                        shouldShowPieLabel(percent) ? `${truncateLabel(name, 6)} ${(percent * 100).toFixed(0)}%` : ""
-                                    }
-                                    labelLine={true}
-                                >
-                                    {data.map((entry: any, index: number) => (
-                                        <Cell key={`cell-${index}`} fill={COLORS[(index + colorIndexOffset) % COLORS.length]} />
-                                    ))}
-                                </Pie>
-                                <Tooltip content={<CustomTooltip />} />
-                                <Legend 
-                                    verticalAlign="bottom"
-                                    align="center"
-                                    iconSize={8}
-                                    formatter={(value) => truncateLabel(value, 8)}
-                                    wrapperStyle={{
-                                        fontSize: 11,
-                                        paddingTop: 10,
-                                        lineHeight: '16px'
-                                    }}
-                                />
-                            </PieChart>
-                        </ResponsiveContainer>
-                    </div>
-                )}
-            </div>
-        </div>
-    );
-});
-
-const ReportBarChart = React.memo(({ title, data, color = "#8884d8", downloadImage, downloadExcel }: any) => {
-    const chartId = `chart-${title.replace(/\s+/g, '-')}`;
-    const isEmpty = !data || data.length === 0;
-
-    return (
-        <div id={chartId} className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-200 flex flex-col h-[400px]">
-            <div className="flex justify-between items-center mb-4">
-                <h3 className="text-sm md:text-lg font-bold text-slate-700 truncate">{title}</h3>
-                {!isEmpty && (
-                    <div className="flex gap-2">
-                        <button onClick={() => downloadImage(chartId, title)} className="text-xs text-slate-400 hover:text-slate-600">📷</button>
-                        <button onClick={() => downloadExcel(data, title)} className="text-xs text-slate-400 hover:text-slate-600">📥</button>
-                    </div>
-                )}
-            </div>
-            <div className="flex-1 min-h-0 relative flex items-center justify-center">
-                {isEmpty ? (
-                    <div className="flex flex-col items-center justify-center text-slate-400 text-sm gap-2">
-                        <span>📊</span>
-                        <span>표시할 통계 데이터가 없습니다.</span>
-                    </div>
-                ) : (
-                    <div className="w-full h-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={data} layout="vertical" margin={{ top: 10, right: 45, left: 10, bottom: 10 }}>
-                                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
-                                <XAxis type="number" tick={{ fontSize: 10, fill: '#64748b' }} axisLine={{ stroke: '#cbd5e1' }} />
-                                <YAxis 
-                                    dataKey="name" 
-                                    type="category" 
-                                    width={110} 
-                                    tick={{ fontSize: 11, fill: '#475569', fontWeight: 600 }} 
-                                    interval={0} 
-                                    tickFormatter={(val) => truncateLabel(val, 12)}
-                                    axisLine={{ stroke: '#cbd5e1' }}
-                                />
-                                <Tooltip content={<CustomTooltip />} />
-                                <Bar dataKey="value" fill={color} barSize={16} radius={[0, 4, 4, 0]}>
-                                    <LabelList dataKey="value" position="right" fontSize={11} fontWeight="bold" fill="#334155" formatter={(v: number) => `${v}건`} />
-                                </Bar>
-                            </BarChart>
-                        </ResponsiveContainer>
-                    </div>
-                )}
-            </div>
-        </div>
-    );
-});
 
 export default function ReportsPage({ referrals, suicideAttempterReferrals, sortedTeamTabs, users, currentUser }: ReportsPageProps) {
     const isAdmin = currentUser?.role === 'admin';
@@ -1619,7 +1473,7 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                             <ReportPieChart title="진단명 분포 (전문가용)" data={diagnosisData} downloadImage={downloadImage} downloadExcel={downloadExcel} />
                             <ReportPieChart title="위기 등급 현황" data={criData} colorIndexOffset={2} downloadImage={downloadImage} downloadExcel={downloadExcel} />
                             <ReportPieChart title="팀별 의뢰 점유율" data={teamData} colorIndexOffset={4} downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                            <ReportBarChart title="연령대별 분포" data={ageData} color="#10b981" downloadImage={downloadImage} downloadExcel={downloadExcel} />
+                            <ReportBarChart title="연령대별 분포" data={ageData} color={AGE_BAR_CHART_COLOR} downloadImage={downloadImage} downloadExcel={downloadExcel} />
                             <ReportPieChart title="성별 분포" data={genderData} colorIndexOffset={8} downloadImage={downloadImage} downloadExcel={downloadExcel} />
                             <ReportBarChart title="조치결과 분석" data={actionResultData} color="#f59e0b" downloadImage={downloadImage} downloadExcel={downloadExcel} />
                         </div>

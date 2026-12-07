@@ -21,6 +21,19 @@ export interface PerformanceReport {
     sections: PerformanceReportSection[];
 }
 
+export interface PerformanceChartDatum {
+    name: string;
+    value: number;
+}
+
+export interface PerformanceReportCharts {
+    referralPath: PerformanceChartDatum[];
+    team: PerformanceChartDatum[];
+    crisisLevel: PerformanceChartDatum[];
+    diagnosis: PerformanceChartDatum[];
+    age: PerformanceChartDatum[];
+}
+
 function toDateKey(value: unknown): string {
     const text = String(value ?? '').trim();
     if (/T\d{2}:\d{2}/.test(text)) {
@@ -149,6 +162,27 @@ export function performanceReportToRows(report: PerformanceReport, centerName: s
         ...report.summary.map(item => [item.label, item.value]),
         ...report.sections.flatMap(section => [[], [section.title], section.columns, ...section.rows]),
     ];
+}
+
+export function buildPerformanceReportCharts(report: PerformanceReport): PerformanceReportCharts {
+    const extract = (title: string, valueColumn: string): PerformanceChartDatum[] => {
+        const target = report.sections.find(section => section.title === title);
+        if (!target) return [];
+        const valueIndex = target.columns.indexOf(valueColumn);
+        if (valueIndex < 0) return [];
+        return target.rows
+            .filter((row, index) => !(index === target.rows.length - 1 && row[0] === TOTAL))
+            .map(row => ({ name: String(row[0] ?? BLANK), value: Number(row[valueIndex] ?? 0) }))
+            .filter(item => Number.isFinite(item.value) && item.value > 0);
+    };
+
+    return {
+        referralPath: extract('의뢰경로별', '건수'),
+        team: extract('팀별', '건수'),
+        crisisLevel: extract('위기등급별', '건수'),
+        diagnosis: extract('진단명별', '건수'),
+        age: extract('연령대·성별', '계'),
+    };
 }
 
 export function previousMonthRange(today: string): { from: string; to: string } {

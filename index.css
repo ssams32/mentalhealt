@@ -150,6 +150,16 @@
     display: none !important;
   }
 
+  @supports selector(body:has(> .performance-report-print)) {
+    body:has(> .performance-report-print) > #root {
+      display: none !important;
+    }
+
+    body > .performance-report-print {
+      position: static !important;
+    }
+  }
+
   .referral-print-page {
     page-break-after: always;
     break-after: page;

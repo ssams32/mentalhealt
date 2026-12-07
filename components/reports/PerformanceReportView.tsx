@@ -7,55 +7,108 @@ import { Referral, SuicideAttempterReferral } from '../../types';
 import { getOrgName } from '../../services/orgConfig';
 import { todayKST } from '../../utils/date';
 import { sanitizeWorksheetStrings } from '../../utils/excelSanitize';
-import { PerformanceReport, buildPerformanceReport, performanceReportToRows, previousMonthRange } from '../../utils/performanceReport';
+import {
+    PerformanceReport,
+    buildPerformanceReport,
+    buildPerformanceReportCharts,
+    performanceReportToRows,
+    previousMonthRange,
+} from '../../utils/performanceReport';
+import { AGE_BAR_CHART_COLOR, ReportBarChart, ReportPieChart } from './ReportCharts';
 
 const cellClass = 'border border-slate-300 px-2 py-1';
+const PRINT_DONUT_SIZE = { width: 286, height: 210 };
+const PRINT_AGE_BAR_WIDTH = 576;
 
-const ReportBody: React.FC<{ report: PerformanceReport; centerName: string }> = ({ report, centerName }) => (
-    <div className="text-slate-900 text-xs">
-        <h2 className="text-xl font-black text-center">{centerName} 실적 보고서</h2>
-        <p className="text-center font-bold mt-1 mb-4">기간: {report.period.from} ~ {report.period.to}</p>
+export const ReportBody: React.FC<{ report: PerformanceReport; centerName: string }> = ({ report, centerName }) => {
+    const charts = useMemo(() => buildPerformanceReportCharts(report), [report]);
+    const ageBarHeight = Math.max(170, charts.age.length * 26 + 44);
+    const titlePrefix = centerName.trim() ? `${centerName.trim()} ` : '';
 
-        <h3 className="font-black text-sm mb-1">총괄</h3>
-        <table className="w-full border-collapse mb-4">
-            <tbody>
-                {Array.from({ length: Math.ceil(report.summary.length / 3) }, (_, row) => (
-                    <tr key={row}>
-                        {report.summary.slice(row * 3, row * 3 + 3).map(item => (
-                            <React.Fragment key={item.label}>
-                                <th className={`${cellClass} bg-slate-100 text-left font-bold w-[22%]`}>{item.label}</th>
-                                <td className={`${cellClass} text-right font-black w-[11%]`}>{item.value}</td>
-                            </React.Fragment>
-                        ))}
-                    </tr>
-                ))}
-            </tbody>
-        </table>
+    return (
+        <div className="text-slate-900 text-xs">
+            <h2 className="text-xl font-black text-center">{titlePrefix}실적 보고서</h2>
+            <p className="text-center font-bold mt-1 mb-4">기간: {report.period.from} ~ {report.period.to}</p>
 
-        <div className="grid grid-cols-2 gap-x-4 gap-y-4">
-            {report.sections.map(section => (
-                <section key={section.title} style={{ breakInside: 'avoid' }}>
-                    <h3 className="font-black text-sm mb-1">{section.title}</h3>
-                    <table className="w-full border-collapse">
-                        <thead>
-                            <tr>{section.columns.map(column => <th key={column} className={`${cellClass} bg-slate-100 font-bold`}>{column}</th>)}</tr>
-                        </thead>
-                        <tbody>
-                            {section.rows.map((row, index) => (
-                                <tr key={index} className={index === section.rows.length - 1 ? 'font-black bg-slate-50' : ''}>
-                                    {row.map((cell, i) => <td key={i} className={`${cellClass} ${i === 0 ? 'text-left' : 'text-right'}`}>{cell}</td>)}
-                                </tr>
+            <h3 className="font-black text-sm mb-1">총괄</h3>
+            <table className="w-full border-collapse mb-4">
+                <tbody>
+                    {Array.from({ length: Math.ceil(report.summary.length / 3) }, (_, row) => (
+                        <tr key={row}>
+                            {report.summary.slice(row * 3, row * 3 + 3).map(item => (
+                                <React.Fragment key={item.label}>
+                                    <th className={`${cellClass} bg-slate-100 text-left font-bold w-[22%]`}>{item.label}</th>
+                                    <td className={`${cellClass} text-right font-black w-[11%]`}>{item.value}</td>
+                                </React.Fragment>
                             ))}
-                        </tbody>
-                    </table>
-                </section>
-            ))}
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+
+            <section className="mb-4" aria-label="분포 그래프">
+                <h3 className="font-black text-sm mb-1">분포 그래프</h3>
+                <div className="grid grid-cols-2 gap-3">
+                    <ReportPieChart
+                        title="의뢰경로별 분포"
+                        data={charts.referralPath}
+                        colorIndexOffset={0}
+                        fixedSize={PRINT_DONUT_SIZE}
+                    />
+                    <ReportPieChart
+                        title="팀별 분포"
+                        data={charts.team}
+                        colorIndexOffset={4}
+                        fixedSize={PRINT_DONUT_SIZE}
+                    />
+                    <ReportPieChart
+                        title="위기등급별 분포"
+                        data={charts.crisisLevel}
+                        colorIndexOffset={2}
+                        fixedSize={PRINT_DONUT_SIZE}
+                    />
+                    <ReportPieChart
+                        title="진단명별 분포"
+                        data={charts.diagnosis}
+                        colorIndexOffset={0}
+                        fixedSize={PRINT_DONUT_SIZE}
+                    />
+                    <div className="col-span-2" style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
+                        <ReportBarChart
+                            title="연령대별 분포"
+                            data={charts.age}
+                            color={AGE_BAR_CHART_COLOR}
+                            fixedSize={{ width: PRINT_AGE_BAR_WIDTH, height: ageBarHeight }}
+                        />
+                    </div>
+                </div>
+            </section>
+
+            <div className="grid grid-cols-2 gap-x-4 gap-y-4">
+                {report.sections.map(section => (
+                    <section key={section.title} style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
+                        <h3 className="font-black text-sm mb-1">{section.title}</h3>
+                        <table className="w-full border-collapse">
+                            <thead>
+                                <tr>{section.columns.map(column => <th key={column} className={`${cellClass} bg-slate-100 font-bold`}>{column}</th>)}</tr>
+                            </thead>
+                            <tbody>
+                                {section.rows.map((row, index) => (
+                                    <tr key={index} className={index === section.rows.length - 1 ? 'font-black bg-slate-50' : ''}>
+                                        {row.map((cell, i) => <td key={i} className={`${cellClass} ${i === 0 ? 'text-left' : 'text-right'}`}>{cell}</td>)}
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </section>
+                ))}
+            </div>
+            <p className="mt-4 text-[10px] text-slate-500">
+                신규 접수와 분류별 표는 의뢰일이 기간 안에 있는 의뢰 기준입니다. 상담·개입 기록은 기간 안에 작성된 기록 수이며, 담당자별 기록 수는 기록 작성자 기준입니다. 출력일: {todayKST()}
+            </p>
         </div>
-        <p className="mt-4 text-[10px] text-slate-500">
-            신규 접수와 분류별 표는 의뢰일이 기간 안에 있는 의뢰 기준입니다. 상담·개입 기록은 기간 안에 작성된 기록 수이며, 담당자별 기록 수는 기록 작성자 기준입니다. 출력일: {todayKST()}
-        </p>
-    </div>
-);
+    );
+};
 
 interface PerformanceReportViewProps {
     referrals: Referral[];
@@ -109,7 +162,7 @@ const PerformanceReportView: React.FC<PerformanceReportViewProps> = ({ referrals
                         : <p className="text-sm font-bold text-red-600 bg-red-50 rounded-2xl p-4">시작일이 종료일보다 늦습니다. 기간을 다시 선택하세요.</p>}
                 </div>
             </div>
-            {validPeriod && createPortal(<div className="print-only"><ReportBody report={report} centerName={centerName} /></div>, document.body)}
+            {validPeriod && createPortal(<div className="print-only performance-report-print"><ReportBody report={report} centerName={centerName} /></div>, document.body)}
         </>
     );
 };
