@@ -120,7 +120,15 @@ const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, mailInt
         if (isSyncing) return;
         setIsSyncing(true);
         try {
-            const res = await apiClient.syncWebsiteReferrals();
+            const [res] = await Promise.all([
+                apiClient.syncWebsiteReferrals(),
+                mailIntakeEnabled
+                    ? apiClient.refreshMailIntake().catch((mailErr) => {
+                        console.warn('[ReferralInbox] Mail refresh failed:', mailErr);
+                        return null;
+                    })
+                    : Promise.resolve(null),
+            ]);
             setSummary(res);
             if (onSyncComplete) await onSyncComplete();
             if (showToast) {

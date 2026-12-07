@@ -7,7 +7,7 @@ import { todayKST } from './utils/date';
 import { clearBrowserStoredClientData, removeLedgerCacheLeftByOlderVersions } from './utils/sessionCleanup';
 import LoginScreen from './components/auth/LoginScreen';
 import SetupWizard from './components/setup/SetupWizard';
-import { initOrgConfig, refreshOrgConfig, getTeams, getOrgShortName } from './services/orgConfig';
+import { initOrgConfig, refreshOrgConfig, getTeams, getRegions, getOrgShortName } from './services/orgConfig';
 import Sidebar from './components/layout/Sidebar';
 import ReferralDashboardV2 from './components/referrals/ReferralDashboardV2';
 
@@ -110,10 +110,12 @@ function App() {
 
     const [toastMessage, setToastMessage] = useState('');
     const [pendingTransfer, setPendingTransfer] = useState<Partial<Omit<Referral, 'refNo' | 'clientId'>> | null>(null);
+    const [pendingSuicideTransfer, setPendingSuicideTransfer] = useState<(Partial<SuicideAttempterReferral> & { pendingReferralId?: string }) | null>(null);
 
-    // [State Separation] Website referrals, voice AI calls, online surveys
     const [websiteReferralItems, setWebsiteReferralItems] = useState<any[]>([]);
+    const [suicideMailCandidates, setSuicideMailCandidates] = useState<any[]>([]);
     const [mailIntakeEnabled, setMailIntakeEnabled] = useState<boolean>(true);
+    const autoRefreshedUserRef = useRef<string | null>(null);
     const [voicePendingCount, setVoicePendingCount] = useState<number>(0);
     const [surveyPendingCount, setSurveyPendingCount] = useState<number>(0);
     // 🏢 기관 설정 (다센터 지원): 부팅 시 /api/settings 로드, 실패 시 constants 폴백
@@ -300,60 +302,88 @@ function App() {
         };
     }, [loadProtectedData]); // Run once on mount
 
-    // Periodic fetch for website referrals (notifications) with syncRequest integration
+    const fetchPendingLists = useCallback(async () => {
+        try {
+            const [rawData, rawSuicideCandidates, mailStatus] = await Promise.all([
+                apiClient.getPendingReferrals(),
+                apiClient.getPendingSuicideMailCandidates().catch(() => []),
+                apiClient.getMailIntakeEnabled().catch(() => null),
+            ]);
+            setMailIntakeEnabled(resolveMailIntakeEnabled(mailStatus));
+
+            if (Array.isArray(rawSuicideCandidates)) {
+                const candidateMap = new Map<string, any>();
+                rawSuicideCandidates.forEach((item, index) => {
+                    const key = item?.id || item?.externalIdx || `sa_mail_${index}`;
+                    if (!candidateMap.has(key)) candidateMap.set(key, item);
+                });
+                setSuicideMailCandidates(Array.from(candidateMap.values()));
+            } else {
+                setSuicideMailCandidates([]);
+            }
+
+            if (!Array.isArray(rawData)) {
+                setWebsiteReferralItems([]);
+                return;
+            }
+
+            const data = rawData.filter(p => isWebsiteReferralItem(p, { rejectSpam: true }));
+
+            const syncResults = await Promise.all(data.map(async (pending) => {
+                try {
+                    const syncResult = await apiClient.syncRequest(pending, referralCompositeIndexRef.current);
+                    return { pending, alert: syncResult.alert };
+                } catch (syncErr) {
+                    return { pending, alert: true };
+                }
+            }));
+
+            const alertItems = syncResults.filter(r => r.alert).map(r => r.pending);
+
+            const uniqueMap = new Map();
+            alertItems.forEach(item => {
+                const key = item.id || item.externalIdx || `${item.name}_${item.phone || ''}`;
+                if (!uniqueMap.has(key)) {
+                    uniqueMap.set(key, item);
+                }
+            });
+            setWebsiteReferralItems(Array.from(uniqueMap.values()));
+        } catch (err) {
+            console.error("[App] Failed to periodic fetch pending website referrals", err);
+        }
+    }, []);
+
     useEffect(() => {
         if (!currentUser) return;
+        fetchPendingLists();
+        const interval = setInterval(fetchPendingLists, 60_000);
+        return () => clearInterval(interval);
+    }, [currentUser, fetchPendingLists]);
 
-        const fetchPending = async () => {
-            try {
-                const [rawData, mailStatus] = await Promise.all([
-                    apiClient.getPendingReferrals(),
-                    apiClient.getMailIntakeEnabled().catch(() => null),
-                ]);
-                setMailIntakeEnabled(resolveMailIntakeEnabled(mailStatus));
-                if (!Array.isArray(rawData)) {
-                    setWebsiteReferralItems([]);
-                    return;
-                }
+    useEffect(() => {
+        if (!currentUser) {
+            autoRefreshedUserRef.current = null;
+            return;
+        }
+        const sessionUserKey = String(currentUser.id || currentUser.username || '');
+        if (!sessionUserKey || autoRefreshedUserRef.current === sessionUserKey) return;
+        autoRefreshedUserRef.current = sessionUserKey;
 
-                const data = rawData.filter(p => isWebsiteReferralItem(p, { rejectSpam: true }));
-
-                const syncResults = await Promise.all(data.map(async (pending) => {
-                    try {
-                        const syncResult = await apiClient.syncRequest(pending, referralCompositeIndexRef.current);
-                        return { pending, alert: syncResult.alert };
-                    } catch (syncErr) {
-                        return { pending, alert: true };
-                    }
-                }));
-
-                const alertItems = syncResults.filter(r => r.alert).map(r => r.pending);
-
-                // [De-duplication] Merge by immutable ID or name + phone
-                const uniqueMap = new Map();
-                alertItems.forEach(item => {
-                    const key = item.id || item.externalIdx || `${item.name}_${item.phone || ''}`;
-                    if (!uniqueMap.has(key)) {
-                        uniqueMap.set(key, item);
-                    }
-                });
-                const finalData = Array.from(uniqueMap.values());
-
-                setWebsiteReferralItems(finalData);
-            } catch (err) {
-                console.error("[App] Failed to periodic fetch pending website referrals", err);
+        let cancelled = false;
+        (async () => {
+            const status = await apiClient.getMailIntakeEnabled().catch(() => null);
+            const enabled = resolveMailIntakeEnabled(status);
+            if (cancelled) return;
+            setMailIntakeEnabled(enabled);
+            if (!enabled) return;
+            const refreshed = await apiClient.refreshMailIntake().catch(() => null);
+            if (!cancelled && refreshed) {
+                await fetchPendingLists();
             }
-        };
+        })();
 
-        fetchPending();
-
-        // Polling every 1 minute
-        const interval = setInterval(fetchPending, 60_000);
-
-        return () => {
-            clearInterval(interval);
-        };
-    }, [currentUser]);
+        return () => { cancelled = true; };
+    }, [currentUser, fetchPendingLists]);
 
     // Periodic fetch for voice call stats (voicePendingCount)
     useEffect(() => {
@@ -407,7 +437,7 @@ function App() {
     }, [currentUser, fetchSurveyStats]);
 
     useEffect(() => {
-        if (!currentUser || activePage !== 'home') return;
+        if (!currentUser || (activePage !== 'home' && activePage !== 'suicideAttempters')) return;
         let active = true;
         apiClient.getMailIntakeEnabled()
             .then(status => { if (active) setMailIntakeEnabled(resolveMailIntakeEnabled(status)); })
@@ -419,6 +449,23 @@ function App() {
         () => filterHomeWebsiteItems(websiteReferralItems, mailIntakeEnabled),
         [websiteReferralItems, mailIntakeEnabled],
     );
+
+    const visibleSuicideMailCandidates = useMemo(
+        () => (mailIntakeEnabled ? suicideMailCandidates : []),
+        [suicideMailCandidates, mailIntakeEnabled],
+    );
+
+    useEffect(() => {
+        const itemId = (item: any) => String(item.id || item.externalIdx || '');
+        const currentIds = visibleSuicideMailCandidates.map(itemId).filter(Boolean);
+        let seenIds: string[] = [];
+        try { seenIds = JSON.parse(safeSessionStorage.getItem('seenSuicideMailCandidateIds') || '[]'); } catch { seenIds = []; }
+        const newItems = visibleSuicideMailCandidates.filter((item: any) => itemId(item) && !seenIds.includes(itemId(item)));
+        if (newItems.length > 0) {
+            setToastMessage(`자살시도자 의심 메일 ${newItems.length}건이 대장 검토함에 접수되었습니다.`);
+        }
+        safeSessionStorage.setItem('seenSuicideMailCandidateIds', JSON.stringify(currentIds));
+    }, [visibleSuicideMailCandidates]);
 
     // Notification effect when new website referrals arrive
     useEffect(() => {
@@ -456,12 +503,15 @@ function App() {
 
     const clearClientSessionData = useCallback(() => {
         clearBrowserStoredClientData();
+        autoRefreshedUserRef.current = null;
         setReferrals([]);
         setUnregisteredCandidates([]);
         setSuicideAttempterReferrals([]);
         setUsers([]);
         setWebsiteReferralItems([]);
+        setSuicideMailCandidates([]);
         setPendingTransfer(null);
+        setPendingSuicideTransfer(null);
         setIsOfflineFallback(false);
         setSurveyPendingCount(0);
         setVoicePendingCount(0);
@@ -643,37 +693,32 @@ function App() {
 
     const handleAddNewSAReferral = useCallback(async (newReferral: SuicideAttempterReferral): Promise<SuicideAttempterReferral> => {
         try {
-            // [v5.11 ID UNIFICATION] Send all possible ID variants to ensure compatibility
             const idValue = String(newReferral.uid || '');
+            const pendingCandidateId = typeof (newReferral as any).pendingReferralId === 'string'
+                ? (newReferral as any).pendingReferralId.trim()
+                : '';
             const sanitizedReferral = {
                 ...newReferral,
-                // Unified IDs
+                ...(pendingCandidateId ? { pendingReferralId: pendingCandidateId } : {}),
                 uid: idValue,
                 refNo: idValue,
                 id: idValue,
-
-                // Explicit string force
                 name: String(newReferral.name || ''),
                 age: Number(newReferral.age || 0),
                 gender: String(newReferral.gender || ''),
                 receiptDate: String(newReferral.receiptDate || ''),
-
-                // Ensure other fields are at least empty strings
                 sn: String(newReferral.sn || ''),
                 birthDate: String(newReferral.birthDate || ''),
                 phoneNumber: String(newReferral.phoneNumber || ''),
                 region: String(newReferral.region || ''),
                 requestAgency: String(newReferral.requestAgency || ''),
                 pic: String(newReferral.pic || ''),
-
-                // Restore Notes & Attachments
                 notes: newReferral.notes || [],
                 attachments: (newReferral.attachments || []).map(att => {
                     const { content, data, ...rest } = att as any;
                     return rest;
                 })
             };
-
 
             let savedReferral: SuicideAttempterReferral = newReferral as SuicideAttempterReferral;
             let uidReassigned = false;
@@ -688,13 +733,17 @@ function App() {
                 }
             }
 
+            if (pendingCandidateId) {
+                setSuicideMailCandidates(prev => prev.filter(item => String(item?.id || '') !== pendingCandidateId));
+            }
+
             setSuicideAttempterReferrals(prev => [savedReferral, ...prev]);
             if (!uidReassigned) showToast('신규 자살시도자가 등록되었습니다.');
             return savedReferral;
         } catch (error) {
             console.error('[App] handleAddNewSAReferral error:', error);
             showToast(`등록 실패: ${error instanceof Error ? error.message : '서버 오류'}`);
-            throw error; // Re-throw to keep modal open
+            throw error;
         }
     }, [currentUser, showToast]);
 
@@ -754,9 +803,73 @@ function App() {
     }, []);
 
     const handleInitialFormConsumed = useCallback(() => {
-        console.log("[App] Multi-Step Transfer: initialFormData consumed.");
         setPendingTransfer(null);
     }, []);
+
+    const handleInitialSuicideFormConsumed = useCallback(() => {
+        setPendingSuicideTransfer(null);
+    }, []);
+
+    const mapSuicideCandidateToInitialForm = useCallback((item: any): Partial<SuicideAttempterReferral> & { pendingReferralId?: string } => {
+        if (!item || typeof item !== 'object') return {};
+        const cleanStr = (val: any): string => {
+            if (val === undefined || val === null) return '';
+            const s = String(val).trim();
+            if (s === 'undefined' || s === 'null' || s === '미상') return '';
+            return s;
+        };
+        const validGender = (item.gender === '남성' || item.gender === '여성' || item.gender === '기타') ? item.gender : '기타';
+        const parsedAge = normalizeAge(item.age);
+        const rawDate = item.requestDate || item.externalReceivedAt || item.registrationDate || item.createdAt || '';
+        const receiptDate = toKstDateString(rawDate) || todayKST();
+        const agency = cleanStr(item.agency || item.requestAgency) || '경찰';
+        const noteLines = [
+            item.mail?.subject ? `메일 제목: ${item.mail.subject}` : '',
+            item.mail?.from ? `보낸 사람: ${item.mail.from}` : '',
+            item.reason ? `의뢰 사유: ${cleanStr(item.reason)}` : '',
+        ].filter(Boolean);
+
+        return {
+            ...(item.id ? { pendingReferralId: cleanStr(item.id) } : {}),
+            name: cleanStr(item.name),
+            phoneNumber: cleanStr(item.phone),
+            birthDate: cleanStr(item.birthDate),
+            ...(parsedAge !== null ? { age: parsedAge } : {}),
+            gender: validGender,
+            receiptDate,
+            privacyAcquisitionDate: receiptDate,
+            requestAgency: agency,
+            pic: cleanStr(item.requesterName || item.requestorName),
+            assignee: cleanStr(item.assignedStaffName || currentUser?.name),
+            region: cleanStr(item.region) || getRegions()[0],
+            processingStatus: '처리중',
+            interventionStatus: '일반상담(미등록)',
+            registrationStatus: '미등록',
+            attachments: Array.isArray(item.attachments) ? item.attachments : [],
+            notes: noteLines.length > 0 ? [{
+                id: `mail_sa_note_${Date.now()}`,
+                content: `[메일 의뢰 검토]\n${noteLines.join('\n')}`,
+                author: currentUser?.name || '시스템',
+                createdAt: new Date().toLocaleString('ko-KR'),
+            }] : [],
+        };
+    }, [currentUser]);
+
+    const handleRegisterSuicideCandidate = useCallback((candidate: any) => {
+        setPendingSuicideTransfer(mapSuicideCandidateToInitialForm(candidate));
+        setActivePage('suicideAttempters');
+    }, [mapSuicideCandidateToInitialForm]);
+
+    const handleDismissSuicideCandidate = useCallback(async (id: string) => {
+        if (!window.confirm('이 메일을 자살시도자 대장 검토함에서 제외하시겠습니까?')) return;
+        try {
+            await apiClient.deletePendingReferral(id);
+            setSuicideMailCandidates(prev => prev.filter(item => item.id !== id));
+            showToast('자살시도자 대장 검토함에서 제외했습니다.');
+        } catch (err: any) {
+            showToast(`제외하지 못했습니다: ${err?.message || '네트워크 오류'}`);
+        }
+    }, [showToast]);
 
     const handleTransferToReferral = useCallback((sa: SuicideAttempterReferral) => {
         console.log("[App] Multi-Step Transfer: Initiating for", sa.name);
@@ -909,6 +1022,11 @@ function App() {
                     }}
                     websiteReferralItems={visibleWebsiteReferralItems}
                     setWebsiteReferralItems={setWebsiteReferralItems}
+                    suicideMailCandidates={visibleSuicideMailCandidates}
+                    setSuicideMailCandidates={setSuicideMailCandidates}
+                    onRegisterSuicideCandidate={handleRegisterSuicideCandidate}
+                    onDismissSuicideCandidate={handleDismissSuicideCandidate}
+                    onRefreshPendingLists={fetchPendingLists}
                     selectedTeam={selectedTeam}
                     setSelectedTeam={setSelectedTeam}
                     showToast={showToast}
@@ -941,6 +1059,14 @@ function App() {
                     showToast={showToast}
                     users={users}
                     onTransferToReferral={handleTransferToReferral}
+                    suicideMailCandidates={visibleSuicideMailCandidates}
+                    mailIntakeEnabled={mailIntakeEnabled}
+                    onDismissSuicideCandidate={handleDismissSuicideCandidate}
+                    onRegisterSuicideCandidate={handleRegisterSuicideCandidate}
+                    onSuicideCandidateUpdated={(item) => setSuicideMailCandidates(prev => prev.map(p => (p.id === item.id ? { ...p, ...item } : p)))}
+                    onRefreshSuicideCandidates={fetchPendingLists}
+                    initialFormData={pendingSuicideTransfer}
+                    onInitialFormConsumed={handleInitialSuicideFormConsumed}
                 />;
             case 'caseAnalysis':
                 return <CaseAnalysisSystem currentUser={currentUser} />;
@@ -1081,6 +1207,11 @@ function App() {
                     }}
                     websiteReferralItems={visibleWebsiteReferralItems}
                     setWebsiteReferralItems={setWebsiteReferralItems}
+                    suicideMailCandidates={visibleSuicideMailCandidates}
+                    setSuicideMailCandidates={setSuicideMailCandidates}
+                    onRegisterSuicideCandidate={handleRegisterSuicideCandidate}
+                    onDismissSuicideCandidate={handleDismissSuicideCandidate}
+                    onRefreshPendingLists={fetchPendingLists}
                     selectedTeam={selectedTeam}
                     setSelectedTeam={setSelectedTeam}
                     showToast={showToast}

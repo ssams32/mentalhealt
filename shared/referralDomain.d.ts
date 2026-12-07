@@ -11,6 +11,7 @@ export function normalizeReferralPath(value: unknown, options?: NormalizeReferra
 export function classifyReferralPath(agency: unknown): string | undefined;
 
 export function isSpamReferralProbe(item: unknown): boolean;
+export function isSuicideMailCandidateItem(item: unknown): boolean;
 
 export interface WebsiteReferralCheckOptions {
     allowSummarySource?: boolean;

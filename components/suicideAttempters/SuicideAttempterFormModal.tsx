@@ -60,6 +60,7 @@ interface SuicideAttempterFormModalProps {
     onSubmit: (referral: any) => void;
     onDelete?: (uid: string) => Promise<boolean> | void;
     referralData?: SuicideAttempterReferral | null;
+    initialData?: (Partial<SuicideAttempterReferral> & { pendingReferralId?: string }) | null;
     allReferrals: SuicideAttempterReferral[];
     currentUser: User;
     showToast: (message: string) => void;
@@ -73,6 +74,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
     onSubmit,
     onDelete,
     referralData,
+    initialData,
     allReferrals,
     currentUser,
     showToast,
@@ -83,7 +85,6 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
     const [currentNote, setCurrentNote] = useState('');
     const [isAttachmentModalOpen, setIsAttachmentModalOpen] = useState(false);
 
-    // Note Editing State
     const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
     const [editedNoteContent, setEditedNoteContent] = useState('');
 
@@ -91,28 +92,41 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
     const [isGenderCustom, setIsGenderCustom] = useState(false);
     const [isRequestAgencyCustom, setIsRequestAgencyCustom] = useState(false);
     const [isInitialized, setIsInitialized] = useState(false);
-    const [isDeleting, setIsDeleting] = useState(false); // [v5.5] Delete guard
+    const [isDeleting, setIsDeleting] = useState(false);
 
-
-    // [v5.1 Fix] Handle form initialization and prevent data loss from background updates
     useEffect(() => {
         if (!isOpen) {
             setIsInitialized(false);
             return;
         }
 
-        // Only initialize once per modal open session
         if (!isInitialized) {
             if (isEditing && referralData) {
                 setFormData(referralData);
-                // "Other" detection for Gender
-                if (referralData.gender && !GENDER_OPTIONS.includes(referralData.gender as any)) {
-                    setIsGenderCustom(true);
-                }
-                // "Other" detection for Request Agency
-                if (referralData.requestAgency && !['경찰', '소방'].includes(referralData.requestAgency)) {
-                    setIsRequestAgencyCustom(true);
-                }
+                setIsGenderCustom(Boolean(referralData.gender && !GENDER_OPTIONS.includes(referralData.gender as any)));
+                setIsRequestAgencyCustom(Boolean(referralData.requestAgency && !['경찰', '소방'].includes(referralData.requestAgency)));
+            } else if (initialData) {
+                const defaultNew: Partial<SuicideAttempterReferral> = {
+                    sn: '',
+                    receiptDate: todayKST(),
+                    privacyAcquisitionDate: todayKST(),
+                    gender: '기타',
+                    region: getRegions()[0],
+                    processingStatus: '처리중',
+                    interventionStatus: '일반상담(미등록)',
+                    registrationStatus: '미등록',
+                    requestAgency: '경찰',
+                    notes: [],
+                    attachments: [],
+                };
+                const merged = { ...defaultNew, ...initialData };
+                const uidConflict = !merged.uid || allReferrals.some(r => r.uid === merged.uid);
+                const safeUid = uidConflict
+                    ? nextSuicideAttempterUid(allReferrals, (/^(\d{4})-/.exec(String(merged.uid || '')) || [])[1])
+                    : merged.uid;
+                setFormData({ ...merged, uid: safeUid });
+                setIsGenderCustom(Boolean(merged.gender && !GENDER_OPTIONS.includes(merged.gender as any)));
+                setIsRequestAgencyCustom(Boolean(merged.requestAgency && !['경찰', '소방'].includes(merged.requestAgency)));
             } else {
                 const saved = sessionStorage.getItem('pending_sa_registration');
                 let recovered: Partial<SuicideAttempterReferral> | null = null;
@@ -132,6 +146,8 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                         ? nextSuicideAttempterUid(allReferrals, (/^(\d{4})-/.exec(String(recovered.uid || '')) || [])[1])
                         : recovered.uid;
                     setFormData({ ...recovered, uid: safeUid });
+                    setIsGenderCustom(Boolean(recovered.gender && !GENDER_OPTIONS.includes(recovered.gender as any)));
+                    setIsRequestAgencyCustom(Boolean(recovered.requestAgency && !['경찰', '소방'].includes(recovered.requestAgency)));
                 } else {
                     const newCaseId = nextSuicideAttempterUid(allReferrals);
 
@@ -148,13 +164,15 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                         notes: [],
                         attachments: []
                     });
+                    setIsGenderCustom(false);
+                    setIsRequestAgencyCustom(false);
                 }
             }
             setIsInitialized(true);
         }
 
         setError('');
-    }, [isOpen, isEditing, referralData, allReferrals, isInitialized]);
+    }, [isOpen, isEditing, referralData, initialData, allReferrals, isInitialized]);
 
     // Backup to sessionStorage when formData changes (only for new records)
     useEffect(() => {

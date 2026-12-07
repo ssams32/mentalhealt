@@ -9,6 +9,7 @@ export interface WebsiteReferralCounts {
 
 export function isValidWebsiteReferralItem(item: any): boolean {
     if (!item || typeof item !== 'object') return false;
+    if (item.isSuicideCandidate === true || item.intakeTarget === 'suicide_attempter' || item.mail?.suicideCandidate === true) return false;
     if (item.source === 'online_survey' || item.surveySubmissionId || item.submissionId || item.sourceSurveyId || item.sourceSubmissionId) return false;
     if (item.referralPath === '온라인설문' || item.requestAgency === '온라인 자가검진') return false;
     if (item.source === 'voice_call' || item.source === 'voiceCalls' || item.voiceCallId || item.referralPath === '음성통화' || item.referralPath === '음성접수') return false;

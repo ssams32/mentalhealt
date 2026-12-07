@@ -79,6 +79,7 @@ import {
     toKstDateString,
     classifyReferralPath,
     isWebsiteReferralItem,
+    isSuicideMailCandidateItem,
     isSpamReferralProbe,
 } from './shared/referralDomain.js';
 
@@ -3130,7 +3131,16 @@ app.get('/api/suicideattempters', requireAuth, (req, res) => {
 });
 
 app.post('/api/suicideattempters', requireAuth, async (req, res) => {
-    const sa = { ...(req.body || {}) };
+    const { pendingReferralId, ...rawBody } = req.body || {};
+    const sa = { ...rawBody };
+    const matchedPendingKeys = new Set(
+        [pendingReferralId, sa.sourcePendingId, sa.externalIdx]
+            .filter(v => typeof v === 'string' && v.trim())
+            .map(v => v.trim())
+    );
+    if (typeof pendingReferralId === 'string' && pendingReferralId.trim() && !sa.sourcePendingId) {
+        sa.sourcePendingId = pendingReferralId.trim();
+    }
     const records = [...getData('SuicideAttempters', [])];
     const trashed = getData('Trash', []).filter(t => t && t._trashSource === 'SuicideAttempters');
     const takenUids = new Set([...records, ...trashed].map(r => r && r.uid).filter(Boolean));
@@ -3146,6 +3156,29 @@ app.post('/api/suicideattempters', requireAuth, async (req, res) => {
     sa.lastModifiedBy = req.auth?.id || req.auth?.userId || null;
     records.push(sa);
     await persistData('SuicideAttempters', records);
+    if (matchedPendingKeys.size > 0) {
+        await mutatePendingReferrals({ getData, persistData }, (list) => {
+            let touched = false;
+            const nextList = list.map(p => {
+                if (!p) return p;
+                const matches =
+                    (p.id && matchedPendingKeys.has(String(p.id))) ||
+                    (p.externalIdx && matchedPendingKeys.has(String(p.externalIdx)));
+                if (!matches) return p;
+                touched = true;
+                const copy = {
+                    ...p,
+                    status: 'completed',
+                    registeredAt: sa.updatedAt,
+                    registeredSuicideUid: sa.uid,
+                };
+                delete copy.dismissedAt;
+                delete copy.dismissedBy;
+                return copy;
+            });
+            return { persist: touched, nextList, result: touched };
+        });
+    }
     res.json({ success: true, record: sa });
 });
 
@@ -3806,6 +3839,37 @@ const isPendingAlreadyRegistered = (referrals, pending) => {
         pending.externalReceivedAt || pending.registrationDate || pending.createdAt || pending.requestDate,
     );
 };
+
+const isSuicideCandidateAlreadyRegistered = (suicideAttempters, pending) => {
+    if (!pending) return false;
+    if (
+        pending.registeredAt ||
+        pending.registeredSuicideUid ||
+        pending.registeredReferralId ||
+        pending.status === 'completed'
+    ) {
+        return true;
+    }
+    const pendingIds = [pending.id, pending.externalIdx].filter(Boolean).map(String);
+    if (pendingIds.length === 0) return false;
+    return suicideAttempters.some(r => r && (
+        (r.sourcePendingId && pendingIds.includes(String(r.sourcePendingId))) ||
+        (r.pendingReferralId && pendingIds.includes(String(r.pendingReferralId))) ||
+        (r.externalIdx && pendingIds.includes(String(r.externalIdx)))
+    ));
+};
+
+app.get('/api/pending-referrals/suicide-candidates', requireAuth, (req, res) => {
+    const suicideAttempters = getData('SuicideAttempters', []);
+    const candidates = getData('PendingReferrals', []).filter(p =>
+        p &&
+        isSuicideMailCandidateItem(p) &&
+        !p.dismissedAt &&
+        !isSpamReferralProbe(p) &&
+        !isSuicideCandidateAlreadyRegistered(suicideAttempters, p)
+    );
+    res.json(candidates);
+});
 
 app.get('/api/pending-referrals', requireAuth, (req, res) => {
     const referrals = getData('Referrals', []);
@@ -4877,11 +4941,15 @@ app.post('/api/budget/hierarchy', requireAuth, requireBudgetEditor, async (req, 
 app.delete('/api/pending-referrals/:id', requireAuth, async (req, res) => {
     const { id } = req.params;
     const referrals = getData('Referrals', []);
+    const suicideAttempters = getData('SuicideAttempters', []);
     await mutatePendingReferrals({ getData, persistData }, (list) => {
         const idx = list.findIndex(p => p && p.id === id);
         if (idx === -1) return { persist: false, nextList: list, result: false };
         const current = list[idx];
-        if (isPendingAlreadyRegistered(referrals, current)) {
+        const alreadyRegistered = isSuicideMailCandidateItem(current)
+            ? isSuicideCandidateAlreadyRegistered(suicideAttempters, current)
+            : isPendingAlreadyRegistered(referrals, current);
+        if (alreadyRegistered) {
             return { persist: false, nextList: list, result: false };
         }
         const updated = {
@@ -5815,6 +5883,7 @@ async function fetchExternalReferralsInner(options = {}) {
 
         const cleanupOutcome = await mutatePendingReferrals({ getData, persistData }, (currentPending) => {
             const cleaned = currentPending.filter(p => {
+                if (isSuicideMailCandidateItem(p)) return true;
                 const extId = p.externalIdx || (p.id && String(p.id).startsWith('ext_') ? p.id : null);
                 const isWeb = !!extId || !!p.isWebsiteReferral;
                 const receivedAt = p.externalReceivedAt || p.registrationDate || p.createdAt || '';

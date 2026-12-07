@@ -14,7 +14,7 @@ interface SeptemberWebsiteReferralBannerProps {
     mailIntakeEnabled?: boolean;
     onImportReferral?: (item: any) => void;
     onNavigate?: (page: string) => void;
-    onSyncComplete?: () => void;
+    onSyncComplete?: () => void | Promise<void>;
     showToast?: (msg: string) => void;
 }
 
@@ -86,14 +86,21 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
         wasModalOpenRef.current = isModalOpen;
     }, [isModalOpen]);
 
-    // Manual Refresh Handler
     const handleSync = async () => {
         if (isSyncing) return;
         setIsSyncing(true);
         try {
-            const res = await apiClient.syncWebsiteReferrals();
+            const [res] = await Promise.all([
+                apiClient.syncWebsiteReferrals(),
+                mailIntakeEnabled
+                    ? apiClient.refreshMailIntake().catch((mailErr) => {
+                        console.warn('[SeptemberWebsiteReferralBanner] Mail refresh failed:', mailErr);
+                        return null;
+                    })
+                    : Promise.resolve(null),
+            ]);
             setSummary(res);
-            if (onSyncComplete) onSyncComplete();
+            if (onSyncComplete) await onSyncComplete();
             if (showToast) {
                 showToast(res.scraperDisabled
                     ? `🔄 신규 의뢰 목록을 새로 불러왔습니다 (전체 ${res.total}건, 미확인 ${res.unseen}건)`

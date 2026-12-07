@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { ChevronDown } from 'lucide-react';
 import ReferralInbox from './ReferralInbox';
+import SuicideMailReviewInbox from './SuicideMailReviewInbox';
 import WorkQueuePanel from './WorkQueuePanel';
 import KeyStatsPanel from './KeyStatsPanel';
 import ReleaseNotesCard from './ReleaseNotesCard';
@@ -29,7 +30,11 @@ interface HomePageProps {
     onImportReferral: (pendingData: any) => void;
     websiteReferralItems?: any[];
     setWebsiteReferralItems?: React.Dispatch<React.SetStateAction<any[]>>;
-    // Backwards-compatible aliases
+    suicideMailCandidates?: any[];
+    setSuicideMailCandidates?: React.Dispatch<React.SetStateAction<any[]>>;
+    onRegisterSuicideCandidate?: (candidate: any) => void;
+    onDismissSuicideCandidate?: (id: string) => void;
+    onRefreshPendingLists?: () => void | Promise<void>;
     pendingReferrals?: any[];
     setPendingReferrals?: React.Dispatch<React.SetStateAction<any[]>>;
     selectedTeam: Team | 'all';
@@ -56,6 +61,11 @@ const HomePage: React.FC<HomePageProps> = ({
     onImportReferral,
     websiteReferralItems,
     setWebsiteReferralItems,
+    suicideMailCandidates = [],
+    setSuicideMailCandidates,
+    onRegisterSuicideCandidate,
+    onDismissSuicideCandidate,
+    onRefreshPendingLists,
     pendingReferrals,
     setPendingReferrals,
     selectedTeam,
@@ -194,8 +204,15 @@ const HomePage: React.FC<HomePageProps> = ({
                     assignment={assignment}
                     onItemUpdated={(item) => updateWebsiteItems(prev => prev.map(p => (p.id === item.id ? { ...p, ...item, assignedTeam: item.assignedTeam, assignedStaffId: item.assignedStaffId, assignedStaffName: item.assignedStaffName } : p)))}
                     onSyncComplete={async () => {
+                        if (onRefreshPendingLists) {
+                            await onRefreshPendingLists();
+                            return;
+                        }
                         try {
-                            const raw = await apiClient.getPendingReferrals();
+                            const [raw, rawSuicide] = await Promise.all([
+                                apiClient.getPendingReferrals(),
+                                apiClient.getPendingSuicideMailCandidates().catch(() => []),
+                            ]);
                             const uniqueMap = new Map();
                             (Array.isArray(raw) ? raw : []).forEach((item: any) => {
                                 if (!isWebsiteReferralItem(item, { rejectSpam: true })) return;
@@ -203,12 +220,31 @@ const HomePage: React.FC<HomePageProps> = ({
                                 if (!uniqueMap.has(key)) uniqueMap.set(key, item);
                             });
                             updateWebsiteItems(Array.from(uniqueMap.values()));
+                            if (setSuicideMailCandidates) {
+                                setSuicideMailCandidates(Array.isArray(rawSuicide) ? rawSuicide : []);
+                            }
                         } catch (e) {
                             console.error('Failed to reload pending after sync', e);
                         }
                     }}
                     showToast={showToast}
                 />
+
+                {onDismissSuicideCandidate && onRegisterSuicideCandidate && (
+                    <SuicideMailReviewInbox
+                        candidates={suicideMailCandidates}
+                        mailIntakeEnabled={mailIntakeEnabled}
+                        showWhenEmpty={false}
+                        onDismiss={onDismissSuicideCandidate}
+                        onRegisterToLedger={onRegisterSuicideCandidate}
+                        currentUser={currentUser}
+                        users={users}
+                        assignment={assignment}
+                        onItemUpdated={(item) => setSuicideMailCandidates?.(prev => prev.map(p => (p.id === item.id ? { ...p, ...item } : p)))}
+                        onRefreshComplete={onRefreshPendingLists}
+                        showToast={showToast}
+                    />
+                )}
 
                 <DismissedWebsiteReferrals onRestored={(item) => updateWebsiteItems(prev => [item, ...prev.filter(p => p.id !== item.id)])} showToast={showToast} />
             </div>

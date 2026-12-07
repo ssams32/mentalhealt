@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { extractReferral } from './referralExtractor.js';
+import { matchSuicideKeywords } from './suicideKeywords.js';
 import { toKstDateString } from '../../shared/referralDomain.js';
 import { mutatePendingReferrals } from '../referrals/pendingReferralsMutex.js';
 
@@ -99,10 +100,11 @@ export function createReferralQueue({ getData, persistData, attachmentsDir, stor
         const pendingId = `mail_${record.mailKey}`;
         if (getData(PENDING, []).some(item => item && item.id === pendingId)) return { pendingId, created: false };
 
-        const { fields, evidence, needsCheck } = extractReferral({ documents: documentsOf(record), receivedAt: record.receivedAt });
-        // 읽지 못한 첨부가 있으면 직원이 봐야 한다 — 발신자 판정보다 먼저 둔다.
-        // (noreply 발신 + 암호 잠긴 첨부 메일도 큐에 남긴다.)
-        if (record.status !== 'failed' && !hasUnreadableAttachment(record.attachments)) {
+        const documents = documentsOf(record);
+        const suicideMatch = matchSuicideKeywords({ subject: record.subject, documents });
+        const isSuicideCandidate = suicideMatch.matched;
+        const { fields, evidence, needsCheck } = extractReferral({ documents, receivedAt: record.receivedAt });
+        if (record.status !== 'failed' && !hasUnreadableAttachment(record.attachments) && !isSuicideCandidate) {
             if (isNoReplySender(record.from)) return { pendingId: null, created: false, notReferral: true };
             if (!hasMeaningfulReferralField(fields)) {
                 return { pendingId: null, created: false, notReferral: true };
@@ -113,7 +115,11 @@ export function createReferralQueue({ getData, persistData, attachmentsDir, stor
             id: pendingId,
             externalIdx: pendingId,
             source: 'mail',
-            isWebsiteReferral: true,
+            isWebsiteReferral: !isSuicideCandidate,
+            ...(isSuicideCandidate ? {
+                isSuicideCandidate: true,
+                intakeTarget: 'suicide_attempter',
+            } : {}),
             referralStatus: 'PENDING_STAFF_REVIEW',
             status: 'pending',
             ...fields,
@@ -129,6 +135,11 @@ export function createReferralQueue({ getData, persistData, attachmentsDir, stor
                 evidence,
                 needsCheck,
                 failed: record.status === 'failed',
+                ...(isSuicideCandidate ? {
+                    suicideCandidate: true,
+                    matchedKeywords: suicideMatch.matchedKeywords,
+                    matchedSources: suicideMatch.matchedSources,
+                } : {}),
                 files: (record.attachments || []).map(att => ({
                     name: att.fileName,
                     format: att.format,

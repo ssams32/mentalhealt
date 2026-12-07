@@ -289,13 +289,25 @@ class ApiClient {
     }
     async deleteUnregistered(id: string): Promise<any> { return this.request(`/unregistered/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
 
-    // Pending Referrals (Website)
     async getPendingReferrals(): Promise<any[]> {
         const rawData = await this.request<any[]>('/pending-referrals');
         return (rawData || []).map(item => ({
             ...item,
             id: item.id || item.externalIdx || `pend_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
             name: item.source === 'mail' ? (item.name || '') : (item.name || item.SameName || item.requesterName || '이름 미입력'),
+            phone: item.phone || item.agencyPhone || item.phoneNumber || '',
+            age: item.age || '',
+            gender: item.gender || '미상',
+            createdAt: item.createdAt || new Date().toISOString()
+        }));
+    }
+
+    async getPendingSuicideMailCandidates(): Promise<any[]> {
+        const rawData = await this.request<any[]>('/pending-referrals/suicide-candidates');
+        return (rawData || []).map(item => ({
+            ...item,
+            id: item.id || item.externalIdx || `pend_sa_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+            name: item.name || '',
             phone: item.phone || item.agencyPhone || item.phoneNumber || '',
             age: item.age || '',
             gender: item.gender || '미상',
@@ -1016,9 +1028,12 @@ class ApiClient {
         return this.request(`/case-meeting-reports/${month}`, { method: 'PATCH', body: JSON.stringify(patch) });
     }
 
-    // Mail Intake
     async getMailIntakeEnabled(): Promise<{ enabled: boolean }> {
         return this.request<{ enabled: boolean }>('/mail-intake/enabled');
+    }
+
+    async refreshMailIntake(): Promise<{ ok: boolean; enabled: boolean; ran: boolean; shared?: boolean; throttled?: boolean; skipped?: string; fetched?: number; processed?: number }> {
+        return this.request('/mail-intake/refresh', { method: 'POST' }, 0, 300000);
     }
 
     // Mail Intake Admin

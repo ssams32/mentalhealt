@@ -135,8 +135,19 @@ const EXPLICIT_WEB_SOURCES = new Set(['website', 'homepage', 'web', 'homepage-ap
 const SUMMARY_SOURCES = new Set(['pending', 'registered']);
 const EXPLICIT_WEB_SOURCE_TYPES = new Set(['website', 'homepage']);
 
+export function isSuicideMailCandidateItem(item) {
+    if (!item || typeof item !== 'object') return false;
+    return Boolean(
+        item.isSuicideCandidate === true ||
+        item.intakeTarget === 'suicide_attempter' ||
+        item.mail?.suicideCandidate === true
+    );
+}
+
 export function isWebsiteReferralItem(item, options = {}) {
     if (!item || typeof item !== 'object') return false;
+
+    if (isSuicideMailCandidateItem(item)) return false;
 
     if (item.source === 'online_survey') return false;
     if (item.surveySubmissionId || item.submissionId || item.sourceSurveyId || item.sourceSubmissionId) return false;

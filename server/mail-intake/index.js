@@ -11,6 +11,7 @@ import { parseDocument } from './documentParser.js';
 
 const FIRST_RUN_DELAY_MS = 60 * 1000;
 const MAX_FOLDER_LENGTH = 100;
+export const REFRESH_COOLDOWN_MS = 2 * 60 * 1000;
 
 function defaultSourceFactory(getCredentials, fetchImpl) {
     let outlookTokens = null;
@@ -45,7 +46,7 @@ function parseFolder(value) {
 }
 
 /**
- * Wires mail intake into the server. Authenticated route: GET /enabled ({ enabled }).
+ * Wires mail intake into the server. Authenticated routes: GET /enabled ({ enabled }), POST /refresh.
  * Admin routes: GET /status, PUT /settings ({ enabled }),
  * PUT /providers/:id ({ enabled, folder }), PUT/DELETE /providers/gmail/credentials,
  * POST /providers/:id/test, POST /run. Every five minutes the accounts that are switched on
@@ -63,6 +64,7 @@ export function createMailIntake({
     fetch: fetchImpl = globalThis.fetch,
     createSource,
     parse = parseDocument,
+    now = Date.now,
 }) {
     const mailDir = path.join(dataDir, 'mail-intake');
     const credentialsStore = createCredentialsStore({ dir: mailDir, env });
@@ -72,6 +74,7 @@ export function createMailIntake({
     const queue = createReferralQueue({ getData, persistData, attachmentsDir, store });
     let running = null;
     let lastRun = null;
+    let lastFinishedAtMs = null;
 
     const isMasterEnabled = () => store.settings().mailIntakeEnabled !== false;
     const settingsOf = (id) => ({ enabled: false, folder: DEFAULT_FOLDER, ...store.settings()[id] });
@@ -100,8 +103,13 @@ export function createMailIntake({
         const startedAt = new Date().toISOString();
         const sources = activeIds().map(id => sourceFor(id, settingsOf(id).folder));
         running = runMailCycle({ sources, store, parse, queue, logger })
-            .then(summary => { lastRun = { startedAt, finishedAt: new Date().toISOString(), providers: sources.map(s => s.id), summary }; return lastRun; })
+            .then(summary => {
+                lastFinishedAtMs = now();
+                lastRun = { startedAt, finishedAt: new Date().toISOString(), providers: sources.map(s => s.id), summary };
+                return lastRun;
+            })
             .catch(err => {
+                lastFinishedAtMs = now();
                 lastRun = { startedAt, finishedAt: new Date().toISOString(), error: describeMailError(err) };
                 logger.error(`[mail-intake] cycle failed: ${lastRun.error}`);
                 return lastRun;
@@ -113,6 +121,39 @@ export function createMailIntake({
     const router = createAsyncRouter();
     router.get('/enabled', requireAuth ?? requireAdmin, (req, res) => {
         res.json({ enabled: isMasterEnabled() });
+    });
+
+    router.post('/refresh', requireAuth ?? requireAdmin, async (req, res) => {
+        if (!isMasterEnabled()) {
+            return res.json({ ok: true, enabled: false, ran: false, skipped: 'off' });
+        }
+        if (running) {
+            const sharedRun = await running;
+            return res.json({
+                ok: true,
+                enabled: true,
+                ran: true,
+                shared: true,
+                throttled: false,
+                fetched: sharedRun?.summary?.fetched ?? 0,
+                processed: sharedRun?.summary?.processed ?? 0,
+            });
+        }
+        if (activeIds().length === 0) {
+            return res.json({ ok: true, enabled: true, ran: false, skipped: 'no_provider' });
+        }
+        if (lastFinishedAtMs !== null && now() - lastFinishedAtMs < REFRESH_COOLDOWN_MS) {
+            return res.json({ ok: true, enabled: true, ran: false, throttled: true });
+        }
+        const completedRun = await runOnce();
+        return res.json({
+            ok: true,
+            enabled: true,
+            ran: true,
+            throttled: false,
+            fetched: completedRun?.summary?.fetched ?? 0,
+            processed: completedRun?.summary?.processed ?? 0,
+        });
     });
 
     router.use(requireAdmin);

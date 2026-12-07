@@ -5,6 +5,7 @@ import { apiClient } from '../../services/apiClient';
 import PageContainer from '../layout/PageContainer';
 import SuicideAttempterTable from './SuicideAttempterTable';
 import SuicideAttempterFormModal from './SuicideAttempterFormModal';
+import SuicideMailReviewInbox from '../home/SuicideMailReviewInbox';
 import NotesModal from '../common/NotesModal';
 import DocumentAttachmentModal from '../common/document-modal/DocumentAttachmentModal';
 import { Plus, Search, Filter, Trash2, FileText, Paperclip, Calendar, UserCheck, Activity } from 'lucide-react';
@@ -24,6 +25,14 @@ interface SuicideAttemptersPageProps {
     currentUser: User;
     users: User[];
     onTransferToReferral?: (sa: SuicideAttempterReferral) => void;
+    suicideMailCandidates?: any[];
+    mailIntakeEnabled?: boolean;
+    onDismissSuicideCandidate?: (id: string) => void;
+    onRegisterSuicideCandidate?: (candidate: any) => void;
+    onSuicideCandidateUpdated?: (item: any) => void;
+    onRefreshSuicideCandidates?: () => void | Promise<void>;
+    initialFormData?: (Partial<SuicideAttempterReferral> & { pendingReferralId?: string }) | null;
+    onInitialFormConsumed?: () => void;
 }
 
 const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
@@ -36,6 +45,14 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
     currentUser,
     users,
     onTransferToReferral,
+    suicideMailCandidates = [],
+    mailIntakeEnabled = true,
+    onDismissSuicideCandidate,
+    onRegisterSuicideCandidate,
+    onSuicideCandidateUpdated,
+    onRefreshSuicideCandidates,
+    initialFormData = null,
+    onInitialFormConsumed,
 }) => {
     const [searchInput, setSearchInput] = useState('');
     const [searchTerm, setSearchTerm] = useState('');
@@ -51,6 +68,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
     const [showFilters, setShowFilters] = useState(false); // Mobile filter toggle
 
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+    const [modalInitialData, setModalInitialData] = useState<(Partial<SuicideAttempterReferral> & { pendingReferralId?: string }) | null>(null);
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [editingReferral, setEditingReferral] = useState<SuicideAttempterReferral | null>(null);
     const [isNotesModalOpen, setIsNotesModalOpen] = useState(false);
@@ -154,8 +172,21 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
         }
     }, [selectedIds, setAllReferrals, showToast, currentUser.name]);
 
-    const handleOpenAddModal = useCallback(() => setIsAddModalOpen(true), []);
-    const handleCloseAddModal = useCallback(() => setIsAddModalOpen(false), []);
+    const handleOpenAddModal = useCallback(() => {
+        setModalInitialData(null);
+        setIsAddModalOpen(true);
+    }, []);
+    const handleCloseAddModal = useCallback(() => {
+        setModalInitialData(null);
+        setIsAddModalOpen(false);
+    }, []);
+
+    useEffect(() => {
+        if (!initialFormData) return;
+        setModalInitialData(initialFormData);
+        setIsAddModalOpen(true);
+        onInitialFormConsumed?.();
+    }, [initialFormData, onInitialFormConsumed]);
 
     const handleEdit = useCallback((item: SuicideAttempterReferral) => {
         setEditingReferral(item);
@@ -254,6 +285,20 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
             headerContent={headerContent}
         >
             <div className="space-y-2 md:space-y-3">
+                {onDismissSuicideCandidate && onRegisterSuicideCandidate && (
+                    <SuicideMailReviewInbox
+                        candidates={suicideMailCandidates}
+                        mailIntakeEnabled={mailIntakeEnabled}
+                        showWhenEmpty={true}
+                        onDismiss={onDismissSuicideCandidate}
+                        onRegisterToLedger={onRegisterSuicideCandidate}
+                        currentUser={currentUser}
+                        users={users}
+                        onItemUpdated={onSuicideCandidateUpdated}
+                        onRefreshComplete={onRefreshSuicideCandidates}
+                        showToast={showToast}
+                    />
+                )}
                 <div className="flex items-center justify-between px-2">
                     <div className="flex items-center gap-2">
                         <button
@@ -380,6 +425,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     isOpen={isAddModalOpen}
                     onClose={handleCloseAddModal}
                     onSubmit={onAddNewSAReferral}
+                    initialData={modalInitialData}
                     currentUser={currentUser}
                     isEditing={false}
                     allReferrals={allReferrals}
