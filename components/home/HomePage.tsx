@@ -12,7 +12,6 @@ import { ChevronDown } from 'lucide-react';
 import ReferralInbox from './ReferralInbox';
 import WorkQueuePanel from './WorkQueuePanel';
 import KeyStatsPanel from './KeyStatsPanel';
-import SeptemberWebsiteReferralBanner from './SeptemberWebsiteReferralBanner';
 import ReleaseNotesCard from './ReleaseNotesCard';
 import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from '../../utils/homeReferralVisibility';
 import { deduplicateReferrals, normalizeDate } from '../../utils/clientIdentity';
@@ -184,14 +183,16 @@ const HomePage: React.FC<HomePageProps> = ({
                 </div>
             </div>
 
-            {/* 🌐 홈페이지 의뢰 영역 (단 1회 렌더링) */}
-            <div className="mb-[var(--space-7)]">
-                {/* 1. 2026년 9월 홈페이지 의뢰 요약 배너 */}
-                <SeptemberWebsiteReferralBanner
-                    websiteReferralItems={visibleWebsiteItems}
+            <div className="mb-[var(--space-7)] space-y-3">
+                <ReferralInbox
+                    pendingReferrals={visibleWebsiteItems}
                     mailIntakeEnabled={mailIntakeEnabled}
-                    onImportReferral={handleImportReferral}
-                    onNavigate={onNavigate}
+                    onDismiss={handleDismissReferral}
+                    onImport={handleImportReferral}
+                    currentUser={currentUser}
+                    users={users}
+                    assignment={assignment}
+                    onItemUpdated={(item) => updateWebsiteItems(prev => prev.map(p => (p.id === item.id ? { ...p, ...item, assignedTeam: item.assignedTeam, assignedStaffId: item.assignedStaffId, assignedStaffName: item.assignedStaffName } : p)))}
                     onSyncComplete={async () => {
                         try {
                             const raw = await apiClient.getPendingReferrals();
@@ -210,20 +211,6 @@ const HomePage: React.FC<HomePageProps> = ({
                 />
 
                 <DismissedWebsiteReferrals onRestored={(item) => updateWebsiteItems(prev => [item, ...prev.filter(p => p.id !== item.id)])} showToast={showToast} />
-
-                {/* 2. 신규/대기 홈페이지 의뢰 상세 목록 (의뢰 있을 때만 1회 표시, 중복 빈 카드 방지) */}
-                {visibleWebsiteItems.length > 0 && (
-                    <ReferralInbox
-                        pendingReferrals={visibleWebsiteItems}
-                        onDismiss={handleDismissReferral}
-                        onImport={handleImportReferral}
-                        currentUser={currentUser}
-                        users={users}
-                        assignment={assignment}
-                        onItemUpdated={(item) => updateWebsiteItems(prev => prev.map(p => (p.id === item.id ? { ...p, ...item, assignedTeam: item.assignedTeam, assignedStaffId: item.assignedStaffId, assignedStaffName: item.assignedStaffName } : p)))}
-                        showToast={showToast}
-                    />
-                )}
             </div>
 
             <KeyStatsPanel referrals={stats.uniqueReferrals} suicideAttempters={stats.uniqueSuicide} />
