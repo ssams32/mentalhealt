@@ -22,6 +22,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
         version: APP_VERSION,
         date: '2026-12-07',
         changes: [
+            '의뢰 목록에서 중복 의심 쌍은 나중에 등록된 한 건만 보이고, 등록할 때 중복 경고를 보여줍니다.',
             '의뢰가 아닌 빈 메일(공지 메일 등)은 신규 의뢰 목록에 안 뜨게 고쳤습니다.',
             '홈 화면 위쪽 신규 의뢰 배너를 없애고 하단 알림으로 합쳤습니다.',
         ],

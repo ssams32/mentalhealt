@@ -1,6 +1,6 @@
 import { setUnsavedChanges } from '../../utils/unsavedChanges';
 import { AlertCircleIcon } from 'lucide-react';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Referral, User, Attachment, Note, ReferralNote, Team } from '../../types';
 import { GENDER_OPTIONS, DIAGNOSIS_OPTIONS, CRI_LEVELS, INTERVENTION_GUIDE_TEXT, ACTION_RESULT_OPTIONS } from '../../constants';
 
@@ -21,7 +21,7 @@ import { apiClient } from '../../services/apiClient';
 import { todayKST } from '../../utils/date';
 import { filterStaffByTeam, resolveAssigneeForTeam } from '../../utils/teamStaffFilter';
 import { isAllowedPreviewUrl, safeDecodeURIComponent } from '../../utils/previewUrlGuard';
-import { normalizeAge } from '../../utils/clientIdentity';
+import { findSuspectedDuplicateMatches, getReferralKey, isPlaceholderRefNo, normalizeAge } from '../../utils/clientIdentity';
 import { normalizeReferralPath, toKstDateString } from '../../shared/referralDomain';
 import MhisFillButton from '../mhis/MhisFillButton';
 
@@ -40,6 +40,9 @@ interface ReferralEditorProps {
     hideCancelButton?: boolean;
     mode?: 'modal' | 'workspace';
     onPreviewRequest?: (file: Attachment) => void;
+    existingReferrals?: Referral[];
+    siblingReferrals?: Referral[];
+    onSelectReferral?: (referral: Referral) => void;
 }
 
 const INTERVENTION_TEMPLATE = `자살시도력:
@@ -63,7 +66,10 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
     isEditing,
     hideCancelButton = false,
     mode = 'modal',
-    onPreviewRequest
+    onPreviewRequest,
+    existingReferrals,
+    siblingReferrals,
+    onSelectReferral
 }) => {
     // 폼 전체 데이터를 관리하는 상태
     const [formData, setFormData] = useState<Partial<Referral>>({});
@@ -75,6 +81,11 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
     const [error, setError] = useState('');
     const [currentNote, setCurrentNote] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
+
+    const suspectedDuplicateMatches = useMemo(() => {
+        if (isEditing || !existingReferrals?.length) return [];
+        return findSuspectedDuplicateMatches(formData, existingReferrals);
+    }, [isEditing, existingReferrals, formData]);
 
     const summaryRef = useRef<HTMLDivElement>(null);
     const [isGeneratingImage, setIsGeneratingImage] = useState(false);
@@ -589,6 +600,15 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             }
         }
 
+        if (!isEditing && suspectedDuplicateMatches.length > 0) {
+            const summary = suspectedDuplicateMatches
+                .map(match => `${match.name || '-'} · 의뢰일 ${match.requestDate || '-'} · 담당자 ${match.assignee || '미지정'}`)
+                .join('\n');
+            if (!window.confirm(`이미 등록된 분이 있어요.\n${summary}\n\n그래도 등록을 진행하시겠습니까?`)) {
+                return;
+            }
+        }
+
         setError('');
         setIsSubmitting(true);
 
@@ -909,7 +929,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                     </div>
                     <div className="col-span-2 lg:col-span-1">
                         <label className={`${labelClass} text-rose-800`}>연령 <span className="text-rose-500">*</span></label>
-                        <input type="number" name="age" value={formData.age || ''} onChange={handleInputChange} className={`${inputClass} border-rose-200 focus:ring-rose-500/20 shadow-sm`} placeholder="세" />
+                        <input type="number" name="age" value={formData.age ?? ''} onChange={handleInputChange} className={`${inputClass} border-rose-200 focus:ring-rose-500/20 shadow-sm`} placeholder="세" />
                     </div>
                     <div className="col-span-2 lg:col-span-2">
                         <label className={`${labelClass} text-rose-800`}>거주 지역 <span className="text-rose-500">*</span></label>
@@ -963,7 +983,64 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
 
             {/* Scrollable Body */}
             <div className="flex-1 overflow-y-auto custom-scrollbar p-6 space-y-4 bg-slate-50/20">
-                {/* 유효성 검사 오류 메시지 표시 영역 */}
+                {isEditing && siblingReferrals && siblingReferrals.length > 0 && (
+                    <div data-testid="collapsed-duplicate-notice" className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3 space-y-2">
+                        <p className="text-indigo-950 text-xs font-black flex items-center gap-1.5">
+                            <AlertCircle size={14} className="text-indigo-600 shrink-0" />
+                            <span>같은 분 기록이 {siblingReferrals.length}건 더 있어요</span>
+                        </p>
+                        <div className="space-y-1.5">
+                            {siblingReferrals.map((sibling) => (
+                                <div key={getReferralKey(sibling)} className="flex flex-wrap items-center justify-between gap-2 bg-white/90 border border-indigo-100 rounded-lg px-3 py-2 text-xs">
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-700 font-bold">
+                                        {!isPlaceholderRefNo(sibling.refNo) && (
+                                            <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded text-[10px] font-black">{sibling.refNo}</span>
+                                        )}
+                                        <span>의뢰일: {sibling.requestDate || '-'}</span>
+                                        <span className="text-slate-300">·</span>
+                                        <span>담당자: {sibling.assignee || '미지정'}</span>
+                                    </div>
+                                    {onSelectReferral && (
+                                        <button
+                                            type="button"
+                                            onClick={() => onSelectReferral(sibling)}
+                                            className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-black transition-colors shrink-0"
+                                        >
+                                            기록 열기
+                                        </button>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {!isEditing && suspectedDuplicateMatches.length > 0 && (
+                    <div data-testid="duplicate-registration-warning" role="status" className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2">
+                        <div className="flex items-start gap-2">
+                            <AlertCircle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                            <div className="space-y-0.5">
+                                <p className="text-amber-950 text-xs font-black">이미 등록된 분이 있어요</p>
+                                <p className="text-amber-800 text-[11px] font-semibold">같은 이름·연령·연락처·의뢰일 기록이 있습니다. 확인 후 계속 등록할 수 있습니다.</p>
+                            </div>
+                        </div>
+                        <div className="space-y-1.5">
+                            {suspectedDuplicateMatches.map((match) => (
+                                <div key={getReferralKey(match)} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 bg-white/90 border border-amber-200 rounded-lg px-3 py-2 text-xs font-bold text-slate-700">
+                                    {!isPlaceholderRefNo(match.refNo) && (
+                                        <span className="px-1.5 py-0.5 bg-amber-100 text-amber-800 rounded text-[10px] font-black">{match.refNo}</span>
+                                    )}
+                                    <span>이름: {match.name || '-'}</span>
+                                    <span className="text-slate-300">·</span>
+                                    <span>의뢰일: {match.requestDate || '-'}</span>
+                                    <span className="text-slate-300">·</span>
+                                    <span>담당자: {match.assignee || '미지정'}</span>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
                 {error && <div className="bg-red-50 p-3 rounded-xl border border-red-100 animate-shake"><p className="text-red-600 text-[11px] font-bold flex items-center gap-2"><AlertCircleIcon className="inline-block w-[1em] h-[1em]" /> {error}</p></div>}
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">

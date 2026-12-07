@@ -10,6 +10,7 @@ interface ReferralFormModalProps {
     onSubmit: (referral: any, originalRefNo?: string, saveOptions?: { autoSave?: boolean }) => Promise<Referral | void> | void;
     onDelete?: (refNo: string) => void;
     referralData?: Referral | null;
+    existingReferrals?: Referral[];
     currentUser: User;
     showToast: (message: string) => void;
     users: User[];
@@ -22,6 +23,7 @@ const ReferralFormModal: React.FC<ReferralFormModalProps> = ({
     onSubmit,
     onDelete,
     referralData,
+    existingReferrals,
     currentUser,
     showToast,
     users
@@ -53,6 +55,7 @@ const ReferralFormModal: React.FC<ReferralFormModalProps> = ({
                 <ReferralEditor
                     key={referralData?.refNo || 'new'}
                     referralData={referralData}
+                    existingReferrals={existingReferrals}
                     currentUser={currentUser}
                     onSubmit={handleSubmitWrapper}
                     onDelete={onDelete}

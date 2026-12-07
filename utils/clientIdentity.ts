@@ -4,6 +4,9 @@ export interface ClientLike {
     phone?: string | null;
     requestDate?: string | null;
     registrationDate?: string | null;
+    createdAt?: Date | string | number | null;
+    registeredAt?: Date | string | number | null;
+    created_at?: Date | string | number | null;
 }
 
 export function normalizeName(name: unknown): string {
@@ -155,14 +158,91 @@ export function deduplicateReferrals<T extends ReferralKeyTarget>(records: T[] |
     });
 }
 
+export function getSuspectedDuplicateGroupKey(record: ClientLike | null | undefined): string | null {
+    if (!record) return null;
+    const clientKey = getClientCompositeKey(record);
+    const date = normalizeDate(record.requestDate || record.registrationDate);
+    if (!clientKey || !date) return null;
+    return `${clientKey}|${date}`;
+}
+
+function parseTimestampMs(value: unknown): number | null {
+    if (value === null || value === undefined || value === '') return null;
+    if (value instanceof Date) {
+        const ms = value.getTime();
+        return Number.isFinite(ms) ? ms : null;
+    }
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? value : null;
+    }
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!trimmed) return null;
+        const ms = Date.parse(trimmed);
+        return Number.isFinite(ms) ? ms : null;
+    }
+    return null;
+}
+
+function getRegistrationTimestampMs(record: ClientLike): number | null {
+    return (
+        parseTimestampMs(record.createdAt) ??
+        parseTimestampMs(record.registeredAt) ??
+        parseTimestampMs(record.created_at)
+    );
+}
+
+function isRegisteredLater(
+    candidate: ClientLike,
+    candidateIndex: number,
+    incumbent: ClientLike,
+    incumbentIndex: number,
+): boolean {
+    const candidateTs = getRegistrationTimestampMs(candidate);
+    const incumbentTs = getRegistrationTimestampMs(incumbent);
+    if (candidateTs !== null && incumbentTs !== null) {
+        if (candidateTs !== incumbentTs) return candidateTs > incumbentTs;
+        return candidateIndex > incumbentIndex;
+    }
+    if (candidateTs !== null && incumbentTs === null) return true;
+    if (candidateTs === null && incumbentTs !== null) return false;
+    return candidateIndex > incumbentIndex;
+}
+
 export function findSuspectedDuplicates<T extends ClientLike>(records: T[]): Set<T> {
     const groups = new Map<string, T[]>();
     records.forEach(record => {
-        const clientKey = getClientCompositeKey(record);
-        const date = normalizeDate(record.requestDate || record.registrationDate);
-        if (!clientKey || !date) return;
-        const key = `${clientKey}|${date}`;
+        const key = getSuspectedDuplicateGroupKey(record);
+        if (!key) return;
         groups.set(key, [...(groups.get(key) || []), record]);
     });
     return new Set([...groups.values()].filter(group => group.length > 1).flat());
+}
+
+export function collapseSuspectedDuplicates<T extends ClientLike>(records: readonly T[] | null | undefined): T[] {
+    if (!Array.isArray(records)) return [];
+    const winnerIndexByGroup = new Map<string, number>();
+    records.forEach((record, index) => {
+        const key = getSuspectedDuplicateGroupKey(record);
+        if (!key) return;
+        const incumbentIndex = winnerIndexByGroup.get(key);
+        if (incumbentIndex === undefined || isRegisteredLater(record, index, records[incumbentIndex], incumbentIndex)) {
+            winnerIndexByGroup.set(key, index);
+        }
+    });
+    return records.filter((record, index) => {
+        if (!record) return false;
+        const key = getSuspectedDuplicateGroupKey(record);
+        if (!key) return true;
+        return winnerIndexByGroup.get(key) === index;
+    });
+}
+
+export function findSuspectedDuplicateMatches<T extends ClientLike>(
+    candidate: ClientLike | null | undefined,
+    existingRecords: readonly T[] | null | undefined,
+): T[] {
+    const targetKey = getSuspectedDuplicateGroupKey(candidate);
+    if (!targetKey || !Array.isArray(existingRecords)) return [];
+    return existingRecords.filter(record => getSuspectedDuplicateGroupKey(record) === targetKey);
 }

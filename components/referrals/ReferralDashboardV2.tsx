@@ -1,4 +1,4 @@
-import { deduplicateReferrals, findSuspectedDuplicates, getReferralKey, isPlaceholderRefNo } from '../../utils/clientIdentity';
+import { collapseSuspectedDuplicates, deduplicateReferrals, findSuspectedDuplicateMatches, getReferralKey, isPlaceholderRefNo } from '../../utils/clientIdentity';
 import { confirmLeaveWithUnsavedChanges } from '../../utils/unsavedChanges';
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { Referral, User, Team, Attachment } from '../../types';
@@ -189,11 +189,12 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
         return uniqueAllReferrals;
     }, [viewMode, uniqueAllReferrals, uniqueUnregistered, trashItems]);
 
-    const suspectedDuplicates = useMemo(() => findSuspectedDuplicates(uniqueAllReferrals), [uniqueAllReferrals]);
-    const [showDuplicatesOnly, setShowDuplicatesOnly] = useState(false);
-
     const filteredReferrals = useMemo(() => {
-        return activeDataset
+        const baseReferrals = viewMode === 'standard'
+            ? collapseSuspectedDuplicates(activeDataset)
+            : activeDataset;
+
+        return baseReferrals
             .filter(r => {
                 const isBranch = Boolean(branchTeam) && r.team === branchTeam;
                 let teamMatch = true;
@@ -210,7 +211,6 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                     }
                 }
 
-                // Text Search
                 const searchMatch = !searchTerm ||
                     (r.name && r.name.includes(searchTerm)) ||
                     (r.refNo && r.refNo.includes(searchTerm)) ||
@@ -221,24 +221,28 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
 
                 const assigneeMatch = !assigneeSearch || (r.assignee && r.assignee.includes(assigneeSearch));
 
-                // Filters
                 const criMatch = criFilter === 'all' || r.criLevel === criFilter;
                 const statusMatch = matchesStatusFilter(r, statusFilter);
 
                 const dateMatch = (!startDate || r.requestDate >= startDate) && (!endDate || r.requestDate <= endDate);
                 const pathMatch = referralPathFilter === 'all' || (r.referralPath && r.referralPath === referralPathFilter);
 
-                const duplicateMatch = !showDuplicatesOnly || suspectedDuplicates.has(r);
-
-                return teamMatch && searchMatch && assigneeMatch && criMatch && statusMatch && dateMatch && pathMatch && duplicateMatch;
+                return teamMatch && searchMatch && assigneeMatch && criMatch && statusMatch && dateMatch && pathMatch;
             })
             .sort(compareReferralsByRequestDate);
-    }, [activeDataset, selectedTeam, searchTerm, assigneeSearch, criFilter, statusFilter, startDate, endDate, referralPathFilter, showBranch, branchTeam, showDuplicatesOnly, suspectedDuplicates]);
+    }, [activeDataset, viewMode, selectedTeam, searchTerm, assigneeSearch, criFilter, statusFilter, startDate, endDate, referralPathFilter, showBranch, branchTeam]);
 
     const activeReferral = useMemo(() => {
         if (!selectedReferralKey) return null;
         return activeDataset.find(r => getReferralKey(r) === selectedReferralKey) || null;
-    }, [activeDataset, selectedReferralKey, getReferralKey]);
+    }, [activeDataset, selectedReferralKey]);
+
+    const siblingDuplicateReferrals = useMemo(() => {
+        if (viewMode !== 'standard' || !activeReferral) return [];
+        const activeKey = getReferralKey(activeReferral);
+        return findSuspectedDuplicateMatches(activeReferral, uniqueAllReferrals)
+            .filter(r => getReferralKey(r) !== activeKey);
+    }, [viewMode, activeReferral, uniqueAllReferrals]);
 
     const findReferralByAnyId = useCallback((list: Referral[], id: string): Referral | undefined =>
         list.find(r => r.referralId === id)
@@ -716,17 +720,6 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                             <span className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow transition-transform duration-200 motion-reduce:transition-none ${statusFilter === 'ongoing' ? 'translate-x-[18px]' : 'translate-x-[2px]'}`} />
                         </span>
                     </button>
-
-                    {suspectedDuplicates.size > 0 && viewMode !== 'trash' && (
-                        <button
-                            type="button"
-                            onClick={() => setShowDuplicatesOnly(v => !v)}
-                            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[length:var(--font-base)] font-bold whitespace-nowrap transition-all ${showDuplicatesOnly ? 'bg-amber-500 border-amber-500 text-white' : 'bg-amber-50 border-amber-200 text-amber-800'}`}
-                            title="이름·연령·연락처·의뢰날짜가 같은 기록입니다. 확인 후 한 건만 남겨 주세요."
-                        >
-                            중복 의심 {suspectedDuplicates.size}
-                        </button>
-                    )}
                 </div>
                 {statusFilter === 'ongoing' && (
                     <p className="px-1 text-[11px] font-bold text-emerald-600">개입중 {filteredReferrals.length}명만 보는 중</p>
@@ -815,9 +808,6 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                                         {referral.name}
                                     </h3>
                                     <div className="flex items-center gap-1.5 shrink-0">
-                                        {suspectedDuplicates.has(referral) && (
-                                            <span className="text-[10px] font-black text-amber-800 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full" title="이름·연령·연락처·의뢰날짜가 같은 기록이 또 있습니다">중복 의심</span>
-                                        )}
                                         {(referral.sourceSubmissionId || String(referral.source || '').toLowerCase() === 'online_survey') && (
                                             <span className="text-[10px] font-black text-teal-700 bg-teal-50 border border-teal-200/60 px-2 py-0.5 rounded-full">온라인설문</span>
                                         )}
@@ -960,6 +950,12 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                     onDelete={(id) => handleDeleteReferral(id, activeReferral)}
                     showToast={showToast}
                     onPreviewRequest={(file) => setPreviewFile(file)}
+                    siblingReferrals={siblingDuplicateReferrals}
+                    onSelectReferral={(target) => {
+                        if (confirmLeaveWithUnsavedChanges()) {
+                            setSelectedReferralKey(getReferralKey(target));
+                        }
+                    }}
                 />
             ) : (
                 <div className="flex-1 flex flex-col items-center justify-center text-slate-300">
@@ -1001,6 +997,7 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                         }
                     }}
                     referralData={transferPrefill as Referral | null}
+                    existingReferrals={uniqueAllReferrals}
                     currentUser={currentUser}
                     showToast={showToast}
                     users={users}
