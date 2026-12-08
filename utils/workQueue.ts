@@ -85,12 +85,13 @@ function buildAssigneeTeamMap(
     return map;
 }
 
-export function buildWorkQueue({ referrals, suicideAttempters, today, users, assigneeTeams }: {
+export function buildWorkQueue({ referrals, suicideAttempters, today, users, assigneeTeams, includeSuicideAttempters = true }: {
     referrals: Referral[];
     suicideAttempters: SuicideAttempterReferral[];
     today: string;
     users?: readonly { name?: string; team?: string; status?: string }[];
     assigneeTeams?: ReadonlyMap<string, string> | Record<string, string>;
+    includeSuicideAttempters?: boolean;
 }): WorkQueue {
     const followUps: WorkQueueItem[] = [];
     const neglected: WorkQueueItem[] = [];
@@ -122,19 +123,21 @@ export function buildWorkQueue({ referrals, suicideAttempters, today, users, ass
         }
     }
 
-    const teamByAssignee = buildAssigneeTeamMap(users, assigneeTeams);
-    for (const sa of suicideAttempters) {
-        if (!sa || sa.processingStatus !== '처리중') continue;
-        const assignee = sa.assignee || '';
-        const resolvedTeam = (sa as { team?: string }).team || teamByAssignee.get(assignee.trim());
-        const base = {
-            kind: 'suicideAttempter' as const,
-            key: sa.uid,
-            name: sa.name,
-            assignee,
-            ...(resolvedTeam ? { team: resolvedTeam } : {}),
-        };
-        classifyOpenCase(base, sa, toDateKey(sa.receiptDate), ATTEMPTER_NEGLECT_DAYS);
+    if (includeSuicideAttempters) {
+        const teamByAssignee = buildAssigneeTeamMap(users, assigneeTeams);
+        for (const sa of suicideAttempters) {
+            if (!sa || sa.processingStatus !== '처리중') continue;
+            const assignee = sa.assignee || '';
+            const resolvedTeam = (sa as { team?: string }).team || teamByAssignee.get(assignee.trim());
+            const base = {
+                kind: 'suicideAttempter' as const,
+                key: sa.uid,
+                name: sa.name,
+                assignee,
+                ...(resolvedTeam ? { team: resolvedTeam } : {}),
+            };
+            classifyOpenCase(base, sa, toDateKey(sa.receiptDate), ATTEMPTER_NEGLECT_DAYS);
+        }
     }
 
     followUps.sort((a, b) => b.days - a.days);

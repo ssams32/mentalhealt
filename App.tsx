@@ -25,6 +25,7 @@ import { lazyPage } from './utils/lazyPage';
 import { qrTokenFromSearch } from './utils/assetLabels';
 import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from './utils/homeReferralVisibility';
 import { isWebsiteReferralItem, normalizeReferralPath, toKstDateString } from './shared/referralDomain';
+import { canBeSuicideAssignee, isEligibleSuicideAssigneeName } from './shared/suicideAccess';
 import { buildReferralCompositeIndex, normalizeAge } from './utils/clientIdentity';
 
 const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
@@ -835,6 +836,12 @@ function App() {
             item.reason ? `의뢰 사유: ${cleanStr(item.reason)}` : '',
         ].filter(Boolean);
 
+        const candidateAssignee = cleanStr(item.assignedStaffName);
+        const fallbackAssignee = canBeSuicideAssignee(currentUser) ? cleanStr(currentUser?.name) : '';
+        const resolvedAssignee = isEligibleSuicideAssigneeName(candidateAssignee, users)
+            ? candidateAssignee
+            : fallbackAssignee;
+
         return {
             ...(item.id ? { pendingReferralId: cleanStr(item.id) } : {}),
             name: cleanStr(item.name),
@@ -846,7 +853,7 @@ function App() {
             privacyAcquisitionDate: receiptDate,
             requestAgency: agency,
             pic: cleanStr(item.requesterName || item.requestorName),
-            assignee: cleanStr(item.assignedStaffName || currentUser?.name),
+            assignee: resolvedAssignee,
             region: cleanStr(item.region) || getRegions()[0],
             processingStatus: '처리중',
             interventionStatus: '일반상담(미등록)',
@@ -859,7 +866,7 @@ function App() {
                 createdAt: new Date().toLocaleString('ko-KR'),
             }] : [],
         };
-    }, [currentUser]);
+    }, [currentUser, users]);
 
     const handleRegisterSuicideCandidate = useCallback((candidate: any) => {
         setPendingSuicideTransfer(mapSuicideCandidateToInitialForm(candidate));

@@ -95,6 +95,7 @@ import { setBranchTeamSource, setOrgSettingsSource } from './server/permissions/
 import { TEAM_NAME_FIELDS, renameTeamsIn, teamRenamesOf, renameSettingsFields, renameIntakeAssignmentSettings } from './server/settings/teamRename.js';
 import { withReportGroups, reportGroupsError } from './server/settings/reportGroups.js';
 import { validateNotificationEmail } from './shared/notificationEmail.js';
+import { INVALID_SUICIDE_ASSIGNEE_MESSAGE, isEligibleSuicideAssigneeName } from './shared/suicideAccess.js';
 import { syncWatchtowerNotifyEnvFile } from './server/settings/watchtowerNotify.js';
 
 
@@ -3161,9 +3162,37 @@ app.get('/api/suicideattempters', requireAuth, (req, res) => {
     res.json(getData('SuicideAttempters', []));
 });
 
+const isAllowedSuicideAssigneeInput = (assigneeValue, users, preservedAssignee = '') => {
+    if (assigneeValue === undefined || assigneeValue === null) {
+        return true;
+    }
+    if (typeof assigneeValue !== 'string') {
+        return false;
+    }
+    const trimmed = assigneeValue.trim();
+    if (!trimmed) {
+        return true;
+    }
+    const preservedTrimmed = typeof preservedAssignee === 'string' ? preservedAssignee.trim() : '';
+    if (preservedTrimmed && trimmed === preservedTrimmed) {
+        return true;
+    }
+    return isEligibleSuicideAssigneeName(trimmed, users);
+};
+
 app.post('/api/suicideattempters', requireAuth, async (req, res) => {
     const { pendingReferralId, ...rawBody } = req.body || {};
     const sa = { ...rawBody };
+    if (
+        Object.prototype.hasOwnProperty.call(sa, 'assignee') &&
+        !isAllowedSuicideAssigneeInput(sa.assignee, getData('Users', []))
+    ) {
+        return res.status(400).json({
+            success: false,
+            code: 'INVALID_SUICIDE_ASSIGNEE',
+            error: INVALID_SUICIDE_ASSIGNEE_MESSAGE,
+        });
+    }
     const matchedPendingKeys = new Set(
         [pendingReferralId, sa.sourcePendingId, sa.externalIdx]
             .filter(v => typeof v === 'string' && v.trim())
@@ -4220,10 +4249,20 @@ const applySuicideAttempterMutation = async (req, res, next, targetUid, changes)
         }
         const records = [...getData('SuicideAttempters', [])];
         const index = records.findIndex(r => r && r.uid === targetUid);
+        const current = index !== -1 ? records[index] : null;
+        if (
+            Object.prototype.hasOwnProperty.call(changes, 'assignee') &&
+            !isAllowedSuicideAssigneeInput(changes.assignee, getData('Users', []), current?.assignee)
+        ) {
+            return res.status(400).json({
+                success: false,
+                code: 'INVALID_SUICIDE_ASSIGNEE',
+                error: INVALID_SUICIDE_ASSIGNEE_MESSAGE,
+            });
+        }
         if (index === -1) {
             return res.status(404).json({ success: false, error: "Record not found" });
         }
-        const current = records[index];
         const expectedVersion = changes.version ?? req.headers['x-expected-version'];
         if (expectedVersion !== undefined && current.version !== undefined && Number(expectedVersion) !== Number(current.version)) {
             return res.status(409).json({

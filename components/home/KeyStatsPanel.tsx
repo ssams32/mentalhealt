@@ -1,8 +1,9 @@
 import React, { useMemo } from 'react';
-import { Referral, SuicideAttempterReferral } from '../../types';
+import { Referral, SuicideAttempterReferral, User } from '../../types';
 import { getTeams } from '../../services/orgConfig';
 import { todayKST } from '../../utils/date';
 import { ConsentCount, buildHomeKeyStats } from '../../utils/homeKeyStats';
+import { canViewSuicideOverview } from '../../shared/suicideAccess';
 
 const PATHS_SHOWN = 6;
 const rateText = (consent: ConsentCount) => (consent.rate === null ? '-' : `${consent.rate}%`);
@@ -10,9 +11,11 @@ const rateText = (consent: ConsentCount) => (consent.rate === null ? '-' : `${co
 interface KeyStatsPanelProps {
     referrals: Referral[];
     suicideAttempters: SuicideAttempterReferral[];
+    currentUser: User;
 }
 
-const KeyStatsPanel: React.FC<KeyStatsPanelProps> = ({ referrals, suicideAttempters }) => {
+const KeyStatsPanel: React.FC<KeyStatsPanelProps> = ({ referrals, suicideAttempters, currentUser }) => {
+    const showSuicideOverview = canViewSuicideOverview(currentUser);
     const stats = useMemo(() => buildHomeKeyStats({ referrals, suicideAttempters, teams: getTeams(), today: todayKST() }), [referrals, suicideAttempters]);
     const paths = stats.referrals.byPath.slice(0, PATHS_SHOWN);
     const otherPaths = stats.referrals.byPath.slice(PATHS_SHOWN).reduce((sum, row) => sum + row.count, 0);
@@ -25,9 +28,11 @@ const KeyStatsPanel: React.FC<KeyStatsPanelProps> = ({ referrals, suicideAttempt
         <div className="rounded-3xl border-2 border-indigo-100 bg-gradient-to-br from-indigo-50/60 to-white p-6 mb-6" aria-label="주요 통계">
             <div className="flex flex-wrap items-baseline gap-2 mb-4">
                 <h3 className="text-lg font-black text-slate-900">주요 통계</h3>
-                <span className="text-xs font-bold text-slate-400">{stats.year}년 {stats.month}월 기준 · 의뢰일과 자살시도자 접수일로 집계</span>
+                <span className="text-xs font-bold text-slate-400">
+                    {stats.year}년 {stats.month}월 기준 · {showSuicideOverview ? '의뢰일과 자살시도자 접수일로 집계' : '의뢰일로 집계'}
+                </span>
             </div>
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className={`grid grid-cols-1 ${showSuicideOverview ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-4`}>
                 <section className={card} aria-label="팀별 현황">
                     <h4 className={heading}>팀별 현황</h4>
                     <table className="w-full text-xs mt-3">
@@ -74,18 +79,20 @@ const KeyStatsPanel: React.FC<KeyStatsPanelProps> = ({ referrals, suicideAttempt
                     </ul>
                 </section>
 
-                <section className={card} aria-label="자살시도자 개인정보 동의율">
-                    <h4 className={heading}>자살시도자 개인정보 동의율</h4>
-                    <div className="flex items-end gap-3 mt-3">
-                        <p className="text-4xl font-black text-rose-500">{rateText(stats.consent.year)}</p>
-                        <p className="text-xs font-bold text-slate-400 pb-1.5">올해 의뢰 {stats.consent.year.referred}명 중 동의 {stats.consent.year.consented}명</p>
-                    </div>
-                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden mt-2" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={stats.consent.year.rate ?? 0}>
-                        <div className="h-full bg-rose-400" style={{ width: `${stats.consent.year.rate ?? 0}%` }} />
-                    </div>
-                    <p className="text-xs font-bold text-slate-600 mt-4">이번 달 <span className="font-black text-slate-900">{rateText(stats.consent.month)}</span> <span className="text-slate-400">(의뢰 {stats.consent.month.referred}명 · 동의 {stats.consent.month.consented}명)</span></p>
-                    <p className="text-[11px] font-bold text-slate-400 mt-1">처리 상태가 "서비스동의"인 사람을 동의자로 셉니다.</p>
-                </section>
+                {showSuicideOverview && (
+                    <section className={card} aria-label="자살시도자 개인정보 동의율">
+                        <h4 className={heading}>자살시도자 개인정보 동의율</h4>
+                        <div className="flex items-end gap-3 mt-3">
+                            <p className="text-4xl font-black text-rose-500">{rateText(stats.consent.year)}</p>
+                            <p className="text-xs font-bold text-slate-400 pb-1.5">올해 의뢰 {stats.consent.year.referred}명 중 동의 {stats.consent.year.consented}명</p>
+                        </div>
+                        <div className="h-2 rounded-full bg-slate-100 overflow-hidden mt-2" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={stats.consent.year.rate ?? 0}>
+                            <div className="h-full bg-rose-400" style={{ width: `${stats.consent.year.rate ?? 0}%` }} />
+                        </div>
+                        <p className="text-xs font-bold text-slate-600 mt-4">이번 달 <span className="font-black text-slate-900">{rateText(stats.consent.month)}</span> <span className="text-slate-400">(의뢰 {stats.consent.month.referred}명 · 동의 {stats.consent.month.consented}명)</span></p>
+                        <p className="text-[11px] font-bold text-slate-400 mt-1">처리 상태가 "서비스동의"인 사람을 동의자로 셉니다.</p>
+                    </section>
+                )}
             </div>
         </div>
     );

@@ -86,10 +86,15 @@ async function compileTsModules() {
         emptyStub,
         `export default function Stub() { return null; }\nexport const PieChart = () => null;\nexport const Pie = () => null;\nexport const Cell = () => null;\nexport const Tooltip = () => null;\nexport const Legend = () => null;\nexport const BarChart = () => null;\nexport const Bar = () => null;\nexport const XAxis = () => null;\nexport const YAxis = () => null;\nexport const CartesianGrid = () => null;\nexport const ResponsiveContainer = () => null;\nexport const LabelList = () => null;\nexport const AlertCircleIcon = () => null;\nexport const CircleUserIcon = () => null;\nexport const FileIcon = () => null;\nexport const HistoryIcon = () => null;\nexport const HospitalIcon = () => null;\nexport const ListIcon = () => null;\nexport const Loader2Icon = () => null;\nexport const MapPinnedIcon = () => null;\nexport const PaperclipIcon = () => null;\nexport const PenIcon = () => null;\nexport const SquarePenIcon = () => null;\nexport const Trash2Icon = () => null;\nexport const XIcon = () => null;\nexport const saveAs = () => {};\nexport const getRegions = () => ['창전동'];\n`,
     );
-    fs.copyFileSync(path.join(rootDir, 'shared/referralDomain.js'), path.join(tmpDir, 'shared/referralDomain.mjs').replace('/shared/referralDomain.mjs', '') ? (() => {
-        fs.mkdirSync(path.join(tmpDir, 'shared'), { recursive: true });
-        return path.join(tmpDir, 'shared/referralDomain.mjs');
-    })() : '');
+    fs.mkdirSync(path.join(tmpDir, 'shared'), { recursive: true });
+    for (const sharedFile of fs.readdirSync(path.join(rootDir, 'shared'))) {
+        if (sharedFile.endsWith('.js')) {
+            fs.copyFileSync(
+                path.join(rootDir, 'shared', sharedFile),
+                path.join(tmpDir, 'shared', sharedFile.replace(/\.js$/, '.mjs')),
+            );
+        }
+    }
 
     const compileOne = (relPath) => {
         const src = fs.readFileSync(path.join(rootDir, relPath), 'utf8');

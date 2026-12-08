@@ -7,6 +7,7 @@ import {
     INFO_TARGET_OPTIONS, DISPOSAL_REASON_OPTIONS, INTERVENTION_STATUS_OPTIONS
 } from '../../constants';
 import { buildNextSuicideAttempterNotes, resolveNoteSyncStatus } from '../../utils/suicideAttempterNoteDraft';
+import { filterSuicideAssigneeUsers } from '../../shared/suicideAccess';
 import {
     Phone, Building2, User as UserIcon, MapPin, Tag, FileText, Edit2, Trash2,
     MoreHorizontal, CheckCircle2, AlertCircle, Plus, Paperclip, Calendar,
@@ -40,6 +41,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     users = [],
     onTransferToReferral,
 }) => {
+    const eligibleUsers = useMemo(() => filterSuicideAssigneeUsers(users), [users]);
     const [newNotes, setNewNotes] = useState<Record<string, string>>({});
     const [syncedDraftContent, setSyncedDraftContent] = useState<Record<string, string>>({});
     const [isSavingNote, setIsSavingNote] = useState<Record<string, boolean>>({});
@@ -311,17 +313,31 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                         {INTERVENTION_STATUS_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
                                     </select>
 
-                                    {/* Row 2 */}
                                     <div className="relative">
-                                        <select
-                                            value={item.assignee || ''}
-                                            onChange={(e) => { e.stopPropagation(); handleFieldChange(item.uid, 'assignee', e.target.value); }}
-                                            className="w-full pl-2 pr-6 py-1.5 rounded-lg border border-indigo-100 bg-indigo-50 text-[10px] font-bold text-indigo-700 cursor-pointer shadow-sm appearance-none"
-                                            title="센터 담당자"
-                                        >
-                                            <option value="">담당자 미정</option>
-                                            {users.map(u => <option key={u.id} value={u.name}>{u.name}</option>)}
-                                        </select>
+                                        {(() => {
+                                            const currentAssignee = (item.assignee || '').trim();
+                                            const hasLegacyAssignee =
+                                                Boolean(currentAssignee) &&
+                                                !eligibleUsers.some(u => u.name.trim() === currentAssignee);
+                                            return (
+                                                <select
+                                                    value={item.assignee || ''}
+                                                    onChange={(e) => { e.stopPropagation(); handleFieldChange(item.uid, 'assignee', e.target.value); }}
+                                                    className="w-full pl-2 pr-6 py-1.5 rounded-lg border border-indigo-100 bg-indigo-50 text-[10px] font-bold text-indigo-700 cursor-pointer shadow-sm appearance-none"
+                                                    title="센터 담당자"
+                                                >
+                                                    <option value="">담당자 미정</option>
+                                                    {hasLegacyAssignee && (
+                                                        <option value={item.assignee || currentAssignee} disabled>
+                                                            {currentAssignee} (기존 배정)
+                                                        </option>
+                                                    )}
+                                                    {eligibleUsers.map((u, idx) => (
+                                                        <option key={u.id || `${u.name}-${u.team}-${idx}`} value={u.name}>{u.name}</option>
+                                                    ))}
+                                                </select>
+                                            );
+                                        })()}
                                         <ChevronDown size={8} className="absolute right-2 top-1/2 -translate-y-1/2 text-indigo-400 pointer-events-none" />
                                     </div>
 

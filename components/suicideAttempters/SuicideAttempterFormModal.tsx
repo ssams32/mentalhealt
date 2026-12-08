@@ -5,6 +5,7 @@ import { GENDER_OPTIONS, PROCESSING_STATUS_OPTIONS, DISPOSAL_REASON_OPTIONS, INT
 import { getRegions } from '../../services/orgConfig';
 import DocumentAttachmentModal from '../common/document-modal/DocumentAttachmentModal';
 import { todayKST } from '../../utils/date';
+import { filterSuicideAssigneeUsers, isEligibleSuicideAssigneeName } from '../../shared/suicideAccess';
 
 export function nextSuicideAttempterUid(
     allReferrals: readonly { uid?: string | null }[],
@@ -80,7 +81,9 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
     showToast,
     users
 }) => {
-    const [formData, setFormData] = useState<Partial<SuicideAttempterReferral>>({});
+    const [formData, setFormData] = useState<Partial<SuicideAttempterReferral>>(() =>
+        isOpen && isEditing && referralData ? referralData : {},
+    );
     const [error, setError] = useState('');
     const [currentNote, setCurrentNote] = useState('');
     const [isAttachmentModalOpen, setIsAttachmentModalOpen] = useState(false);
@@ -88,7 +91,12 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
     const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
     const [editedNoteContent, setEditedNoteContent] = useState('');
 
-    const staffList = users.map(u => ({ name: u.name, team: u.team }));
+    const eligibleUsers = filterSuicideAssigneeUsers(users);
+    const staffList = eligibleUsers.map((u, idx) => ({
+        key: u.id || `${u.name}-${u.team}-${idx}`,
+        name: u.name,
+        team: u.team,
+    }));
     const [isGenderCustom, setIsGenderCustom] = useState(false);
     const [isRequestAgencyCustom, setIsRequestAgencyCustom] = useState(false);
     const [isInitialized, setIsInitialized] = useState(false);
@@ -120,11 +128,14 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                     attachments: [],
                 };
                 const merged = { ...defaultNew, ...initialData };
+                const safeInitialAssignee = isEligibleSuicideAssigneeName(merged.assignee, users)
+                    ? merged.assignee
+                    : '';
                 const uidConflict = !merged.uid || allReferrals.some(r => r.uid === merged.uid);
                 const safeUid = uidConflict
                     ? nextSuicideAttempterUid(allReferrals, (/^(\d{4})-/.exec(String(merged.uid || '')) || [])[1])
                     : merged.uid;
-                setFormData({ ...merged, uid: safeUid });
+                setFormData({ ...merged, uid: safeUid, assignee: safeInitialAssignee });
                 setIsGenderCustom(Boolean(merged.gender && !GENDER_OPTIONS.includes(merged.gender as any)));
                 setIsRequestAgencyCustom(Boolean(merged.requestAgency && !['경찰', '소방'].includes(merged.requestAgency)));
             } else {
@@ -141,11 +152,14 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                     }
                 }
                 if (recovered) {
+                    const safeRecoveredAssignee = isEligibleSuicideAssigneeName(recovered.assignee, users)
+                        ? recovered.assignee
+                        : '';
                     const uidConflict = !recovered.uid || allReferrals.some(r => r.uid === recovered!.uid);
                     const safeUid = uidConflict
                         ? nextSuicideAttempterUid(allReferrals, (/^(\d{4})-/.exec(String(recovered.uid || '')) || [])[1])
                         : recovered.uid;
-                    setFormData({ ...recovered, uid: safeUid });
+                    setFormData({ ...recovered, uid: safeUid, assignee: safeRecoveredAssignee });
                     setIsGenderCustom(Boolean(recovered.gender && !GENDER_OPTIONS.includes(recovered.gender as any)));
                     setIsRequestAgencyCustom(Boolean(recovered.requestAgency && !['경찰', '소방'].includes(recovered.requestAgency)));
                 } else {
@@ -493,12 +507,28 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
 
                             <div className="col-span-12 md:col-span-3">
                                 <label className={labelClass}>센터 담당자 <span className="text-red-500">*</span></label>
-                                <select name="assignee" value={formData.assignee || ''} onChange={handleInputChange} className={inputClass} required>
-                                    <option value="">담당자 선택</option>
-                                    {staffList.map(staff => (
-                                        <option key={staff.name} value={staff.name}>{staff.name} ({staff.team})</option>
-                                    ))}
-                                </select>
+                                {(() => {
+                                    const preservedAssignee = isEditing && typeof referralData?.assignee === 'string'
+                                        ? referralData.assignee.trim()
+                                        : '';
+                                    const showPreservedOption =
+                                        Boolean(preservedAssignee) &&
+                                        !staffList.some(staff => staff.name.trim() === preservedAssignee) &&
+                                        (formData.assignee || '').trim() === preservedAssignee;
+                                    return (
+                                        <select name="assignee" value={formData.assignee || ''} onChange={handleInputChange} className={inputClass} required>
+                                            <option value="">담당자 선택</option>
+                                            {showPreservedOption && (
+                                                <option value={formData.assignee || preservedAssignee} disabled>
+                                                    {preservedAssignee} (기존 배정)
+                                                </option>
+                                            )}
+                                            {staffList.map(staff => (
+                                                <option key={staff.key} value={staff.name}>{staff.name} ({staff.team})</option>
+                                            ))}
+                                        </select>
+                                    );
+                                })()}
                             </div>
 
                             <div className="col-span-12 md:col-span-3">
@@ -564,34 +594,12 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                 </select>
                             </div>
 
-                            {/* Hidden/Aux Fields (Required by Schema but less important visually or Auto-filled) */}
                             <div className="hidden">
                                 <input type="date" name="receiptDate" value={formData.receiptDate || ''} readOnly />
                                 <input type="text" name="uid" value={formData.uid || ''} readOnly />
                                 <select name="requestAgency" value={formData.requestAgency} onChange={() => { }}></select>
                                 <select name="assignee" value={formData.assignee} onChange={() => { }}></select>
                             </div>
-
-                            {/* Note: Specific Request Agency and Assignee seem to be missing from the user's NEW Layout Request.
-                                 However, they are REQUIRED fields. I should check if I missed them in the prompt.
-                                 Prompt said: Row 2: Region, InfoTarget, Privacy, ServiceAgree.
-                                 It did NOT mention 'Assignee' or 'Request Agency'.
-                                 BUT 'Assignee' is required. 'Request Agency' is important.
-                                 I will ADD them to Row 1 extension or Row 2 extension to ensure the form works.
-                                 Actually, Row 1 has Name/Birth/Age/Gender/Phone (12).
-                                 Row 2 has Region/InfoTarget/Privacy/ServiceAgree (12).
-                                 Row 3 has Intervention/Registration/Disposal (12).
-                                 Where is Assignee and Request Agency?
-                                 I MUST include them. I will distribute them in Row 2 or create a Row 1.5.
-                                 User said "Row 2: Region, InfoTarget, Privacy, ServiceAgree".
-                                 I will add RequestAgency and Assignee back, probably in Row 1.5 or squeeze them.
-                                 Let's make Row 1.5: RequestAgency(6), Assignee(6).
-                                 Or add to Row 2: Region(3) -> Region(2), InfoTarget(2), Privacy(2), ServiceAgree(2), RequestAgency(2), Assignee(2). Total 12.
-                                 That fits 6 items of col-span-2.
-                            */}
-
-
-
 
                             {/* SECTION 5: NOTES */}
                             <div className={sectionHeaderClass}>

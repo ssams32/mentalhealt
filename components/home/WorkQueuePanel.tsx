@@ -7,6 +7,7 @@ import {
     ATTEMPTER_NEGLECT_DAYS, NEGLECT_DAYS_BY_CRI, REPLY_DUE_DAYS,
     WorkQueueItem, WorkQueueScope, buildWorkQueue, filterWorkQueue,
 } from '../../utils/workQueue';
+import { canViewSuicideOverview } from '../../shared/suicideAccess';
 
 const COLLAPSED_ROWS = 5;
 
@@ -81,7 +82,11 @@ interface WorkQueuePanelProps {
 
 const WorkQueuePanel: React.FC<WorkQueuePanelProps> = ({ referrals, suicideAttempters, currentUser, users, onOpenReferral, onOpenSuicideAttempters }) => {
     const [scope, setScope] = useState<WorkQueueScope>(DEFAULT_SCOPE[currentUser.role] || 'mine');
-    const queue = useMemo(() => buildWorkQueue({ referrals, suicideAttempters, today: todayKST(), users }), [referrals, suicideAttempters, users]);
+    const showSuicideOverview = canViewSuicideOverview(currentUser);
+    const queue = useMemo(
+        () => buildWorkQueue({ referrals, suicideAttempters, today: todayKST(), users, includeSuicideAttempters: showSuicideOverview }),
+        [referrals, suicideAttempters, users, showSuicideOverview],
+    );
     const visible = useMemo(() => filterWorkQueue(queue, { scope, userName: currentUser.name, team: currentUser.team }), [queue, scope, currentUser.name, currentUser.team]);
     const open = (item: WorkQueueItem) => (item.kind === 'referral' ? onOpenReferral(item.key) : onOpenSuicideAttempters());
 
@@ -114,7 +119,9 @@ const WorkQueuePanel: React.FC<WorkQueuePanelProps> = ({ referrals, suicideAttem
                 />
                 <QueueList
                     title="기록 없는 건"
-                    hint={`미종결인데 기록이 없는 기간: A·B ${NEGLECT_DAYS_BY_CRI.a}일, C ${NEGLECT_DAYS_BY_CRI.c}일, D·E ${NEGLECT_DAYS_BY_CRI.d}일, 자살시도자 ${ATTEMPTER_NEGLECT_DAYS}일`}
+                    hint={showSuicideOverview
+                        ? `미종결인데 기록이 없는 기간: A·B ${NEGLECT_DAYS_BY_CRI.a}일, C ${NEGLECT_DAYS_BY_CRI.c}일, D·E ${NEGLECT_DAYS_BY_CRI.d}일, 자살시도자 ${ATTEMPTER_NEGLECT_DAYS}일`
+                        : `미종결인데 기록이 없는 기간: A·B ${NEGLECT_DAYS_BY_CRI.a}일, C ${NEGLECT_DAYS_BY_CRI.c}일, D·E ${NEGLECT_DAYS_BY_CRI.d}일`}
                     icon={<Hourglass size={16} />}
                     tone="bg-amber-100 text-amber-600"
                     items={visible.neglected}

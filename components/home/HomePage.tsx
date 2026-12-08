@@ -18,6 +18,7 @@ import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from '../../utils/ho
 import { deduplicateReferrals, normalizeDate } from '../../utils/clientIdentity';
 import { todayKST } from '../../utils/date';
 import { isWebsiteReferralItem } from '../../shared/referralDomain';
+import { canViewSuicideOverview } from '../../shared/suicideAccess';
 
 interface HomePageProps {
     referrals: Referral[];
@@ -74,6 +75,7 @@ const HomePage: React.FC<HomePageProps> = ({
 }) => {
     const activeWebsiteItems = websiteReferralItems || pendingReferrals || [];
     const updateWebsiteItems = setWebsiteReferralItems || setPendingReferrals || (() => {});
+    const showSuicideOverview = canViewSuicideOverview(currentUser);
 
     const [assignment, setAssignment] = useState<IntakeAssignmentInfo | null>(null);
     const [mailIntakeEnabled, setMailIntakeEnabled] = useState(true);
@@ -251,7 +253,7 @@ const HomePage: React.FC<HomePageProps> = ({
                 <DismissedWebsiteReferrals onRestored={(item) => updateWebsiteItems(prev => [item, ...prev.filter(p => p.id !== item.id)])} showToast={showToast} />
             </div>
 
-            <KeyStatsPanel referrals={stats.uniqueReferrals} suicideAttempters={stats.uniqueSuicide} />
+            <KeyStatsPanel referrals={stats.uniqueReferrals} suicideAttempters={stats.uniqueSuicide} currentUser={currentUser} />
 
             {getOrgConfig().homeWorkQueueVisible && (
                 <WorkQueuePanel
@@ -264,8 +266,7 @@ const HomePage: React.FC<HomePageProps> = ({
                 />
             )}
 
-            {/* 📊 통계 섹션 (단 1회 렌더링, 중복 수치 카드 제거) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-[var(--space-5)] mb-[var(--space-7)]">
+            <div className={`grid grid-cols-1 md:grid-cols-2 ${showSuicideOverview ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-[var(--space-5)] mb-[var(--space-7)]`}>
                 <StatCard
                     title="전체 의뢰"
                     value={stats.total}
@@ -282,14 +283,16 @@ const HomePage: React.FC<HomePageProps> = ({
                     color="indigo"
                     onClick={() => onNavigate('referrals')}
                 />
-                <StatCard
-                    title="자살시도자"
-                    value={stats.suicideTotal}
-                    subValue="집중 사례관리 대상"
-                    icon={AlertTriangle}
-                    color="rose"
-                    onClick={() => onNavigate('suicideAttempters')}
-                />
+                {showSuicideOverview && (
+                    <StatCard
+                        title="자살시도자"
+                        value={stats.suicideTotal}
+                        subValue="집중 사례관리 대상"
+                        icon={AlertTriangle}
+                        color="rose"
+                        onClick={() => onNavigate('suicideAttempters')}
+                    />
+                )}
                 <StatCard
                     title="미등록 모니터링"
                     value={stats.unregisteredCount}
