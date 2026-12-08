@@ -140,3 +140,85 @@ describe('filterWorkQueue', () => {
         assert.equal(filterWorkQueue(all, { scope: 'all', ...user }).followUps.length, 3);
     });
 });
+
+describe('buildWorkQueue: assigneeOnly suicide attempter inclusion', () => {
+    const users = [
+        { name: '김회복', team: '회복팀', status: 'active' },
+        { name: '이회복', team: '회복팀', status: 'active' },
+        { name: '박자살', team: '자살예방센터', status: 'active' },
+    ];
+
+    it('includes own open suicide attempter cases for non-overview assignee while hiding others and closed cases', () => {
+        const ownFollowUp = attempter({ assignee: '김회복', processingStatus: '처리중', nextContactDate: TODAY });
+        const ownNeglected = attempter({ assignee: '김회복', processingStatus: '처리중', receiptDate: daysAgo(10), notes: [] });
+        const teammateOpen = attempter({ assignee: '이회복', processingStatus: '처리중', nextContactDate: TODAY });
+        const suicideTeamOpen = attempter({ assignee: '박자살', processingStatus: '처리중', receiptDate: daysAgo(10), notes: [] });
+        const unassignedOpen = attempter({ assignee: '', processingStatus: '처리중', nextContactDate: TODAY });
+        const ownConsented = attempter({ assignee: '김회복', processingStatus: '서비스동의', nextContactDate: TODAY });
+        const ownRefused = attempter({ assignee: '김회복', processingStatus: '거부', nextContactDate: TODAY });
+        const ownDestroyed = attempter({ assignee: '김회복', processingStatus: '개인정보파기', receiptDate: daysAgo(12), notes: [] });
+
+        const records = [
+            ownFollowUp,
+            ownNeglected,
+            teammateOpen,
+            suicideTeamOpen,
+            unassignedOpen,
+            ownConsented,
+            ownRefused,
+            ownDestroyed,
+        ];
+
+        const built = buildWorkQueue({
+            referrals: [],
+            suicideAttempters: records,
+            today: TODAY,
+            users,
+            includeSuicideAttempters: { assigneeOnly: '김회복' },
+        });
+
+        assert.deepEqual(keys(built.followUps), [ownFollowUp.uid]);
+        assert.deepEqual(keys(built.neglected), [ownNeglected.uid]);
+
+        for (const scope of ['mine', 'team', 'all']) {
+            const filtered = filterWorkQueue(built, { scope, userName: '김회복', team: '회복팀' });
+            assert.deepEqual(keys(filtered.followUps), [ownFollowUp.uid]);
+            assert.deepEqual(keys(filtered.neglected), [ownNeglected.uid]);
+        }
+    });
+
+    it('excludes all suicide attempter cases when assigneeOnly is blank or includeSuicideAttempters is false', () => {
+        const unassignedOpen = attempter({ assignee: '', processingStatus: '처리중', nextContactDate: TODAY });
+        const assignedOpen = attempter({ assignee: '김회복', processingStatus: '처리중', nextContactDate: TODAY });
+
+        for (const inclusion of [false, { assigneeOnly: '' }, { assigneeOnly: '   ' }]) {
+            const built = buildWorkQueue({
+                referrals: [],
+                suicideAttempters: [unassignedOpen, assignedOpen],
+                today: TODAY,
+                users,
+                includeSuicideAttempters: inclusion,
+            });
+            assert.deepEqual(built.followUps, []);
+            assert.deepEqual(built.neglected, []);
+        }
+    });
+
+    it('preserves full open suicide attempter queue for overview viewers', () => {
+        const ownOpen = attempter({ assignee: '박자살', processingStatus: '처리중', nextContactDate: daysAgo(2) });
+        const legacyOpen = attempter({ assignee: '김회복', processingStatus: '처리중', nextContactDate: TODAY });
+        const unassignedOpen = attempter({ assignee: '', processingStatus: '처리중', receiptDate: daysAgo(9), notes: [] });
+        const closed = attempter({ assignee: '박자살', processingStatus: '서비스동의', nextContactDate: TODAY });
+
+        const built = buildWorkQueue({
+            referrals: [],
+            suicideAttempters: [ownOpen, legacyOpen, unassignedOpen, closed],
+            today: TODAY,
+            users,
+            includeSuicideAttempters: true,
+        });
+
+        assert.deepEqual(keys(built.followUps), [ownOpen.uid, legacyOpen.uid]);
+        assert.deepEqual(keys(built.neglected), [unassignedOpen.uid]);
+    });
+});

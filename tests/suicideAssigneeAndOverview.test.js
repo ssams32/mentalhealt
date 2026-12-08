@@ -158,13 +158,14 @@ async function buildUiHarness() {
     const formModalPath = compileTs('components/suicideAttempters/SuicideAttempterFormModal.tsx');
     const tablePath = compileTs('components/suicideAttempters/SuicideAttempterTable.tsx');
     compileTs('components/home/KeyStatsPanel.tsx');
-    compileTs('components/home/WorkQueuePanel.tsx');
+    const workQueuePanelPath = compileTs('components/home/WorkQueuePanel.tsx');
     const homePagePath = compileTs('components/home/HomePage.tsx');
 
-    const [workQueueMod, formModalMod, tableMod, homePageMod] = await Promise.all([
+    const [workQueueMod, formModalMod, tableMod, workQueuePanelMod, homePageMod] = await Promise.all([
         import(pathToFileURL(workQueuePath).href),
         import(pathToFileURL(formModalPath).href),
         import(pathToFileURL(tablePath).href),
+        import(pathToFileURL(workQueuePanelPath).href),
         import(pathToFileURL(homePagePath).href),
     ]);
 
@@ -173,6 +174,7 @@ async function buildUiHarness() {
         buildWorkQueue: workQueueMod.buildWorkQueue,
         SuicideAttempterFormModal: formModalMod.default,
         SuicideAttempterTable: tableMod.default,
+        WorkQueuePanel: workQueuePanelMod.default,
         HomePage: homePageMod.default,
     };
 }
@@ -350,10 +352,13 @@ describe('assignee dropdowns & home overview rendering', () => {
         }
     });
 
-    it('shows HomePage suicide card, consent rate, and work queue items only to viewers passing canViewSuicideOverview', async () => {
+    it('shows HomePage suicide overview only to overview viewers while showing own open legacy-assigned case in WorkQueuePanel', async () => {
         const harness = await buildUiHarness();
         try {
             const today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+            const unassignedRegular = makeUser({ id: 'u-reg-none', name: '가짜무배정직원', team: '아동청소년', role: 'user' });
+            const teammateRegular = makeUser({ id: 'u-reg-mate', name: '가짜회복동료', team: '회복팀', role: 'user' });
+            const fullRoster = [...roster, unassignedRegular, teammateRegular];
             const openReferrals = [
                 {
                     refNo: 'R-2026-01',
@@ -401,30 +406,78 @@ describe('assignee dropdowns & home overview rendering', () => {
                     notes: [],
                     attachments: [],
                 },
+                {
+                    uid: '2026-011',
+                    sn: '26-011',
+                    name: '최○○',
+                    age: 35,
+                    gender: '여성',
+                    receiptDate: today,
+                    privacyAcquisitionDate: today,
+                    requestAgency: '경찰',
+                    assignee: '가짜회복동료',
+                    region: '창전동',
+                    processingStatus: '처리중',
+                    interventionStatus: '일반상담(미등록)',
+                    registrationStatus: '미등록',
+                    nextContactDate: today,
+                    notes: [],
+                    attachments: [],
+                },
+                {
+                    uid: '2026-012',
+                    sn: '26-012',
+                    name: '정○○',
+                    age: 41,
+                    gender: '남성',
+                    receiptDate: today,
+                    privacyAcquisitionDate: today,
+                    requestAgency: '소방',
+                    assignee: '가짜일반직원',
+                    region: '창전동',
+                    processingStatus: '서비스동의',
+                    interventionStatus: '자살위기지원서비스(등록_미등록)',
+                    registrationStatus: '등록',
+                    nextContactDate: today,
+                    notes: [],
+                    attachments: [],
+                },
             ];
 
-            const deniedQueue = harness.buildWorkQueue({
+            const legacyOnlyQueue = harness.buildWorkQueue({
                 referrals: openReferrals,
                 suicideAttempters: suicideCases,
                 today,
-                users: roster,
-                includeSuicideAttempters: canViewSuicideOverview(roster[3]),
+                users: fullRoster,
+                includeSuicideAttempters: canViewSuicideOverview(roster[3]) ? true : { assigneeOnly: roster[3].name },
             });
             assert.deepEqual(
-                deniedQueue.followUps.map((item) => item.kind),
-                ['referral'],
+                legacyOnlyQueue.followUps.map((item) => `${item.kind}:${item.key}`),
+                ['referral:R-2026-01', 'suicideAttempter:2026-010'],
+            );
+
+            const unassignedUserQueue = harness.buildWorkQueue({
+                referrals: openReferrals,
+                suicideAttempters: suicideCases,
+                today,
+                users: fullRoster,
+                includeSuicideAttempters: canViewSuicideOverview(unassignedRegular) ? true : { assigneeOnly: unassignedRegular.name },
+            });
+            assert.deepEqual(
+                unassignedUserQueue.followUps.map((item) => `${item.kind}:${item.key}`),
+                ['referral:R-2026-01'],
             );
 
             const allowedQueue = harness.buildWorkQueue({
                 referrals: openReferrals,
                 suicideAttempters: suicideCases,
                 today,
-                users: roster,
-                includeSuicideAttempters: canViewSuicideOverview(roster[0]),
+                users: fullRoster,
+                includeSuicideAttempters: canViewSuicideOverview(roster[0]) ? true : { assigneeOnly: roster[0].name },
             });
-            assert.equal(
-                allowedQueue.followUps.some((item) => item.kind === 'suicideAttempter' && item.key === '2026-010'),
-                true,
+            assert.deepEqual(
+                allowedQueue.followUps.filter((item) => item.kind === 'suicideAttempter').map((item) => item.key).sort(),
+                ['2026-010', '2026-011'],
             );
 
             const renderHomeFor = (viewer) =>
@@ -435,7 +488,7 @@ describe('assignee dropdowns & home overview rendering', () => {
                         unregistered: [],
                         trashCount: 0,
                         currentUser: viewer,
-                        users: roster,
+                        users: fullRoster,
                         onNavigate: () => {},
                         onImportReferral: () => {},
                         selectedTeam: 'all',
@@ -447,15 +500,51 @@ describe('assignee dropdowns & home overview rendering', () => {
                 const html = renderHomeFor(allowedViewer);
                 assert.match(html, /집중 사례관리 대상/);
                 assert.match(html, /자살시도자 개인정보 동의율/);
+                assert.match(html, /자살시도자 7일/);
+                assert.match(html, /의뢰일과 자살시도자 접수일로 집계/);
             }
 
-            const regularUserHtml = renderHomeFor(roster[3]);
-            assert.doesNotMatch(regularUserHtml, /집중 사례관리 대상/);
-            assert.doesNotMatch(regularUserHtml, /자살시도자 개인정보 동의율/);
-            assert.doesNotMatch(regularUserHtml, /박○○/);
-            assert.doesNotMatch(regularUserHtml, /권한이 없습니다/);
-            assert.match(regularUserHtml, /전체 의뢰/);
-            assert.match(regularUserHtml, /미등록 모니터링/);
+            const legacyAssigneeHomeHtml = renderHomeFor(roster[3]);
+            assert.match(legacyAssigneeHomeHtml, /박○○/);
+            assert.doesNotMatch(legacyAssigneeHomeHtml, /최○○/);
+            assert.doesNotMatch(legacyAssigneeHomeHtml, /정○○/);
+            assert.doesNotMatch(legacyAssigneeHomeHtml, /집중 사례관리 대상/);
+            assert.doesNotMatch(legacyAssigneeHomeHtml, /자살시도자 개인정보 동의율/);
+            assert.doesNotMatch(legacyAssigneeHomeHtml, /자살시도자 7일/);
+            assert.doesNotMatch(legacyAssigneeHomeHtml, /자살시도자 접수일로 집계/);
+            assert.doesNotMatch(legacyAssigneeHomeHtml, /권한이 없습니다/);
+            assert.match(legacyAssigneeHomeHtml, /전체 의뢰/);
+            assert.match(legacyAssigneeHomeHtml, /미등록 모니터링/);
+
+            const unassignedUserHomeHtml = renderHomeFor(unassignedRegular);
+            assert.doesNotMatch(unassignedUserHomeHtml, /박○○/);
+            assert.doesNotMatch(unassignedUserHomeHtml, /최○○/);
+            assert.doesNotMatch(unassignedUserHomeHtml, /정○○/);
+            assert.doesNotMatch(unassignedUserHomeHtml, /자살시도자/);
+
+            const renderPanelFor = (viewer) =>
+                renderToStaticMarkup(
+                    React.createElement(harness.WorkQueuePanel, {
+                        referrals: openReferrals,
+                        suicideAttempters: suicideCases,
+                        currentUser: viewer,
+                        users: fullRoster,
+                        onOpenReferral: () => {},
+                        onOpenSuicideAttempters: () => {},
+                    }),
+                );
+
+            const legacyPanelHtml = renderPanelFor(roster[3]);
+            assert.match(legacyPanelHtml, /박○○/);
+            assert.doesNotMatch(legacyPanelHtml, /최○○/);
+            assert.doesNotMatch(legacyPanelHtml, /정○○/);
+            assert.doesNotMatch(legacyPanelHtml, /자살시도자 7일/);
+
+            const unassignedPanelHtml = renderPanelFor(unassignedRegular);
+            assert.doesNotMatch(unassignedPanelHtml, /자살시도자/);
+
+            const managerPanelHtml = renderPanelFor(roster[1]);
+            assert.match(managerPanelHtml, /자살시도자 7일/);
         } finally {
             harness.cleanup();
         }

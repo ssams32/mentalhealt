@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.1';
+export const APP_VERSION = '3.4.2';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-09',
+        changes: [
+            '이미 다른 팀 일반 직원에게 배정된 자살시도자 건은, 담당자 본인의 미종결 건만 메인화면 \'오늘 할 일\'에 보이게 했습니다. (요약 카드·동의율·다른 사람 건은 계속 안 보입니다)',
+        ],
+    },
+    {
+        version: '3.4.1',
         date: '2026-12-08',
         changes: [
             '사례회의 결과보고 테스트 준비 코드를 한 곳으로 모으고, 문서가 새로 가져오는 파일이 빠지면 테스트가 먼저 알려주도록 고쳤습니다.',

@@ -84,8 +84,14 @@ const WorkQueuePanel: React.FC<WorkQueuePanelProps> = ({ referrals, suicideAttem
     const [scope, setScope] = useState<WorkQueueScope>(DEFAULT_SCOPE[currentUser.role] || 'mine');
     const showSuicideOverview = canViewSuicideOverview(currentUser);
     const queue = useMemo(
-        () => buildWorkQueue({ referrals, suicideAttempters, today: todayKST(), users, includeSuicideAttempters: showSuicideOverview }),
-        [referrals, suicideAttempters, users, showSuicideOverview],
+        () => buildWorkQueue({
+            referrals,
+            suicideAttempters,
+            today: todayKST(),
+            users,
+            includeSuicideAttempters: showSuicideOverview ? true : { assigneeOnly: currentUser.name },
+        }),
+        [referrals, suicideAttempters, users, showSuicideOverview, currentUser.name],
     );
     const visible = useMemo(() => filterWorkQueue(queue, { scope, userName: currentUser.name, team: currentUser.team }), [queue, scope, currentUser.name, currentUser.team]);
     const open = (item: WorkQueueItem) => (item.kind === 'referral' ? onOpenReferral(item.key) : onOpenSuicideAttempters());

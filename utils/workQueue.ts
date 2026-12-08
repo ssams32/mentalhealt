@@ -28,6 +28,7 @@ export interface WorkQueue {
 }
 
 export type WorkQueueScope = 'mine' | 'team' | 'all';
+export type SuicideQueueInclusion = boolean | { readonly assigneeOnly: string };
 
 function toDateKey(value: unknown): string {
     const text = String(value ?? '').trim();
@@ -91,7 +92,7 @@ export function buildWorkQueue({ referrals, suicideAttempters, today, users, ass
     today: string;
     users?: readonly { name?: string; team?: string; status?: string }[];
     assigneeTeams?: ReadonlyMap<string, string> | Record<string, string>;
-    includeSuicideAttempters?: boolean;
+    includeSuicideAttempters?: SuicideQueueInclusion;
 }): WorkQueue {
     const followUps: WorkQueueItem[] = [];
     const neglected: WorkQueueItem[] = [];
@@ -123,14 +124,23 @@ export function buildWorkQueue({ referrals, suicideAttempters, today, users, ass
         }
     }
 
-    if (includeSuicideAttempters) {
+    const onlySuicideAssignee =
+        typeof includeSuicideAttempters === 'object' && includeSuicideAttempters !== null
+            ? includeSuicideAttempters.assigneeOnly
+            : undefined;
+    const shouldScanSuicideAttempters =
+        includeSuicideAttempters === true || Boolean(onlySuicideAssignee && onlySuicideAssignee.trim());
+
+    if (shouldScanSuicideAttempters) {
         const teamByAssignee = buildAssigneeTeamMap(users, assigneeTeams);
         for (const sa of suicideAttempters) {
             if (!sa || sa.processingStatus !== '처리중') continue;
             const assignee = sa.assignee || '';
-            const resolvedTeam = (sa as { team?: string }).team || teamByAssignee.get(assignee.trim());
-            const base = {
-                kind: 'suicideAttempter' as const,
+            if (includeSuicideAttempters !== true && assignee !== onlySuicideAssignee) continue;
+            const explicitTeam = 'team' in sa && typeof sa.team === 'string' ? sa.team : '';
+            const resolvedTeam = explicitTeam || teamByAssignee.get(assignee.trim());
+            const base: Omit<WorkQueueItem, 'date' | 'days'> = {
+                kind: 'suicideAttempter',
                 key: sa.uid,
                 name: sa.name,
                 assignee,
