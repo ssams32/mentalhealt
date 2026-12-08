@@ -41,6 +41,9 @@ services:
     container_name: watchtower
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+    env_file:
+      - path: /volume2/docker/imhc/app/data/watchtower-notify.env
+        required: false
     environment:
       - TZ=Asia/Seoul
       # [롤백용 옛 이미지 보존] 문제 생긴 업데이트에서 손으로 이전 이미지로 되돌릴 수 있게
@@ -52,10 +55,9 @@ services:
       # [업데이트 알림 설정 예시] 실제 비밀값은 같은 폴더의 .env(커밋 제외, chmod 600)에 넣고 사용할 채널 블록만 주석 해제 (상세: DEPLOY_GH_NAS.md)
       # - WATCHTOWER_NOTIFICATIONS_HOSTNAME=${WATCHTOWER_NOTIFICATIONS_HOSTNAME:-icheon-nas}
       # - WATCHTOWER_NOTIFICATION_REPORT=true
-      # [채널 1: 이메일(SMTP)] .env에 발신/수신 주소와 SMTP 서버·계정·비밀번호 설정
+      # [채널 1: 이메일(SMTP)] 수신 주소(TO)는 관리자 화면에서 등록(watchtower-notify.env), .env에는 발신 주소와 SMTP 서버·계정·비밀번호만 설정
       # - WATCHTOWER_NOTIFICATIONS=email
       # - WATCHTOWER_NOTIFICATION_EMAIL_FROM=${WATCHTOWER_NOTIFICATION_EMAIL_FROM}
-      # - WATCHTOWER_NOTIFICATION_EMAIL_TO=${WATCHTOWER_NOTIFICATION_EMAIL_TO}
       # - WATCHTOWER_NOTIFICATION_EMAIL_SERVER=${WATCHTOWER_NOTIFICATION_EMAIL_SERVER}
       # - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT=${WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT:-587}
       # - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER=${WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER}

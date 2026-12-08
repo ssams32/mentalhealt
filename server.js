@@ -94,6 +94,8 @@ import { mutatePendingReferrals } from './server/referrals/pendingReferralsMutex
 import { setBranchTeamSource, setOrgSettingsSource } from './server/permissions/canonicalDepartment.js';
 import { TEAM_NAME_FIELDS, renameTeamsIn, teamRenamesOf, renameSettingsFields, renameIntakeAssignmentSettings } from './server/settings/teamRename.js';
 import { withReportGroups, reportGroupsError } from './server/settings/reportGroups.js';
+import { validateNotificationEmail } from './shared/notificationEmail.js';
+import { syncWatchtowerNotifyEnvFile } from './server/settings/watchtowerNotify.js';
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1277,6 +1279,7 @@ const DEFAULT_ORG_SETTINGS = {
     regions: [],
     referralPaths: ['가족', '경찰서', '소방', '의료기관', '기타', '본인', '읍면동 행정복지센터', '의뢰기관', '정신보건기관', '보건소', '지역사회복지관', '지인', '게이트키퍼'],
     budgetDocType: 'proposal',
+    notificationEmail: '',
 };
 
 // 신규 설치 vs 기존 운영 판단: 데이터 파일이 하나라도 있으면 기존 운영으로 간주
@@ -1300,6 +1303,7 @@ const getOrgSettings = () => {
         return {
             ...normalized,
             budgetDocType: normalized.budgetDocType === 'resolution' ? 'resolution' : 'proposal',
+            notificationEmail: typeof normalized.notificationEmail === 'string' ? normalized.notificationEmail.trim() : '',
         };
     }
     // 깊은 복사로 기본값 공유 참조 방지. 값은 constants.ts와 100% 동일해야 함.
@@ -1379,6 +1383,13 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
         if (body.budgetDocType !== undefined && body.budgetDocType !== 'proposal' && body.budgetDocType !== 'resolution') {
             return res.status(400).json({ success: false, error: '예산에 올릴 문서는 품의서(proposal) 또는 결의서(resolution)여야 합니다.' });
         }
+        if (body.notificationEmail !== undefined) {
+            const emailCheck = validateNotificationEmail(body.notificationEmail);
+            if (!emailCheck.ok) {
+                return res.status(400).json({ success: false, error: emailCheck.error });
+            }
+            body.notificationEmail = emailCheck.email;
+        }
         if (body.subTeams !== undefined && !Array.isArray(body.subTeams)) {
             return res.status(400).json({ success: false, error: '세부팀 목록 형식이 올바르지 않습니다.' });
         }
@@ -1393,47 +1404,71 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
         if (body.teams !== undefined) body.teams = body.teams.map(t => ({ name: t.name.trim(), code: t.code.trim(), ...(t.report !== undefined && { report: t.report }) }));
         if (body.subTeams !== undefined) body.subTeams = body.subTeams.map(row => String((row && typeof row === 'object' ? row.name : row) || '').trim()).filter(Boolean);
         const merged = renameSettingsFields({ ...current, ...body, setupCompleted: true }, renames);
-        const counts = {};
-        if (renames.teams.length > 0 || renames.subTeams.length > 0) {
-            await mutateReferrals({
-                opType: 'TEAM_RENAME',
-                actorUserId: req.auth?.id || 'admin',
-            }, async (refs) => {
-                const refResult = renameTeamsIn({ Referrals: refs }, renames, merged.subTeamParent);
-                if (refResult.changed.Referrals) {
-                    restoreCacheInPlace(refs, refResult.changed.Referrals);
-                    counts.Referrals = refResult.counts.Referrals;
-                }
-            });
-
-            const otherTables = Object.fromEntries(
-                Object.keys(TEAM_NAME_FIELDS)
-                    .filter(table => table !== 'Referrals' && table !== 'PendingReferrals')
-                    .map(table => [table, getData(table, [])])
-            );
-            const { changed: otherChanged, counts: otherCounts } = renameTeamsIn(otherTables, renames, merged.subTeamParent);
-            Object.assign(counts, otherCounts);
-            for (const [table, rows] of Object.entries(otherChanged)) {
-                await persistData(table, rows);
-            }
-
-            await mutatePendingReferrals({ getData, persistData }, (pendingList) => {
-                const pendingRenamed = renameTeamsIn({ PendingReferrals: pendingList }, renames, merged.subTeamParent);
-                if (!pendingRenamed.changed.PendingReferrals) {
-                    return { persist: false, nextList: pendingList, result: 0 };
-                }
-                counts.PendingReferrals = pendingRenamed.counts.PendingReferrals;
-                return { persist: true, nextList: pendingRenamed.changed.PendingReferrals, result: pendingRenamed.counts.PendingReferrals };
-            });
-
-            const rawIntake = getData('IntakeAssignmentSettings', null);
-            const intakeRenamed = renameIntakeAssignmentSettings(rawIntake, renames);
-            if (intakeRenamed.changed) {
-                await persistData('IntakeAssignmentSettings', intakeRenamed.settings);
-                counts.IntakeAssignmentSettings = 1;
+        const previousNotificationEmail = typeof current.notificationEmail === 'string' ? current.notificationEmail.trim() : '';
+        const shouldSyncNotifyEnv = body.notificationEmail !== undefined;
+        if (shouldSyncNotifyEnv) {
+            try {
+                syncWatchtowerNotifyEnvFile(DATA_DIR, merged.notificationEmail);
+            } catch (notifyErr) {
+                console.error('watchtower-notify.env write error:', notifyErr);
+                return res.status(500).json({
+                    success: false,
+                    error: '알림 메일 설정 파일을 저장하지 못했습니다.',
+                });
             }
         }
-        await persistData('Settings', merged);
+        const counts = {};
+        try {
+            if (renames.teams.length > 0 || renames.subTeams.length > 0) {
+                await mutateReferrals({
+                    opType: 'TEAM_RENAME',
+                    actorUserId: req.auth?.id || 'admin',
+                }, async (refs) => {
+                    const refResult = renameTeamsIn({ Referrals: refs }, renames, merged.subTeamParent);
+                    if (refResult.changed.Referrals) {
+                        restoreCacheInPlace(refs, refResult.changed.Referrals);
+                        counts.Referrals = refResult.counts.Referrals;
+                    }
+                });
+
+                const otherTables = Object.fromEntries(
+                    Object.keys(TEAM_NAME_FIELDS)
+                        .filter(table => table !== 'Referrals' && table !== 'PendingReferrals')
+                        .map(table => [table, getData(table, [])])
+                );
+                const { changed: otherChanged, counts: otherCounts } = renameTeamsIn(otherTables, renames, merged.subTeamParent);
+                Object.assign(counts, otherCounts);
+                for (const [table, rows] of Object.entries(otherChanged)) {
+                    await persistData(table, rows);
+                }
+
+                await mutatePendingReferrals({ getData, persistData }, (pendingList) => {
+                    const pendingRenamed = renameTeamsIn({ PendingReferrals: pendingList }, renames, merged.subTeamParent);
+                    if (!pendingRenamed.changed.PendingReferrals) {
+                        return { persist: false, nextList: pendingList, result: 0 };
+                    }
+                    counts.PendingReferrals = pendingRenamed.counts.PendingReferrals;
+                    return { persist: true, nextList: pendingRenamed.changed.PendingReferrals, result: pendingRenamed.counts.PendingReferrals };
+                });
+
+                const rawIntake = getData('IntakeAssignmentSettings', null);
+                const intakeRenamed = renameIntakeAssignmentSettings(rawIntake, renames);
+                if (intakeRenamed.changed) {
+                    await persistData('IntakeAssignmentSettings', intakeRenamed.settings);
+                    counts.IntakeAssignmentSettings = 1;
+                }
+            }
+            await persistData('Settings', merged);
+        } catch (persistErr) {
+            if (shouldSyncNotifyEnv) {
+                try {
+                    syncWatchtowerNotifyEnvFile(DATA_DIR, previousNotificationEmail);
+                } catch (rollbackErr) {
+                    console.error('watchtower-notify.env rollback error:', rollbackErr);
+                }
+            }
+            throw persistErr;
+        }
         res.json({ success: true, settings: withReportGroups(merged), renamed: counts });
     } catch (e) {
         console.error('PUT /api/settings error:', e);

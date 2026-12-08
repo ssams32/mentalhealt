@@ -96,11 +96,12 @@ sudo chmod 600 .env
 - `WATCHTOWER_NOTIFICATION_REPORT=true`: 업데이트 성공·실패 요약 리포트 형식 사용
 
 #### 채널 1 — 이메일 (SMTP)
+`.env`에는 발신 주소와 SMTP 접속 정보만 적습니다. 수신 이메일(`WATCHTOWER_NOTIFICATION_EMAIL_TO`)은 `.env`나 `docker-compose.yml`의 `environment`에 넣지 않고 프로그램의 관리자 화면에서 등록합니다.
+
 `.env` 예시:
 ```dotenv
 WATCHTOWER_NOTIFICATIONS_HOSTNAME=icheon-nas
 WATCHTOWER_NOTIFICATION_EMAIL_FROM=여기에_발신_이메일_입력
-WATCHTOWER_NOTIFICATION_EMAIL_TO=여기에_수신_이메일_입력
 WATCHTOWER_NOTIFICATION_EMAIL_SERVER=여기에_SMTP_서버주소_입력
 WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT=587
 WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER=여기에_SMTP_계정_입력
@@ -108,6 +109,20 @@ WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD=여기에_SMTP_비밀번호_입력
 WATCHTOWER_NOTIFICATION_EMAIL_SUBJECTTAG=IMHC-NAS
 ```
 `docker-compose.yml`의 `watchtower.environment`에서 `[공통]` 및 `[채널 1: 이메일(SMTP)]` 블록의 주석(`#`)을 해제합니다.
+
+##### 관리자 화면에서 알림 메일 등록하기
+1. 프로그램에 관리자로 로그인한 뒤 **관리자 페이지 → 메일 연동 → 시스템 알림 메일**로 이동합니다.
+2. **알림 받을 이메일** 칸에 수신 이메일 주소를 입력하고 **저장**을 누릅니다.
+   - 저장하면 앱 데이터 폴더에 `watchtower-notify.env` 파일(`WATCHTOWER_NOTIFICATION_EMAIL_TO=<입력한 이메일>`)이 만들어집니다 (`docker-compose.yml` 기준 `/volume2/docker/imhc/app/data/watchtower-notify.env`, `docker-compose.deploy.yml` 기준 `./data/watchtower-notify.env`).
+   - 알림을 끄려면 입력란을 비우고 **저장**을 누릅니다. 파일이 삭제됩니다.
+3. Watchtower는 시작할 때만 환경변수를 읽으므로, 메일을 저장하거나 바꾼 뒤 NAS에서 Watchtower를 한 번 다시 켭니다.
+   ```bash
+   cd /volume2/docker/imhc
+   sudo docker compose up -d watchtower
+   ```
+4. **주의 사항**:
+   - Docker Compose에서는 `environment` 값이 `env_file`보다 우선합니다. `.env`와 `watchtower.environment`에는 발신·SMTP 정보만 두고, `WATCHTOWER_NOTIFICATION_EMAIL_TO`는 넣지 않습니다.
+   - 아직 알림 메일을 등록하지 않았거나 칸을 비워 `watchtower-notify.env` 파일이 없을 때도, `env_file`에 `required: false`가 지정되어 있어 Watchtower는 오류 없이 기동합니다.
 
 #### 채널 2 — Slack (Incoming Webhook)
 `.env` 예시:

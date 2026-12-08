@@ -8,6 +8,7 @@ import OrgSettingsPanel from '../setup/OrgSettingsPanel';
 import ExternalApiAdminPage from '../externalApi/ExternalApiAdminPage';
 import ActivityLogPanel from './ActivityLogPanel';
 import MailIntakePanel from './MailIntakePanel';
+import SystemNotifyEmailPanel from './SystemNotifyEmailPanel';
 import IntakeAssignmentSettingsPanel from './IntakeAssignmentSettingsPanel';
 import HomeScreenSettingsPanel from './HomeScreenSettingsPanel';
 import MhisTemplatesPanel from '../mhis/MhisTemplatesPanel';
@@ -903,8 +904,11 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
                     <OrgSettingsPanel showToast={showToast} />
                     <MhisTemplatesPanel showToast={showToast} />
                 </>
-            ) : activeTab === 'mail' ? (
-                <MailIntakePanel showToast={showToast} />
+            ) : activeTab === 'mail' && currentUser.role === 'admin' ? (
+                <div className="space-y-4">
+                    <MailIntakePanel showToast={showToast} />
+                    <SystemNotifyEmailPanel showToast={showToast} />
+                </div>
             ) : (
                 <ExternalApiAdminPage currentUser={currentUser} showToast={showToast} />
             )}

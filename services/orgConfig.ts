@@ -30,6 +30,7 @@ export interface OrgSettings {
     surveyPublicUrl: string;
     homeWorkQueueVisible: boolean;
     budgetDocType: BudgetDocType;
+    notificationEmail: string;
 }
 
 export const DEFAULT_TEAMS: OrgTeam[] = [
@@ -69,6 +70,7 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     surveyPublicUrl: '',
     homeWorkQueueVisible: true,
     budgetDocType: 'proposal',
+    notificationEmail: '',
 };
 
 let cache: OrgSettings | null = null;
@@ -94,6 +96,7 @@ export function sanitizeOrgSettings(raw: any): OrgSettings | null {
             referralPaths: [...DEFAULT_SETTINGS.referralPaths],
             setupCompleted: raw.setupCompleted !== false,
             budgetDocType: normalizeBudgetDocType(raw.budgetDocType),
+            notificationEmail: typeof raw.notificationEmail === 'string' ? raw.notificationEmail.trim() : '',
         };
     }
     return {
@@ -110,6 +113,7 @@ export function sanitizeOrgSettings(raw: any): OrgSettings | null {
         surveyPublicUrl: typeof raw.surveyPublicUrl === 'string' ? raw.surveyPublicUrl.trim() : '',
         homeWorkQueueVisible: raw.homeWorkQueueVisible !== false,
         budgetDocType: normalizeBudgetDocType(raw.budgetDocType),
+        notificationEmail: typeof raw.notificationEmail === 'string' ? raw.notificationEmail.trim() : '',
     };
 }
 
