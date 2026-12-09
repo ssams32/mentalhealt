@@ -7,6 +7,7 @@ import {
 } from '../../utils/officeScene';
 import { apiClient } from '../../services/apiClient';
 import { Avatar, avatarFromSeed, normalizeAvatar } from '../../utils/avatar';
+import { randomUUID } from '../../utils/randomId';
 import { assetApi } from './assetApi';
 import { AssetItem, RoomItem } from './assetText';
 import { PartFaces, Project, RoomShell, SpotArrow, footprintPoints, topOf } from './officeDrawing';
@@ -123,12 +124,12 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
         if (!cell) { setError('빈 자리가 없습니다. 방 크기를 키우거나 가구를 옮겨 주세요.'); return; }
         setError('');
         const sameKind = objects.filter(o => o.kind === spec.kind).length;
-        const added: LayoutObject = { id: crypto.randomUUID(), kind: spec.kind, label: `${spec.name} ${sameKind + 1}`, x: cell.x, y: cell.y, width: spec.width, depth: spec.depth, rotation: 0, level: spec.level };
+        const added: LayoutObject = { id: randomUUID(), kind: spec.kind, label: `${spec.name} ${sameKind + 1}`, x: cell.x, y: cell.y, width: spec.width, depth: spec.depth, rotation: 0, level: spec.level };
         change([...objects, added]);
         setSelectedId(added.id);
     };
     const fillSample = () => {
-        change(sampleLayout(grid.width, grid.depth).map(piece => ({ ...piece, id: crypto.randomUUID() })));
+        change(sampleLayout(grid.width, grid.depth).map(piece => ({ ...piece, id: randomUUID() })));
         setSelectedId(null);
         setMessage('샘플 배치를 넣었습니다. 옮기거나 빼서 우리 사무실에 맞게 고친 뒤 저장하세요.');
     };
