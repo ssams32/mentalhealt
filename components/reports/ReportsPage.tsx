@@ -8,6 +8,15 @@ import { deduplicateReferrals, normalizeAge } from '../../utils/clientIdentity';
 import { todayKST } from '../../utils/date';
 import { buildReportsPrintSummary, resolveReportsBulkExport } from '../../utils/reportsExport';
 import {
+    buildRegionAgeExcelFileName,
+    buildRegionAgeTable,
+    buildRegionMonthExcelFileName,
+    buildRegionMonthTable,
+    emptyRegionAgeTable,
+    emptyRegionMonthTable,
+    extractRegionMonthYears,
+} from '../../utils/regionReportTables';
+import {
     PieChart, Pie, Cell, Tooltip, Legend,
     ResponsiveContainer,
 } from 'recharts';
@@ -599,9 +608,14 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         saveAs(new Blob([wbout], { type: 'application/octet-stream' }), `${fileName}.xlsx`);
     };
 
-    const downloadTableAsExcel = (tableId: string, fileName: string) => {
+    const downloadTableAsExcel = (tableId: string, fileName: string, hasData = true) => {
+        if (!hasData) {
+            setExportNotice('내보낼 데이터가 없습니다.');
+            return;
+        }
         const table = document.getElementById(tableId);
         if (!table) return;
+        setExportNotice('');
         const wb = XLSX.utils.table_to_book(table);
         wb.SheetNames.forEach(name => sanitizeWorksheetStrings(wb.Sheets[name]));
         const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
@@ -1062,123 +1076,19 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
     }, [filteredSaReferrals, activeTab, effectiveSaYear]);
 
 
-    // SuicideReportDashboard component moved outside
-
-    // --- 테이블 데이터 생성 ---
-
-    const regionMonthYears = useMemo(() => {
-        const years = new Set<string>();
-        filteredReferrals.forEach(r => { const y = String(r.requestDate || '').match(/^(\d{4})/)?.[1]; if (y) years.add(y); });
-        return [...years].sort((a, b) => b.localeCompare(a));
-    }, [filteredReferrals]);
+    const regionMonthYears = useMemo(() => extractRegionMonthYears(filteredReferrals), [filteredReferrals]);
     const [selectedRegionMonthYear, setSelectedRegionMonthYear] = useState<string>('');
     const effectiveRegionMonthYear = regionMonthYears.includes(selectedRegionMonthYear) ? selectedRegionMonthYear : (regionMonthYears[0] || '');
 
-    const regionMonthData = useMemo(() => {
-        if (activeTab === 'suicide') return { data: [], totalRow: {}, months: [] }; // Short-circuit
-        const regions = Array.from(new Set(filteredReferrals.map(r => r.region || '미상'))) as string[];
-        regions.sort((a, b) => {
-            if (a === '기타' || a === '미상') return 1;
-            if (b === '기타' || b === '미상') return -1;
-            return a.localeCompare(b);
-        });
-        
-        const allMonths = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
-        
-        // Single pass aggregation
-        const counts: Record<string, Record<string, number>> = {};
-        regions.forEach(r => {
-            counts[r] = {};
-            allMonths.forEach(m => { counts[r][m] = 0; });
-        });
+    const regionMonthData = useMemo(
+        () => (activeTab === 'suicide' ? emptyRegionMonthTable() : buildRegionMonthTable(filteredReferrals, effectiveRegionMonthYear)),
+        [activeTab, filteredReferrals, effectiveRegionMonthYear],
+    );
 
-        filteredReferrals.forEach(r => {
-            const region = r.region || '미상';
-            const m = String(r.requestDate || '').match(/^(\d{4})[-./](\d{1,2})/);
-            if (!m || m[1] !== effectiveRegionMonthYear) return;
-            const month = m[2].padStart(2, '0');
-            if (counts[region]) {
-                counts[region][month]++;
-            }
-        });
-
-        const data = regions.map(region => {
-            const row: any = { region };
-            let total = 0;
-            allMonths.forEach(month => {
-                const count = counts[region][month] || 0;
-                row[month] = count;
-                total += count;
-            });
-            row.total = total;
-            return row;
-        });
-
-        const totalRow: any = { region: '월별 총합' };
-        let grandTotal = 0;
-        allMonths.forEach(month => {
-            const sum = data.reduce((acc, curr) => acc + (curr[month] || 0), 0);
-            totalRow[month] = sum;
-            grandTotal += sum;
-        });
-        totalRow.total = grandTotal;
-
-        return { data, totalRow, months: allMonths };
-    }, [filteredReferrals, effectiveRegionMonthYear]);
-
-    // 지역 / 연령별 현황 데이터 (Optimized O(N))
-    const regionAgeData = useMemo(() => {
-        if (activeTab === 'suicide') return { data: [], totalRow: {}, ageGroups: [] }; // Short-circuit
-        const regions = Array.from(new Set(filteredReferrals.map(r => r.region || '미상'))) as string[];
-        regions.sort((a, b) => {
-            if (a === '기타' || a === '미상') return 1;
-            if (b === '기타' || b === '미상') return -1;
-            return a.localeCompare(b);
-        });
-        const ageGroups = ['10대', '20대', '30대', '40대', '50대', '60대', '65세 이상', '아동', '미상'];
-
-        // Single pass aggregation
-        const counts: Record<string, Record<string, number>> = {};
-        regions.forEach(r => {
-            counts[r] = {};
-            ageGroups.forEach(g => { counts[r][g] = 0; });
-        });
-
-        filteredReferrals.forEach(r => {
-            const region = r.region || '미상';
-            if (!counts[region]) return;
-
-            const age = normalizeAge(r.age);
-            const ageGroup = age === null ? '미상' : age < 10 ? '아동' : age >= 65 ? '65세 이상' : Math.floor(age / 10) * 10 + '대';
-
-            if (counts[region][ageGroup] !== undefined) {
-                counts[region][ageGroup]++;
-            }
-        });
-
-        const data = regions.map(region => {
-            const row: any = { region };
-            let total = 0;
-            ageGroups.forEach(group => {
-                const count = counts[region][group] || 0;
-                row[group] = count;
-                total += count;
-            });
-            row.total = total;
-            return row;
-        });
-
-        const totalRow: any = { region: '연령별 총합' };
-        let grandTotal = 0;
-        ageGroups.forEach(group => {
-            const sum = data.reduce((acc, curr) => acc + (curr[group] || 0), 0);
-            totalRow[group] = sum;
-            grandTotal += sum;
-        });
-        totalRow.total = grandTotal;
-
-        return { data, totalRow, ageGroups };
-    }, [filteredReferrals]);
+    const regionAgeData = useMemo(
+        () => (activeTab === 'suicide' ? emptyRegionAgeTable() : buildRegionAgeTable(filteredReferrals)),
+        [activeTab, filteredReferrals],
+    );
 
     const handleBulkExport = async () => {
         if (!isAdmin) return;
@@ -1527,19 +1437,36 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                             <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm overflow-hidden">
                                 <div className="flex items-center justify-between gap-4 mb-10">
                                     <h3 className="text-2xl font-black text-slate-900 tracking-tight">지역 / 월별 추이 분석</h3>
-                                    {regionMonthYears.length > 0 && (
-                                        <select
-                                            value={effectiveRegionMonthYear}
-                                            onChange={(e) => setSelectedRegionMonthYear(e.target.value)}
-                                            className="px-3 py-2 text-sm font-bold border border-slate-200 rounded-xl bg-white"
-                                            aria-label="지역/월별 표 기준 연도"
+                                    <div className="flex items-center gap-2">
+                                        {regionMonthYears.length > 0 && (
+                                            <select
+                                                value={effectiveRegionMonthYear}
+                                                onChange={(e) => setSelectedRegionMonthYear(e.target.value)}
+                                                className="px-3 py-2 text-sm font-bold border border-slate-200 rounded-xl bg-white"
+                                                aria-label="지역/월별 표 기준 연도"
+                                            >
+                                                {regionMonthYears.map(y => <option key={y} value={y}>{y}년</option>)}
+                                            </select>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                downloadTableAsExcel(
+                                                    'region-month-table',
+                                                    buildRegionMonthExcelFileName(effectiveRegionMonthYear, todayKST().slice(0, 4)),
+                                                    regionMonthData.data.length > 0 && regionMonthData.totalRow.total > 0,
+                                                )
+                                            }
+                                            aria-label="지역 / 월별 추이 분석 엑셀 다운로드"
+                                            title="엑셀 다운로드"
+                                            className="text-xs text-slate-400 hover:text-slate-600"
                                         >
-                                            {regionMonthYears.map(y => <option key={y} value={y}>{y}년</option>)}
-                                        </select>
-                                    )}
+                                            📥
+                                        </button>
+                                    </div>
                                 </div>
                                 <div className="overflow-x-auto">
-                                    <table className="w-full text-[11px] border-collapse">
+                                    <table id="region-month-table" className="w-full text-[11px] border-collapse">
                                         <thead>
                                             <tr className="bg-indigo-900 text-white font-black tracking-tighter">
                                                 <th className="px-4 py-5 text-left first:rounded-tl-2xl">지역 구분</th>
@@ -1548,8 +1475,8 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
-                                            {regionMonthData.data.map((row: any, i) => (
-                                                <tr key={i} className="hover:bg-indigo-50/30 transition-colors">
+                                            {regionMonthData.data.map((row) => (
+                                                <tr key={row.region} className="hover:bg-indigo-50/30 transition-colors">
                                                     <td className="px-4 py-5 font-black text-slate-700">{row.region}</td>
                                                     {regionMonthData.months.map(m => (
                                                         <td key={m} className={`px-2 py-5 text-center ${row[m] > 5 ? 'font-black text-indigo-600' : 'text-slate-400'}`}>
@@ -1574,14 +1501,37 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                             </div>
                         </div>
 
-                        {/* 지역 / 연령별 현황 테이블 */}
                         <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-200">
-                            <h3 className="text-lg font-bold text-slate-700 mb-4">지역 / 연령별 현황</h3>
+                            <div className="flex justify-between items-center mb-4">
+                                <h3 className="text-lg font-bold text-slate-700">지역 / 연령별 현황</h3>
+                                <div className="flex gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            downloadTableAsExcel(
+                                                'region-age-table',
+                                                buildRegionAgeExcelFileName({
+                                                    startDate,
+                                                    endDate,
+                                                    referrals: filteredReferrals,
+                                                    fallbackYear: todayKST().slice(0, 4),
+                                                }),
+                                                regionAgeData.data.length > 0 && regionAgeData.totalRow.total > 0,
+                                            )
+                                        }
+                                        aria-label="지역 / 연령별 현황 엑셀 다운로드"
+                                        title="엑셀 다운로드"
+                                        className="text-xs text-slate-400 hover:text-slate-600"
+                                    >
+                                        📥
+                                    </button>
+                                </div>
+                            </div>
                             <div className="overflow-x-auto pb-2 -mx-4 px-4 md:mx-0 md:px-0">
                                 <div className="md:hidden text-right text-xs text-slate-400 mb-1 flex items-center justify-end gap-1">
                                     <span>👉 옆으로 스크롤하여 확인</span>
                                 </div>
-                                <table className="w-full text-xs text-center text-slate-500 border-collapse">
+                                <table id="region-age-table" className="w-full text-xs text-center text-slate-500 border-collapse">
                                     <thead className="text-xs text-slate-700 uppercase bg-slate-100">
                                         <tr>
                                             <th className="px-3 py-2 border border-slate-200 text-center">지역 / 구분</th>
@@ -1592,7 +1542,7 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {regionAgeData.data.map((row: any) => (
+                                        {regionAgeData.data.map((row) => (
                                             <tr key={row.region} className="bg-white hover:bg-slate-50">
                                                 <td className="px-3 py-2 border border-slate-200 font-medium text-slate-900 text-center">{row.region}</td>
                                                 {regionAgeData.ageGroups.map(age => (

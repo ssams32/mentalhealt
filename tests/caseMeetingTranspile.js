@@ -18,6 +18,8 @@ const repoRoot = path.join(__dirname, '..');
 // CaseMeetingDocument.tsx를 단독으로 렌더링할 때 필요한 파일.
 // Document가 import하는 상대 경로가 늘면 여기도 늘린다.
 export const CASE_MEETING_DOCUMENT_FILES = [
+    'utils/clientIdentity.ts',
+    'utils/regionReportTables.ts',
     'utils/caseMeetingReport.ts',
     'utils/performanceReport.ts',
     'components/reports/ReportCharts.tsx',

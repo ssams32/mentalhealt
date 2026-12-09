@@ -2,6 +2,7 @@ import React from 'react';
 import { CaseManagementNumbers, CaseMeetingOverview, CaseMeetingReportInput } from '../../types';
 import { AGE_BANDS, CaseMeetingReport, EmergencyCandidate, TeamCaseManagementSummary, buildTeamCaseManagementSummary, caseManagementTotals, selectedEmergencyKeys } from '../../utils/caseMeetingReport';
 import { MonthlyReferralCharts, emptyPerformanceReportCharts, monthDateRange } from '../../utils/performanceReport';
+import { CaseMeetingRegionTables, RegionAgeTable, RegionMonthTable, emptyCaseMeetingRegionTables } from '../../utils/regionReportTables';
 import { AGE_BAR_CHART_COLOR, ReportBarChart, ReportPieChart } from './ReportCharts';
 
 export interface Photo { url: string; caption: string }
@@ -49,6 +50,7 @@ interface CaseMeetingDocumentProps {
     computed: CaseMeetingReport;
     monthlyCharts?: MonthlyReferralCharts;
     teamSummary?: TeamCaseManagementSummary;
+    regionTables?: CaseMeetingRegionTables;
     input: CaseMeetingReportInput;
     photos: Photo[];
     editable: boolean;
@@ -60,7 +62,7 @@ interface CaseMeetingDocumentProps {
  * The monthly case-meeting report laid out like the centre's own form. With `editable` the
  * hand-entered parts are inputs; without it the same layout renders as plain text for printing.
  */
-const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({ centerName, computed, monthlyCharts, teamSummary, input, photos, editable, onInput, onPhoto }) => {
+const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({ centerName, computed, monthlyCharts, teamSummary, regionTables, input, photos, editable, onInput, onPhoto }) => {
     const [year, month] = computed.month.split('-').map(Number);
     const chartSection: MonthlyReferralCharts = monthlyCharts ?? (() => {
         const { from, to, monthNumber, lastDay } = monthDateRange(computed.month);
@@ -72,6 +74,7 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({ centerName, c
     })();
     const ageBarHeight = Math.max(160, chartSection.charts.age.length * 30 + 40);
     const resolvedTeamSummary = teamSummary ?? buildTeamCaseManagementSummary({ source: null, registrations: [], month: computed.month, teams: [] });
+    const resolvedRegionTables = regionTables ?? emptyCaseMeetingRegionTables(computed.month);
     const selectedKeys = selectedEmergencyKeys(computed.emergencyCandidates, input);
     const selected = computed.emergencyCandidates.filter(candidate => selectedKeys.includes(candidate.key));
     const noteOf = (candidate: EmergencyCandidate) => ({
@@ -258,6 +261,9 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({ centerName, c
                         {selected.length === 0 && <tr style={{ height: 40 }}><td style={cell} colSpan={9}>해당 없음</td></tr>}
                     </tbody>
                 </table>
+
+                <RegionMonthSummaryTable year={year} tableData={resolvedRegionTables.regionMonth} />
+                <RegionAgeSummaryTable month={month} tableData={resolvedRegionTables.regionAge} />
             </div>
             <p style={{ fontWeight: 700, fontSize: 14, margin: '18px 0 0' }}>* 난이사례 브리핑 회의 자료(수퍼비전 내용 포함)는 별도 첨부</p>
 
@@ -425,6 +431,93 @@ const TeamCaseManagementTable: React.FC<{ month: number; summary: TeamCaseManage
                         <td style={summaryHead}>{formatSummaryValue(summary.total.online)}</td>
                         <td style={summaryHead}>{formatSummaryValue(summary.total.visit)}</td>
                         <td style={summaryHead}>{formatSummaryValue(summary.total.walkIn)}</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    );
+};
+
+const REGION_MONTH_WIDTHS = ['14%', '6.5%', '6.5%', '6.5%', '6.5%', '6.5%', '6.5%', '6.5%', '6.5%', '6.5%', '6.5%', '6.5%', '6.5%', '8%'];
+const REGION_AGE_WIDTHS = ['15%', '8%', '8%', '8%', '8%', '8%', '8%', '11%', '7.5%', '7.5%', '11%'];
+
+const RegionMonthSummaryTable: React.FC<{ year: number; tableData: RegionMonthTable }> = ({ year, tableData }) => {
+    const compactCell: React.CSSProperties = { ...cell, padding: '4px 2px', fontSize: 12 };
+    const compactHead: React.CSSProperties = { ...compactCell, fontWeight: 700, background: TEAM_SUMMARY_HEAD };
+    return (
+        <div style={{ breakInside: 'avoid' }}>
+            <div style={{ ...Bar, background: TEAM_SUMMARY_BAR, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>지역 / 월별 추이 분석 ({year}년)</span>
+                <span style={{ fontSize: 12, fontWeight: 600, paddingRight: 6 }}>(해당 연도 1~12월 의뢰일 기준 · 단위: 건)</span>
+            </div>
+            <table aria-label="지역 / 월별 추이 분석" style={{ ...table, margin: '-1px 0 -1px -1px', width: 'calc(100% + 2px)' }}>
+                <colgroup>{REGION_MONTH_WIDTHS.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>
+                <thead>
+                    <tr>
+                        <th style={compactHead}>지역 구분</th>
+                        {tableData.months.map(m => <th key={m} style={compactHead}>{m}월</th>)}
+                        <th style={compactHead}>총계</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {tableData.data.map(row => (
+                        <tr key={row.region} style={{ breakInside: 'avoid' }}>
+                            <th scope="row" style={{ ...compactCell, fontWeight: 700, background: '#fafafa' }}>{row.region}</th>
+                            {tableData.months.map(m => <td key={m} style={compactCell}>{row[m]}</td>)}
+                            <td style={{ ...compactCell, fontWeight: 700, background: '#f8fafc' }}>{row.total}</td>
+                        </tr>
+                    ))}
+                    {tableData.data.length === 0 && (
+                        <tr><td style={compactCell} colSpan={tableData.months.length + 2}>해당 없음</td></tr>
+                    )}
+                </tbody>
+                <tfoot>
+                    <tr style={{ breakInside: 'avoid', background: TEAM_SUMMARY_HEAD, fontWeight: 700 }}>
+                        <th scope="row" style={compactHead}>{tableData.totalRow.region}</th>
+                        {tableData.months.map(m => <td key={m} style={compactHead}>{tableData.totalRow[m]}</td>)}
+                        <td style={compactHead}>{tableData.totalRow.total}</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    );
+};
+
+const RegionAgeSummaryTable: React.FC<{ month: number; tableData: RegionAgeTable }> = ({ month, tableData }) => {
+    const compactCell: React.CSSProperties = { ...cell, padding: '4px 2px', fontSize: 12 };
+    const compactHead: React.CSSProperties = { ...compactCell, fontWeight: 700, background: TEAM_SUMMARY_HEAD };
+    return (
+        <div style={{ breakInside: 'avoid' }}>
+            <div style={{ ...Bar, background: TEAM_SUMMARY_BAR, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>지역 / 연령별 현황 ({month}월)</span>
+                <span style={{ fontSize: 12, fontWeight: 600, paddingRight: 6 }}>(해당 월 의뢰일 기준 · 단위: 건)</span>
+            </div>
+            <table aria-label="지역 / 연령별 현황" style={{ ...table, margin: '-1px 0 -1px -1px', width: 'calc(100% + 2px)' }}>
+                <colgroup>{REGION_AGE_WIDTHS.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>
+                <thead>
+                    <tr>
+                        <th style={compactHead}>지역 / 구분</th>
+                        {tableData.ageGroups.map(age => <th key={age} style={compactHead}>{age}</th>)}
+                        <th style={compactHead}>지역별 총합</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {tableData.data.map(row => (
+                        <tr key={row.region} style={{ breakInside: 'avoid' }}>
+                            <th scope="row" style={{ ...compactCell, fontWeight: 700, background: '#fafafa' }}>{row.region}</th>
+                            {tableData.ageGroups.map(age => <td key={age} style={compactCell}>{row[age]}</td>)}
+                            <td style={{ ...compactCell, fontWeight: 700, background: '#f8fafc' }}>{row.total}</td>
+                        </tr>
+                    ))}
+                    {tableData.data.length === 0 && (
+                        <tr><td style={compactCell} colSpan={tableData.ageGroups.length + 2}>해당 없음</td></tr>
+                    )}
+                </tbody>
+                <tfoot>
+                    <tr style={{ breakInside: 'avoid', background: TEAM_SUMMARY_HEAD, fontWeight: 700 }}>
+                        <th scope="row" style={compactHead}>{tableData.totalRow.region}</th>
+                        {tableData.ageGroups.map(age => <td key={age} style={compactHead}>{tableData.totalRow[age]}</td>)}
+                        <td style={compactHead}>{tableData.totalRow.total}</td>
                     </tr>
                 </tfoot>
             </table>
