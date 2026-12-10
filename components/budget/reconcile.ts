@@ -1,6 +1,6 @@
 import type { BudgetTransaction } from '../../types';
 import type { BudgetDocType } from '../../services/orgConfig';
-import { getPlanYear, getTransactionYear, normalizeBudgetItem, normalizeBudgetItemBeforeSuffixOnlyRule, normalizeDepartmentName } from './budgetYear';
+import { getPlanYear, getTransactionYear, normalizeBudgetItem, normalizeBudgetItemBeforeSuffixOnlyRule, normalizeDepartmentName, resolveTransactionDocType } from './budgetYear';
 
 export interface ReconcileEntry {
     id: string;
@@ -95,9 +95,15 @@ export function reconcileBudget(
     year: number,
     transactions: BudgetTransaction[],
     plans: ReconcilePlan[],
-    configuredTeams: string[] = []
+    configuredTeams: string[] = [],
+    fallbackDocType: BudgetDocType = 'proposal'
 ): ReconcileResult {
-    const proposals = transactions.filter(t => t.type !== MANUAL_TRANSACTION_TYPE && getTransactionYear(t) === year);
+    const proposals = transactions.filter(
+        t =>
+            t.type !== MANUAL_TRANSACTION_TYPE &&
+            getTransactionYear(t) === year &&
+            resolveTransactionDocType(t, fallbackDocType) === 'proposal'
+    );
     const yearPlans = plans.filter(p => getPlanYear(p) === year);
 
     const proposalByNo = new Map<string, BudgetTransaction[]>();
@@ -191,5 +197,5 @@ export function resolveReconcileResult(
     configuredTeams: string[] = []
 ): ReconcileResult {
     if (docType === 'resolution') return EMPTY_RECONCILE_RESULT;
-    return reconcileBudget(year, transactions, plans, configuredTeams);
+    return reconcileBudget(year, transactions, plans, configuredTeams, docType);
 }

@@ -291,34 +291,37 @@
   scrollbar-color: #cbd5e1 transparent;
 }
 
-/* 예산관리 수기 내역 모달 컨테이너 및 테이블 스크롤/헤더 고정 */
 .budget-manual-modal-container {
-  width: min(912px, calc(100vw - 48px)) !important;
-  max-height: calc(100vh - 89px) !important;
+  width: min(1640px, calc(100vw - 24px)) !important;
+  max-height: calc(100vh - 28px) !important;
 }
 
 .manual-budget-table-scroll {
   flex: 1 1 0% !important;
   overflow: auto !important;
-  min-height: 200px;
+  min-height: 240px;
 }
 
 .manual-budget-table-scroll table {
-  min-width: 880px !important;
+  min-width: 1180px !important;
 }
 
 .manual-budget-table-scroll thead th {
   position: sticky !important;
   top: 0 !important;
   z-index: 10 !important;
-  background-color: #f3f4f6 !important; /* bg-gray-100 색상 명시 */
-  box-shadow: inset 0 -1px 0 #e5e7eb, inset 0 1px 0 #e5e7eb; /* sticky 상태에서 테두리 유지 */
+  background-color: #f3f4f6 !important;
+  box-shadow: inset 0 -1px 0 #e5e7eb, inset 0 1px 0 #e5e7eb;
 }
 
-/* 수기 내역 테이블의 각 컬럼별 고정 너비 속성 */
+.manual-budget-table-scroll .col-select {
+  width: 44px !important;
+  min-width: 44px !important;
+}
+
 .manual-budget-table-scroll .col-date {
-  width: 120px !important;
-  min-width: 120px !important;
+  width: 128px !important;
+  min-width: 128px !important;
 }
 
 .manual-budget-table-scroll .col-writer {
@@ -327,12 +330,17 @@
 }
 
 .manual-budget-table-scroll .col-amount {
-  width: 140px !important;
-  min-width: 140px !important;
+  width: 136px !important;
+  min-width: 136px !important;
 }
 
 .manual-budget-table-scroll .col-desc {
-  min-width: 320px !important;
+  min-width: 340px !important;
+}
+
+.manual-budget-table-scroll .col-crosscheck {
+  width: 224px !important;
+  min-width: 210px !important;
 }
 
 .manual-budget-table-scroll .col-action {

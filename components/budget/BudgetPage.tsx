@@ -7,11 +7,22 @@ import {
 } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
 import { getOrgShortName, getTeams, getSubTeamParent, getBudgetDocType } from '../../services/orgConfig';
+import type { BudgetDocType } from '../../services/orgConfig';
 import { getBudgetDocLabels, isResolutionDocType, resolveItemExecution } from './budgetDocType';
 import { safeLocalStorage } from '../../utils/safeLocalStorage';
 import { todayKST } from '../../utils/date';
 import sampleBudgetHierarchy from './sampleBudgetHierarchy.json';
 import { matchManualEntriesToProposals, buildManualEntryFromProposal, isProposalEntered } from './proposalMatch';
+import type { ProposalMatchResult } from './proposalMatch';
+import {
+    isSelectableManualEntry,
+    createEmptyManualSelection,
+    applyManualRowSelection,
+    toggleSelectAllVisibleManualEntries,
+    removeIdFromManualSelection,
+    computeVisibleSelectionSummary,
+} from './manualEntrySelection';
+import type { ManualSelectionState } from './manualEntrySelection';
 import {
     moveNode,
     rollupAmount,
@@ -85,6 +96,7 @@ import {
     findLatestYearWithPlans,
     countPlansForYear,
     resolvePlanKey,
+    resolveTransactionDocType,
     LEGACY_PLAN_YEAR
 } from './budgetYear';
 
@@ -353,6 +365,32 @@ const BudgetAmountInput = ({ value, onCommit, disabled, title }: { value: number
 // -------------------------------------
 
 
+function renderCrosscheckCell(match: ProposalMatchResult) {
+    if (match.status === 'skipped') {
+        return <span className="text-gray-300 px-1 text-center block font-mono">-</span>;
+    }
+    const badgeClass =
+        match.status === 'matched'
+            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            : match.status === 'other-item' || match.status === 'duplicate'
+                ? 'bg-orange-50 text-orange-700 border-orange-200'
+                : match.status === 'date-only' || match.status === 'amount-only'
+                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : 'bg-slate-100 text-slate-600 border-slate-200';
+    return (
+        <div className="flex items-center gap-1.5 min-w-0">
+            <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border shrink-0 ${badgeClass}`}>
+                {match.badgeText}
+            </span>
+            {match.detailText && (
+                <span className="text-[11px] text-gray-600 truncate font-medium" title={match.detailText}>
+                    {match.detailText}
+                </span>
+            )}
+        </div>
+    );
+}
+
 function ManualEntryModal({
     isOpen,
     onClose,
@@ -361,6 +399,8 @@ function ManualEntryModal({
     onSave,
     currentUser,
     transactions = [],
+    proposalTransactions,
+    resolutionTransactions,
     budgetItem,
     department,
     singleEntryMode = false
@@ -372,11 +412,16 @@ function ManualEntryModal({
     onSave: (entries: ManualEntry[]) => Promise<void>;
     currentUser: User;
     transactions?: BudgetTransaction[];
+    proposalTransactions?: BudgetTransaction[];
+    resolutionTransactions?: BudgetTransaction[];
     budgetItem?: string;
     department?: string;
     singleEntryMode?: boolean;
 }) {
+    const effectiveProposalTransactions = proposalTransactions ?? transactions;
+    const effectiveResolutionTransactions = resolutionTransactions ?? [];
     const [localEntries, setLocalEntries] = useState<ManualEntry[]>([]);
+    const [selectionState, setSelectionState] = useState<ManualSelectionState>(() => createEmptyManualSelection());
     const [isSavingLocal, setIsSavingLocal] = useState(false);
     const [isAutoSaving, setIsAutoSaving] = useState(false);
     const [lastSaved, setLastSaved] = useState<Date | null>(null);
@@ -492,6 +537,7 @@ function ManualEntryModal({
         if (isOpen && !initialLoadDone.current) {
             const padded = padEntries(entries.map(e => ({ ...e })));
             setLocalEntries(padded);
+            setSelectionState(createEmptyManualSelection());
             baselineSerializedRef.current = serializeEntriesForDirtyCheck(padded);
             isCancelledRef.current = false;
             setSearchTerm('');
@@ -502,6 +548,7 @@ function ManualEntryModal({
         if (!isOpen) {
             initialLoadDone.current = false;
             setLastSaved(null);
+            setSelectionState(createEmptyManualSelection());
         }
     }, [isOpen, entries]);
 
@@ -560,6 +607,7 @@ function ManualEntryModal({
     const handleDelete = (id: string) => {
         if (!window.confirm('정말 삭제하시겠습니까?')) return;
         setLocalEntries(localEntries.filter(e => e.id !== id));
+        setSelectionState(prev => removeIdFromManualSelection(prev, id));
     };
 
     const performSave = async (silent = false) => {
@@ -678,49 +726,142 @@ function ManualEntryModal({
             });
     }, [localEntries, startDate, endDate, searchTerm]);
 
-    const proposalMatchByEntryId = useMemo(() => {
-        const results = matchManualEntriesToProposals(localEntries, transactions, budgetItem, department, getTeams());
-        return new Map(localEntries.map((entry, i) => [entry.id, results[i]]));
-    }, [localEntries, transactions, budgetItem, department]);
+    const configuredTeams = getTeams();
 
-    // Dynamic Sum based on FILTERED entries
+    const proposalMatchByEntryId = useMemo(() => {
+        const results = matchManualEntriesToProposals(
+            localEntries,
+            effectiveProposalTransactions,
+            budgetItem,
+            department,
+            configuredTeams,
+            '품의 없음'
+        );
+        return new Map(localEntries.map((entry, i) => [entry.id, results[i]]));
+    }, [localEntries, effectiveProposalTransactions, budgetItem, department, configuredTeams]);
+
+    const resolutionMatchByEntryId = useMemo(() => {
+        const results = matchManualEntriesToProposals(
+            localEntries,
+            effectiveResolutionTransactions,
+            budgetItem,
+            department,
+            configuredTeams,
+            '결의 없음'
+        );
+        return new Map(localEntries.map((entry, i) => [entry.id, results[i]]));
+    }, [localEntries, effectiveResolutionTransactions, budgetItem, department, configuredTeams]);
+
     const totalAmount = filteredEntries.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const selectionSummary = useMemo(
+        () => computeVisibleSelectionSummary(selectionState.selectedIds, filteredEntries),
+        [selectionState.selectedIds, filteredEntries]
+    );
+
+    const handleRowMouseDown = (e: React.MouseEvent<HTMLTableRowElement>, entry: ManualEntry) => {
+        if (!isSelectableManualEntry(entry)) return;
+        if (!e.ctrlKey && !e.metaKey && !e.shiftKey) return;
+        const target = e.target as HTMLElement;
+        const interactiveInput = target.closest('input, textarea, select') as HTMLElement | null;
+        if (interactiveInput && e.shiftKey && !e.ctrlKey && !e.metaKey && document.activeElement === interactiveInput) {
+            return;
+        }
+        e.preventDefault();
+    };
+
+    const handleRowClick = (e: React.MouseEvent<HTMLTableRowElement>, entry: ManualEntry) => {
+        if (!isSelectableManualEntry(entry)) return;
+        const target = e.target as HTMLElement;
+        if (target.closest('button, a, [data-row-checkbox]')) return;
+
+        const isModifierClick = e.shiftKey || e.ctrlKey || e.metaKey;
+        const interactiveInput = target.closest('input, textarea, select') as HTMLElement | null;
+        if (interactiveInput) {
+            if (!isModifierClick) return;
+            if (e.shiftKey && !e.ctrlKey && !e.metaKey && document.activeElement === interactiveInput) return;
+        }
+
+        if (e.shiftKey) {
+            window.getSelection()?.removeAllRanges();
+            setSelectionState(prev => applyManualRowSelection(prev, filteredEntries, entry.id, 'range'));
+            return;
+        }
+        if (e.ctrlKey || e.metaKey) {
+            setSelectionState(prev => applyManualRowSelection(prev, filteredEntries, entry.id, 'toggle'));
+            return;
+        }
+        setSelectionState(prev => applyManualRowSelection(prev, filteredEntries, entry.id, 'row'));
+    };
+
+    const handleCheckboxCellClick = (e: React.MouseEvent<HTMLElement>, entry: ManualEntry) => {
+        e.stopPropagation();
+        if (!isSelectableManualEntry(entry)) return;
+        if (e.shiftKey) {
+            window.getSelection()?.removeAllRanges();
+            setSelectionState(prev => applyManualRowSelection(prev, filteredEntries, entry.id, 'range'));
+            return;
+        }
+        setSelectionState(prev => applyManualRowSelection(prev, filteredEntries, entry.id, 'checkbox'));
+    };
 
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 font-sans p-[21px]">
-            <div className="bg-white rounded-2xl shadow-2xl budget-manual-modal-container flex flex-col overflow-hidden animate-scale-in w-full max-w-[1280px] max-h-[calc(100vh-89px)]">
-                {/* Header */}
-                <div className="p-[21px] bg-black text-white flex justify-between items-center">
-                    <div>
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 font-sans p-3">
+            <div className="bg-white rounded-2xl shadow-2xl budget-manual-modal-container flex flex-col overflow-hidden animate-scale-in w-full max-w-[1640px] h-[calc(100vh-28px)] max-h-[calc(100vh-28px)]">
+                <div className="px-6 py-4 bg-black text-white flex justify-between items-center shrink-0">
+                    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                         <h3 className="font-black text-2xl tracking-tight">{title}</h3>
-                        <p className="text-gray-400 text-sm mt-1">지출 내역 수기 관리</p>
+                        <span className="text-gray-400 text-sm font-medium">지출 내역 수기 관리</span>
+                        <span
+                            data-testid="modal-doc-counts"
+                            className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-full bg-white/10 text-gray-200"
+                        >
+                            품의 {effectiveProposalTransactions.length.toLocaleString()}건 · 결의 {effectiveResolutionTransactions.length.toLocaleString()}건
+                        </span>
                     </div>
                     <button onClick={handleCloseWithSave} className="text-gray-400 hover:text-white transition-colors"><X size={24} /></button>
                 </div>
 
-                <div className="flex-1 flex flex-col overflow-hidden bg-gray-50">
-                    {/* Summary & Actions */}
-                    <div className="p-[21px] pb-2">
-                        <div className="flex justify-between items-center bg-white p-[21px] rounded-[24px] shadow-sm border border-gray-100 mb-4">
-                            <div>
-                                <span className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1">총 지출액 (현재 목록)</span>
-                                <div className="flex items-baseline gap-1">
-                                    <span className="font-black text-4xl text-gray-900 tracking-tighter transition-all duration-300">
-                                        {totalAmount.toLocaleString()}
-                                    </span>
-                                    <span className="text-sm font-bold text-gray-500">KRW</span>
+                <div className="flex-1 flex flex-col overflow-hidden bg-slate-50">
+                    <div className="px-5 pt-4 pb-2 shrink-0">
+                        <div className="flex flex-wrap justify-between items-center gap-4 bg-white px-5 py-3.5 rounded-2xl shadow-sm border border-gray-100 mb-3">
+                            <div className="flex flex-wrap items-center gap-5">
+                                <div>
+                                    <span className="text-xs font-bold text-gray-400 block mb-0.5">총 지출액 (현재 목록)</span>
+                                    <div className="flex items-baseline gap-1.5">
+                                        <span className="font-black text-3xl md:text-4xl font-mono tabular-nums text-gray-900 tracking-tighter transition-all duration-300">
+                                            {totalAmount.toLocaleString()}
+                                        </span>
+                                        <span className="text-sm font-bold text-gray-500">KRW</span>
+                                    </div>
                                 </div>
+
+                                {selectionSummary.count > 0 && (
+                                    <div
+                                        data-testid="manual-selection-summary"
+                                        className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-950"
+                                    >
+                                        <span className="text-sm md:text-base font-black font-mono tabular-nums tracking-tight">
+                                            선택 {selectionSummary.count.toLocaleString()}건 합계 {selectionSummary.totalAmount.toLocaleString()}원
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectionState(createEmptyManualSelection())}
+                                            className="text-xs font-bold text-blue-700 hover:text-blue-950 px-2 py-0.5 rounded-md bg-white/80 hover:bg-white border border-blue-200 transition-colors"
+                                        >
+                                            선택 해제
+                                        </button>
+                                    </div>
+                                )}
                             </div>
-                            <HButton onClick={handleAdd} variant="primary" className="h-12 px-6 text-base shadow-md hover:shadow-lg transform active:scale-95 transition-all">
-                                <Plus size={20} /> 항목 추가
+                            <HButton onClick={handleAdd} variant="primary" className="h-11 px-5 text-sm md:text-base shadow-md hover:shadow-lg transform active:scale-95 transition-all">
+                                <Plus size={18} /> 항목 추가
                             </HButton>
                         </div>
 
-                        {/* Search Controller */}
-                        <div className="flex gap-3 items-center bg-white p-3 rounded-xl border border-gray-200 shadow-sm">
-                            <div className="flex items-center gap-2 bg-gray-50 px-3 py-2 rounded-lg border border-gray-200">
+                        <div className="flex flex-wrap gap-3 items-center bg-white p-2.5 rounded-xl border border-gray-200 shadow-sm">
+                            <div className="flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200">
                                 <span className="text-xs font-bold text-gray-500 whitespace-nowrap">기간</span>
                                 <input
                                     type="date"
@@ -737,7 +878,7 @@ function ManualEntryModal({
                                 />
                             </div>
 
-                            <div className="flex-1 flex items-center gap-2 bg-gray-50 px-3 py-2 rounded-lg border border-gray-200 focus-within:ring-2 focus-within:ring-black/5 focus-within:border-black transition-all">
+                            <div className="flex-1 min-w-[220px] flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200 focus-within:ring-2 focus-within:ring-black/5 focus-within:border-black transition-all">
                                 <Search size={16} className="text-gray-400" />
                                 <input
                                     type="text"
@@ -755,46 +896,98 @@ function ManualEntryModal({
                         </div>
                     </div>
 
-                    {/* Table List */}
-                    <div className="px-6 pb-6 flex-1 flex flex-col overflow-hidden">
+                    <div className="px-5 pb-4 flex-1 flex flex-col overflow-hidden min-h-0">
                         <div className="bg-white rounded-xl shadow-sm border border-gray-200 manual-budget-table-scroll custom-scrollbar">
                             <table className="w-full text-[11px] md:text-xs text-left border-collapse relative" onPaste={handlePaste}>
-                                <thead className="bg-gray-100 text-gray-600 font-black uppercase tracking-wider border-b border-gray-200 sticky top-0 z-10 transition-colors">
+                                <thead className="bg-gray-100 text-gray-600 font-black border-b border-gray-200 sticky top-0 z-10 transition-colors">
                                     <tr>
-                                        <th className="p-2 border-r border-gray-200 col-date" style={{ width: '120px', minWidth: '120px' }}>날짜 (Date)</th>
-                                        <th className="p-2 border-r border-gray-200 col-writer text-center" style={{ width: '100px', minWidth: '100px' }}>작성자</th>
-                                        <th className="p-2 border-r border-gray-200 col-amount text-right" style={{ width: '140px', minWidth: '140px' }}>금액 (Amount)</th>
-                                        <th className="p-2 border-r border-gray-200 col-desc" style={{ minWidth: '320px' }}>적요 (Description)</th>
-                                        <th className="p-2 border-r border-gray-200 col-crosscheck" style={{ width: '220px', minWidth: '200px' }}>품의 대조</th>
-                                        <th className="p-2 col-action text-center" style={{ width: '48px', minWidth: '48px' }}>
+                                        <th className="p-2 border-r border-gray-200 col-select text-center">
+                                            <button
+                                                type="button"
+                                                role="checkbox"
+                                                aria-label="현재 목록 전체 선택"
+                                                aria-checked={selectionSummary.allVisibleSelected}
+                                                disabled={selectionSummary.selectableVisibleCount === 0}
+                                                data-testid="select-all-manual-entries"
+                                                onClick={() => setSelectionState(prev => toggleSelectAllVisibleManualEntries(prev, filteredEntries))}
+                                                className={`w-4 h-4 mx-auto rounded border flex items-center justify-center transition-colors disabled:opacity-30 disabled:cursor-not-allowed ${
+                                                    selectionSummary.allVisibleSelected
+                                                        ? 'bg-blue-600 border-blue-600 text-white'
+                                                        : 'bg-white border-gray-300 hover:border-blue-500'
+                                                }`}
+                                            >
+                                                {selectionSummary.allVisibleSelected && <Check size={11} strokeWidth={3} />}
+                                            </button>
+                                        </th>
+                                        <th className="p-2 border-r border-gray-200 col-date">날짜</th>
+                                        <th className="p-2 border-r border-gray-200 col-writer text-center">작성자</th>
+                                        <th className="p-2 border-r border-gray-200 col-amount text-right">금액</th>
+                                        <th className="p-2 border-r border-gray-200 col-desc">적요</th>
+                                        <th data-testid="th-proposal-crosscheck" className="p-2 border-r border-gray-200 col-crosscheck">품의 대조</th>
+                                        <th data-testid="th-resolution-crosscheck" className="p-2 border-r border-gray-200 col-crosscheck">지출결의 대조</th>
+                                        <th className="p-2 col-action text-center">
                                             <Trash2 size={12} className="mx-auto opacity-20" />
                                         </th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-200">
                                     {filteredEntries.map(entry => {
-                                        const match = proposalMatchByEntryId.get(entry.id)!;
-                                        const badgeClass =
-                                            match.status === 'matched'
-                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                : match.status === 'other-item' || match.status === 'duplicate'
-                                                    ? 'bg-orange-50 text-orange-700 border-orange-200'
-                                                    : match.status === 'date-only' || match.status === 'amount-only'
-                                                        ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                                        : 'bg-gray-100 text-gray-500 border-gray-200';
+                                        const proposalMatch = proposalMatchByEntryId.get(entry.id)!;
+                                        const resolutionMatch = resolutionMatchByEntryId.get(entry.id)!;
+                                        const selectable = isSelectableManualEntry(entry);
+                                        const isSelected = selectable && selectionState.selectedIds.has(entry.id);
 
                                         return (
-                                        <tr key={entry.id} className={`hover:bg-blue-50/40 transition-colors group ${entry.isPlaceholder ? 'bg-gray-50/30' : ''}`}>
-                                            <td className="p-0 border-r border-gray-200 col-date" style={{ width: '120px', minWidth: '120px' }}>
+                                        <tr
+                                            key={entry.id}
+                                            data-testid={`manual-entry-row-${entry.id}`}
+                                            data-selected={isSelected ? 'true' : 'false'}
+                                            onMouseDown={(e) => handleRowMouseDown(e, entry)}
+                                            onClick={(e) => handleRowClick(e, entry)}
+                                            className={`transition-colors group ${
+                                                isSelected
+                                                    ? 'bg-blue-50/90 hover:bg-blue-100/80 shadow-[inset_3px_0_0_#2563eb]'
+                                                    : entry.isPlaceholder
+                                                        ? 'bg-gray-50/30'
+                                                        : 'hover:bg-blue-50/40 cursor-pointer'
+                                            }`}
+                                        >
+                                            <td
+                                                data-row-checkbox="true"
+                                                onClick={(e) => handleCheckboxCellClick(e, entry)}
+                                                className={`p-1.5 border-r border-gray-200 col-select text-center align-middle ${selectable ? 'cursor-pointer' : ''}`}
+                                            >
+                                                {selectable ? (
+                                                    <button
+                                                        type="button"
+                                                        role="checkbox"
+                                                        aria-label="행 선택"
+                                                        aria-checked={isSelected}
+                                                        data-row-checkbox="true"
+                                                        data-testid={`select-manual-entry-${entry.id}`}
+                                                        onClick={(e) => handleCheckboxCellClick(e, entry)}
+                                                        className={`w-4 h-4 mx-auto rounded border flex items-center justify-center transition-colors ${
+                                                            isSelected
+                                                                ? 'bg-blue-600 border-blue-600 text-white'
+                                                                : 'bg-white border-gray-300 hover:border-blue-500'
+                                                        }`}
+                                                    >
+                                                        {isSelected && <Check size={11} strokeWidth={3} />}
+                                                    </button>
+                                                ) : (
+                                                    <span className="text-gray-200 font-mono text-[10px] select-none">-</span>
+                                                )}
+                                            </td>
+                                            <td className="p-0 border-r border-gray-200 col-date">
                                                 <input
                                                     type="date"
                                                     value={entry.date}
                                                     onChange={(e) => handleChange(entry.id, 'date', e.target.value)}
                                                     onFocus={() => setFocusedCell({ id: entry.id, field: 'date' })}
-                                                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-medium text-gray-700"
+                                                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-mono font-medium text-gray-700"
                                                 />
                                             </td>
-                                            <td className="p-0 border-r border-gray-200 col-writer" style={{ width: '100px', minWidth: '100px' }}>
+                                            <td className="p-0 border-r border-gray-200 col-writer">
                                                 <input
                                                     type="text"
                                                     value={entry.writer}
@@ -803,7 +996,7 @@ function ManualEntryModal({
                                                     className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none text-center font-bold text-gray-600"
                                                 />
                                             </td>
-                                            <td className="p-0 border-r border-gray-200 col-amount bg-gray-50/10" style={{ width: '140px', minWidth: '140px' }}>
+                                            <td className="p-0 border-r border-gray-200 col-amount bg-gray-50/10">
                                                 <input
                                                     type="text"
                                                     value={entry.amount === 0 ? '' : entry.amount.toLocaleString()}
@@ -812,38 +1005,35 @@ function ManualEntryModal({
                                                     }}
                                                     onFocus={() => setFocusedCell({ id: entry.id, field: 'amount' })}
                                                     placeholder="0"
-                                                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none text-right font-mono font-bold text-black"
+                                                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none text-right font-mono tabular-nums font-bold text-black"
                                                 />
                                             </td>
-                                            <td className="p-0 border-r border-gray-200 col-desc" style={{ minWidth: '320px' }}>
+                                            <td className="p-0 border-r border-gray-200 col-desc">
                                                 <input
                                                     type="text"
                                                     value={entry.description}
                                                     onChange={(e) => handleChange(entry.id, 'description', e.target.value)}
                                                     onFocus={() => setFocusedCell({ id: entry.id, field: 'description' })}
                                                     placeholder="내역을 입력하세요..."
-                                                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-medium text-gray-800"
+                                                    className="w-full px-2.5 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-medium text-gray-800"
                                                 />
                                             </td>
-                                            <td className="px-2 py-1.5 border-r border-gray-200 col-crosscheck align-middle" style={{ width: '220px', minWidth: '200px' }}>
-                                                {match.status === 'skipped' ? (
-                                                    <span className="text-gray-300 px-1 text-center block font-mono">-</span>
-                                                ) : (
-                                                    <div className="flex items-center gap-1.5 min-w-0">
-                                                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border shrink-0 ${badgeClass}`}>
-                                                            {match.badgeText}
-                                                        </span>
-                                                        {match.detailText && (
-                                                            <span className="text-[11px] text-gray-600 truncate font-medium" title={match.detailText}>
-                                                                {match.detailText}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                )}
+                                            <td
+                                                data-testid={`proposal-crosscheck-${entry.id}`}
+                                                className="px-2 py-1.5 border-r border-gray-200 col-crosscheck align-middle"
+                                            >
+                                                {renderCrosscheckCell(proposalMatch)}
                                             </td>
-                                            <td className="p-1 col-action text-center align-middle" style={{ width: '48px', minWidth: '48px' }}>
+                                            <td
+                                                data-testid={`resolution-crosscheck-${entry.id}`}
+                                                className="px-2 py-1.5 border-r border-gray-200 col-crosscheck align-middle"
+                                            >
+                                                {renderCrosscheckCell(resolutionMatch)}
+                                            </td>
+                                            <td className="p-1 col-action text-center align-middle">
                                                 {!entry.isPlaceholder && (
                                                     <button
+                                                        type="button"
                                                         onClick={() => handleDelete(entry.id)}
                                                         className="p-1 text-gray-300 hover:text-red-500 transition-all transform hover:scale-125 rounded-md hover:bg-red-50"
                                                         title="삭제"
@@ -857,7 +1047,7 @@ function ManualEntryModal({
                                     })}
                                     {filteredEntries.length === 0 && (
                                         <tr>
-                                            <td colSpan={6} className="p-12 text-center text-gray-300 bg-white">
+                                            <td colSpan={8} className="p-12 text-center text-gray-300 bg-white">
                                                 <div className="flex flex-col items-center justify-center gap-3">
                                                     <Search size={32} className="opacity-10" />
                                                     <p className="font-bold text-gray-400 text-sm">일치하는 내역이 없습니다.</p>
@@ -871,7 +1061,7 @@ function ManualEntryModal({
                     </div>
                 </div>
 
-                <div className="p-[21px] border-t border-gray-100 bg-white flex items-center justify-between z-20 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
+                <div className="px-6 py-3.5 border-t border-gray-100 bg-white flex items-center justify-between z-20 shrink-0 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
                     <div className="flex items-center gap-2 text-[11px] font-bold">
                         {isAutoSaving ? (
                             <div className="flex items-center gap-1.5 text-blue-500 animate-pulse">
@@ -1961,11 +2151,12 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const proposalsBySameCell = useMemo(() => {
         const map = new Map<string, BudgetTransaction[]>();
         transactions.forEach(t => {
+            if (t.type === '수기입력' || resolveTransactionDocType(t, budgetDocType) !== 'proposal') return;
             const key = sameCellProposalKey(t);
             map.set(key, [...(map.get(key) || []), t]);
         });
         return map;
-    }, [transactions]);
+    }, [transactions, budgetDocType]);
 
     const isEnteredInPlan = (t: BudgetTransaction, plan: BudgetPlan) =>
         isProposalEntered(t, plan.manualEntries || [], proposalsBySameCell.get(sameCellProposalKey(t)) || []);
@@ -2038,7 +2229,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         );
     };
 
-    const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const handleFileUpload = async (
+        e: React.ChangeEvent<HTMLInputElement>,
+        uploadDocType: BudgetDocType = budgetDocType
+    ) => {
         const file = e.target.files?.[0];
         if (!file) return;
 
@@ -2051,7 +2245,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             const jsonData = XLSX.utils.sheet_to_json(sheet, { header: 1 }) as unknown[][];
             const parsed = parseBudgetUploadRows(
                 jsonData,
-                budgetDocType,
+                uploadDocType,
                 (projectName, budgetItem) => inferDepartmentFromText(projectName, budgetItem, configuredTeams)
             );
 
@@ -2065,15 +2259,22 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             }
 
             const newTransactions = parsed.transactions;
+            const uploadLabels = getBudgetDocLabels(uploadDocType);
 
             if (newTransactions.length === 0) {
-                showToast(docLabels.emptyUploadToast);
+                showToast(uploadLabels.emptyUploadToast);
                 return;
             }
 
             const prevTransactions = transactions;
             const prevUploadDate = uploadDate;
-            const { merged, replacedYears, keptCount } = mergeTransactionsByYear(transactions, newTransactions, getTransactionYear);
+            const { merged, replacedYears, keptCount } = mergeTransactionsByYear(
+                transactions,
+                newTransactions,
+                getTransactionYear,
+                uploadDocType,
+                budgetDocType
+            );
             const nowLabel = new Date().toLocaleString('ko-KR');
             const nextUploadLabel = `${nowLabel} (업로더: ${currentUser.name})`;
 
@@ -2096,7 +2297,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 }).catch(() => {});
             }
 
-            if (isResolution) {
+            if (isResolution && uploadDocType === 'resolution') {
                 const targetYearTx = newTransactions.filter(t => getTransactionYear(t) === selectedYear);
                 const summarySource = targetYearTx.length > 0 ? targetYearTx : newTransactions;
                 const uploadClassification = classifyResolutionTransactions(
@@ -2116,7 +2317,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     )
                 );
             } else {
-                showToast(`${newTransactions.length}건을 불러왔습니다 (${replacedYears.join(', ')}년 교체, 기존 ${keptCount}건 유지).`);
+                const docName = uploadDocType === 'resolution' ? '지출결의' : '품의';
+                showToast(`${docName} ${newTransactions.length}건을 불러왔습니다 (${replacedYears.join(', ')}년 교체, 기존 ${keptCount}건 유지).`);
             }
 
         } catch (error) {
@@ -2138,6 +2340,18 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
     const yearOptions = useMemo(() => availableYears(transactions, budgetPlans), [transactions, budgetPlans]);
     const yearTransactions = useMemo(() => transactions.filter(t => getTransactionYear(t) === selectedYear), [transactions, selectedYear]);
+    const yearProposalTransactions = useMemo(
+        () => yearTransactions.filter(t => t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'proposal'),
+        [yearTransactions, budgetDocType]
+    );
+    const yearResolutionTransactions = useMemo(
+        () => yearTransactions.filter(t => t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'resolution'),
+        [yearTransactions, budgetDocType]
+    );
+    const yearHistoryTransactions = useMemo(
+        () => yearTransactions.filter(t => t.type === '수기입력' || resolveTransactionDocType(t, budgetDocType) === budgetDocType),
+        [yearTransactions, budgetDocType]
+    );
     const selectedYearPlans = useMemo(() => (Object.values(budgetPlans) as BudgetPlan[]).filter(p => getPlanYear(p) === selectedYear), [budgetPlans, selectedYear]);
     const yearManualEntryCount = useMemo(() => countManualEntriesForYear(budgetPlans, selectedYear), [budgetPlans, selectedYear]);
     const reconcileResult = useMemo(
@@ -2155,9 +2369,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
     const yearClassification = useMemo(
         () => isResolution
-            ? classifyResolutionTransactions(yearTransactions, hierarchyData, itemMappings, configuredTeams)
+            ? classifyResolutionTransactions(yearResolutionTransactions, hierarchyData, itemMappings, configuredTeams)
             : null,
-        [isResolution, yearTransactions, hierarchyData, itemMappings, configuredTeams]
+        [isResolution, yearResolutionTransactions, hierarchyData, itemMappings, configuredTeams]
     );
 
     const visibleUnclassified = useMemo(
@@ -2355,14 +2569,16 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 }))
             );
 
-        // Decide source data based on active tab
+        const primaryTransactions = transactions.filter(
+            t => t.type === '수기입력' || resolveTransactionDocType(t, budgetDocType) === budgetDocType
+        );
         let allData: BudgetTransaction[] = [];
         if (activeTab === 'history') {
-            allData = transactions;
+            allData = primaryTransactions;
         } else if (activeTab === 'manual') {
             allData = manualTrans;
         } else {
-            allData = [...transactions, ...manualTrans];
+            allData = [...primaryTransactions, ...manualTrans];
         }
 
         let data = allData.filter(t => {
@@ -2409,7 +2625,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         }
 
         return data;
-    }, [transactions, budgetPlans, filter, historySearch, sortConfig, activeTab, selectedYear, isResolution, yearClassification, configuredTeams]);
+    }, [transactions, budgetPlans, filter, historySearch, sortConfig, activeTab, selectedYear, isResolution, budgetDocType, yearClassification, configuredTeams]);
 
     const budgetItemOptions = useMemo(() => {
         return Array.from(new Set(transactions.map(t => normalizeBudgetItem(t.budgetItem)))).filter(Boolean).sort();
@@ -2431,8 +2647,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
             const itemTransactions = isResolution && yearClassification
                 ? (yearClassification.matchedByItemId.get(item.id) || [])
-                : transactions.filter(t =>
-                    getTransactionYear(t) === selectedYear &&
+                : yearProposalTransactions.filter(t =>
                     normalizeBudgetItem(t.budgetItem) === normName &&
                     normalizeDepartmentName(t.department, configuredTeams) === normalizedDept
                 );
@@ -2574,7 +2789,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         });
 
         return flatList;
-    }, [hierarchyData, transactions, filter.department, budgetPlans, expandedRowKeys, customGroupNames, selectedYear, budgetDocType, isResolution, yearClassification, configuredTeams]);
+    }, [hierarchyData, yearProposalTransactions, filter.department, budgetPlans, expandedRowKeys, customGroupNames, selectedYear, budgetDocType, isResolution, yearClassification, configuredTeams]);
 
     // Selection Logic
     const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2899,8 +3114,14 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 md:gap-3 w-full md:w-auto justify-end">
-                        <div className="flex flex-col items-end mr-2">
+                    <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
+                        <div className="flex flex-col items-end gap-1 mr-1">
+                            <span
+                                data-testid="budget-doc-counts"
+                                className="px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 text-slate-800 text-xs font-bold font-mono tabular-nums whitespace-nowrap"
+                            >
+                                품의 {yearProposalTransactions.length.toLocaleString()}건 · 결의 {yearResolutionTransactions.length.toLocaleString()}건
+                            </span>
                             {isLoadingData ? (
                                 <span className="flex items-center gap-1 text-blue-600 text-xs font-bold">
                                     <span className="w-1.5 h-1.5 bg-blue-600 rounded-full animate-pulse"></span>
@@ -2908,7 +3129,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 </span>
                             ) : (
                                 uploadDate && (
-                                    <span className="text-[10px] md:text-xs font-bold text-gray-500 text-right">
+                                    <span className="text-[10px] md:text-[11px] font-bold text-gray-500 text-right">
                                         Last Update: <span className="text-black">{uploadDate}</span>
                                     </span>
                                 )
@@ -2922,9 +3143,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 disabled={isClearingTransactions || isLoading || isLoadingData}
                                 onClick={handleClearYearTransactions}
                                 title={`${selectedYear}년 예산 내역 초기화`}
-                                className="px-3 py-2 md:px-4 md:py-3 bg-red-50 text-red-600 text-[10px] md:text-xs font-bold rounded-lg hover:bg-red-100 transition-all flex items-center gap-1.5 disabled:opacity-50"
+                                className="px-3 py-2 md:px-3.5 md:py-2.5 bg-red-50 text-red-600 text-[10px] md:text-xs font-bold rounded-lg hover:bg-red-100 transition-all flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
                             >
-                                <Trash2 size={16} />
+                                <Trash2 size={15} />
                                 <span>{isClearingTransactions ? '초기화 중...' : 'CLEAR'}</span>
                             </button>
                         )}
@@ -2945,26 +3166,48 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     XLSX.writeFile(workbook, docLabels.sampleFileName);
                                     showToast(docLabels.sampleDownloadToast);
                                 }}
-                                className="px-3 py-2 md:px-4 md:py-3 bg-white border border-gray-200 text-gray-700 font-bold text-xs md:text-sm rounded-lg hover:bg-gray-50 transition-all flex items-center gap-1.5 whitespace-nowrap"
+                                className="px-3 py-2 md:px-3.5 md:py-2.5 bg-white border border-gray-200 text-gray-700 font-bold text-xs rounded-lg hover:bg-gray-50 transition-all flex items-center gap-1.5 whitespace-nowrap"
                                 title={docLabels.sampleButtonTitle}
                             >
-                                <Download size={16} />
-                                <span>샘플 양식 다운로드</span>
+                                <Download size={15} />
+                                <span>샘플 양식</span>
                             </button>
                         )}
 
-                        {canEditBudget && <label className="group relative overflow-hidden rounded-lg bg-black px-4 py-2 md:px-6 md:py-3 text-white font-bold text-xs md:text-sm transition-all hover:bg-gray-800 hover:shadow-lg cursor-pointer flex items-center gap-2">
-                            <Upload size={16} className="md:w-[18px] md:h-[18px]" />
-                            <span>UPLOAD</span>
-                            <div className="absolute inset-0 bg-white/10 translate-y-full group-hover:translate-y-0 transition-transform duration-300" />
-                            <input
-                                type="file"
-                                accept=".xlsx, .xls"
-                                onChange={handleFileUpload}
-                                className="hidden"
-                                disabled={isLoading || isLoadingData}
-                            />
-                        </label>}
+                        {canEditBudget && (
+                            <>
+                                <label
+                                    data-testid="upload-proposal-button"
+                                    className="group relative overflow-hidden rounded-lg bg-black px-3.5 py-2 md:px-4 md:py-2.5 text-white font-bold text-xs transition-all hover:bg-gray-800 hover:shadow-md cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                                >
+                                    <Upload size={15} />
+                                    <span>품의 업로드</span>
+                                    <input
+                                        type="file"
+                                        data-testid="upload-proposal-input"
+                                        accept=".xlsx, .xls"
+                                        onChange={(e) => handleFileUpload(e, 'proposal')}
+                                        className="hidden"
+                                        disabled={isLoading || isLoadingData}
+                                    />
+                                </label>
+                                <label
+                                    data-testid="upload-resolution-button"
+                                    className="group relative overflow-hidden rounded-lg bg-slate-800 px-3.5 py-2 md:px-4 md:py-2.5 text-white font-bold text-xs transition-all hover:bg-slate-700 hover:shadow-md cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                                >
+                                    <Upload size={15} />
+                                    <span>지출결의 업로드</span>
+                                    <input
+                                        type="file"
+                                        data-testid="upload-resolution-input"
+                                        accept=".xlsx, .xls"
+                                        onChange={(e) => handleFileUpload(e, 'resolution')}
+                                        className="hidden"
+                                        disabled={isLoading || isLoadingData}
+                                    />
+                                </label>
+                            </>
+                        )}
                     </div>
                 </div>
 
@@ -2997,7 +3240,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             }}
                             className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'history' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
                         >
-                            {docLabels.historyTab} <span className="ml-1 opacity-50 text-[10px]">({yearTransactions.length.toLocaleString()})</span>
+                            {docLabels.historyTab} <span className="ml-1 opacity-50 text-[10px]">({yearHistoryTransactions.length.toLocaleString()})</span>
                         </button>
                         {!isResolution && (
                             <>
@@ -3292,7 +3535,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                     <th className="px-4 py-3 text-right font-bold text-gray-500 whitespace-nowrap w-[12%]">지출액</th>
                                                     <th className="px-4 py-3 text-right font-bold text-gray-500 whitespace-nowrap w-[12%]">잔액</th>
                                                     <th className="px-4 py-3 text-center font-bold text-gray-500 whitespace-nowrap w-[8%]">집행률</th>
-                                                    {!isResolution && <th className="px-4 py-3 text-center font-bold text-gray-500 whitespace-nowrap w-[6%]">관리</th>}
+                                                    <th className="px-4 py-3 text-center font-bold text-gray-500 whitespace-nowrap w-[6%]">관리</th>
                                                     <th className="px-4 py-3 text-right font-bold text-gray-400 text-xs w-[6%]">1Q</th>
                                                     <th className="px-4 py-3 text-right font-bold text-gray-400 text-xs w-[6%]">2Q</th>
                                                     <th className="px-4 py-3 text-right font-bold text-gray-400 text-xs w-[6%]">3Q</th>
@@ -3310,7 +3553,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                             <td className="px-4 py-4"><div className="h-4 bg-gray-50 rounded w-full" /></td>
                                                             <td className="px-4 py-4"><div className="h-4 bg-gray-50 rounded w-full" /></td>
                                                             <td className="px-4 py-4 text-center"><div className="h-4 bg-gray-50 rounded w-8 mx-auto" /></td>
-                                                            {!isResolution && <td className="px-4 py-4 text-center"><div className="h-6 bg-gray-50 rounded w-6 mx-auto" /></td>}
+                                                            <td className="px-4 py-4 text-center"><div className="h-6 bg-gray-50 rounded w-6 mx-auto" /></td>
                                                             <td className="px-4 py-4"><div className="h-4 bg-gray-50 rounded w-full opacity-50" /></td>
                                                             <td className="px-4 py-4"><div className="h-4 bg-gray-50 rounded w-full opacity-50" /></td>
                                                             <td className="px-4 py-4"><div className="h-4 bg-gray-50 rounded w-full opacity-50" /></td>
@@ -3353,6 +3596,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                     미분류
                                                                 </span>
                                                             </td>
+                                                            <td className="px-4 py-3 text-center font-mono text-gray-400">-</td>
                                                             <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q1.toLocaleString()}</td>
                                                             <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q2.toLocaleString()}</td>
                                                             <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q3.toLocaleString()}</td>
@@ -3466,19 +3710,19 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                     {(row.ratio || 0).toFixed(1)}%
                                                                 </span>
                                                             </td>
-                                                            {!isResolution && (
-                                                                <td className="px-4 py-3 text-center">
-                                                                    {!isGroup && !isHierarchyEditMode && (
-                                                                        <button 
-                                                                            onClick={() => setModalState({ isOpen: true, department: row.dept, budgetItem: row.originalName, seedAmount: row.ownAmount })}
-                                                                            className="p-1.5 rounded-md text-red-500 hover:bg-red-50 active:scale-95 transition-all shadow-sm border border-red-100 bg-white mx-auto flex items-center justify-center"
-                                                                            title="품의내역 작성/수정"
-                                                                        >
-                                                                            <Edit2 size={14} />
-                                                                        </button>
-                                                                    )}
-                                                                </td>
-                                                            )}
+                                                            <td className="px-4 py-3 text-center">
+                                                                {!isGroup && !isHierarchyEditMode && (
+                                                                    <button
+                                                                        type="button"
+                                                                        data-testid={`open-manual-modal-${row.dept}-${row.originalName}`}
+                                                                        onClick={() => setModalState({ isOpen: true, department: row.dept, budgetItem: row.originalName, seedAmount: row.ownAmount })}
+                                                                        className="p-1.5 rounded-md text-red-500 hover:bg-red-50 active:scale-95 transition-all shadow-sm border border-red-100 bg-white mx-auto flex items-center justify-center"
+                                                                        title="지출 내역 수기 관리"
+                                                                    >
+                                                                        <Edit2 size={14} />
+                                                                    </button>
+                                                                )}
+                                                            </td>
                                                             <td className="px-4 py-3 text-right font-mono text-gray-400 text-xs">{(row.q1 || 0).toLocaleString()}</td>
                                                             <td className="px-4 py-3 text-right font-mono text-gray-400 text-xs">{(row.q2 || 0).toLocaleString()}</td>
                                                             <td className="px-4 py-3 text-right font-mono text-gray-400 text-xs">{(row.q3 || 0).toLocaleString()}</td>
@@ -3492,7 +3736,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                     </>
                                                 ) : (
                                                     <tr>
-                                                        <td colSpan={isResolution ? 10 : 11} className="py-24 text-center">
+                                                        <td colSpan={11} className="py-24 text-center">
                                                             <div className="flex flex-col items-center justify-center text-gray-400">
                                                                 <Calculator size={48} className="mb-4 opacity-20" />
                                                                 <p className="text-xl font-black text-gray-800">조회된 예산 항목이 없습니다.</p>
@@ -3853,7 +4097,6 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 </div>
                             </HCard>
 
-                            {/* Transaction Modal */}
                             {transactionModalOpen && (
                                 <ManualEntryModal
                                     isOpen={transactionModalOpen}
@@ -3865,6 +4108,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     }}
                                     currentUser={currentUser}
                                     transactions={yearTransactions}
+                                    proposalTransactions={yearProposalTransactions}
+                                    resolutionTransactions={yearResolutionTransactions}
                                     singleEntryMode
                                 />
                             )}
@@ -3884,6 +4129,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 onSave={handleManualEntrySave}
                                 currentUser={currentUser}
                                 transactions={yearTransactions}
+                                proposalTransactions={yearProposalTransactions}
+                                resolutionTransactions={yearResolutionTransactions}
                                 budgetItem={modalState.budgetItem}
                                 department={modalState.department}
                             />

@@ -9,6 +9,17 @@
  */
 
 import type { BudgetTransaction } from '../../types';
+import type { BudgetDocType } from '../../services/orgConfig';
+
+export function resolveTransactionDocType(
+    transaction: { sourceDocType?: unknown } | null | undefined,
+    fallbackDocType: BudgetDocType = 'proposal'
+): BudgetDocType {
+    if (transaction?.sourceDocType === 'proposal' || transaction?.sourceDocType === 'resolution') {
+        return transaction.sourceDocType;
+    }
+    return fallbackDocType === 'resolution' ? 'resolution' : 'proposal';
+}
 
 /** 연도가 없는 옛 계획 키를 읽을 때 기본으로 취급하는 연도 (2026년 데이터). */
 export const LEGACY_PLAN_YEAR = 2026;

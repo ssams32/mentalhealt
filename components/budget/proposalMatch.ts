@@ -60,7 +60,8 @@ export function matchManualEntryToProposal(
     budgetItem?: string,
     department?: string,
     usedProposals?: Set<BudgetTransaction>,
-    configuredTeams: string[] = []
+    configuredTeams: string[] = [],
+    noMatchBadgeText: string = '품의 없음'
 ): ProposalMatchResult {
     if (!entry) {
         return {
@@ -206,10 +207,9 @@ export function matchManualEntryToProposal(
         };
     }
 
-    // 4. 일치 없음
     return {
         status: 'no-match',
-        badgeText: '품의 없음',
+        badgeText: noMatchBadgeText,
         detailText: '',
         matchedCount: 0
     };
@@ -284,7 +284,8 @@ export function matchManualEntriesToProposals(
     transactions: BudgetTransaction[],
     budgetItem?: string,
     department?: string,
-    configuredTeams: string[] = []
+    configuredTeams: string[] = [],
+    noMatchBadgeText: string = '품의 없음'
 ): ProposalMatchResult[] {
     const usedProposals = new Set<BudgetTransaction>();
     const results: ProposalMatchResult[] = [];
@@ -292,7 +293,15 @@ export function matchManualEntriesToProposals(
         .map((entry, index) => ({ entry, index }))
         .sort((a, b) => a.entry.date.localeCompare(b.entry.date) || a.index - b.index)
         .forEach(({ entry, index }) => {
-            const result = matchManualEntryToProposal(entry, transactions, budgetItem, department, usedProposals, configuredTeams);
+            const result = matchManualEntryToProposal(
+                entry,
+                transactions,
+                budgetItem,
+                department,
+                usedProposals,
+                configuredTeams,
+                noMatchBadgeText
+            );
             if (result.status === 'matched' && result.matchedProposal) usedProposals.add(result.matchedProposal);
             results[index] = result;
         });

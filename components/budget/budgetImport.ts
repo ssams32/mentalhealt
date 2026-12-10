@@ -23,18 +23,37 @@ export function parseApprovalDate(approvalNo: string): string {
     return isCalendarDate ? `${year}-${month}-${day}` : '';
 }
 
-/**
- * Merges an uploaded proposal list into the stored one: only the years present in `incoming` are replaced.
- * Other years and hand-added rows (type '수기입력') are kept.
- */
-export function mergeTransactionsByYear<T extends { type: string }>(
+export function resolveTransactionDocType(
+    transaction: { sourceDocType?: unknown } | null | undefined,
+    fallbackDocType: BudgetDocType = 'proposal'
+): BudgetDocType {
+    if (transaction?.sourceDocType === 'proposal' || transaction?.sourceDocType === 'resolution') {
+        return transaction.sourceDocType;
+    }
+    return fallbackDocType === 'resolution' ? 'resolution' : 'proposal';
+}
+
+export function mergeTransactionsByYear<T extends { type: string; sourceDocType?: BudgetDocType }>(
     existing: T[],
     incoming: T[],
-    getYear: (t: T) => number
+    getYear: (t: T) => number,
+    uploadDocType?: BudgetDocType,
+    fallbackDocType: BudgetDocType = 'proposal'
 ): { merged: T[]; replacedYears: number[]; keptCount: number } {
     const replacedYears = Array.from(new Set(incoming.map(getYear))).sort((a, b) => a - b);
-    const kept = existing.filter(t => t.type === '수기입력' || !replacedYears.includes(getYear(t)));
-    return { merged: [...incoming, ...kept], replacedYears, keptCount: kept.length };
+    if (!uploadDocType) {
+        const kept = existing.filter(t => t.type === '수기입력' || !replacedYears.includes(getYear(t)));
+        return { merged: [...incoming, ...kept], replacedYears, keptCount: kept.length };
+    }
+    const kept = existing
+        .filter(t => {
+            if (t.type === '수기입력') return true;
+            if (resolveTransactionDocType(t, fallbackDocType) !== uploadDocType) return true;
+            return !replacedYears.includes(getYear(t));
+        })
+        .map(t => (t.type === '수기입력' || t.sourceDocType ? t : { ...t, sourceDocType: resolveTransactionDocType(t, fallbackDocType) }));
+    const taggedIncoming = incoming.map(t => (t.sourceDocType === uploadDocType ? t : { ...t, sourceDocType: uploadDocType }));
+    return { merged: [...taggedIncoming, ...kept], replacedYears, keptCount: kept.length };
 }
 
 export interface GridEntry {
@@ -303,7 +322,7 @@ export function parseBudgetUploadRows(
 
         const safeApprovalId = approvalNo.replace(/[/%?#\\]/g, '_');
         transactions.push({
-            id: `trans_${safeApprovalId}_${i}`,
+            id: `trans_${docType}_${safeApprovalId}_${i}`,
             approvalNo,
             type: readCell(row, idx.type),
             description: desc,
@@ -322,6 +341,7 @@ export function parseBudgetUploadRows(
             quarter,
             vendor,
             department: dept,
+            sourceDocType: docType,
         });
     }
 

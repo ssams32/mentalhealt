@@ -577,13 +577,13 @@ export interface BudgetTransaction {
     approvalStatus: string; // 승인(결재)
     writer: string; // 작성자
 
-    // 파생 데이터
-    date: string; // 작성일 (YYYY-MM-DD)
+    date: string;
     year: number;
     month: number;
     quarter: number;
-    vendor: string; // 거래처
-    department: string; // 부서명
+    vendor: string;
+    department: string;
+    sourceDocType?: 'proposal' | 'resolution';
 }
 
 export interface BudgetFilter {
