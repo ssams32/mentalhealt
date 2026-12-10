@@ -15,6 +15,8 @@ export interface ManualBudgetEntryLike {
     description?: string;
     isPlaceholder?: boolean;
     approvalNo?: string;
+    sourceApprovalNo?: string;
+    sourceProposalId?: string;
 }
 
 export interface BudgetPlanWithManual extends BudgetPlanLike {

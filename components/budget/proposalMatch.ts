@@ -11,6 +11,8 @@ export interface ManualEntryLike {
     description?: string;
     isPlaceholder?: boolean;
     approvalNo?: string;
+    sourceApprovalNo?: string;
+    sourceProposalId?: string;
 }
 
 export type ProposalMatchStatus =
@@ -317,8 +319,28 @@ export function isProposalEntered(
     manualEntries: ManualEntryLike[],
     sameCellProposals: BudgetTransaction[]
 ): boolean {
+    const populatedEntries = manualEntries.filter(e => {
+        if (!e || e.isPlaceholder) return false;
+        const amt = Number(e.amount) || 0;
+        const descEmpty = !e.description || e.description.trim() === '';
+        return amt !== 0 || !descEmpty;
+    });
+    if (t.id && populatedEntries.some(e => e.sourceProposalId && e.sourceProposalId.trim() === t.id)) {
+        return true;
+    }
+    const trimmedAppNo = t.approvalNo.trim();
+    if (
+        trimmedAppNo !== '' &&
+        sameCellProposals.filter(p => p.approvalNo.trim() === trimmedAppNo).length <= 1 &&
+        populatedEntries.some(e => (e.sourceApprovalNo || '').trim() === trimmedAppNo)
+    ) {
+        return true;
+    }
     const isTaggedWith = (e: ManualEntryLike, p: BudgetTransaction) =>
-        p.approvalNo.trim() !== '' && (e.description || '').includes(`[${p.approvalNo.trim()}]`);
+        p.approvalNo.trim() !== '' && (
+            (e.description || '').includes(`[${p.approvalNo.trim()}]`) ||
+            (e.sourceApprovalNo || '').trim() === p.approvalNo.trim()
+        );
     const matchingEntries = manualEntries.filter(e => findManualEntryForProposal(t, [e]) !== null);
     if (matchingEntries.some(e => isTaggedWith(e, t))) return true;
 

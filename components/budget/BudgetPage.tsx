@@ -24,6 +24,11 @@ import {
 } from './manualEntrySelection';
 import type { ManualSelectionState } from './manualEntrySelection';
 import {
+    buildProposalImportCandidates,
+    getImportedProposalApprovalNo,
+    importProposalsIntoManualEntries,
+} from './manualProposalImport';
+import {
     moveNode,
     rollupAmount,
     balanceAndRatio,
@@ -127,7 +132,7 @@ export interface BudgetItem {
     isFolder?: boolean;
 }
 
-interface ManualEntry {
+export interface ManualEntry {
     id: string;
     date: string;
     writer: string;
@@ -135,6 +140,8 @@ interface ManualEntry {
     description: string;
     isPlaceholder?: boolean;
     approvalNo?: string;
+    sourceApprovalNo?: string;
+    sourceProposalId?: string;
 }
 
 interface BudgetPlan {
@@ -384,7 +391,7 @@ function renderCrosscheckCell(match: ProposalMatchResult) {
                     ? 'bg-amber-50 text-amber-700 border-amber-200'
                     : 'bg-slate-100 text-slate-600 border-slate-200';
     return (
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 max-w-[208px]">
             <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border shrink-0 ${badgeClass}`}>
                 {match.badgeText}
             </span>
@@ -397,7 +404,7 @@ function renderCrosscheckCell(match: ProposalMatchResult) {
     );
 }
 
-function ManualEntryModal({
+export function ManualEntryModal({
     isOpen,
     onClose,
     title,
@@ -409,7 +416,12 @@ function ManualEntryModal({
     resolutionTransactions,
     budgetItem,
     department,
-    singleEntryMode = false
+    year,
+    otherYearEntries = [],
+    configuredTeams: configuredTeamsProp,
+    fallbackDocType = 'proposal',
+    singleEntryMode = false,
+    initialImportOpen = false,
 }: {
     isOpen: boolean;
     onClose: () => void;
@@ -422,12 +434,35 @@ function ManualEntryModal({
     resolutionTransactions?: BudgetTransaction[];
     budgetItem?: string;
     department?: string;
+    year?: number;
+    otherYearEntries?: ManualEntry[];
+    configuredTeams?: string[];
+    fallbackDocType?: BudgetDocType;
     singleEntryMode?: boolean;
+    initialImportOpen?: boolean;
 }) {
     const effectiveProposalTransactions = proposalTransactions ?? transactions;
     const effectiveResolutionTransactions = resolutionTransactions ?? [];
-    const [localEntries, setLocalEntries] = useState<ManualEntry[]>([]);
+    const [localEntries, setLocalEntries] = useState<ManualEntry[]>(() => {
+        if (!isOpen) return [];
+        const populated = entries
+            .map(e => ({ ...e }))
+            .filter(e => !e.isPlaceholder || (e.amount !== 0 || (e.description || '').trim() !== ''));
+        const sorted = [...populated].sort((a, b) => b.date.localeCompare(a.date));
+        const placeholders = Array.from({ length: 5 }).map((_, i) => ({
+            id: `empty_init_${i}`,
+            date: todayKST(),
+            writer: currentUser.name,
+            amount: 0,
+            description: '',
+            isPlaceholder: true,
+        }));
+        return [...placeholders, ...sorted];
+    });
     const [selectionState, setSelectionState] = useState<ManualSelectionState>(() => createEmptyManualSelection());
+    const [isImportOpen, setIsImportOpen] = useState<boolean>(initialImportOpen);
+    const [importSearchTerm, setImportSearchTerm] = useState('');
+    const [selectedProposalIds, setSelectedProposalIds] = useState<Set<string>>(() => new Set());
     const [isSavingLocal, setIsSavingLocal] = useState(false);
     const [isAutoSaving, setIsAutoSaving] = useState(false);
     const [lastSaved, setLastSaved] = useState<Date | null>(null);
@@ -448,6 +483,8 @@ function ManualEntryModal({
                     amount: Number(e.amount) || 0,
                     description: (e.description || '').trim(),
                     approvalNo: e.approvalNo ?? '',
+                    sourceApprovalNo: e.sourceApprovalNo ?? '',
+                    sourceProposalId: e.sourceProposalId ?? '',
                 }))
         );
 
@@ -456,15 +493,9 @@ function ManualEntryModal({
     const [endDate, setEndDate] = useState('');
     const [focusedCell, setFocusedCell] = useState<{ id: string, field: keyof ManualEntry } | null>(null);
 
-    // Ensure at least 5 rows for Excel-like experience
-    const padEntries = (entries: ManualEntry[]) => {
-        // 1. Filter out all empty rows (placeholders with 0 amount/empty description)
-        const populated = entries.filter(e => !e.isPlaceholder || (e.amount !== 0 || e.description.trim() !== ''));
-        
-        // 2. Sort by date DESC (Recent first)
+    const padEntries = (rawEntries: ManualEntry[]) => {
+        const populated = rawEntries.filter(e => !e.isPlaceholder || (e.amount !== 0 || (e.description || '').trim() !== ''));
         const sorted = [...populated].sort((a, b) => b.date.localeCompare(a.date));
-        
-        // 3. Add exactly 5 empty rows
         const placeholders = Array.from({ length: 5 }).map((_, i) => ({
             id: `empty_${Date.now()}_${i}`,
             date: todayKST(),
@@ -473,7 +504,6 @@ function ManualEntryModal({
             description: '',
             isPlaceholder: true
         }));
-        
         return [...placeholders, ...sorted];
     };
 
@@ -536,7 +566,6 @@ function ManualEntryModal({
         }
     };
 
-    // Use a ref to track if the modal was just opened to prevent loops
     const initialLoadDone = useRef(false);
 
     useEffect(() => {
@@ -544,6 +573,9 @@ function ManualEntryModal({
             const padded = padEntries(entries.map(e => ({ ...e })));
             setLocalEntries(padded);
             setSelectionState(createEmptyManualSelection());
+            setIsImportOpen(initialImportOpen);
+            setImportSearchTerm('');
+            setSelectedProposalIds(new Set());
             baselineSerializedRef.current = serializeEntriesForDirtyCheck(padded);
             isCancelledRef.current = false;
             setSearchTerm('');
@@ -555,6 +587,9 @@ function ManualEntryModal({
             initialLoadDone.current = false;
             setLastSaved(null);
             setSelectionState(createEmptyManualSelection());
+            setIsImportOpen(false);
+            setImportSearchTerm('');
+            setSelectedProposalIds(new Set());
         }
     }, [isOpen, entries]);
 
@@ -612,7 +647,7 @@ function ManualEntryModal({
 
     const handleDelete = (id: string) => {
         if (!window.confirm('정말 삭제하시겠습니까?')) return;
-        setLocalEntries(localEntries.filter(e => e.id !== id));
+        setLocalEntries(prev => prev.filter(e => e.id !== id));
         setSelectionState(prev => removeIdFromManualSelection(prev, id));
     };
 
@@ -715,36 +750,124 @@ function ManualEntryModal({
                     const term = searchTerm.toLowerCase();
                     const writer = (entry.writer || '').toLowerCase();
                     const desc = (entry.description || '').toLowerCase();
-                    return writer.includes(term) || desc.includes(term);
+                    const sourceNo = (entry.sourceApprovalNo || '').toLowerCase();
+                    return writer.includes(term) || desc.includes(term) || sourceNo.includes(term);
                 }
                 return true;
             })
             .sort((a, b) => {
-                // Placeholders at the end
                 const aIsBlank = a.isPlaceholder && !a.description && a.amount === 0;
                 const bIsBlank = b.isPlaceholder && !b.description && b.amount === 0;
 
                 if (aIsBlank && !bIsBlank) return -1;
                 if (!aIsBlank && bIsBlank) return 1;
 
-                // For populated rows, sort by date DESC
                 return b.date.localeCompare(a.date);
             });
     }, [localEntries, startDate, endDate, searchTerm]);
 
-    const configuredTeams = getTeams();
+    const configuredTeams = configuredTeamsProp ?? getTeams();
 
-    const proposalMatchByEntryId = useMemo(() => {
-        const results = matchManualEntriesToProposals(
-            localEntries,
-            effectiveProposalTransactions,
-            budgetItem,
+    const allExistingImportRefs = useMemo(
+        () => [...localEntries, ...otherYearEntries],
+        [localEntries, otherYearEntries]
+    );
+
+    const allDepartmentProposalCandidates = useMemo(
+        () => buildProposalImportCandidates({
+            transactions: effectiveProposalTransactions,
+            year,
             department,
+            existingEntries: allExistingImportRefs,
             configuredTeams,
-            '품의 없음'
-        );
-        return new Map(localEntries.map((entry, i) => [entry.id, results[i]]));
-    }, [localEntries, effectiveProposalTransactions, budgetItem, department, configuredTeams]);
+            fallbackDocType,
+        }),
+        [effectiveProposalTransactions, year, department, allExistingImportRefs, configuredTeams, fallbackDocType]
+    );
+
+    const visibleProposalCandidates = useMemo(
+        () => buildProposalImportCandidates({
+            transactions: effectiveProposalTransactions,
+            year,
+            department,
+            existingEntries: allExistingImportRefs,
+            configuredTeams,
+            fallbackDocType,
+            searchQuery: importSearchTerm,
+        }),
+        [effectiveProposalTransactions, year, department, allExistingImportRefs, configuredTeams, fallbackDocType, importSearchTerm]
+    );
+
+    const availableDepartmentCandidates = useMemo(
+        () => allDepartmentProposalCandidates.filter(c => !c.alreadyImported),
+        [allDepartmentProposalCandidates]
+    );
+
+    const selectableVisibleCandidates = useMemo(
+        () => visibleProposalCandidates.filter(c => !c.alreadyImported),
+        [visibleProposalCandidates]
+    );
+
+    const proposalCandidateKey = (p: BudgetTransaction) => p.id || p.approvalNo;
+
+    const selectedImportProposals = useMemo(
+        () => availableDepartmentCandidates
+            .filter(c => selectedProposalIds.has(proposalCandidateKey(c.proposal)))
+            .map(c => c.proposal),
+        [availableDepartmentCandidates, selectedProposalIds]
+    );
+
+    const selectedImportTotal = useMemo(
+        () => selectedImportProposals.reduce((sum, p) => sum + (Number(p.amount) || 0), 0),
+        [selectedImportProposals]
+    );
+
+    const allVisibleImportSelected =
+        selectableVisibleCandidates.length > 0 &&
+        selectableVisibleCandidates.every(c => selectedProposalIds.has(proposalCandidateKey(c.proposal)));
+
+    const handleToggleProposalCandidate = (proposal: BudgetTransaction, alreadyImported: boolean) => {
+        if (alreadyImported) return;
+        const key = proposalCandidateKey(proposal);
+        setSelectedProposalIds(prev => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+        });
+    };
+
+    const handleToggleAllVisibleProposals = () => {
+        if (selectableVisibleCandidates.length === 0) return;
+        setSelectedProposalIds(prev => {
+            const next = new Set(prev);
+            if (allVisibleImportSelected) {
+                for (const c of selectableVisibleCandidates) {
+                    next.delete(proposalCandidateKey(c.proposal));
+                }
+            } else {
+                for (const c of selectableVisibleCandidates) {
+                    next.add(proposalCandidateKey(c.proposal));
+                }
+            }
+            return next;
+        });
+    };
+
+    const handleConfirmProposalImport = () => {
+        if (selectedImportProposals.length === 0) return;
+        const result = importProposalsIntoManualEntries({
+            currentEntries: localEntries,
+            selectedProposals: selectedImportProposals,
+            writerName: currentUser.name,
+            otherEntries: otherYearEntries,
+            candidatePool: allDepartmentProposalCandidates.map(c => c.proposal),
+        });
+        if (result.addedEntries.length > 0) {
+            setLocalEntries(padEntries(result.entries as ManualEntry[]));
+        }
+        setSelectedProposalIds(new Set());
+    };
 
     const resolutionMatchByEntryId = useMemo(() => {
         const results = matchManualEntriesToProposals(
@@ -861,9 +984,35 @@ function ManualEntryModal({
                                     </div>
                                 )}
                             </div>
-                            <HButton onClick={handleAdd} variant="primary" className="h-11 px-5 text-sm md:text-base shadow-md hover:shadow-lg transform active:scale-95 transition-all">
-                                <Plus size={18} /> 항목 추가
-                            </HButton>
+                            <div className="flex flex-wrap items-center gap-2.5">
+                                {!singleEntryMode && (
+                                    <button
+                                        type="button"
+                                        data-testid="open-proposal-import"
+                                        onClick={() => setIsImportOpen(prev => !prev)}
+                                        className={`h-11 px-4 rounded-lg font-bold text-sm md:text-base transition-all duration-200 flex items-center justify-center gap-2 border ${
+                                            isImportOpen
+                                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-md hover:bg-indigo-700'
+                                                : 'bg-white text-slate-800 border-slate-300 hover:border-slate-900 hover:bg-slate-50 shadow-sm'
+                                        }`}
+                                    >
+                                        <Download size={17} />
+                                        <span>품의에서 가져오기</span>
+                                        <span
+                                            className={`px-1.5 py-0.5 rounded-md text-xs font-mono tabular-nums ${
+                                                isImportOpen
+                                                    ? 'bg-white/20 text-white'
+                                                    : 'bg-indigo-50 text-indigo-700'
+                                            }`}
+                                        >
+                                            {availableDepartmentCandidates.length.toLocaleString()}
+                                        </span>
+                                    </button>
+                                )}
+                                <HButton onClick={handleAdd} variant="primary" className="h-11 px-5 text-sm md:text-base shadow-md hover:shadow-lg transform active:scale-95 transition-all">
+                                    <Plus size={18} /> 항목 추가
+                                </HButton>
+                            </div>
                         </div>
 
                         <div className="flex flex-wrap gap-3 items-center bg-white p-2.5 rounded-xl border border-gray-200 shadow-sm">
@@ -890,7 +1039,7 @@ function ManualEntryModal({
                                     type="text"
                                     value={searchTerm}
                                     onChange={e => setSearchTerm(e.target.value)}
-                                    placeholder="작성자 또는 적요 검색..."
+                                    placeholder="작성자·적요·품의번호 검색..."
                                     className="bg-transparent w-full text-sm font-bold text-gray-700 outline-none placeholder:font-medium placeholder:text-gray-400"
                                 />
                                 {searchTerm && (
@@ -902,168 +1051,376 @@ function ManualEntryModal({
                         </div>
                     </div>
 
-                    <div className="px-5 pb-4 flex-1 flex flex-col overflow-hidden min-h-0">
-                        <div className="bg-white rounded-xl shadow-sm border border-gray-200 manual-budget-table-scroll custom-scrollbar">
-                            <table className="w-full text-[11px] md:text-xs text-left border-collapse relative" onPaste={handlePaste}>
-                                <thead className="bg-gray-100 text-gray-600 font-black border-b border-gray-200 sticky top-0 z-10 transition-colors">
-                                    <tr>
-                                        <th className="p-2 border-r border-gray-200 col-select text-center">
+                    <div className="px-5 pb-4 flex-1 flex flex-col xl:flex-row gap-4 overflow-hidden min-h-0">
+                        <div className="flex-1 min-w-0 flex flex-col overflow-hidden min-h-0">
+                            <div className="bg-white rounded-xl shadow-sm border border-gray-200 manual-budget-table-scroll custom-scrollbar">
+                                <table className="w-full text-[11px] md:text-xs text-left border-collapse relative" onPaste={handlePaste}>
+                                    <thead className="bg-gray-100 text-gray-600 font-black border-b border-gray-200 sticky top-0 z-10 transition-colors">
+                                        <tr>
+                                            <th className="p-2 border-r border-gray-200 col-select text-center">
+                                                <button
+                                                    type="button"
+                                                    role="checkbox"
+                                                    aria-label="현재 목록 전체 선택"
+                                                    aria-checked={selectionSummary.allVisibleSelected}
+                                                    disabled={selectionSummary.selectableVisibleCount === 0}
+                                                    data-testid="select-all-manual-entries"
+                                                    onClick={() => setSelectionState(prev => toggleSelectAllVisibleManualEntries(prev, filteredEntries))}
+                                                    className={`w-4 h-4 mx-auto rounded border flex items-center justify-center transition-colors disabled:opacity-30 disabled:cursor-not-allowed ${
+                                                        selectionSummary.allVisibleSelected
+                                                            ? 'bg-blue-600 border-blue-600 text-white'
+                                                            : 'bg-white border-gray-300 hover:border-blue-500'
+                                                    }`}
+                                                >
+                                                    {selectionSummary.allVisibleSelected && <Check size={11} strokeWidth={3} />}
+                                                </button>
+                                            </th>
+                                            <th className="p-2 border-r border-gray-200 col-date">날짜</th>
+                                            <th className="p-2 border-r border-gray-200 col-writer text-center">작성자</th>
+                                            <th className="p-2 border-r border-gray-200 col-amount text-right">금액</th>
+                                            <th className="p-2 border-r border-gray-200 col-desc">적요</th>
+                                            <th data-testid="th-resolution-crosscheck" className="p-2 border-r border-gray-200 col-crosscheck">지출결의 대조</th>
+                                            <th className="p-2 col-action text-center">
+                                                <Trash2 size={12} className="mx-auto opacity-20" />
+                                            </th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-gray-200">
+                                        {filteredEntries.map(entry => {
+                                            const resolutionMatch = resolutionMatchByEntryId.get(entry.id)!;
+                                            const selectable = isSelectableManualEntry(entry);
+                                            const isSelected = selectable && selectionState.selectedIds.has(entry.id);
+                                            const importedApprovalNo = getImportedProposalApprovalNo(entry);
+
+                                            return (
+                                            <tr
+                                                key={entry.id}
+                                                data-testid={`manual-entry-row-${entry.id}`}
+                                                data-selected={isSelected ? 'true' : 'false'}
+                                                onMouseDown={(e) => handleRowMouseDown(e, entry)}
+                                                onClick={(e) => handleRowClick(e, entry)}
+                                                className={`transition-colors group ${
+                                                    isSelected
+                                                        ? 'bg-blue-50/90 hover:bg-blue-100/80 shadow-[inset_3px_0_0_#2563eb]'
+                                                        : entry.isPlaceholder
+                                                            ? 'bg-gray-50/30'
+                                                            : 'hover:bg-blue-50/40 cursor-pointer'
+                                                }`}
+                                            >
+                                                <td
+                                                    data-row-checkbox="true"
+                                                    onClick={(e) => handleCheckboxCellClick(e, entry)}
+                                                    className={`p-1.5 border-r border-gray-200 col-select text-center align-middle ${selectable ? 'cursor-pointer' : ''}`}
+                                                >
+                                                    {selectable ? (
+                                                        <button
+                                                            type="button"
+                                                            role="checkbox"
+                                                            aria-label="행 선택"
+                                                            aria-checked={isSelected}
+                                                            data-row-checkbox="true"
+                                                            data-testid={`select-manual-entry-${entry.id}`}
+                                                            onClick={(e) => handleCheckboxCellClick(e, entry)}
+                                                            className={`w-4 h-4 mx-auto rounded border flex items-center justify-center transition-colors ${
+                                                                isSelected
+                                                                    ? 'bg-blue-600 border-blue-600 text-white'
+                                                                    : 'bg-white border-gray-300 hover:border-blue-500'
+                                                            }`}
+                                                        >
+                                                            {isSelected && <Check size={11} strokeWidth={3} />}
+                                                        </button>
+                                                    ) : (
+                                                        <span className="text-gray-200 font-mono text-[10px] select-none">-</span>
+                                                    )}
+                                                </td>
+                                                <td className="p-0 border-r border-gray-200 col-date">
+                                                    <input
+                                                        type="date"
+                                                        value={entry.date}
+                                                        onChange={(e) => handleChange(entry.id, 'date', e.target.value)}
+                                                        onFocus={() => setFocusedCell({ id: entry.id, field: 'date' })}
+                                                        className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-mono font-medium text-gray-700"
+                                                    />
+                                                </td>
+                                                <td className="p-0 border-r border-gray-200 col-writer">
+                                                    <input
+                                                        type="text"
+                                                        value={entry.writer}
+                                                        onChange={(e) => handleChange(entry.id, 'writer', e.target.value)}
+                                                        onFocus={() => setFocusedCell({ id: entry.id, field: 'writer' })}
+                                                        className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none text-center font-bold text-gray-600"
+                                                    />
+                                                </td>
+                                                <td className="p-0 border-r border-gray-200 col-amount bg-gray-50/10">
+                                                    <input
+                                                        type="text"
+                                                        value={entry.amount === 0 ? '' : entry.amount.toLocaleString()}
+                                                        onChange={(e) => {
+                                                            handleChange(entry.id, 'amount', parseAmount(e.target.value));
+                                                        }}
+                                                        onFocus={() => setFocusedCell({ id: entry.id, field: 'amount' })}
+                                                        placeholder="0"
+                                                        className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none text-right font-mono tabular-nums font-bold text-black"
+                                                    />
+                                                </td>
+                                                <td className="p-0 border-r border-gray-200 col-desc">
+                                                    <div className="flex items-center gap-2 pr-2">
+                                                        <input
+                                                            type="text"
+                                                            value={entry.description}
+                                                            onChange={(e) => handleChange(entry.id, 'description', e.target.value)}
+                                                            onFocus={() => setFocusedCell({ id: entry.id, field: 'description' })}
+                                                            placeholder="내역을 입력하세요..."
+                                                            className="flex-1 min-w-0 px-2.5 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-medium text-gray-800"
+                                                        />
+                                                        {importedApprovalNo && (
+                                                            <span
+                                                                data-testid={`imported-proposal-chip-${entry.id}`}
+                                                                data-approval-no={importedApprovalNo}
+                                                                title={`품의 ${importedApprovalNo}에서 가져옴`}
+                                                                className="inline-flex items-center px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold font-mono whitespace-nowrap shrink-0"
+                                                            >
+                                                                품의 {importedApprovalNo}에서 가져옴
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </td>
+                                                <td
+                                                    data-testid={`resolution-crosscheck-${entry.id}`}
+                                                    className="px-2 py-1.5 border-r border-gray-200 col-crosscheck align-middle"
+                                                >
+                                                    {renderCrosscheckCell(resolutionMatch)}
+                                                </td>
+                                                <td className="p-1 col-action text-center align-middle">
+                                                    {!entry.isPlaceholder && (
+                                                        <button
+                                                            type="button"
+                                                            data-testid={`delete-manual-entry-${entry.id}`}
+                                                            onClick={() => handleDelete(entry.id)}
+                                                            className="p-1 text-gray-300 hover:text-red-500 transition-all transform hover:scale-125 rounded-md hover:bg-red-50"
+                                                            title="삭제"
+                                                        >
+                                                            <Trash2 size={14} />
+                                                        </button>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                            );
+                                        })}
+                                        {filteredEntries.length === 0 && (
+                                            <tr>
+                                                <td colSpan={7} className="p-12 text-center text-gray-300 bg-white">
+                                                    <div className="flex flex-col items-center justify-center gap-3">
+                                                        <Search size={32} className="opacity-10" />
+                                                        <p className="font-bold text-gray-400 text-sm">일치하는 내역이 없습니다.</p>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        {!singleEntryMode && isImportOpen && (
+                            <aside
+                                data-testid="proposal-import-panel"
+                                aria-label="품의에서 가져오기 목록"
+                                className="w-full xl:w-[440px] shrink-0 bg-white rounded-xl shadow-sm border border-indigo-200/80 flex flex-col overflow-hidden max-h-[340px] xl:max-h-none"
+                            >
+                                <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
+                                    <div className="min-w-0">
+                                        <div className="flex items-center gap-2">
+                                            <h4 className="font-black text-sm tracking-tight">품의에서 가져오기</h4>
+                                            <span
+                                                data-testid="proposal-import-scope"
+                                                className="px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-bold text-slate-100 whitespace-nowrap"
+                                            >
+                                                {year ? `${year}년 · ` : ''}{department || '전체 부서'}
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] text-slate-300 font-medium mt-0.5">
+                                            부서 품의 {allDepartmentProposalCandidates.length.toLocaleString()}건 중 가져올 수 있는 품의 {availableDepartmentCandidates.length.toLocaleString()}건
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        data-testid="close-proposal-import"
+                                        aria-label="품의 가져오기 목록 닫기"
+                                        onClick={() => setIsImportOpen(false)}
+                                        className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+                                    >
+                                        <X size={18} />
+                                    </button>
+                                </div>
+
+                                <div className="p-3 border-b border-slate-200 bg-slate-50/80 space-y-2 shrink-0">
+                                    <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-lg border border-slate-200 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/10">
+                                        <Search size={14} className="text-slate-400 shrink-0" />
+                                        <input
+                                            type="text"
+                                            data-testid="proposal-import-search"
+                                            value={importSearchTerm}
+                                            onChange={(e) => setImportSearchTerm(e.target.value)}
+                                            placeholder="품의번호 또는 적요 검색..."
+                                            className="w-full bg-transparent text-xs font-bold text-slate-800 outline-none placeholder:font-medium placeholder:text-slate-400"
+                                        />
+                                        {importSearchTerm && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setImportSearchTerm('')}
+                                                className="text-slate-400 hover:text-slate-600"
+                                            >
+                                                <X size={13} />
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    {visibleProposalCandidates.length > 0 && (
+                                        <div className="flex items-center justify-between px-1 text-xs">
                                             <button
                                                 type="button"
                                                 role="checkbox"
-                                                aria-label="현재 목록 전체 선택"
-                                                aria-checked={selectionSummary.allVisibleSelected}
-                                                disabled={selectionSummary.selectableVisibleCount === 0}
-                                                data-testid="select-all-manual-entries"
-                                                onClick={() => setSelectionState(prev => toggleSelectAllVisibleManualEntries(prev, filteredEntries))}
-                                                className={`w-4 h-4 mx-auto rounded border flex items-center justify-center transition-colors disabled:opacity-30 disabled:cursor-not-allowed ${
-                                                    selectionSummary.allVisibleSelected
-                                                        ? 'bg-blue-600 border-blue-600 text-white'
-                                                        : 'bg-white border-gray-300 hover:border-blue-500'
+                                                aria-checked={allVisibleImportSelected}
+                                                disabled={selectableVisibleCandidates.length === 0}
+                                                data-testid="select-all-import-proposals"
+                                                onClick={handleToggleAllVisibleProposals}
+                                                className="inline-flex items-center gap-2 font-bold text-slate-700 hover:text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed"
+                                            >
+                                                <span
+                                                    className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                                                        allVisibleImportSelected
+                                                            ? 'bg-indigo-600 border-indigo-600 text-white'
+                                                            : 'bg-white border-slate-300'
+                                                    }`}
+                                                >
+                                                    {allVisibleImportSelected && <Check size={11} strokeWidth={3} />}
+                                                </span>
+                                                <span>선택 가능 전체 선택 ({selectableVisibleCandidates.length.toLocaleString()}건)</span>
+                                            </button>
+                                            <span className="text-[11px] font-mono font-bold text-slate-500">
+                                                표시 {visibleProposalCandidates.length.toLocaleString()}건
+                                            </span>
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div
+                                    data-testid="proposal-import-list"
+                                    className="flex-1 overflow-y-auto divide-y divide-slate-100 custom-scrollbar"
+                                >
+                                    {visibleProposalCandidates.map(({ proposal, alreadyImported }) => {
+                                        const candidateKey = proposalCandidateKey(proposal);
+                                        const isChecked = !alreadyImported && selectedProposalIds.has(candidateKey);
+                                        const itemTestKey = proposal.approvalNo || proposal.id;
+                                        return (
+                                            <div
+                                                key={candidateKey}
+                                                data-testid={`proposal-import-item-${itemTestKey}`}
+                                                data-proposal-id={proposal.id}
+                                                data-already-imported={alreadyImported ? 'true' : 'false'}
+                                                onClick={() => handleToggleProposalCandidate(proposal, alreadyImported)}
+                                                className={`px-3.5 py-2.5 flex items-start gap-2.5 transition-colors ${
+                                                    alreadyImported
+                                                        ? 'bg-slate-50/90 opacity-65 cursor-not-allowed'
+                                                        : isChecked
+                                                            ? 'bg-indigo-50/70 hover:bg-indigo-50 cursor-pointer'
+                                                            : 'bg-white hover:bg-slate-50 cursor-pointer'
                                                 }`}
                                             >
-                                                {selectionSummary.allVisibleSelected && <Check size={11} strokeWidth={3} />}
-                                            </button>
-                                        </th>
-                                        <th className="p-2 border-r border-gray-200 col-date">날짜</th>
-                                        <th className="p-2 border-r border-gray-200 col-writer text-center">작성자</th>
-                                        <th className="p-2 border-r border-gray-200 col-amount text-right">금액</th>
-                                        <th className="p-2 border-r border-gray-200 col-desc">적요</th>
-                                        <th data-testid="th-proposal-crosscheck" className="p-2 border-r border-gray-200 col-crosscheck">품의 대조</th>
-                                        <th data-testid="th-resolution-crosscheck" className="p-2 border-r border-gray-200 col-crosscheck">지출결의 대조</th>
-                                        <th className="p-2 col-action text-center">
-                                            <Trash2 size={12} className="mx-auto opacity-20" />
-                                        </th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-gray-200">
-                                    {filteredEntries.map(entry => {
-                                        const proposalMatch = proposalMatchByEntryId.get(entry.id)!;
-                                        const resolutionMatch = resolutionMatchByEntryId.get(entry.id)!;
-                                        const selectable = isSelectableManualEntry(entry);
-                                        const isSelected = selectable && selectionState.selectedIds.has(entry.id);
-
-                                        return (
-                                        <tr
-                                            key={entry.id}
-                                            data-testid={`manual-entry-row-${entry.id}`}
-                                            data-selected={isSelected ? 'true' : 'false'}
-                                            onMouseDown={(e) => handleRowMouseDown(e, entry)}
-                                            onClick={(e) => handleRowClick(e, entry)}
-                                            className={`transition-colors group ${
-                                                isSelected
-                                                    ? 'bg-blue-50/90 hover:bg-blue-100/80 shadow-[inset_3px_0_0_#2563eb]'
-                                                    : entry.isPlaceholder
-                                                        ? 'bg-gray-50/30'
-                                                        : 'hover:bg-blue-50/40 cursor-pointer'
-                                            }`}
-                                        >
-                                            <td
-                                                data-row-checkbox="true"
-                                                onClick={(e) => handleCheckboxCellClick(e, entry)}
-                                                className={`p-1.5 border-r border-gray-200 col-select text-center align-middle ${selectable ? 'cursor-pointer' : ''}`}
-                                            >
-                                                {selectable ? (
-                                                    <button
-                                                        type="button"
-                                                        role="checkbox"
-                                                        aria-label="행 선택"
-                                                        aria-checked={isSelected}
-                                                        data-row-checkbox="true"
-                                                        data-testid={`select-manual-entry-${entry.id}`}
-                                                        onClick={(e) => handleCheckboxCellClick(e, entry)}
-                                                        className={`w-4 h-4 mx-auto rounded border flex items-center justify-center transition-colors ${
-                                                            isSelected
-                                                                ? 'bg-blue-600 border-blue-600 text-white'
-                                                                : 'bg-white border-gray-300 hover:border-blue-500'
-                                                        }`}
-                                                    >
-                                                        {isSelected && <Check size={11} strokeWidth={3} />}
-                                                    </button>
-                                                ) : (
-                                                    <span className="text-gray-200 font-mono text-[10px] select-none">-</span>
-                                                )}
-                                            </td>
-                                            <td className="p-0 border-r border-gray-200 col-date">
-                                                <input
-                                                    type="date"
-                                                    value={entry.date}
-                                                    onChange={(e) => handleChange(entry.id, 'date', e.target.value)}
-                                                    onFocus={() => setFocusedCell({ id: entry.id, field: 'date' })}
-                                                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-mono font-medium text-gray-700"
-                                                />
-                                            </td>
-                                            <td className="p-0 border-r border-gray-200 col-writer">
-                                                <input
-                                                    type="text"
-                                                    value={entry.writer}
-                                                    onChange={(e) => handleChange(entry.id, 'writer', e.target.value)}
-                                                    onFocus={() => setFocusedCell({ id: entry.id, field: 'writer' })}
-                                                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none text-center font-bold text-gray-600"
-                                                />
-                                            </td>
-                                            <td className="p-0 border-r border-gray-200 col-amount bg-gray-50/10">
-                                                <input
-                                                    type="text"
-                                                    value={entry.amount === 0 ? '' : entry.amount.toLocaleString()}
-                                                    onChange={(e) => {
-                                                        handleChange(entry.id, 'amount', parseAmount(e.target.value));
+                                                <button
+                                                    type="button"
+                                                    role="checkbox"
+                                                    aria-label={`${proposal.approvalNo || proposal.description} 선택`}
+                                                    aria-checked={isChecked}
+                                                    disabled={alreadyImported}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        handleToggleProposalCandidate(proposal, alreadyImported);
                                                     }}
-                                                    onFocus={() => setFocusedCell({ id: entry.id, field: 'amount' })}
-                                                    placeholder="0"
-                                                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none text-right font-mono tabular-nums font-bold text-black"
-                                                />
-                                            </td>
-                                            <td className="p-0 border-r border-gray-200 col-desc">
-                                                <input
-                                                    type="text"
-                                                    value={entry.description}
-                                                    onChange={(e) => handleChange(entry.id, 'description', e.target.value)}
-                                                    onFocus={() => setFocusedCell({ id: entry.id, field: 'description' })}
-                                                    placeholder="내역을 입력하세요..."
-                                                    className="w-full px-2.5 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-medium text-gray-800"
-                                                />
-                                            </td>
-                                            <td
-                                                data-testid={`proposal-crosscheck-${entry.id}`}
-                                                className="px-2 py-1.5 border-r border-gray-200 col-crosscheck align-middle"
-                                            >
-                                                {renderCrosscheckCell(proposalMatch)}
-                                            </td>
-                                            <td
-                                                data-testid={`resolution-crosscheck-${entry.id}`}
-                                                className="px-2 py-1.5 border-r border-gray-200 col-crosscheck align-middle"
-                                            >
-                                                {renderCrosscheckCell(resolutionMatch)}
-                                            </td>
-                                            <td className="p-1 col-action text-center align-middle">
-                                                {!entry.isPlaceholder && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleDelete(entry.id)}
-                                                        className="p-1 text-gray-300 hover:text-red-500 transition-all transform hover:scale-125 rounded-md hover:bg-red-50"
-                                                        title="삭제"
-                                                    >
-                                                        <Trash2 size={14} />
-                                                    </button>
-                                                )}
-                                            </td>
-                                        </tr>
+                                                    className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                                                        alreadyImported
+                                                            ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed'
+                                                            : isChecked
+                                                                ? 'bg-indigo-600 border-indigo-600 text-white'
+                                                                : 'bg-white border-slate-300 hover:border-indigo-500'
+                                                    }`}
+                                                >
+                                                    {isChecked && <Check size={11} strokeWidth={3} />}
+                                                </button>
+
+                                                <div className="flex-1 min-w-0">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                                            <span className="text-[11px] font-mono font-bold text-slate-500">
+                                                                {proposal.date || '-'}
+                                                            </span>
+                                                            {proposal.approvalNo && (
+                                                                <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-mono font-bold text-slate-800">
+                                                                    {proposal.approvalNo}
+                                                                </span>
+                                                            )}
+                                                            {proposal.budgetItem && (
+                                                                <span className="text-[10px] font-bold text-slate-400 truncate max-w-[110px]" title={proposal.budgetItem}>
+                                                                    {proposal.budgetItem}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <span className="text-xs font-mono tabular-nums font-black text-slate-900 shrink-0">
+                                                            {(Number(proposal.amount) || 0).toLocaleString()}원
+                                                        </span>
+                                                    </div>
+
+                                                    <div className="mt-1 flex items-center justify-between gap-2">
+                                                        <p className="text-xs font-medium text-slate-700 truncate" title={proposal.description}>
+                                                            {proposal.description || '(적요 없음)'}
+                                                        </p>
+                                                        {alreadyImported && (
+                                                            <span
+                                                                data-testid={`proposal-already-imported-${itemTestKey}`}
+                                                                className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-200/90 text-slate-600 text-[10px] font-black whitespace-nowrap shrink-0"
+                                                            >
+                                                                이미 가져옴
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
                                         );
                                     })}
-                                    {filteredEntries.length === 0 && (
-                                        <tr>
-                                            <td colSpan={8} className="p-12 text-center text-gray-300 bg-white">
-                                                <div className="flex flex-col items-center justify-center gap-3">
-                                                    <Search size={32} className="opacity-10" />
-                                                    <p className="font-bold text-gray-400 text-sm">일치하는 내역이 없습니다.</p>
-                                                </div>
-                                            </td>
-                                        </tr>
+
+                                    {allDepartmentProposalCandidates.length === 0 && (
+                                        <div className="p-8 text-center">
+                                            <p className="text-xs font-bold text-slate-500">선택한 연도·부서의 품의 내역이 없습니다.</p>
+                                            <p className="text-[11px] text-slate-400 mt-1">상단 품의 업로드로 엑셀 파일을 먼저 올려 주세요.</p>
+                                        </div>
                                     )}
-                                </tbody>
-                            </table>
-                        </div>
+
+                                    {allDepartmentProposalCandidates.length > 0 && visibleProposalCandidates.length === 0 && (
+                                        <div className="p-8 text-center">
+                                            <p className="text-xs font-bold text-slate-500">검색어와 일치하는 품의가 없습니다.</p>
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3 shrink-0">
+                                    <div className="text-xs font-bold text-slate-600 font-mono tabular-nums">
+                                        {selectedImportProposals.length > 0
+                                            ? `선택 ${selectedImportProposals.length.toLocaleString()}건 · ${selectedImportTotal.toLocaleString()}원`
+                                            : '가져올 품의를 선택하세요'}
+                                    </div>
+                                    <button
+                                        type="button"
+                                        data-testid="confirm-proposal-import"
+                                        disabled={selectedImportProposals.length === 0}
+                                        onClick={handleConfirmProposalImport}
+                                        className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white text-xs font-black transition-colors whitespace-nowrap shadow-sm"
+                                    >
+                                        선택 {selectedImportProposals.length.toLocaleString()}건 가져오기
+                                    </button>
+                                </div>
+                            </aside>
+                        )}
                     </div>
                 </div>
 
@@ -4285,23 +4642,31 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     }
 
                     {
-                        modalState && (
-                            <ManualEntryModal
-                                isOpen={modalState.isOpen}
-                                onClose={() => setModalState(null)}
-                                title={`${modalState.department} - ${modalState.budgetItem}`}
-                                entries={
-                                    budgetPlans[resolvePlanKey(budgetPlans, selectedYear, modalState.department, modalState.budgetItem)]?.manualEntries || []
-                                }
-                                onSave={handleManualEntrySave}
-                                currentUser={currentUser}
-                                transactions={yearTransactions}
-                                proposalTransactions={yearProposalTransactions}
-                                resolutionTransactions={yearResolutionTransactions}
-                                budgetItem={modalState.budgetItem}
-                                department={modalState.department}
-                            />
-                        )
+                        modalState && (() => {
+                            const activePlanKey = resolvePlanKey(budgetPlans, selectedYear, modalState.department, modalState.budgetItem);
+                            const otherModalYearEntries = Object.entries(budgetPlans)
+                                .filter(([key, plan]) => key !== activePlanKey && getPlanYear(plan, key) === selectedYear)
+                                .flatMap(([, plan]) => plan.manualEntries || []);
+                            return (
+                                <ManualEntryModal
+                                    isOpen={modalState.isOpen}
+                                    onClose={() => setModalState(null)}
+                                    title={`${modalState.department} - ${modalState.budgetItem}`}
+                                    entries={budgetPlans[activePlanKey]?.manualEntries || []}
+                                    otherYearEntries={otherModalYearEntries}
+                                    onSave={handleManualEntrySave}
+                                    currentUser={currentUser}
+                                    transactions={yearTransactions}
+                                    proposalTransactions={yearProposalTransactions}
+                                    resolutionTransactions={yearResolutionTransactions}
+                                    budgetItem={modalState.budgetItem}
+                                    department={modalState.department}
+                                    year={selectedYear}
+                                    configuredTeams={configuredTeams}
+                                    fallbackDocType={budgetDocType}
+                                />
+                            );
+                        })()
                     }
 
                     {editingTransaction && (

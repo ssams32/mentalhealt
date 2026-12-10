@@ -10,6 +10,8 @@ export interface ReconcileEntry {
     description?: string;
     isPlaceholder?: boolean;
     approvalNo?: string;
+    sourceApprovalNo?: string;
+    sourceProposalId?: string;
 }
 
 export interface ReconcilePlan {
@@ -81,6 +83,7 @@ const daysBetween = (a: string, b: string) => {
 export function linkedApprovalNo(entry: ReconcileEntry): string | null | undefined {
     if (entry.approvalNo === '') return null;
     if (entry.approvalNo) return entry.approvalNo.trim();
+    if (entry.sourceApprovalNo) return entry.sourceApprovalNo.trim();
     const tag = (entry.description || '').match(APPROVAL_TAG);
     return tag ? tag[1].trim() : undefined;
 }
@@ -145,7 +148,7 @@ export function reconcileBudget(
             const no = linkedApprovalNo(entry);
             const target = no ? selectProposalByApprovalNo(no, row) : undefined;
             if (target) {
-                spendingsByProposal.get(target)!.push({ ...row, linkSource: entry.approvalNo ? 'linked' : 'tagged' });
+                spendingsByProposal.get(target)!.push({ ...row, linkSource: (entry.approvalNo || entry.sourceApprovalNo) ? 'linked' : 'tagged' });
             } else if (no === null) {
                 unlinked.push(row);
             } else {

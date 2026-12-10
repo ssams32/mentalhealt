@@ -303,7 +303,7 @@
 }
 
 .manual-budget-table-scroll table {
-  min-width: 1180px !important;
+  min-width: 880px !important;
 }
 
 .manual-budget-table-scroll thead th {
@@ -335,7 +335,7 @@
 }
 
 .manual-budget-table-scroll .col-desc {
-  min-width: 340px !important;
+  min-width: 280px !important;
 }
 
 .manual-budget-table-scroll .col-crosscheck {

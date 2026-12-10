@@ -46,6 +46,9 @@ export interface BudgetPlanLike {
         amount: number | string;
         description?: string;
         isPlaceholder?: boolean;
+        approvalNo?: string;
+        sourceApprovalNo?: string;
+        sourceProposalId?: string;
     }>;
     order?: number;
     year?: number;
