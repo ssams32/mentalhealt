@@ -48,4 +48,40 @@ describe('findPasswordCandidates', () => {
         const body = Array.from({ length: 80 }, (_, i) => String(10000 + i)).join(' ');
         assert.equal(findPasswordCandidates({ body }).length, MAX_PASSWORD_CANDIDATES);
     });
+
+    it('extracts transfer numbers and spaced official dates from attachment text with source attachment', () => {
+        const gongmun = "가짜경찰서 통보: 최근 112신고('25. 1. 2. 가짜 자살시도) 접수 건 개인정보 제공 (이관 9999999) / 시행 2025년 1월 3일";
+        const list = findPasswordCandidates({ attachments: [gongmun] });
+        assert.deepEqual(list, [
+            { value: '20250102', source: 'attachment' },
+            { value: '250102', source: 'attachment' },
+            { value: '20250103', source: 'attachment' },
+            { value: '250103', source: 'attachment' },
+            { value: '9999999', source: 'attachment' },
+            { value: '2025', source: 'attachment' },
+        ]);
+    });
+
+    it('keeps subject, body and filename candidates ahead of attachment candidates, deduplicates, and enforces the 30 limit', () => {
+        const list = findPasswordCandidates({
+            subject: '문서 4444',
+            body: '문의 5555',
+            fileNames: ['내역서_6666.hwp'],
+            attachments: ['비밀번호: 9999999 / 재기재 5555 / 이관 8888888'],
+        });
+        assert.deepEqual(list, [
+            { value: '4444', source: 'subject' },
+            { value: '5555', source: 'body' },
+            { value: '6666', source: 'filename' },
+            { value: '9999999', source: 'attachment' },
+            { value: '8888888', source: 'attachment' },
+        ]);
+
+        const manyBody = Array.from({ length: 28 }, (_, i) => String(10000 + i)).join(' ');
+        const manyAttachment = Array.from({ length: 15 }, (_, i) => String(9000000 + i)).join(' ');
+        const capped = findPasswordCandidates({ body: manyBody, attachments: [manyAttachment] });
+        assert.equal(capped.length, MAX_PASSWORD_CANDIDATES);
+        assert.equal(capped.filter(c => c.source === 'body').length, 28);
+        assert.equal(capped.filter(c => c.source === 'attachment').length, 2);
+    });
 });

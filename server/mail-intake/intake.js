@@ -52,15 +52,36 @@ async function saveNewMail(raw, store, provider) {
     return true;
 }
 
+function applyParsedDocument(store, mailKey, entry, doc) {
+    const markdownFile = `${entry.storedName}.md`;
+    store.writeFile(mailKey, markdownFile, doc.markdown);
+    Object.assign(entry, {
+        analysed: true,
+        format: doc.format,
+        markdownFile,
+        pages: doc.pageCount,
+        parseMs: (entry.parseMs ?? 0) + doc.elapsedMs,
+        usedOcr: doc.usedOcr,
+        needsManualReview: doc.needsManualReview,
+        locked: doc.locked,
+        passwordSource: doc.passwordSource,
+    });
+    if (doc.error) {
+        entry.error = doc.error;
+    } else {
+        delete entry.error;
+    }
+}
+
 async function analyse(record, { store, parse, parseTimeoutMs }) {
     const mail = await simpleParser(store.readFile(record.mailKey, ORIGINAL));
-    store.writeFile(record.mailKey, 'body.txt', mail.text ?? '');
-    const passwords = findPasswordCandidates({
-        subject: mail.subject ?? '',
-        body: mail.text ?? '',
-        fileNames: mail.attachments.map(a => a.filename || ''),
-    });
+    const subject = mail.subject ?? '';
+    const body = mail.text ?? '';
+    const fileNames = mail.attachments.map(a => a.filename || '');
+    store.writeFile(record.mailKey, 'body.txt', body);
+    const firstPassPasswords = findPasswordCandidates({ subject, body, fileNames });
     const attachments = [];
+    const openedTexts = [];
     for (const [index, attachment] of mail.attachments.entries()) {
         const storedName = storedNameFor(index, attachment.filename);
         store.writeFile(record.mailKey, storedName, attachment.content);
@@ -74,26 +95,38 @@ async function analyse(record, { store, parse, parseTimeoutMs }) {
         };
         if (isReadable(attachment) && attachment.size <= MAX_ANALYSED_BYTES) {
             const doc = await withTimeout(
-                (signal) => parse(store.filePath(record.mailKey, storedName), { passwords, signal }),
+                (signal) => parse(store.filePath(record.mailKey, storedName), { passwords: firstPassPasswords, signal }),
                 parseTimeoutMs,
             );
-            const markdownFile = `${storedName}.md`;
-            store.writeFile(record.mailKey, markdownFile, doc.markdown);
-            Object.assign(entry, {
-                analysed: true,
-                format: doc.format,
-                markdownFile,
-                pages: doc.pageCount,
-                parseMs: doc.elapsedMs,
-                usedOcr: doc.usedOcr,
-                needsManualReview: doc.needsManualReview,
-                locked: doc.locked,
-                passwordSource: doc.passwordSource,
-                ...(doc.error ? { error: doc.error } : {}),
-            });
+            applyParsedDocument(store, record.mailKey, entry, doc);
+            if (!doc.locked && doc.markdown) {
+                openedTexts.push(doc.markdown);
+            }
         }
         attachments.push(entry);
     }
+
+    const lockedEntries = attachments.filter(entry => entry.locked);
+    if (lockedEntries.length > 0 && openedTexts.length > 0) {
+        const triedValues = new Set(firstPassPasswords.map(candidate => candidate.value));
+        const secondPassPasswords = findPasswordCandidates({
+            subject,
+            body,
+            fileNames,
+            attachments: openedTexts,
+        }).filter(candidate => !triedValues.has(candidate.value));
+
+        if (secondPassPasswords.length > 0) {
+            for (const entry of lockedEntries) {
+                const doc = await withTimeout(
+                    (signal) => parse(store.filePath(record.mailKey, entry.storedName), { passwords: secondPassPasswords, signal }),
+                    parseTimeoutMs,
+                );
+                applyParsedDocument(store, record.mailKey, entry, doc);
+            }
+        }
+    }
+
     const needsReview = attachments.some(a => !a.analysed || a.needsManualReview);
     return { attachments, bodyFile: 'body.txt', status: needsReview ? 'needs_review' : 'parsed' };
 }

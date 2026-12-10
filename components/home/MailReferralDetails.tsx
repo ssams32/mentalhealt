@@ -7,7 +7,7 @@ interface MailFile {
     analysed?: boolean;
     locked?: boolean;
     needsManualReview?: boolean;
-    passwordSource?: 'subject' | 'body' | 'filename' | null;
+    passwordSource?: 'subject' | 'body' | 'filename' | 'attachment' | null;
 }
 
 interface MailInfo {
@@ -41,7 +41,7 @@ const FIELD_LABELS: [string, string][] = [
     ['reason', '의뢰사유'],
 ];
 
-const PASSWORD_SOURCE_LABELS = { subject: '메일 제목', body: '메일 본문', filename: '파일 이름' };
+const PASSWORD_SOURCE_LABELS = { subject: '메일 제목', body: '메일 본문', filename: '파일 이름', attachment: '첨부 문서' };
 
 function fileNote(file?: MailFile): { text: string; warn: boolean } | null {
     if (!file) return null;

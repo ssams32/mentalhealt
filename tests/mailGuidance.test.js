@@ -89,6 +89,22 @@ describe('MailReferralDetails guidance', () => {
         assert.doesNotMatch(html, /의뢰서 파일이 첨부되지 않았어요\./);
         assert.doesNotMatch(html, /메일이 읽히려면:/);
     });
+
+    it('renders the attachment password source note when unlocked from an accompanying document', () => {
+        const html = renderDetails({
+            name: '김○○',
+            attachments: [{ name: '내역서.hwp', url: '/attachments/mail-4/2_detail.hwp' }],
+            mail: {
+                from: '가짜경찰서 <police@example.test>',
+                subject: '통보 공문',
+                receivedAt: '2026-12-06T02:00:00.000Z',
+                needsCheck: [],
+                files: [{ name: '내역서.hwp', format: 'hwp', analysed: true, locked: false, passwordSource: 'attachment' }],
+            },
+        });
+
+        assert.match(html, /첨부 문서에 적힌 암호로 열었습니다\./);
+    });
 });
 
 describe('ReferralInbox and MailIntakePanel guidance wiring', () => {
