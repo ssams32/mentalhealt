@@ -16,12 +16,7 @@ import {
     emptyRegionMonthTable,
     extractRegionMonthYears,
 } from '../../utils/regionReportTables';
-import {
-    PieChart, Pie, Cell, Tooltip, Legend,
-    ResponsiveContainer,
-} from 'recharts';
 import html2canvas from 'html2canvas';
-
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { Printer, FileDown, LayoutDashboard, Calendar, Users, TrendingUp, AlertCircle, X, ClipboardList } from 'lucide-react';
@@ -32,11 +27,8 @@ import CaseMeetingReportView from './CaseMeetingReportView';
 import ReportsPrintSummary from './ReportsPrintSummary';
 import {
     AGE_BAR_CHART_COLOR,
-    CustomTooltip,
     ReportBarChart,
     ReportPieChart,
-    shouldShowPieLabel,
-    truncateLabel,
 } from './ReportCharts';
 
 const POLICE_REGEX = /경찰|지구대|파출소|112|117|치안|순찰|수사|형사|순경|경장|경사|경위|경감|경정/;
@@ -259,76 +251,6 @@ function buildSuicideSegmentSummary(
   };
 }
 
-// --- Memoized Sub-components ---
-
-const SuicideDonutChart = React.memo(({ title, data, colors, chartId, downloadImage, downloadExcel }: any) => {
-    const totalN = useMemo(() => data ? data.reduce((acc: number, curr: any) => acc + (curr.value || 0), 0) : 0, [data]);
-    const isEmpty = !data || data.length === 0 || totalN === 0;
-    
-    return (
-        <div id={chartId} className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100 flex flex-col h-[400px]">
-            <div className="w-full flex justify-between items-center mb-4">
-                <div className="flex items-center gap-2">
-                    <h4 className="text-sm font-bold text-slate-700">{title}</h4>
-                    {!isEmpty && <span className="text-[10px] font-black text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">N={totalN}</span>}
-                </div>
-                {!isEmpty && (
-                    <div className="flex gap-2">
-                        <button onClick={() => downloadImage(chartId, title)} className="text-xs text-slate-400 hover:text-slate-600">📷</button>
-                        <button onClick={() => downloadExcel(data, title)} className="text-xs text-slate-400 hover:text-slate-600">📥</button>
-                    </div>
-                )}
-            </div>
-            <div className="flex-1 min-h-0 relative flex items-center justify-center">
-                {isEmpty ? (
-                    <div className="flex flex-col items-center justify-center text-slate-400 text-sm gap-2">
-                        <span>📊</span>
-                        <span>표시할 통계 데이터가 없습니다.</span>
-                    </div>
-                ) : (
-                    <div className="w-full h-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <PieChart margin={{ top: 10, right: 10, bottom: 30, left: 10 }}>
-                                <Pie
-                                    data={data}
-                                    cx="50%"
-                                    cy="40%"
-                                    innerRadius={40}
-                                    outerRadius={65}
-                                    paddingAngle={5}
-                                    dataKey="value"
-                                    label={({ name, percent }) => 
-                                        shouldShowPieLabel(percent) 
-                                            ? `${truncateLabel(name, 6)} ${(percent * 100).toFixed(0)}%` 
-                                            : ""
-                                    }
-                                    labelLine={true}
-                                >
-                                    {data.map((entry: any, index: number) => (
-                                        <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />
-                                    ))}
-                                </Pie>
-                                <Tooltip content={<CustomTooltip />} />
-                                <Legend 
-                                    verticalAlign="bottom" 
-                                    align="center" 
-                                    iconSize={8} 
-                                    formatter={(value) => truncateLabel(value, 8)}
-                                    wrapperStyle={{ 
-                                        fontSize: '11px',
-                                        paddingTop: 10,
-                                        lineHeight: '16px'
-                                    }} 
-                                />
-                            </PieChart>
-                        </ResponsiveContainer>
-                    </div>
-                )}
-            </div>
-        </div>
-    );
-});
-
 const SuicideStatRow = React.memo(({ label, data, isQuarter = false }: any) => {
     const totalCount = data.total;
     const agreeRate = totalCount > 0 ? Math.round(((data.process.consent || 0) / totalCount) * 100) : 0;
@@ -394,9 +316,25 @@ const SuicideReportDashboard = React.memo(({ stats, downloadImage, downloadExcel
 
     return (
         <div className="space-y-[34px]">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-[13px]">
-                <SuicideDonutChart title="처리구분별 분포" data={processingDistribution} colors={COLORS_PROCESS} chartId="suicide-chart-processing" downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                <SuicideDonutChart title="등록 여부별 분포" data={registrationDistribution} colors={COLORS_REG} chartId="suicide-chart-registration" downloadImage={downloadImage} downloadExcel={downloadExcel} />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-[13px] items-stretch">
+                <ReportPieChart
+                    id="suicide-chart-processing"
+                    title="처리구분별 분포"
+                    subtitle="서비스 동의·파기·처리중 비중"
+                    data={processingDistribution}
+                    colors={COLORS_PROCESS}
+                    downloadImage={downloadImage}
+                    downloadExcel={downloadExcel}
+                />
+                <ReportPieChart
+                    id="suicide-chart-registration"
+                    title="등록 여부별 분포"
+                    subtitle="센터 등록·기등록·미등록 비중"
+                    data={registrationDistribution}
+                    colors={COLORS_REG}
+                    downloadImage={downloadImage}
+                    downloadExcel={downloadExcel}
+                />
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-[13px]">
@@ -769,16 +707,15 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
     }, [filteredReferrals]);
 
 
-    // --- 차트 데이터 생성 (filteredReferrals 기반) ---
-
-    // 1. 팀별 의뢰 건수
     const teamData = useMemo(() => {
         const counts: Record<string, number> = {};
         filteredReferrals.forEach(r => {
             const teamName = r.team || '미지정';
             counts[teamName] = (counts[teamName] || 0) + 1;
         });
-        return Object.keys(counts).map(team => ({ name: team, value: counts[team] }));
+        return Object.keys(counts)
+            .map(team => ({ name: team, value: counts[team] }))
+            .sort((a, b) => b.value - a.value);
     }, [filteredReferrals]);
 
     const subTeamData = useMemo(() => {
@@ -787,7 +724,9 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             const name = r.subTeam || '세부팀 미지정';
             counts[name] = (counts[name] || 0) + 1;
         });
-        return Object.keys(counts).map(name => ({ name, value: counts[name] }));
+        return Object.keys(counts)
+            .map(name => ({ name, value: counts[name] }))
+            .sort((a, b) => b.value - a.value);
     }, [filteredReferrals]);
 
     // 2. 월별 의뢰 추이
@@ -814,14 +753,15 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             .sort((a, b) => b.value - a.value);
     }, [filteredReferrals]);
 
-    // 4. 성별 분포
     const genderData = useMemo(() => {
         const counts: Record<string, number> = {};
         filteredReferrals.forEach(r => {
             const gender = r.gender || '미상';
             counts[gender] = (counts[gender] || 0) + 1;
         });
-        return Object.keys(counts).map(g => ({ name: g, value: counts[g] }));
+        return Object.keys(counts)
+            .map(g => ({ name: g, value: counts[g] }))
+            .sort((a, b) => b.value - a.value);
     }, [filteredReferrals]);
 
     // 5. 연령대 분포 (Binned: 10대, 20대, 30대, 40대, 50대, 60대, 65세 이상)
@@ -909,18 +849,18 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         return Object.keys(counts).map(status => ({ name: status, value: counts[status] }));
     }, [filteredSaReferrals]);
 
-    // 11. 조치 결과 (일반 의뢰) - '등록관리' 관련 항목 정규화
     const actionResultData = useMemo(() => {
         const counts: Record<string, number> = {};
         filteredReferrals.forEach(r => {
             let result = r.actionResult || '미입력';
-            // '등록관리'가 포함된 모든 결과(예: 등록관리(기등록 포함))를 '등록관리'로 통합하여 통계 산출
             if (result.includes('등록관리')) {
                 result = '등록관리';
             }
             counts[result] = (counts[result] || 0) + 1;
         });
-        return Object.keys(counts).map(r => ({ name: r, value: counts[r] }));
+        return Object.keys(counts)
+            .map(r => ({ name: r, value: counts[r] }))
+            .sort((a, b) => b.value - a.value);
     }, [filteredReferrals]);
 
 
@@ -1040,8 +980,12 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             else if (r.disposalReason === '기타') stat.destroyReason.other++;
         });
 
-        const processingDistribution = Object.entries(processingCounts).map(([name, value]) => ({ name, value }));
-        const registrationDistribution = Object.entries(registrationCounts).map(([name, value]) => ({ name, value }));
+        const processingDistribution = Object.entries(processingCounts)
+            .map(([name, value]) => ({ name, value }))
+            .sort((a, b) => b.value - a.value);
+        const registrationDistribution = Object.entries(registrationCounts)
+            .map(([name, value]) => ({ name, value }))
+            .sort((a, b) => b.value - a.value);
 
         const getQuarterStats = (startMonth: number, endMonth: number) => {
             const quarterData = monthlyStats.slice(startMonth - 1, endMonth).reduce((acc, curr) => {
@@ -1374,18 +1318,122 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                     />
                 ) : (
                     <div className="space-y-[34px] pb-20">
-                        {/* Interactive Chart Grid */}
-                        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-[13px]">
+                        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-6 gap-[13px] items-stretch">
                             {activeTab === 'nambu' && (
-                                <ReportPieChart title={`${getSubTeamParent()} 세부 분류 현황`} data={subTeamData} downloadImage={downloadImage} downloadExcel={downloadExcel} />
+                                <ReportPieChart
+                                    title={`${getSubTeamParent()} 세부 분류 현황`}
+                                    subtitle="분소 세부팀별 배정 건수 및 비중"
+                                    data={subTeamData}
+                                    downloadImage={downloadImage}
+                                    downloadExcel={downloadExcel}
+                                    className="xl:col-span-2"
+                                />
                             )}
-                            <ReportPieChart title="의뢰 사유/경로 분석" data={pathData} colorIndexOffset={0} downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                            <ReportPieChart title="진단명 분포 (전문가용)" data={diagnosisData} downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                            <ReportPieChart title="위기 등급 현황" data={criData} colorIndexOffset={2} downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                            <ReportPieChart title="팀별 의뢰 점유율" data={teamData} colorIndexOffset={4} downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                            <ReportBarChart title="연령대별 분포" data={ageData} color={AGE_BAR_CHART_COLOR} downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                            <ReportPieChart title="성별 분포" data={genderData} colorIndexOffset={8} downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                            <ReportBarChart title="조치결과 분석" data={actionResultData} color="#f59e0b" downloadImage={downloadImage} downloadExcel={downloadExcel} />
+                            <ReportPieChart
+                                title="의뢰 사유/경로 분석"
+                                subtitle="유입 경로별 의뢰 건수 및 비중"
+                                data={pathData}
+                                colorIndexOffset={0}
+                                downloadImage={downloadImage}
+                                downloadExcel={downloadExcel}
+                                className="xl:col-span-2"
+                            />
+                            <ReportPieChart
+                                title="진단명 분포 (전문가용)"
+                                subtitle="표준 진단 분류별 분포 현황"
+                                data={diagnosisData}
+                                downloadImage={downloadImage}
+                                downloadExcel={downloadExcel}
+                                className="xl:col-span-2"
+                            />
+                            <ReportPieChart
+                                title="팀별 의뢰 점유율"
+                                subtitle="담당 팀별 의뢰 배정 현황"
+                                data={teamData}
+                                colorIndexOffset={4}
+                                downloadImage={downloadImage}
+                                downloadExcel={downloadExcel}
+                                className="xl:col-span-2"
+                            />
+                            {activeTab === 'nambu' ? (
+                                <>
+                                    <ReportPieChart
+                                        title="위기 등급 현황"
+                                        subtitle="위험도(CRI) 등급별 의뢰 분포"
+                                        data={criData}
+                                        colorIndexOffset={2}
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-2"
+                                    />
+                                    <ReportPieChart
+                                        title="성별 분포"
+                                        subtitle="성별 의뢰 건수 및 비율"
+                                        data={genderData}
+                                        colorIndexOffset={8}
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-2"
+                                    />
+                                    <ReportBarChart
+                                        title="연령대별 분포"
+                                        subtitle="연령 구간별 의뢰 건수 및 비중"
+                                        data={ageData}
+                                        color={AGE_BAR_CHART_COLOR}
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-3"
+                                    />
+                                    <ReportBarChart
+                                        title="조치결과 분석"
+                                        subtitle="초기·지속 개입 조치결과 분포"
+                                        data={actionResultData}
+                                        color="#f59e0b"
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-3"
+                                    />
+                                </>
+                            ) : (
+                                <>
+                                    <ReportBarChart
+                                        title="연령대별 분포"
+                                        subtitle="연령 구간별 의뢰 건수 및 비중"
+                                        data={ageData}
+                                        color={AGE_BAR_CHART_COLOR}
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-3"
+                                    />
+                                    <ReportPieChart
+                                        title="성별 분포"
+                                        subtitle="성별 의뢰 건수 및 비율"
+                                        data={genderData}
+                                        colorIndexOffset={8}
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-3"
+                                    />
+                                    <ReportPieChart
+                                        title="위기 등급 현황"
+                                        subtitle="위험도(CRI) 등급별 의뢰 분포"
+                                        data={criData}
+                                        colorIndexOffset={2}
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-3"
+                                    />
+                                    <ReportBarChart
+                                        title="조치결과 분석"
+                                        subtitle="초기·지속 개입 조치결과 분포"
+                                        data={actionResultData}
+                                        color="#f59e0b"
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="lg:col-span-2 xl:col-span-3"
+                                    />
+                                </>
+                            )}
                         </div>
 
 
