@@ -33,6 +33,7 @@ export interface BudgetTransactionEditDraft {
 }
 
 export interface BudgetTransactionsApi<TPlan extends BudgetPlanWithManual = BudgetPlanWithManual> {
+    fetchAllTransactions?: () => Promise<BudgetTransaction[]>;
     saveTransactions: (transactions: BudgetTransaction[]) => Promise<unknown>;
     patchPlan?: (key: string, plan: TPlan, expectedVersion?: number) => Promise<{ plan?: TPlan } | unknown>;
     saveMetadata?: (metadata: Record<string, unknown>) => Promise<unknown>;
@@ -155,9 +156,11 @@ export function countAllManualEntries(
 export function countTotalBudgetRecords(
     transactions: BudgetTransaction[] | null | undefined,
     plans: Record<string, BudgetPlanWithManual> | null | undefined,
+    extraTransactionCount: number = 0,
 ): number {
     const txCount = Array.isArray(transactions) ? transactions.length : 0;
-    return txCount + countAllManualEntries(plans);
+    const safeExtra = Number.isFinite(extraTransactionCount) && extraTransactionCount > 0 ? Math.floor(extraTransactionCount) : 0;
+    return txCount + safeExtra + countAllManualEntries(plans);
 }
 
 export function buildClearYearConfirmMessage(
@@ -337,6 +340,7 @@ export async function clearYearTransactionsWorkflow<TPlan extends BudgetPlanWith
     uploaderName: string;
     customEmojis: Record<string, string>;
     customGroupNames: Record<string, string>;
+    unloadedTransactionCount?: number;
     applyLocal: (nextTransactions: BudgetTransaction[], nextUploadDate: string | null) => void;
     applyLocalPlans?: (nextPlans: Record<string, TPlan>) => void;
     api?: BudgetTransactionsApi<TPlan> | null;
@@ -350,6 +354,7 @@ export async function clearYearTransactionsWorkflow<TPlan extends BudgetPlanWith
         uploaderName,
         customEmojis,
         customGroupNames,
+        unloadedTransactionCount = 0,
         applyLocal,
         applyLocalPlans,
         api,
@@ -359,23 +364,42 @@ export async function clearYearTransactionsWorkflow<TPlan extends BudgetPlanWith
     const prevTransactions = transactions;
     const prevPlans = plans;
     const prevUploadDate = uploadDate;
-    const { remaining, removedCount } = clearTransactionsForYear(transactions, selectedYear);
+    const { remaining: optimisticRemaining, removedCount: optimisticRemovedCount } = clearTransactionsForYear(transactions, selectedYear);
     const { nextPlans, changedKeys, removedManualCount } = clearManualEntriesForYear(plans, selectedYear);
-    const totalRemainingCount = countTotalBudgetRecords(remaining, nextPlans);
-    const nextUploadDate = totalRemainingCount > 0 ? uploadDate : null;
+    let committedRemaining = optimisticRemaining;
+    let committedRemovedCount = optimisticRemovedCount;
+    let totalRemainingCount = countTotalBudgetRecords(optimisticRemaining, nextPlans, unloadedTransactionCount);
+    let nextUploadDate = totalRemainingCount > 0 ? uploadDate : null;
 
-    applyLocal(remaining, nextUploadDate);
+    applyLocal(optimisticRemaining, nextUploadDate);
     applyLocalPlans?.(nextPlans);
 
     let committedPlans = nextPlans;
     let metadataOk = true;
     if (api) {
         let transactionsSaved = false;
+        let rollbackTransactionsSnapshot = prevTransactions;
         const committedPlanPatches: Array<{ key: string; prevPlan: TPlan; committedVersion?: number }> = [];
 
         try {
-            await api.saveTransactions(remaining);
+            if (api.fetchAllTransactions) {
+                const serverAll = await api.fetchAllTransactions();
+                if (!Array.isArray(serverAll)) {
+                    throw new Error('서버의 전체 내역 형식이 올바르지 않습니다.');
+                }
+                rollbackTransactionsSnapshot = serverAll;
+                const serverCleared = clearTransactionsForYear(serverAll, selectedYear);
+                committedRemaining = serverCleared.remaining;
+                committedRemovedCount = serverCleared.removedCount;
+                totalRemainingCount = countTotalBudgetRecords(committedRemaining, nextPlans, 0);
+                nextUploadDate = totalRemainingCount > 0 ? uploadDate : null;
+            }
+
+            await api.saveTransactions(committedRemaining);
             transactionsSaved = true;
+            if (api.fetchAllTransactions) {
+                applyLocal(committedRemaining, nextUploadDate);
+            }
 
             if (changedKeys.length > 0) {
                 if (!api.patchPlan) {
@@ -426,7 +450,7 @@ export async function clearYearTransactionsWorkflow<TPlan extends BudgetPlanWith
             }
             if (transactionsSaved) {
                 try {
-                    await api.saveTransactions(prevTransactions);
+                    await api.saveTransactions(rollbackTransactionsSnapshot);
                 } catch {}
             }
             applyLocal(prevTransactions, prevUploadDate);
@@ -453,10 +477,10 @@ export async function clearYearTransactionsWorkflow<TPlan extends BudgetPlanWith
 
     return {
         ok: true,
-        transactions: remaining,
+        transactions: committedRemaining,
         plans: committedPlans,
         uploadDate: nextUploadDate,
-        removedCount,
+        removedCount: committedRemovedCount,
         removedManualCount,
         message: metadataOk
             ? `${selectedYear}년 내역이 초기화되었습니다.`
@@ -467,6 +491,7 @@ export async function clearYearTransactionsWorkflow<TPlan extends BudgetPlanWith
 export async function deleteManualEntryWorkflow<TPlan extends BudgetPlanWithManual = BudgetPlanWithManual>(params: {
     plans: Record<string, TPlan>;
     transactions?: BudgetTransaction[];
+    unloadedTransactionCount?: number;
     year: number;
     department: string;
     budgetItem: string;
@@ -489,6 +514,7 @@ export async function deleteManualEntryWorkflow<TPlan extends BudgetPlanWithManu
     const {
         plans,
         transactions = [],
+        unloadedTransactionCount = 0,
         year,
         department,
         budgetItem,
@@ -513,7 +539,7 @@ export async function deleteManualEntryWorkflow<TPlan extends BudgetPlanWithManu
 
     const prevPlans = plans;
     const prevUploadDate = uploadDate;
-    const totalRemainingCount = countTotalBudgetRecords(transactions, removed.nextPlans);
+    const totalRemainingCount = countTotalBudgetRecords(transactions, removed.nextPlans, unloadedTransactionCount);
     const nextUploadDate = totalRemainingCount > 0 ? prevUploadDate : null;
 
     applyLocalPlans(removed.nextPlans);
@@ -589,6 +615,7 @@ export async function deleteManualEntryWorkflow<TPlan extends BudgetPlanWithManu
 export async function deleteTransactionWorkflow<TPlan extends BudgetPlanWithManual = BudgetPlanWithManual>(params: {
     transactions: BudgetTransaction[];
     plans?: Record<string, TPlan>;
+    unloadedTransactionCount?: number;
     targetId: string;
     uploadDate: string | null;
     customEmojis?: Record<string, string>;
@@ -599,6 +626,7 @@ export async function deleteTransactionWorkflow<TPlan extends BudgetPlanWithManu
     const {
         transactions,
         plans = {},
+        unloadedTransactionCount = 0,
         targetId,
         uploadDate,
         customEmojis = {},
@@ -620,7 +648,7 @@ export async function deleteTransactionWorkflow<TPlan extends BudgetPlanWithManu
     const prevTransactions = transactions;
     const prevUploadDate = uploadDate;
     const remaining = transactions.filter(t => t.id !== targetId);
-    const totalRemainingCount = countTotalBudgetRecords(remaining, plans);
+    const totalRemainingCount = countTotalBudgetRecords(remaining, plans, unloadedTransactionCount);
     const nextUploadDate = totalRemainingCount > 0 ? uploadDate : null;
 
     applyLocal(remaining, nextUploadDate);

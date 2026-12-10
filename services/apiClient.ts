@@ -346,7 +346,19 @@ class ApiClient {
         const body = expectedVersion !== undefined && plan.version === undefined ? { ...plan, version: expectedVersion } : plan;
         return this.request(`/budget/plans/${encodeURIComponent(key)}`, { method: 'PATCH', body: JSON.stringify(body) });
     }
-    async getBudgetTransactions(): Promise<any[]> { return this.request<any[]>('/budget/transactions'); }
+    async getBudgetTransactions(year?: number): Promise<any[]> {
+        const query = year !== undefined ? `?year=${encodeURIComponent(String(year))}` : '';
+        return this.request<any[]>(`/budget/transactions${query}`);
+    }
+    async getBudgetTransactionYears(): Promise<{ years: number[]; countsByYear?: Record<string, number> }> {
+        return this.request<{ years: number[]; countsByYear?: Record<string, number> }>('/budget/transactions/years');
+    }
+    async createBudgetTransaction(transaction: Record<string, any>): Promise<{ success: boolean; data: any }> {
+        return this.request('/budget/transactions/item', {
+            method: 'POST',
+            body: JSON.stringify(transaction),
+        });
+    }
     async saveBudgetTransactions(transactions: any[], expectedVersion?: number): Promise<any> {
         const headers: Record<string, string> = {};
         if (expectedVersion !== undefined) headers['X-Expected-Version'] = String(expectedVersion);

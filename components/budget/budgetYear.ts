@@ -256,15 +256,17 @@ export function dataYears(
     return Array.from(years).sort((a, b) => b - a);
 }
 
-/**
- * 연도 선택 버튼에 보여줄 연도 목록 (내림차순).
- * 데이터에 있는 연도 + 올해를 합친다. 빈 데이터면 올해만 나온다.
- */
 export function availableYears(
     transactions: BudgetTransaction[] | null | undefined,
-    plans: Record<string, BudgetPlanLike> | null | undefined
+    plans: Record<string, BudgetPlanLike> | null | undefined,
+    knownTransactionYears?: Iterable<number> | null
 ): number[] {
     const years = new Set<number>(dataYears(transactions, plans));
+    if (knownTransactionYears) {
+        for (const y of knownTransactionYears) {
+            if (isValidYear(y)) years.add(Number(y));
+        }
+    }
     years.add(new Date().getFullYear());
     return Array.from(years).sort((a, b) => b - a);
 }

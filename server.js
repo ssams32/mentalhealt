@@ -4791,9 +4791,45 @@ app.patch('/api/budget/plans/:key', requireAuth, async (req, res, next) => {
     }
 });
 
+const isValidBudgetTransactionYear = (value) => {
+    if (typeof value !== 'number' && typeof value !== 'string') return false;
+    if (typeof value === 'string' && value.trim() === '') return false;
+    const year = Number(value);
+    return Number.isInteger(year) && year >= 1900 && year <= 2100;
+};
+
+const resolveServerTransactionYear = (transaction, fallbackYear) => {
+    if (!transaction || typeof transaction !== 'object') return fallbackYear;
+    if (isValidBudgetTransactionYear(transaction.year)) return Number(transaction.year);
+    const dateStr = typeof transaction.date === 'string' ? transaction.date.trim() : '';
+    const parsedYear = Number(dateStr.slice(0, 4));
+    return isValidBudgetTransactionYear(parsedYear) ? parsedYear : fallbackYear;
+};
+
 app.get('/api/budget/transactions', requireAuth, (req, res) => {
     res.setHeader('X-Resource-Version', String(getStoreVersion('BudgetTransactions')));
-    res.json(getData('BudgetTransactions', []));
+    const allTransactions = getData('BudgetTransactions', []);
+    if (req.query.year === undefined || req.query.year === '') {
+        return res.json(allTransactions);
+    }
+    if (!isValidBudgetTransactionYear(req.query.year)) {
+        return res.status(400).json({ success: false, error: '연도 형식이 올바르지 않습니다.' });
+    }
+    const targetYear = Number(req.query.year);
+    const currentYear = new Date().getFullYear();
+    res.json(allTransactions.filter(t => resolveServerTransactionYear(t, currentYear) === targetYear));
+});
+
+app.get('/api/budget/transactions/years', requireAuth, (req, res) => {
+    const currentYear = new Date().getFullYear();
+    const countsByYear = {};
+    for (const item of getData('BudgetTransactions', [])) {
+        if (!item || typeof item !== 'object') continue;
+        const y = resolveServerTransactionYear(item, currentYear);
+        countsByYear[y] = (countsByYear[y] || 0) + 1;
+    }
+    const years = Object.keys(countsByYear).map(Number).sort((a, b) => b - a);
+    res.json({ years, countsByYear });
 });
 
 app.post('/api/budget/transactions', requireAuth, async (req, res, next) => {

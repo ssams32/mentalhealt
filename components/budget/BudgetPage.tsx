@@ -56,13 +56,20 @@ import {
 import type { BudgetItemMappings, UnclassifiedBundle } from './budgetClassification';
 import {
     parseAmount,
-    mergeTransactionsByYear,
     firstFilledEntry,
     pasteIntoGrid,
     buildBudgetUploadSampleRows,
     parseBudgetUploadRows
 } from './budgetImport';
 import type { GridField } from './budgetImport';
+import {
+    computeUnloadedTransactionCount,
+    computeUnloadedTransactionYears,
+    createBudgetYearCache,
+    summarizeTransactionCountsByYear,
+    uploadTransactionsWithServerMerge,
+} from './budgetYearLoad';
+import type { BudgetYearCacheController } from './budgetYearLoad';
 import {
     buildClearYearConfirmMessage,
     clearYearTransactionsWorkflow,
@@ -72,7 +79,6 @@ import {
     deleteTransactionWorkflow,
     updateTransactionWorkflow,
     deriveTransactionDateFields,
-    formatBudgetSaveError,
 } from './budgetTransactions';
 import type { BudgetTransactionEditDraft } from './budgetTransactions';
 import {
@@ -1095,7 +1101,11 @@ function ManualEntryModal({
 
 export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const [transactions, setTransactions] = useState<BudgetTransaction[]>([]);
+    const [loadedYears, setLoadedYears] = useState<Set<number>>(() => new Set());
+    const [serverTransactionCounts, setServerTransactionCounts] = useState<Record<string, number>>({});
     const [isLoadingData, setIsLoadingData] = useState(false);
+    const [isLoadingPlans, setIsLoadingPlans] = useState(() => apiClient.isAvailable());
+    const [isLoadingHierarchy, setIsLoadingHierarchy] = useState(() => apiClient.isAvailable());
     const [filter, setFilter] = useState<BudgetFilter>(INITIAL_FILTER);
     const [presets, setPresets] = useState<BudgetPreset[]>([]);
     const [isLoading, setIsLoading] = useState(false);
@@ -1179,125 +1189,227 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
 
 
-    // 예산 데이터 및 계층 구조 로드 (서버 → localStorage 폴백)
-    useEffect(() => {
-        let isMounted = true;
-        
-        const loadAllData = async () => {
-            setIsLoadingData(true);
-            
-            async function withRetry<T>(fn: () => Promise<T>, name: string, retries = 3): Promise<T | null> {
-                let attempt = 0;
-                while (attempt < retries) {
-                    try {
-                        return await fn();
-                    } catch (e) {
-                        attempt++;
-                        if (attempt >= retries) {
-                            console.warn(`[BudgetPage] ${name} 로드 최종 실패 (시도: ${attempt})`);
-                            return null;
-                        }
-                        const delay = Math.pow(2, attempt) * 1000;
-                        console.log(`[BudgetPage] ${name} 로드 실패, ${delay}ms 후 재시도... (${attempt}/${retries})`);
-                        await new Promise(resolve => setTimeout(resolve, delay));
-                    }
-                }
-                return null;
-            };
+    const mountedRef = useRef(true);
+    const selectedYearRef = useRef(selectedYear);
+    selectedYearRef.current = selectedYear;
+    const loadedYearsRef = useRef(loadedYears);
+    loadedYearsRef.current = loadedYears;
+    const serverTransactionCountsRef = useRef(serverTransactionCounts);
+    serverTransactionCountsRef.current = serverTransactionCounts;
+    const unloadedTransactionCount = useMemo(
+        () => computeUnloadedTransactionCount(serverTransactionCounts, loadedYears),
+        [serverTransactionCounts, loadedYears],
+    );
+    const unloadedServerYears = useMemo(
+        () => computeUnloadedTransactionYears(Object.keys(serverTransactionCounts).map(Number), loadedYears),
+        [serverTransactionCounts, loadedYears],
+    );
 
+    const withRetry = async <T,>(fn: () => Promise<T>, name: string, retries = 3): Promise<T | null> => {
+        let attempt = 0;
+        while (attempt < retries) {
             try {
-                if (apiClient.isAvailable()) {
-                    const [loadedTransactions, metadata, loadedPlans, loadedMappings] = await Promise.all([
-                        withRetry(() => apiClient.getBudgetTransactions(), 'Transactions'),
-                        withRetry(() => apiClient.getBudgetMetadata(), 'Metadata'),
-                        withRetry(() => apiClient.getBudgetPlans(), 'Plans'),
-                        withRetry(() => apiClient.getBudgetItemMappings(), 'ItemMappings'),
-                    ]);
-
-                    if (!isMounted) return;
-
-                    if (Array.isArray(loadedTransactions)) {
-                        setTransactions(loadedTransactions);
-                        if (loadedTransactions.length > 0) {
-                            safeLocalStorage.setItem('budget_transactions', JSON.stringify(loadedTransactions));
-                        } else {
-                            safeLocalStorage.removeItem('budget_transactions');
-                        }
-                    } else {
-                        const saved = safeLocalStorage.getItem('budget_transactions');
-                        if (saved) setTransactions(JSON.parse(saved));
-                    }
-
-                    if (metadata) {
-                        if (metadata.uploadDate) {
-                            setUploadDate(`${metadata.uploadDate} (업로더: ${metadata.uploader || '미상'})`);
-                        } else {
-                            setUploadDate(null);
-                        }
-                        if (metadata.customEmojis) {
-                            try { setCustomEmojis(JSON.parse(metadata.customEmojis)); } catch (e) { }
-                        }
-                        if (metadata.customGroupNames) {
-                            try { setCustomGroupNames(JSON.parse(metadata.customGroupNames)); } catch (e) { }
-                        }
-                    }
-
-                    if (loadedPlans && typeof loadedPlans === 'object') {
-                        const { map: normalized, changed } = migrateBudgetPlansMap(loadedPlans);
-                        setBudgetPlans(normalized);
-                        safeLocalStorage.setItem('budget_plans', JSON.stringify(normalized));
-                        if (changed && apiClient.isAvailable()) {
-                            apiClient.saveBudgetPlans(normalized).catch(e => console.warn('[BudgetPage] 이전된 계획 저장 실패:', e));
-                        }
-                    } else {
-                        const savedP = safeLocalStorage.getItem('budget_plans');
-                        if (savedP) {
-                            try {
-                                const { map: normalized } = migrateBudgetPlansMap<BudgetPlan>(JSON.parse(savedP));
-                                setBudgetPlans(normalized);
-                            } catch (e) {
-                                console.warn('[BudgetPage] 저장된 계획 파싱 실패:', e);
-                            }
-                        }
-                    }
-
-                    if (loadedMappings && typeof loadedMappings === 'object') {
-                        const cleanMappings = sanitizeBudgetItemMappings(loadedMappings);
-                        setItemMappings(cleanMappings);
-                        itemMappingsRef.current = cleanMappings;
-                        safeLocalStorage.setItem('budget_item_mappings', JSON.stringify(cleanMappings));
-                    } else {
-                        const savedM = safeLocalStorage.getItem('budget_item_mappings');
-                        if (savedM) {
-                            try {
-                                const cleanMappings = sanitizeBudgetItemMappings(JSON.parse(savedM));
-                                setItemMappings(cleanMappings);
-                                itemMappingsRef.current = cleanMappings;
-                            } catch { }
-                        }
-                    }
-                } else {
-                    const saved = safeLocalStorage.getItem('budget_transactions');
-                    if (saved) setTransactions(JSON.parse(saved));
-                    const savedM = safeLocalStorage.getItem('budget_item_mappings');
-                    if (savedM) {
-                        try {
-                            const cleanMappings = sanitizeBudgetItemMappings(JSON.parse(savedM));
-                            setItemMappings(cleanMappings);
-                            itemMappingsRef.current = cleanMappings;
-                        } catch { }
-                    }
+                return await fn();
+            } catch {
+                attempt++;
+                if (attempt >= retries) {
+                    console.warn(`[BudgetPage] ${name} 로드 최종 실패 (시도: ${attempt})`);
+                    return null;
                 }
-            } catch (error) {
-                console.error('[BudgetPage] 전체 데이터 로딩 중 치명적 오류:', error);
-            } finally {
-                if (isMounted) setIsLoadingData(false);
+                const delay = Math.pow(2, attempt) * 1000;
+                await new Promise(resolve => setTimeout(resolve, delay));
+            }
+        }
+        return null;
+    };
+
+    const yearCacheRef = useRef<BudgetYearCacheController | null>(null);
+    if (!yearCacheRef.current) {
+        yearCacheRef.current = createBudgetYearCache({
+            fetchYearTransactions: (year) => withRetry(() => apiClient.getBudgetTransactions(year), `Transactions(${year})`),
+            onCacheChange: (nextTransactions, nextLoadedYears) => {
+                if (!mountedRef.current) return;
+                loadedYearsRef.current = nextLoadedYears;
+                setLoadedYears(nextLoadedYears);
+                setTransactions(nextTransactions);
+                if (nextTransactions.length > 0) {
+                    safeLocalStorage.setItem('budget_transactions', JSON.stringify(nextTransactions));
+                } else if (computeUnloadedTransactionCount(serverTransactionCountsRef.current, nextLoadedYears) === 0) {
+                    safeLocalStorage.removeItem('budget_transactions');
+                }
+            },
+        });
+    }
+
+    const backgroundRequestsRef = useRef<{
+        years: Promise<{ years: number[]; countsByYear?: Record<string, number> } | null>;
+        metadata: Promise<any>;
+        plans: Promise<Record<string, any> | null>;
+        mappings: Promise<any>;
+    } | null>(null);
+    const hierarchyRequestsRef = useRef<Map<number, Promise<{ year: number; tree: any[]; sourceYear: number }>>>(new Map());
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+
+    useEffect(() => {
+        let active = true;
+
+        const hydratePlansFallback = () => {
+            const savedP = safeLocalStorage.getItem('budget_plans');
+            if (!savedP) return;
+            try {
+                const { map: normalized } = migrateBudgetPlansMap<BudgetPlan>(JSON.parse(savedP));
+                setBudgetPlans(normalized);
+                budgetPlansRef.current = normalized;
+            } catch (e) {
+                console.warn('[BudgetPage] 저장된 계획 파싱 실패:', e);
             }
         };
 
-        loadAllData();
-        return () => { isMounted = false; };
+        const hydrateMappingsFallback = () => {
+            const savedM = safeLocalStorage.getItem('budget_item_mappings');
+            if (!savedM) return;
+            try {
+                const cleanMappings = sanitizeBudgetItemMappings(JSON.parse(savedM));
+                setItemMappings(cleanMappings);
+                itemMappingsRef.current = cleanMappings;
+            } catch {}
+        };
+
+        if (!apiClient.isAvailable()) {
+            const saved = safeLocalStorage.getItem('budget_transactions');
+            if (saved) {
+                try {
+                    const parsed = JSON.parse(saved);
+                    if (Array.isArray(parsed)) {
+                        yearCacheRef.current?.replaceWithAllServerTransactions(parsed);
+                    }
+                } catch {}
+            }
+            hydratePlansFallback();
+            hydrateMappingsFallback();
+            setIsLoadingPlans(false);
+            setIsLoadingData(false);
+            return () => { active = false; };
+        }
+
+        if (!backgroundRequestsRef.current) {
+            backgroundRequestsRef.current = {
+                years: withRetry(() => apiClient.getBudgetTransactionYears(), 'TransactionYears'),
+                metadata: withRetry(() => apiClient.getBudgetMetadata(), 'Metadata'),
+                plans: withRetry(() => apiClient.getBudgetPlans(), 'Plans'),
+                mappings: withRetry(() => apiClient.getBudgetItemMappings(), 'ItemMappings'),
+            };
+        }
+        const requests = backgroundRequestsRef.current;
+
+        requests.years.then((yearSummary) => {
+            if (!active) return;
+            if (yearSummary && Array.isArray(yearSummary.years)) {
+                const nextCounts: Record<string, number> = {};
+                if (yearSummary.countsByYear && typeof yearSummary.countsByYear === 'object') {
+                    for (const [k, v] of Object.entries(yearSummary.countsByYear)) {
+                        nextCounts[k] = Number(v) || 0;
+                    }
+                } else {
+                    for (const y of yearSummary.years) {
+                        nextCounts[String(y)] = nextCounts[String(y)] || 1;
+                    }
+                }
+                setServerTransactionCounts(nextCounts);
+            }
+        });
+
+        requests.metadata.then((metadata) => {
+            if (!active || !metadata) return;
+            if (metadata.uploadDate) {
+                setUploadDate(`${metadata.uploadDate} (업로더: ${metadata.uploader || '미상'})`);
+            } else {
+                setUploadDate(null);
+            }
+            if (metadata.customEmojis) {
+                try { setCustomEmojis(JSON.parse(metadata.customEmojis)); } catch {}
+            }
+            if (metadata.customGroupNames) {
+                try { setCustomGroupNames(JSON.parse(metadata.customGroupNames)); } catch {}
+            }
+        });
+
+        requests.plans.then((loadedPlans) => {
+            if (!active) return;
+            if (loadedPlans && typeof loadedPlans === 'object') {
+                const { map: normalized, changed } = migrateBudgetPlansMap(loadedPlans);
+                setBudgetPlans(normalized);
+                budgetPlansRef.current = normalized;
+                safeLocalStorage.setItem('budget_plans', JSON.stringify(normalized));
+                if (changed && apiClient.isAvailable()) {
+                    apiClient.saveBudgetPlans(normalized).catch(e => console.warn('[BudgetPage] 이전된 계획 저장 실패:', e));
+                }
+            } else {
+                hydratePlansFallback();
+            }
+            setIsLoadingPlans(false);
+        });
+
+        requests.mappings.then((loadedMappings) => {
+            if (!active) return;
+            if (loadedMappings && typeof loadedMappings === 'object') {
+                const cleanMappings = sanitizeBudgetItemMappings(loadedMappings);
+                setItemMappings(cleanMappings);
+                itemMappingsRef.current = cleanMappings;
+                safeLocalStorage.setItem('budget_item_mappings', JSON.stringify(cleanMappings));
+            } else {
+                hydrateMappingsFallback();
+            }
+        });
+
+        return () => { active = false; };
     }, []);
+
+    useEffect(() => {
+        let active = true;
+        if (!apiClient.isAvailable()) {
+            setIsLoadingData(false);
+            return () => { active = false; };
+        }
+        const cache = yearCacheRef.current;
+        if (!cache) return () => { active = false; };
+
+        if (cache.isYearLoaded(selectedYear)) {
+            setIsLoadingData(false);
+            return () => { active = false; };
+        }
+
+        setIsLoadingData(true);
+        cache.loadYear(selectedYear).then((res) => {
+            if (!active) return;
+            if (!res.ok) {
+                const saved = safeLocalStorage.getItem('budget_transactions');
+                if (saved) {
+                    try {
+                        const parsed = JSON.parse(saved);
+                        if (Array.isArray(parsed)) {
+                            const yearFallback = parsed.filter((t: BudgetTransaction) => getTransactionYear(t) === selectedYear);
+                            cache.replaceLocalTransactions([
+                                ...cache.getTransactions().filter(t => getTransactionYear(t) !== selectedYear),
+                                ...yearFallback,
+                            ]);
+                        }
+                    } catch {}
+                }
+            }
+            if (selectedYearRef.current === selectedYear) {
+                setIsLoadingData(false);
+            }
+        });
+
+        return () => { active = false; };
+    }, [selectedYear]);
 
     useEffect(() => {
         let active = true;
@@ -1310,16 +1422,29 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         };
         if (!apiClient.isAvailable()) {
             setHierarchyData(selectedYear === LEGACY_PLAN_YEAR ? legacyFallback() : []);
+            setIsLoadingHierarchy(false);
             return;
         }
-        apiClient.getBudgetHierarchy(selectedYear).then(res => {
+        setIsLoadingHierarchy(true);
+        let req = hierarchyRequestsRef.current.get(selectedYear);
+        if (!req) {
+            req = apiClient.getBudgetHierarchy(selectedYear).finally(() => {
+                hierarchyRequestsRef.current.delete(selectedYear);
+            });
+            hierarchyRequestsRef.current.set(selectedYear, req);
+        }
+        req.then(res => {
             if (!active) return;
             const tree = Array.isArray(res?.tree) ? res.tree : [];
             setHierarchyData(tree.length > 0 || selectedYear !== LEGACY_PLAN_YEAR ? tree : legacyFallback());
             setTreeReadyYear(selectedYear);
+            setIsLoadingHierarchy(false);
         }).catch(err => {
             console.error('[BudgetPage] 예산 구조 불러오기 실패:', err);
-            if (active) showToast('예산 구조를 불러오지 못했습니다. 새로고침해 주세요.');
+            if (active) {
+                setIsLoadingHierarchy(false);
+                showToast('예산 구조를 불러오지 못했습니다. 새로고침해 주세요.');
+            }
         });
         return () => { active = false; };
     }, [selectedYear]);
@@ -1421,7 +1546,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 await retrySave(() => apiClient.saveBudgetMetadata({
                     uploadDate: uploadDate?.split(' (')[0] || new Date().toLocaleString('ko-KR'),
                     uploader: currentUser.name,
-                    recordCount: countTotalBudgetRecords(transactions, budgetPlansRef.current),
+                    recordCount: countTotalBudgetRecords(transactions, budgetPlansRef.current, unloadedTransactionCount),
                     customEmojis: JSON.stringify(customEmojis),
                     customGroupNames: JSON.stringify(customGroupNames)
                 }), 'Metadata');
@@ -1567,7 +1692,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             apiClient.saveBudgetMetadata({
                 uploadDate: uploadDate?.split(' (')[0] || new Date().toLocaleString('ko-KR'),
                 uploader: currentUser.name,
-                recordCount: countTotalBudgetRecords(transactions, budgetPlansRef.current),
+                recordCount: countTotalBudgetRecords(transactions, budgetPlansRef.current, unloadedTransactionCount),
                 customEmojis: JSON.stringify(newEmojis),
                 customGroupNames: JSON.stringify(customGroupNames)
             }).catch(err => console.error('Failed to save emoji metadata', err));
@@ -1769,7 +1894,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     apiClient.saveBudgetMetadata({
                         uploadDate: uploadDate?.split(' (')[0] || new Date().toLocaleString('ko-KR'),
                         uploader: currentUser.name,
-                        recordCount: countTotalBudgetRecords(transactions, budgetPlansRef.current),
+                        recordCount: countTotalBudgetRecords(transactions, budgetPlansRef.current, unloadedTransactionCount),
                         customEmojis: JSON.stringify(customEmojis),
                         customGroupNames: JSON.stringify({ ...customGroupNames, [deptId]: value })
                     }).catch(err => console.error('Failed to save custom group name', err));
@@ -2266,36 +2391,47 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 return;
             }
 
-            const prevTransactions = transactions;
-            const prevUploadDate = uploadDate;
-            const { merged, replacedYears, keptCount } = mergeTransactionsByYear(
-                transactions,
-                newTransactions,
-                getTransactionYear,
-                uploadDocType,
-                budgetDocType
-            );
             const nowLabel = new Date().toLocaleString('ko-KR');
-            const nextUploadLabel = `${nowLabel} (업로더: ${currentUser.name})`;
+            const uploadResult = await uploadTransactionsWithServerMerge<BudgetPlan>({
+                localTransactions: transactions,
+                incomingTransactions: newTransactions,
+                plans: budgetPlansRef.current,
+                uploadDocType,
+                fallbackDocType: budgetDocType,
+                prevUploadDate: uploadDate,
+                nowLabel,
+                uploaderName: currentUser.name,
+                customEmojis,
+                customGroupNames,
+                applyLocal: (nextTransactions, nextUploadDate) => {
+                    if (apiClient.isAvailable()) {
+                        const nextCounts = summarizeTransactionCountsByYear(nextTransactions);
+                        serverTransactionCountsRef.current = nextCounts;
+                        setServerTransactionCounts(nextCounts);
+                        applyLocalTransactions(nextTransactions, nextUploadDate, {
+                            allServerYears: Object.keys(serverTransactionCountsRef.current).map(Number),
+                        });
+                    } else {
+                        applyLocalTransactions(nextTransactions, nextUploadDate, {
+                            markYears: Array.from(new Set(newTransactions.map(getTransactionYear))),
+                        });
+                    }
+                },
+                api: apiClient.isAvailable()
+                    ? {
+                        fetchAllTransactions: () => apiClient.getBudgetTransactions(),
+                        saveTransactions: (txs) => apiClient.saveBudgetTransactions(txs),
+                        saveMetadata: (meta) => apiClient.saveBudgetMetadata(meta),
+                    }
+                    : null,
+            });
 
-            applyLocalTransactions(merged, nextUploadLabel);
-
-            if (apiClient.isAvailable()) {
-                try {
-                    await apiClient.saveBudgetTransactions(merged);
-                } catch (saveError) {
-                    applyLocalTransactions(prevTransactions, prevUploadDate);
-                    showToast(formatBudgetSaveError('업로드한 내역을 서버에 저장하지 못했습니다', saveError));
-                    return;
-                }
-                await apiClient.saveBudgetMetadata({
-                    uploadDate: nowLabel,
-                    uploader: currentUser.name,
-                    recordCount: countTotalBudgetRecords(merged, budgetPlansRef.current),
-                    customEmojis: JSON.stringify(customEmojis),
-                    customGroupNames: JSON.stringify(customGroupNames),
-                }).catch(() => {});
+            if (!uploadResult.ok) {
+                showToast(uploadResult.message || '업로드 저장에 실패했습니다.');
+                return;
             }
+
+            const { replacedYears, keptCount } = uploadResult;
 
             if (isResolution && uploadDocType === 'resolution') {
                 const targetYearTx = newTransactions.filter(t => getTransactionYear(t) === selectedYear);
@@ -2338,7 +2474,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         setSortConfig({ key, direction });
     };
 
-    const yearOptions = useMemo(() => availableYears(transactions, budgetPlans), [transactions, budgetPlans]);
+    const yearOptions = useMemo(
+        () => availableYears(transactions, budgetPlans, unloadedServerYears),
+        [transactions, budgetPlans, unloadedServerYears],
+    );
     const yearTransactions = useMemo(() => transactions.filter(t => getTransactionYear(t) === selectedYear), [transactions, selectedYear]);
     const yearProposalTransactions = useMemo(
         () => yearTransactions.filter(t => t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'proposal'),
@@ -2837,12 +2976,24 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     );
 
 
-    const applyLocalTransactions = (nextTransactions: BudgetTransaction[], nextUploadDate: string | null) => {
-        setTransactions(nextTransactions);
+    const applyLocalTransactions = (
+        nextTransactions: BudgetTransaction[],
+        nextUploadDate: string | null,
+        cacheSync?: { allServerYears?: Iterable<number>; markYears?: Iterable<number> },
+    ) => {
         setUploadDate(nextUploadDate);
+        if (yearCacheRef.current) {
+            if (cacheSync?.allServerYears) {
+                yearCacheRef.current.replaceWithAllServerTransactions(nextTransactions, cacheSync.allServerYears);
+            } else {
+                yearCacheRef.current.replaceLocalTransactions(nextTransactions, cacheSync?.markYears);
+            }
+            return;
+        }
+        setTransactions(nextTransactions);
         if (nextTransactions.length > 0) {
             safeLocalStorage.setItem('budget_transactions', JSON.stringify(nextTransactions));
-        } else {
+        } else if (computeUnloadedTransactionCount(serverTransactionCountsRef.current, loadedYearsRef.current) === 0) {
             safeLocalStorage.removeItem('budget_transactions');
         }
     };
@@ -2876,10 +3027,12 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 uploaderName: currentUser.name,
                 customEmojis,
                 customGroupNames,
+                unloadedTransactionCount,
                 applyLocal: applyLocalTransactions,
                 applyLocalPlans,
                 api: apiClient.isAvailable()
                     ? {
+                        fetchAllTransactions: () => apiClient.getBudgetTransactions(),
                         saveTransactions: (txs) => apiClient.saveBudgetTransactions(txs),
                         patchPlan: (key, plan, expectedVersion) => apiClient.patchBudgetPlan(key, plan, expectedVersion),
                         saveMetadata: (meta) => apiClient.saveBudgetMetadata(meta),
@@ -2887,6 +3040,15 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     : null,
             });
             if (result.ok) {
+                if (apiClient.isAvailable()) {
+                    const prevKnownYears = [...Object.keys(serverTransactionCountsRef.current).map(Number), selectedYear];
+                    const nextCounts = summarizeTransactionCountsByYear(result.transactions);
+                    serverTransactionCountsRef.current = nextCounts;
+                    setServerTransactionCounts(nextCounts);
+                    yearCacheRef.current?.replaceWithAllServerTransactions(result.transactions, prevKnownYears);
+                } else {
+                    yearCacheRef.current?.replaceLocalTransactions(result.transactions, [selectedYear]);
+                }
                 setZeroBudgetHint(null);
             }
             showToast(result.message);
@@ -2906,6 +3068,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             const result = await deleteTransactionWorkflow<BudgetPlan>({
                 transactions,
                 plans: budgetPlansRef.current,
+                unloadedTransactionCount,
                 targetId: t.id,
                 uploadDate,
                 customEmojis,
@@ -2935,6 +3098,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             const result = await deleteManualEntryWorkflow<BudgetPlan>({
                 plans: budgetPlansRef.current,
                 transactions,
+                unloadedTransactionCount,
                 year: selectedYear,
                 department: t.department,
                 budgetItem: t.budgetItem,
@@ -3057,12 +3221,15 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         };
 
         const prevTransactions = transactions;
-        const updatedTransactions = [newTransaction, ...transactions];
-        applyLocalTransactions(updatedTransactions, uploadDate);
+        const optimisticTransactions = [newTransaction, ...transactions];
+        applyLocalTransactions(optimisticTransactions, uploadDate);
 
         if (apiClient.isAvailable()) {
             try {
-                await apiClient.saveBudgetTransactions(updatedTransactions);
+                const res = await apiClient.createBudgetTransaction(newTransaction);
+                if (res?.data) {
+                    applyLocalTransactions([res.data, ...prevTransactions], uploadDate);
+                }
             } catch (error) {
                 applyLocalTransactions(prevTransactions, uploadDate);
                 throw error;
@@ -3395,7 +3562,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 </div>
                             </div>
 
-                            {!hasSelectedYearContent && !isLoadingData ? (
+                            {!hasSelectedYearContent && !isLoadingData && !isLoadingHierarchy && !isLoadingPlans ? (
                                 <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 flex flex-col items-center justify-center text-center gap-3 py-16">
                                     <Calculator size={40} className="text-gray-300" />
                                     <p className="text-lg font-black text-gray-800">{selectedYear}년 예산이 아직 없습니다.</p>
@@ -3544,7 +3711,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                 </tr>
                                             </thead>
                                             <tbody className="divide-y divide-gray-100">
-                                                {isLoadingData ? (
+                                                {(isLoadingData || (isLoadingHierarchy && tableData.length === 0 && !(isResolution && visibleUnclassified.count > 0))) ? (
                                                     // Skeleton Loading State
                                                     Array.from({ length: 10 }).map((_, i) => (
                                                         <tr key={`skeleton-${i}`} className="animate-pulse">
