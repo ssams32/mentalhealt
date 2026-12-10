@@ -799,8 +799,7 @@ export function createAssetRouter(deps = {}) {
         createdAt: nowIso(), updatedAt: nowIso(), ...extra,
     });
 
-    /** 사무실을 이름만으로 추가한다. 층이 하나도 없으면 사업장·건물·1층을 기본값으로 함께 만든다. */
-    function appendRoom(spaces, name) {
+    function appendRoom(spaces, name, grid = DEFAULT_ROOM_GRID) {
         let floor = spaces.find((s) => s.isActive && s.kind === 'floor');
         if (!floor) {
             const site = newSpace('site', null, 'SITE-1', '기관');
@@ -812,20 +811,28 @@ export function createAssetRouter(deps = {}) {
         let sequence = codes.size + 1;
         while (codes.has(`r${sequence}`)) sequence++;
         const code = `R${sequence}`;
-        const room = newSpace('room', floor.id, code, name, { roomNumber: code, gridWidth: DEFAULT_ROOM_GRID.width, gridDepth: DEFAULT_ROOM_GRID.depth });
+        const room = newSpace('room', floor.id, code, name, { roomNumber: code, gridWidth: grid.width, gridDepth: grid.depth });
         spaces.push(room);
         return room;
     }
 
     router.post('/rooms', requireAdmin, async (req, res) => {
         try {
-            const name = asString((req.body || {}).name);
+            const body = req.body || {};
+            const name = asString(body.name);
             if (!name) return res.status(400).json({ success: false, error: '사무실 이름을 입력해 주세요.' });
+            const hasValue = (v) => v !== undefined && v !== null && v !== '';
+            const gridWidth = hasValue(body.gridWidth) ? Number(body.gridWidth) : DEFAULT_ROOM_GRID.width;
+            const gridDepth = hasValue(body.gridDepth) ? Number(body.gridDepth) : DEFAULT_ROOM_GRID.depth;
+            const inLimit = (n) => Number.isInteger(n) && n >= ROOM_GRID_LIMIT.min && n <= ROOM_GRID_LIMIT.max;
+            if (!inLimit(gridWidth) || !inLimit(gridDepth)) {
+                return res.status(400).json({ success: false, error: `방 크기는 가로·세로 ${ROOM_GRID_LIMIT.min}~${ROOM_GRID_LIMIT.max}칸이어야 합니다.` });
+            }
             const spaces = load(SPACES_FILE);
             if (spaces.some((s) => s.isActive && s.kind === 'room' && asString(s.name).toLowerCase() === name.toLowerCase())) {
                 return res.status(409).json({ success: false, error: '같은 이름의 사무실이 이미 있습니다.', code: 'ROOM_NAME_DUPLICATE' });
             }
-            const room = appendRoom(spaces, name);
+            const room = appendRoom(spaces, name, { width: gridWidth, depth: gridDepth });
             await persistData(SPACES_FILE, spaces);
             await appendAudit({ action: 'ASSET_SPACE_CREATED', entityType: 'AssetSpace', entityId: room.id, req, detail: { kind: 'room', code: room.code } });
             return res.status(201).json({ success: true, data: room });

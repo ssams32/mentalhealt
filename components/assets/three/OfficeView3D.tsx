@@ -308,7 +308,7 @@ const OfficeView3D: React.FC<OfficeView3DProps> = (props) => {
         }
     }, [props.objects, props.people, props.labels, props.selectedId, props.foundId, props.grid.width, props.grid.depth]);
 
-    return <div ref={hostRef} className="relative w-full rounded-2xl border border-slate-200 overflow-hidden" style={{ aspectRatio: '16 / 10', maxHeight: '74vh', minHeight: '20rem', background: 'linear-gradient(180deg,#dfe9fb 0%,#f8fafc 70%)', touchAction: 'none', cursor: props.editing ? 'grab' : 'pointer' }} />;
+    return <div ref={hostRef} className="relative w-full rounded-2xl border border-slate-200 overflow-hidden" style={{ aspectRatio: '16 / 10', maxHeight: props.editing ? '40vh' : '74vh', minHeight: props.editing ? '15rem' : '20rem', background: 'linear-gradient(180deg,#dfe9fb 0%,#f8fafc 70%)', touchAction: 'none', cursor: props.editing ? 'grab' : 'pointer' }} />;
 };
 
 export default OfficeView3D;

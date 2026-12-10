@@ -162,6 +162,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     };
 
     return (
+        <div className="flex-1 w-full min-h-0 overflow-y-auto">
         <div className={`p-4 md:p-6 mx-auto ${tab === 'map' ? 'max-w-[100rem]' : 'max-w-6xl'}`}>
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 mb-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -192,7 +193,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                     ))}
                 </div>
 
-                {tab === 'map' && <div className="mt-4"><AssetOfficeMap currentUser={currentUser} /></div>}
+                {tab === 'map' && <div className="mt-4"><AssetOfficeMap currentUser={currentUser} onChanged={loadList} /></div>}
                 {tab === 'qr' && <div className="mt-4"><AssetLabelsPage currentUser={currentUser} /></div>}
                 {tab === 'places' && <div className="mt-4"><AssetPlacesPanel currentUser={currentUser} onChanged={loadList} /></div>}
                 {tab === 'inventory' && <div className="mt-4"><AssetInventoryPage currentUser={currentUser} /></div>}
@@ -444,6 +445,7 @@ const AssetListPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                     </div>
                 </div>
             )}
+        </div>
         </div>
     );
 };

@@ -41,7 +41,7 @@ export interface AssetItem {
     createdAt?: string;
 }
 
-export interface RoomItem { id: string; name: string; code: string; }
+export interface RoomItem { id: string; name: string; code: string; gridWidth?: number | null; gridDepth?: number | null; }
 export interface CategoryItem { id: string; code: string; name: string; }
 
 export interface CheckInput {

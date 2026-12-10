@@ -19,8 +19,10 @@ interface PlacedAsset { id: string; name: string; assetNumber: string; furniture
 interface RoomPerson { userId: string; name: string; avatar: Record<string, string> | null }
 interface RoomLayout { gridWidth: number; gridDepth: number; objects: LayoutObject[]; assets: PlacedAsset[]; people: RoomPerson[]; }
 interface Drag { id: string; startX: number; startY: number; cellX: number; cellY: number; }
+interface NewRoomDraft { name: string; width: string; depth: string; }
 type Found = { assetId: string; roomId: string; furnitureId: string | null; shelfSlot: string | null };
 
+const DEFAULT_ROOM_GRID = { width: 12, depth: 10 };
 const ROOM_SIZE = { min: 4, max: 30 };
 const ZOOM = { min: 0.6, max: 3, step: 0.2 };
 const GROUPS = Array.from(new Set(FURNITURE_KINDS.map(kind => kind.group)));
@@ -33,19 +35,21 @@ const KindPicture: React.FC<{ kind: FurnitureKind }> = ({ kind }) => {
     const left = -kind.depth * 32 - 3;
     const top = -kind.height - 3;
     return (
-        <svg viewBox={`${left} ${top} ${(kind.width + kind.depth) * 32 + 6} ${(kind.width + kind.depth) * 16 + kind.height + 6}`} style={{ width: 56, height: 44 }} aria-hidden="true">
+        <svg viewBox={`${left} ${top} ${(kind.width + kind.depth) * 32 + 6} ${(kind.width + kind.depth) * 16 + kind.height + 6}`} style={{ width: 48, height: 36 }} aria-hidden="true">
             {parts.map((part, index) => <PartFaces key={index} part={part} project={flatProject} />)}
         </svg>
     );
 };
 
-const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
+const AssetOfficeMap: React.FC<{ currentUser: User; onChanged?: () => void }> = ({ currentUser, onChanged }) => {
     const [rooms, setRooms] = useState<RoomItem[]>([]);
     const [allAssets, setAllAssets] = useState<AssetItem[]>([]);
     const [roomId, setRoomId] = useState('');
     const [layout, setLayout] = useState<RoomLayout | null>(null);
     const [objects, setObjects] = useState<LayoutObject[]>([]);
-    const [grid, setGrid] = useState({ width: 12, depth: 10 });
+    const [grid, setGrid] = useState({ ...DEFAULT_ROOM_GRID });
+    const [newRoom, setNewRoom] = useState<NewRoomDraft | null>(null);
+    const [roomError, setRoomError] = useState('');
     const [editing, setEditing] = useState(false);
     const [dirty, setDirty] = useState(false);
     const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -155,6 +159,41 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
         loadRoom(roomId).catch((e: Error) => setError(e.message));
     };
 
+    const openNewRoom = () => {
+        if (dirty && !window.confirm('저장하지 않은 배치 변경을 버릴까요?')) return;
+        setRoomError('');
+        setNewRoom({ name: '', width: String(DEFAULT_ROOM_GRID.width), depth: String(DEFAULT_ROOM_GRID.depth) });
+    };
+    const closeNewRoom = () => { setNewRoom(null); setRoomError(''); };
+    const createRoom = async (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!newRoom) return;
+        const name = newRoom.name.trim();
+        const gridWidth = Number(newRoom.width);
+        const gridDepth = Number(newRoom.depth);
+        if (!name) { setRoomError('사무실 이름을 입력해 주세요.'); return; }
+        const validSize = (n: number) => Number.isInteger(n) && n >= ROOM_SIZE.min && n <= ROOM_SIZE.max;
+        if (!validSize(gridWidth) || !validSize(gridDepth)) {
+            setRoomError(`방 크기는 가로·세로 ${ROOM_SIZE.min}~${ROOM_SIZE.max}칸이어야 합니다.`);
+            return;
+        }
+        setRoomError('');
+        setError('');
+        setMessage('');
+        try {
+            const created: RoomItem = (await assetApi('/rooms', 'POST', { name, gridWidth, gridDepth })).data;
+            const roomList: RoomItem[] = (await assetApi('/spaces?kind=room')).data || [];
+            setRooms(roomList);
+            setDirty(false);
+            setNewRoom(null);
+            setRoomId(created.id);
+            setMessage(`"${created.name}" 사무실(${gridWidth}×${gridDepth}칸)을 추가했습니다. "배치 고치기"를 눌러 가구를 놓아 보세요.`);
+            onChanged?.();
+        } catch (e: any) {
+            setRoomError(e.message);
+        }
+    };
+
     const nameShelf = (asset: PlacedAsset, shelfSlot: string) => {
         if (shelfSlot === (asset.shelfSlot || '')) return;
         run(async () => {
@@ -258,7 +297,7 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     );
 
     return (
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <div className={`bg-white rounded-2xl shadow-sm border border-slate-200 ${editing ? 'p-4 space-y-3' : 'p-5 space-y-4'}`}>
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                     <h2 className="font-bold text-slate-900">사무실 배치</h2>
@@ -285,7 +324,7 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
 
             {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
             {message && <p className="text-sm text-green-700" role="status">{message}</p>}
-            {rooms.length === 0 && <p className="text-sm text-slate-500">아직 사무실이 없습니다. "사무실·분류" 탭에서 사무실을 먼저 추가해 주세요.</p>}
+            {rooms.length === 0 && <p className="text-sm text-slate-500">{isAdmin ? '아직 사무실이 없습니다. "+ 방 추가"를 눌러 사무실을 추가해 주세요.' : '아직 사무실이 없습니다. "사무실·분류" 탭에서 사무실을 먼저 추가해 주세요.'}</p>}
 
             {foundHere && foundAsset && (
                 <p className="flex items-center gap-2 rounded-xl bg-orange-50 border border-orange-200 px-3 py-2 text-sm font-bold text-orange-800" role="status" aria-label="찾은 위치">
@@ -300,6 +339,12 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                     <button key={room.id} onClick={() => (!dirty || window.confirm('저장하지 않은 배치 변경을 버릴까요?')) && setRoomId(room.id)} aria-pressed={room.id === roomId}
                         className={`px-3 py-1.5 rounded-xl text-sm font-semibold ${room.id === roomId ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>{room.name}</button>
                 ))}
+                {isAdmin && (
+                    <button type="button" onClick={() => (newRoom ? closeNewRoom() : openNewRoom())} aria-expanded={Boolean(newRoom)}
+                        className="px-3 py-1.5 rounded-xl text-sm font-semibold border border-dashed border-slate-300 text-slate-700 hover:border-orange-400 hover:text-orange-700">
+                        + 방 추가
+                    </button>
+                )}
                 {layout && (
                     <span className="ml-auto flex flex-wrap items-center gap-2">
                         <span className="flex bg-slate-100 rounded-xl p-0.5" role="group" aria-label="보기 방식">
@@ -319,19 +364,35 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                 )}
             </div>
 
+            {isAdmin && newRoom && (
+                <form onSubmit={createRoom} aria-label="새 방 추가" className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                        <input aria-label="새 방 이름" value={newRoom.name} onChange={(e) => setNewRoom({ ...newRoom, name: e.target.value })}
+                            placeholder="방 이름 (예: 상담실 2)" className={`${field} py-1.5 w-48`} autoFocus />
+                        <label className="flex items-center gap-1 font-semibold">가로 <input aria-label="새 방 가로" type="number" min={ROOM_SIZE.min} max={ROOM_SIZE.max}
+                            value={newRoom.width} onChange={(e) => setNewRoom({ ...newRoom, width: e.target.value })} className={`${field} w-16 py-1`} />칸</label>
+                        <label className="flex items-center gap-1 font-semibold">세로 <input aria-label="새 방 세로" type="number" min={ROOM_SIZE.min} max={ROOM_SIZE.max}
+                            value={newRoom.depth} onChange={(e) => setNewRoom({ ...newRoom, depth: e.target.value })} className={`${field} w-16 py-1`} />칸</label>
+                        <button type="submit" disabled={!newRoom.name.trim()} className={`${small} bg-orange-600 text-white disabled:opacity-40`}>방 만들기</button>
+                        <button type="button" onClick={closeNewRoom} className={`${small} bg-white border border-slate-200 text-slate-600`}>닫기</button>
+                    </div>
+                    {roomError && <p className="text-xs font-semibold text-red-600" role="alert">{roomError}</p>}
+                </form>
+            )}
+
             {editing && (
-                <div className="rounded-xl bg-slate-50 p-3 space-y-2" aria-label="가구 넣기">
-                    <div className="flex flex-wrap items-center gap-2">
+                <div className="rounded-xl bg-slate-50 p-2.5 space-y-1.5" aria-label="가구 넣기">
+                    <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-bold text-slate-500">가구·기기 넣기 ({FURNITURE_KINDS.length}종)</span>
                         {GROUPS.map(name => (
                             <button key={name} onClick={() => { setGroup(name); setKindQuery(''); }} aria-pressed={!kindNeedle && group === name}
-                                className={`${small} ${!kindNeedle && group === name ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}>{name}</button>
+                                className={`px-2 py-1 rounded-lg text-xs font-semibold ${!kindNeedle && group === name ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}>{name}</button>
                         ))}
-                        <input aria-label="가구 종류 검색" value={kindQuery} onChange={(e) => setKindQuery(e.target.value)} placeholder="종류 검색 (예: 듀얼)" className={`${field} py-1.5 w-44`} />
+                        <input aria-label="가구 종류 검색" value={kindQuery} onChange={(e) => setKindQuery(e.target.value)} placeholder="종류 검색 (예: 듀얼)" className="px-2.5 py-1 border border-slate-300 rounded-lg text-xs bg-white w-36" />
                     </div>
-                    <div className="flex flex-wrap gap-2 max-h-56 overflow-y-auto" aria-label="가구 종류">
+                    <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto" aria-label="가구 종류">
                         {shownKinds.map(kind => (
-                            <button key={kind.kind} onClick={() => addFurniture(kind)} title={`${kind.name} 넣기`} className="w-24 rounded-xl bg-white border border-slate-200 hover:border-orange-400 px-1 py-1.5 flex flex-col items-center gap-1">
+                            <button key={kind.kind} onClick={() => addFurniture(kind)} title={`${kind.name} 넣기`} className="w-20 rounded-xl bg-white border border-slate-200 hover:border-orange-400 px-1 py-1 flex flex-col items-center gap-0.5">
                                 <KindPicture kind={kind} />
                                 <span className="text-[11px] font-semibold text-slate-700 leading-tight text-center">{kind.name}</span>
                             </button>
@@ -349,10 +410,10 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
             )}
 
             {layout && (
-                <div className={`grid grid-cols-1 gap-4 ${view === '2d' ? 'lg:grid-cols-[minmax(0,1fr)_18rem]' : ''}`}>
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
                     {view === '3d' && (
                         <Suspense fallback={<p className="text-sm font-bold text-slate-400 p-6">3D 화면을 불러오는 중...</p>}>
-                            <div>
+                            <div className="min-w-0">
                                 <OfficeView3D grid={grid} objects={objects} people={people} selectedId={selectedId} foundId={foundObject?.id || null} editing={editing}
                                     labels={officeLabels}
                                     onSelect={setSelectedId} onMove={moveTo} onUnsupported={() => { setView('2d'); setMessage('이 컴퓨터에서는 3D를 쓸 수 없어 2.5D로 보여 드립니다.'); }} />
@@ -401,7 +462,17 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                     </div>
 
                     <aside className="space-y-3 text-sm" aria-label="자리 정보">
-                        {!selected && <p className="rounded-xl bg-slate-50 p-3 text-slate-500">가구를 누르면 그 자리에 있는 비품이 보입니다.</p>}
+                        {!selected && (
+                            <div className="rounded-xl bg-slate-50 p-3 text-slate-500 space-y-2">
+                                <p>{objects.length === 0 ? '아직 놓인 가구가 없습니다.' : '가구를 누르면 그 자리에 있는 비품이 보입니다.'}</p>
+                                {objects.length === 0 && isAdmin && !editing && (
+                                    <button type="button" onClick={() => setEditing(true)} className={`${small} bg-orange-600 text-white flex items-center gap-1`}>
+                                        <Pencil size={12} />배치 고치기
+                                    </button>
+                                )}
+                            </div>
+                        )}
+                        {!selected && editing && error && <p className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700" role="alert">{error}</p>}
                         {selected && (
                             <div className="rounded-xl border border-slate-200 p-3 space-y-2">
                                 {editing ? (
@@ -421,10 +492,14 @@ const AssetOfficeMap: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                                         </div>
                                         <div className="flex flex-wrap items-center gap-2">
                                             <button onClick={() => update(selected.id, { rotation: (selected.rotation + 90) % 360 })} className={`${small} bg-slate-100 text-slate-700 flex items-center gap-1`}><RotateCw size={12} />돌리기</button>
+                                            <span className="text-xs font-bold text-slate-600 tabular-nums" aria-label="회전 각도">{selected.rotation}°</span>
+                                            <button onClick={() => { change(objects.filter(o => o.id !== selected.id)); setSelectedId(null); }} className={`${small} ml-auto bg-red-50 text-red-700 flex items-center gap-1`}><Trash2 size={12} />빼기</button>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-2">
                                             <label className="flex items-center gap-1 text-xs text-slate-600">가로 <input type="number" min={1} max={8} value={selected.width} onChange={(e) => update(selected.id, { width: Math.max(1, Number(e.target.value) || 1) })} className={`${field} w-14 py-1`} /></label>
                                             <label className="flex items-center gap-1 text-xs text-slate-600">세로 <input type="number" min={1} max={8} value={selected.depth} onChange={(e) => update(selected.id, { depth: Math.max(1, Number(e.target.value) || 1) })} className={`${field} w-14 py-1`} /></label>
-                                            <button onClick={() => { change(objects.filter(o => o.id !== selected.id)); setSelectedId(null); }} className={`${small} bg-red-50 text-red-700 flex items-center gap-1`}><Trash2 size={12} />빼기</button>
                                         </div>
+                                        {error && <p className="rounded-lg bg-red-50 border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700" role="alert">{error}</p>}
                                     </>
                                 ) : (
                                     <h3 className="font-bold text-slate-900">{selected.label} <span className="text-xs font-semibold text-slate-400">{furnitureKind(selected.kind).name}</span>{selected.userId && <span className="ml-2 text-xs font-black text-pink-600">{personOf(selected.userId).name} 자리</span>}</h3>
