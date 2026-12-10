@@ -80,7 +80,6 @@ import {
     clearYearTransactionsWorkflow,
     countManualEntriesForYear,
     countTotalBudgetRecords,
-    deleteManualEntryWorkflow,
     deleteTransactionWorkflow,
     updateTransactionWorkflow,
     deriveTransactionDateFields,
@@ -1480,7 +1479,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
     const [modalState, setModalState] = useState<{ isOpen: boolean; department: string; budgetItem: string; seedAmount: number } | null>(null);
     const [uploadDate, setUploadDate] = useState<string | null>(null);
-    const [activeTab, setActiveTab] = useState<'status' | 'history' | 'manual' | 'reconcile'>('status');
+    const [activeTab, setActiveTab] = useState<'status' | 'history' | 'reconcile'>('status');
     const [selectedYear, setSelectedYear] = useState<number>(() =>
         resolveInitialYear(decodeStoredYear(safeLocalStorage.getItem('budget_selected_year'))));
     const [treeReadyYear, setTreeReadyYear] = useState<number | null>(null);
@@ -1525,7 +1524,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const docLabels = getBudgetDocLabels(budgetDocType);
 
     useEffect(() => {
-        if (isResolution && (activeTab === 'manual' || activeTab === 'reconcile')) {
+        if (isResolution && activeTab === 'reconcile') {
             setActiveTab('status');
         }
     }, [isResolution, activeTab]);
@@ -3039,45 +3038,11 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     };
 
     const filteredData = useMemo(() => {
-        const manualTrans: BudgetTransaction[] = Object.entries(budgetPlans)
-            .filter(([key, plan]) => getPlanYear(plan, key) === selectedYear)
-            .flatMap(([, plan]) =>
-                (plan.manualEntries || []).map(entry => ({
-                    id: entry.id,
-                    date: entry.date,
-                    writer: entry.writer,
-                    amount: entry.amount,
-                    description: entry.description,
-                    department: plan.department || '공통',
-                    budgetItem: plan.budgetItem || '',
-                    type: '수기입력',
-                    approvalNo: '',
-                    balance: 0,
-                    vendor: '',
-                    resolutionLink: '',
-                    projectCode: '',
-                    projectName: '',
-                    fundingSource: '',
-                    approvalStatus: '승인',
-                    year: Number(entry.date.split('-')[0]) || selectedYear,
-                    month: Number(entry.date.split('-')[1]) || new Date().getMonth() + 1,
-                    quarter: Math.ceil((Number(entry.date.split('-')[1]) || new Date().getMonth() + 1) / 3)
-                }))
-            );
-
         const primaryTransactions = transactions.filter(
             t => t.type === '수기입력' || resolveTransactionDocType(t, budgetDocType) === budgetDocType
         );
-        let allData: BudgetTransaction[] = [];
-        if (activeTab === 'history') {
-            allData = primaryTransactions;
-        } else if (activeTab === 'manual') {
-            allData = manualTrans;
-        } else {
-            allData = [...primaryTransactions, ...manualTrans];
-        }
 
-        let data = allData.filter(t => {
+        let data = primaryTransactions.filter(t => {
             if (getTransactionYear(t) !== selectedYear) return false;
             const resolved = isResolution && yearClassification ? yearClassification.resolvedByTransaction.get(t) : undefined;
             const effectiveDepartment = resolved?.cell?.department || t.department;
@@ -3121,7 +3086,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         }
 
         return data;
-    }, [transactions, budgetPlans, filter, historySearch, sortConfig, activeTab, selectedYear, isResolution, budgetDocType, yearClassification, configuredTeams]);
+    }, [transactions, filter, historySearch, sortConfig, selectedYear, isResolution, budgetDocType, yearClassification, configuredTeams]);
 
     const budgetItemOptions = useMemo(() => {
         return Array.from(new Set(transactions.map(t => normalizeBudgetItem(t.budgetItem)))).filter(Boolean).sort();
@@ -3444,58 +3409,6 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         }
     };
 
-    const handleDeleteManualEntry = async (t: BudgetTransaction) => {
-        if (!canMutateTransaction(t) || mutatingTransactionId === t.id || isClearingTransactions) return;
-        const summaryLabel = `${t.description || t.budgetItem || '수기 항목'} (${t.amount.toLocaleString()}원)`;
-        if (!window.confirm(`선택한 수기 내역 '${summaryLabel}'을(를) 삭제하시겠습니까?\n이 작업은 되돌릴 수 없습니다.`)) {
-            return;
-        }
-        setMutatingTransactionId(t.id);
-        try {
-            const result = await deleteManualEntryWorkflow<BudgetPlan>({
-                plans: budgetPlansRef.current,
-                transactions,
-                unloadedTransactionCount,
-                year: selectedYear,
-                department: t.department,
-                budgetItem: t.budgetItem,
-                entryId: t.id,
-                uploadDate,
-                customEmojis,
-                customGroupNames,
-                applyLocalPlans,
-                applyLocalTransactions,
-                api: apiClient.isAvailable()
-                    ? {
-                        savePlan: async ({ planKey, prevPlan, nextEntries }) => {
-                            const planYear = getPlanYear(prevPlan, planKey);
-                            await saveBudgetPlan(
-                                planYear,
-                                prevPlan.department,
-                                prevPlan.budgetItem,
-                                'manualEntries',
-                                nextEntries as ManualEntry[],
-                                prevPlan.budgetAmount,
-                                { suppressToast: true, skipDelay: true },
-                            );
-                            const resolved = resolvePlanKey(
-                                budgetPlansRef.current,
-                                planYear,
-                                prevPlan.department,
-                                prevPlan.budgetItem,
-                            );
-                            return { plan: budgetPlansRef.current[planKey] || budgetPlansRef.current[resolved] };
-                        },
-                        saveMetadata: canEditBudget ? (meta) => apiClient.saveBudgetMetadata(meta) : undefined,
-                    }
-                    : null,
-            });
-            showToast(result.message);
-        } finally {
-            setMutatingTransactionId(null);
-        }
-    };
-
     const openEditTransactionModal = (t: BudgetTransaction) => {
         if (!canMutateTransaction(t)) return;
         setEditingTransaction({
@@ -3767,22 +3680,12 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             {docLabels.historyTab} <span className="ml-1 opacity-50 text-[10px]">({yearHistoryTransactions.length.toLocaleString()})</span>
                         </button>
                         {!isResolution && (
-                            <>
-                                <button
-                                    onClick={() => {
-                                        setActiveTab('manual');
-                                    }}
-                                    className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'manual' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
-                                >
-                                    수기 내역 <span className="ml-1 opacity-50 text-[10px]">({yearManualEntryCount.toLocaleString()})</span>
-                                </button>
-                                <button
-                                    onClick={() => setActiveTab('reconcile')}
-                                    className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'reconcile' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
-                                >
-                                    품의 검수 {reconcileIssueCount > 0 && <span className="ml-1 px-1.5 rounded-full bg-rose-500 text-white text-[10px]">{reconcileIssueCount.toLocaleString()}</span>}
-                                </button>
-                            </>
+                            <button
+                                onClick={() => setActiveTab('reconcile')}
+                                className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'reconcile' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
+                            >
+                                품의 검수 {reconcileIssueCount > 0 && <span className="ml-1 px-1.5 rounded-full bg-rose-500 text-white text-[10px]">{reconcileIssueCount.toLocaleString()}</span>}
+                            </button>
                         )}
                     </div>
 
@@ -4288,7 +4191,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         </div>
                     )}
 
-                    {(activeTab === 'history' || (!isResolution && activeTab === 'manual')) &&
+                    {activeTab === 'history' &&
                         <div className="flex-1 flex flex-col gap-4 overflow-hidden min-h-0">
                             {isResolution && yearClassification && yearClassification.totalCount > 0 && (
                                 <div
@@ -4397,7 +4300,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
                                 <div className="hidden md:block flex-1 overflow-y-auto custom-scrollbar bg-white pb-40">
                                     {(() => {
-                                        const showRowActions = (activeTab === 'history' || activeTab === 'manual') && (canEditBudget || filteredData.some(t => canMutateTransaction(t)));
+                                        const showRowActions = canEditBudget || filteredData.some(t => canMutateTransaction(t));
                                         const historyColumns = [
                                             { key: 'date', label: '날짜', width: 'w-32', sortable: true },
                                             { key: 'writer', label: '작성자', width: 'w-24', sortable: true },
@@ -4429,7 +4332,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                             </thead>
                                             <tbody className="divide-y divide-gray-100 bg-white">
                                                 {filteredData.map((t) => (
-                                                    <tr key={activeTab === 'manual' ? `${t.department}_${t.budgetItem}_${t.id}` : t.id} className="hover:bg-blue-50 transition-colors group">
+                                                    <tr key={t.id} className="hover:bg-blue-50 transition-colors group">
                                                         <td className="px-4 py-3 font-mono text-gray-600 border-r border-transparent group-hover:border-blue-100">{t.date}</td>
                                                         <td className="px-4 py-3 font-bold text-gray-800 border-r border-transparent group-hover:border-blue-100">
                                                             <div className="flex items-center gap-2">
@@ -4473,7 +4376,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                         )}
                                                         {showRowActions && (
                                                             <td className="px-4 py-3 text-center">
-                                                                {canMutateTransaction(t) && activeTab === 'history' && (
+                                                                {canMutateTransaction(t) && (
                                                                     <div className="inline-flex items-center justify-center gap-1">
                                                                         <button
                                                                             type="button"
@@ -4494,21 +4397,6 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                             className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-40"
                                                                             title="내역 삭제"
                                                                             aria-label={`${t.approvalNo || t.description || '거래'} 삭제`}
-                                                                        >
-                                                                            <Trash2 size={14} />
-                                                                        </button>
-                                                                    </div>
-                                                                )}
-                                                                {canMutateTransaction(t) && activeTab === 'manual' && (
-                                                                    <div className="inline-flex items-center justify-center gap-1">
-                                                                        <button
-                                                                            type="button"
-                                                                            data-testid={`delete-manual-entry-${t.id}`}
-                                                                            disabled={mutatingTransactionId === t.id || isClearingTransactions || isSaving}
-                                                                            onClick={() => handleDeleteManualEntry(t)}
-                                                                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-40"
-                                                                            title="수기 내역 삭제"
-                                                                            aria-label={`${t.description || '수기 내역'} 삭제`}
                                                                         >
                                                                             <Trash2 size={14} />
                                                                         </button>
@@ -4537,7 +4425,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
                                 <div className="md:hidden flex-1 flex flex-col gap-3 pb-60 overflow-y-auto custom-scrollbar">
                                     {filteredData.map((t) => (
-                                        <div key={activeTab === 'manual' ? `${t.department}_${t.budgetItem}_${t.id}` : t.id} className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col gap-3">
+                                        <div key={t.id} className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col gap-3">
                                             <div className="flex justify-between items-start border-b border-gray-50 pb-2">
                                                 <div className="flex items-center gap-2">
                                                     <div className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-xs font-black text-gray-500">
@@ -4554,7 +4442,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                             {t.department}
                                                         </span>
                                                     )}
-                                                    {activeTab === 'history' && canMutateTransaction(t) && (
+                                                    {canMutateTransaction(t) && (
                                                         <>
                                                             <button
                                                                 type="button"
@@ -4577,18 +4465,6 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                 <Trash2 size={14} />
                                                             </button>
                                                         </>
-                                                    )}
-                                                    {activeTab === 'manual' && canMutateTransaction(t) && (
-                                                        <button
-                                                            type="button"
-                                                            disabled={mutatingTransactionId === t.id || isClearingTransactions || isSaving}
-                                                            onClick={() => handleDeleteManualEntry(t)}
-                                                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
-                                                            title="수기 내역 삭제"
-                                                            aria-label={`${t.description || '수기 내역'} 삭제`}
-                                                        >
-                                                            <Trash2 size={14} />
-                                                        </button>
                                                     )}
                                                 </div>
                                             </div>
