@@ -393,7 +393,6 @@ export function normalizeHiddenItemKeys(hidden: string[]): string[] {
     const normalized = hidden
         .map((key) => {
             if (typeof key !== 'string') return '';
-            // 연도 접두사가 붙어 들어와도 떼어낸 뒤 부서_과목으로 정규화한다.
             const baseKey = stripYearFromKey(key);
             const idx = baseKey.indexOf('_');
             if (idx < 1) return '';
@@ -401,4 +400,27 @@ export function normalizeHiddenItemKeys(hidden: string[]): string[] {
         })
         .filter(Boolean);
     return Array.from(new Set(normalized));
+}
+
+export function isBudgetItemHidden(
+    hidden: ReadonlyArray<string>,
+    department: string,
+    item: string
+): boolean {
+    const targetKey = toBudgetKeyNoYear(department, item);
+    if (!targetKey) return false;
+    return normalizeHiddenItemKeys([...hidden]).includes(targetKey);
+}
+
+export function setBudgetItemHidden(
+    hidden: ReadonlyArray<string>,
+    department: string,
+    item: string,
+    shouldHide: boolean
+): string[] {
+    const normalized = normalizeHiddenItemKeys([...hidden]);
+    const targetKey = toBudgetKeyNoYear(department, item);
+    if (!targetKey) return normalized;
+    const withoutTarget = normalized.filter((key) => key !== targetKey);
+    return shouldHide ? [...withoutTarget, targetKey] : withoutTarget;
 }

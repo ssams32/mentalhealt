@@ -215,11 +215,9 @@ describe('수기 관리 모달 품의에서 가져오기 도메인 로직', () =
         }),
     ];
 
-    it('가져오기 목록에 선택 연도·현재 부서의 품의 내역만 나오고 다른 연도·다른 부서·지출결의·수기입력은 제외된다', () => {
+    it('가져오기 목록에 연도·부서 제한 없이 전체 품의 내역이 날짜 내림차순으로 나오고 지출결의·수기입력은 제외된다', () => {
         const candidates = manualProposalImport.buildProposalImportCandidates({
             transactions: mixedTransactions,
-            year: 2026,
-            department: '증진팀',
             existingEntries: [],
             configuredTeams,
             fallbackDocType: 'proposal',
@@ -227,14 +225,12 @@ describe('수기 관리 모달 품의에서 가져오기 도메인 로직', () =
 
         assert.deepEqual(
             candidates.map(c => c.proposal.approvalNo),
-            ['20260410-002', '20260315-001']
+            ['20260415-003', '20260410-002', '20260315-001', '20251120-001']
         );
         assert.equal(candidates.every(c => c.alreadyImported === false), true);
 
         const searchedByNo = manualProposalImport.buildProposalImportCandidates({
             transactions: mixedTransactions,
-            year: 2026,
-            department: '증진팀',
             existingEntries: [],
             configuredTeams,
             searchQuery: '0315-001',
@@ -243,13 +239,19 @@ describe('수기 관리 모달 품의에서 가져오기 도메인 로직', () =
 
         const searchedByDesc = manualProposalImport.buildProposalImportCandidates({
             transactions: mixedTransactions,
-            year: 2026,
-            department: '증진팀',
             existingEntries: [],
             configuredTeams,
             searchQuery: '토너',
         });
         assert.deepEqual(searchedByDesc.map(c => c.proposal.approvalNo), ['20260410-002']);
+
+        const searchedByDept = manualProposalImport.buildProposalImportCandidates({
+            transactions: mixedTransactions,
+            existingEntries: [],
+            configuredTeams,
+            searchQuery: '회복',
+        });
+        assert.deepEqual(searchedByDept.map(c => c.proposal.approvalNo), ['20260415-003']);
     });
 
     it('품의를 가져오면 날짜·금액·적요가 그대로 복사되고 작성자는 현재 로그인 사용자 이름으로 들어가며 품의번호 연결이 저장된다', () => {
@@ -537,11 +539,14 @@ describe('ManualEntryModal 실제 컴포넌트 렌더링 및 서버 저장 검�
         assert.doesNotMatch(html, /imported-proposal-chip-m_typed_1/);
 
         assert.match(html, /proposal-import-panel/);
+        assert.match(html, /전체 품의 3건/);
+        assert.doesNotMatch(html, /2026년 · 증진팀/);
         assert.match(html, /data-testid="proposal-import-item-20260315-001"[^>]*data-already-imported="true"/);
         assert.match(html, /proposal-already-imported-20260315-001/);
         assert.match(html, /이미 가져옴/);
         assert.match(html, /data-testid="proposal-import-item-20260410-002"[^>]*data-already-imported="false"/);
-        assert.doesNotMatch(html, /20260501-099/);
+        assert.match(html, /data-testid="proposal-import-item-20260501-099"[^>]*data-already-imported="false"/);
+        assert.match(html, /data-testid="proposal-import-dept-20260501-099"[^>]*>회복</);
         assert.match(html, /변경사항 저장/);
     });
 

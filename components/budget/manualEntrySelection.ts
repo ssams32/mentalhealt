@@ -5,7 +5,7 @@ export interface SelectableManualEntryLike {
     isPlaceholder?: boolean;
 }
 
-export type ManualRowClickMode = 'row' | 'checkbox' | 'toggle' | 'range';
+export type ManualRowClickMode = 'row' | 'checkbox' | 'toggle' | 'range' | 'range-deselect';
 
 export interface ManualSelectionState {
     selectedIds: Set<string>;
@@ -13,11 +13,24 @@ export interface ManualSelectionState {
     anchorId: string | null;
 }
 
+export interface ManualDragSelectionSession {
+    startId: string;
+    currentId: string;
+    shouldSelect: boolean;
+    initialSelectedIds: Set<string>;
+    hasApplied: boolean;
+}
+
 export interface VisibleSelectionSummary {
     count: number;
     totalAmount: number;
     selectableVisibleCount: number;
     allVisibleSelected: boolean;
+}
+
+export interface VisibleSelectableIndex {
+    amountById: Map<string, number>;
+    selectableVisibleCount: number;
 }
 
 export function isSelectableManualEntry(entry: SelectableManualEntryLike | null | undefined): boolean {
@@ -51,6 +64,14 @@ export function applyManualRowSelection(
     }
 
     if (mode === 'row') {
+        if (
+            state.selectedIds.size === 1 &&
+            state.selectedIds.has(clickedId) &&
+            state.baseSelectedIds.size === 0 &&
+            state.anchorId === clickedId
+        ) {
+            return state;
+        }
         return {
             selectedIds: new Set([clickedId]),
             baseSelectedIds: new Set(),
@@ -89,6 +110,14 @@ export function applyManualRowSelection(
 
     if (anchorIndex === -1) {
         const nextSelected = new Set(state.selectedIds);
+        if (mode === 'range-deselect') {
+            nextSelected.delete(clickedId);
+            return {
+                selectedIds: nextSelected,
+                baseSelectedIds: new Set(nextSelected),
+                anchorId: null,
+            };
+        }
         nextSelected.add(clickedId);
         return {
             selectedIds: nextSelected,
@@ -101,7 +130,11 @@ export function applyManualRowSelection(
     const end = Math.max(anchorIndex, targetIndex);
     const nextSelected = new Set(state.baseSelectedIds);
     for (let i = start; i <= end; i += 1) {
-        nextSelected.add(selectableVisible[i].id);
+        if (mode === 'range-deselect') {
+            nextSelected.delete(selectableVisible[i].id);
+        } else {
+            nextSelected.add(selectableVisible[i].id);
+        }
     }
 
     return {
@@ -109,6 +142,64 @@ export function applyManualRowSelection(
         baseSelectedIds: new Set(state.baseSelectedIds),
         anchorId: state.anchorId,
     };
+}
+
+export function beginManualDragSelection(
+    state: ManualSelectionState,
+    visibleEntries: SelectableManualEntryLike[],
+    startId: string
+): ManualDragSelectionSession | null {
+    const startEntry = visibleEntries.find(e => e.id === startId);
+    if (!isSelectableManualEntry(startEntry)) {
+        return null;
+    }
+    return {
+        startId,
+        currentId: startId,
+        shouldSelect: !state.selectedIds.has(startId),
+        initialSelectedIds: new Set(state.selectedIds),
+        hasApplied: false,
+    };
+}
+
+export function applyManualDragSelection(
+    state: ManualSelectionState,
+    session: ManualDragSelectionSession,
+    visibleEntries: SelectableManualEntryLike[],
+    targetId: string
+): { state: ManualSelectionState; session: ManualDragSelectionSession; changed: boolean } {
+    const targetEntry = visibleEntries.find(e => e.id === targetId);
+    if (!isSelectableManualEntry(targetEntry)) {
+        return { state, session, changed: false };
+    }
+    if (session.hasApplied && session.currentId === targetId) {
+        return { state, session, changed: false };
+    }
+
+    const dragBaseState: ManualSelectionState = {
+        selectedIds: session.initialSelectedIds,
+        baseSelectedIds: session.initialSelectedIds,
+        anchorId: session.startId,
+    };
+    const rangedState = applyManualRowSelection(
+        dragBaseState,
+        visibleEntries,
+        targetId,
+        session.shouldSelect ? 'range' : 'range-deselect'
+    );
+    const nextState: ManualSelectionState = session.shouldSelect
+        ? rangedState
+        : {
+            selectedIds: rangedState.selectedIds,
+            baseSelectedIds: new Set(rangedState.selectedIds),
+            anchorId: state.anchorId && rangedState.selectedIds.has(state.anchorId) ? state.anchorId : null,
+        };
+    const nextSession: ManualDragSelectionSession = {
+        ...session,
+        currentId: targetId,
+        hasApplied: true,
+    };
+    return { state: nextState, session: nextSession, changed: true };
 }
 
 export function toggleSelectAllVisibleManualEntries(
@@ -153,20 +244,73 @@ export function removeIdFromManualSelection(
     };
 }
 
-export function computeVisibleSelectionSummary(
-    selectedIds: ReadonlySet<string>,
-    visibleEntries: SelectableManualEntryLike[]
-): VisibleSelectionSummary {
-    let count = 0;
-    let totalAmount = 0;
-    let selectableVisibleCount = 0;
+export function removeIdsFromManualSelection(
+    state: ManualSelectionState,
+    removedIds: ReadonlySet<string>
+): ManualSelectionState {
+    if (removedIds.size === 0) return state;
+    let touched = state.anchorId !== null && removedIds.has(state.anchorId);
+    if (!touched) {
+        for (const id of removedIds) {
+            if (state.selectedIds.has(id) || state.baseSelectedIds.has(id)) {
+                touched = true;
+                break;
+            }
+        }
+    }
+    if (!touched) return state;
 
+    const nextSelected = new Set(state.selectedIds);
+    const nextBase = new Set(state.baseSelectedIds);
+    for (const id of removedIds) {
+        nextSelected.delete(id);
+        nextBase.delete(id);
+    }
+    return {
+        selectedIds: nextSelected,
+        baseSelectedIds: nextBase,
+        anchorId: state.anchorId && removedIds.has(state.anchorId) ? null : state.anchorId,
+    };
+}
+
+export function indexVisibleSelectableEntries(
+    visibleEntries: ReadonlyArray<SelectableManualEntryLike>
+): VisibleSelectableIndex {
+    const amountById = new Map<string, number>();
     for (const entry of visibleEntries) {
         if (!isSelectableManualEntry(entry)) continue;
-        selectableVisibleCount += 1;
-        if (selectedIds.has(entry.id)) {
-            count += 1;
-            totalAmount += Number(entry.amount) || 0;
+        amountById.set(entry.id, Number(entry.amount) || 0);
+    }
+    return {
+        amountById,
+        selectableVisibleCount: amountById.size,
+    };
+}
+
+export function computeIndexedSelectionSummary(
+    selectedIds: ReadonlySet<string>,
+    index: VisibleSelectableIndex
+): VisibleSelectionSummary {
+    const { amountById, selectableVisibleCount } = index;
+    let count = 0;
+    let totalAmount = 0;
+
+    if (selectedIds.size > 0 && selectableVisibleCount > 0) {
+        if (selectedIds.size <= selectableVisibleCount) {
+            for (const id of selectedIds) {
+                const amount = amountById.get(id);
+                if (amount !== undefined) {
+                    count += 1;
+                    totalAmount += amount;
+                }
+            }
+        } else {
+            for (const [id, amount] of amountById) {
+                if (selectedIds.has(id)) {
+                    count += 1;
+                    totalAmount += amount;
+                }
+            }
         }
     }
 
@@ -176,4 +320,11 @@ export function computeVisibleSelectionSummary(
         selectableVisibleCount,
         allVisibleSelected: selectableVisibleCount > 0 && count === selectableVisibleCount,
     };
+}
+
+export function computeVisibleSelectionSummary(
+    selectedIds: ReadonlySet<string>,
+    visibleEntries: SelectableManualEntryLike[]
+): VisibleSelectionSummary {
+    return computeIndexedSelectionSummary(selectedIds, indexVisibleSelectableEntries(visibleEntries));
 }

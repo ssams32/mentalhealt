@@ -2,9 +2,9 @@ import type { BudgetTransaction } from '../../types';
 import type { BudgetDocType } from '../../services/orgConfig';
 import { parseApprovalDate } from './budgetImport';
 import {
-    getTransactionYear,
     normalizeDepartmentName,
     resolveTransactionDocType,
+    shortTeamLabel,
 } from './budgetYear';
 
 export interface ImportableManualEntry {
@@ -36,8 +36,6 @@ export interface ProposalImportCandidate {
 
 export interface BuildProposalCandidatesParams {
     transactions: BudgetTransaction[];
-    year?: number | null;
-    department?: string;
     existingEntries?: ReadonlyArray<ManualEntryImportRefLike>;
     configuredTeams?: string[];
     fallbackDocType?: BudgetDocType;
@@ -130,25 +128,53 @@ export function computeImportedProposalSet(
     return importedProposals;
 }
 
+export function filterProposalImportCandidates(
+    candidates: ReadonlyArray<ProposalImportCandidate>,
+    searchQuery: string = '',
+    configuredTeams: ReadonlyArray<string> = []
+): ProposalImportCandidate[] {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) {
+        return [...candidates];
+    }
+
+    const teamAliasesByLabel = new Map<string, string[]>();
+    for (const team of configuredTeams) {
+        const label = shortTeamLabel(team);
+        if (!label) continue;
+        const list = teamAliasesByLabel.get(label);
+        if (list) list.push(team);
+        else teamAliasesByLabel.set(label, [team]);
+    }
+
+    return candidates.filter(({ proposal }) => {
+        const rawDept = proposal.department || '';
+        const normalizedDept = normalizeDepartmentName(rawDept, [...configuredTeams]);
+        const matchingTeams = normalizedDept ? (teamAliasesByLabel.get(normalizedDept) || []) : [];
+        const haystacks = [
+            proposal.approvalNo || '',
+            proposal.description || '',
+            proposal.date || '',
+            rawDept,
+            normalizedDept,
+            ...matchingTeams,
+            proposal.budgetItem || '',
+            proposal.vendor || '',
+        ];
+        return haystacks.some(value => value.toLowerCase().includes(query));
+    });
+}
+
 export function buildProposalImportCandidates({
     transactions,
-    year,
-    department,
     existingEntries = [],
     configuredTeams = [],
     fallbackDocType = 'proposal',
     searchQuery = '',
 }: BuildProposalCandidatesParams): ProposalImportCandidate[] {
-    const targetDepartment = department ? normalizeDepartmentName(department, configuredTeams) : '';
-    const hasYearFilter = typeof year === 'number' && Number.isFinite(year);
-
     const scopedProposals = (Array.isArray(transactions) ? transactions : []).filter((t): t is BudgetTransaction => {
         if (!t || t.type === '수기입력') return false;
         if (resolveTransactionDocType(t, fallbackDocType) !== 'proposal') return false;
-        if (hasYearFilter && getTransactionYear(t) !== year) return false;
-        if (targetDepartment && normalizeDepartmentName(t.department, configuredTeams) !== targetDepartment) {
-            return false;
-        }
         return true;
     });
 
@@ -165,21 +191,11 @@ export function buildProposalImportCandidates({
             alreadyImported: importedSet.has(proposal),
         }));
 
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) {
+    if (!searchQuery.trim()) {
         return sortedCandidates;
     }
 
-    return sortedCandidates.filter(({ proposal }) => {
-        const haystacks = [
-            proposal.approvalNo || '',
-            proposal.description || '',
-            proposal.date || '',
-            proposal.budgetItem || '',
-            proposal.vendor || '',
-        ];
-        return haystacks.some(value => value.toLowerCase().includes(query));
-    });
+    return filterProposalImportCandidates(sortedCandidates, searchQuery, configuredTeams);
 }
 
 export function createManualEntryFromProposal(
@@ -251,5 +267,33 @@ export function importProposalsIntoManualEntries<TEntry extends ImportableManual
         entries: [...addedEntries, ...safeCurrent],
         addedEntries,
         skippedProposals,
+    };
+}
+
+export function undoImportedManualEntries<TEntry extends { id: string }>(
+    entries: ReadonlyArray<TEntry>,
+    importedEntryIds: ReadonlySet<string>
+): { entries: TEntry[]; removedIds: string[] } {
+    if (!Array.isArray(entries) || importedEntryIds.size === 0) {
+        return {
+            entries: Array.isArray(entries) ? [...entries] : [],
+            removedIds: [],
+        };
+    }
+
+    const nextEntries: TEntry[] = [];
+    const removedIds: string[] = [];
+
+    for (const entry of entries) {
+        if (entry && importedEntryIds.has(entry.id)) {
+            removedIds.push(entry.id);
+        } else {
+            nextEntries.push(entry);
+        }
+    }
+
+    return {
+        entries: nextEntries,
+        removedIds,
     };
 }

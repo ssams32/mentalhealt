@@ -164,6 +164,7 @@ export interface SyncHierarchyOptions<P> {
     stripYear: (key: string) => string;
     getPlanYear: (plan: P, key?: string) => number;
     legacyYear: number;
+    hiddenBaseKeys?: ReadonlySet<string>;
 }
 
 export function syncHierarchyTreeWithPlans<
@@ -250,7 +251,10 @@ export function syncHierarchyTreeWithPlans<
             const baseKey = opts.toBaseKey(rootName, updatedChild.name);
             const hasPlans = validBaseKeys.has(baseKey);
             const hasDetails = nextChildren.length > 0;
-            if (hasPlans || hasDetails) {
+            const shouldPruneLeaf = opts.hiddenBaseKeys
+                ? !hasPlans && opts.hiddenBaseKeys.has(baseKey)
+                : !hasPlans;
+            if (!shouldPruneLeaf || hasDetails) {
                 result.push(updatedChild);
             } else {
                 changed = true;
