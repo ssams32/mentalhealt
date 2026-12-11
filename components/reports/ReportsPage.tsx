@@ -4,7 +4,7 @@ import { Referral, SuicideAttempterReferral, Team, User } from '../../types';
 import { DIAGNOSIS_OPTIONS } from '../../constants';
 import { getOrgName, getSubTeamParent } from '../../services/orgConfig';
 import { branchWordOf, mentionsBranch } from '../../utils/branchName';
-import { deduplicateReferrals, normalizeAge } from '../../utils/clientIdentity';
+import { collapseSuspectedDuplicates, deduplicateReferrals, normalizeAge } from '../../utils/clientIdentity';
 import { todayKST } from '../../utils/date';
 import { buildReportsPrintSummary, resolveReportsBulkExport } from '../../utils/reportsExport';
 import {
@@ -578,10 +578,15 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         return () => window.clearTimeout(timer);
     }, [exportNotice]);
 
-    const periodReferrals = useMemo(() => {
-        if (!referrals || referrals.length === 0) return [];
+    const collapsedReferrals = useMemo(
+        () => (!referrals || referrals.length === 0 ? [] : collapseSuspectedDuplicates(deduplicateReferrals(referrals))),
+        [referrals],
+    );
 
-        let data = [...deduplicateReferrals(referrals)];
+    const periodReferrals = useMemo(() => {
+        if (collapsedReferrals.length === 0) return [];
+
+        let data = [...collapsedReferrals];
 
         if (startDate) {
             data = data.filter(r => r.requestDate >= startDate);
@@ -590,7 +595,7 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             data = data.filter(r => r.requestDate <= endDate);
         }
         return data;
-    }, [referrals, startDate, endDate]);
+    }, [collapsedReferrals, startDate, endDate]);
 
     const filteredReferrals = useMemo(() => {
         if (activeTab === 'suicide') return [];
@@ -1030,8 +1035,8 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
     );
 
     const regionAgeData = useMemo(
-        () => (activeTab === 'suicide' ? emptyRegionAgeTable() : buildRegionAgeTable(filteredReferrals)),
-        [activeTab, filteredReferrals],
+        () => (activeTab === 'suicide' ? emptyRegionAgeTable() : buildRegionAgeTable(filteredReferrals, effectiveRegionMonthYear)),
+        [activeTab, filteredReferrals, effectiveRegionMonthYear],
     );
 
     const handleBulkExport = async () => {
@@ -1199,10 +1204,10 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             )}
 
             {showCaseMeetingReport && (
-                <CaseMeetingReportView referrals={referrals} suicideAttempters={suicideAttempterReferrals} onClose={() => setShowCaseMeetingReport(false)} />
+                <CaseMeetingReportView referrals={collapsedReferrals} suicideAttempters={suicideAttempterReferrals} onClose={() => setShowCaseMeetingReport(false)} />
             )}
             {showPerformanceReport && (
-                <PerformanceReportView referrals={referrals} suicideAttempters={suicideAttempterReferrals} onClose={() => setShowPerformanceReport(false)} />
+                <PerformanceReportView referrals={collapsedReferrals} suicideAttempters={suicideAttempterReferrals} onClose={() => setShowPerformanceReport(false)} />
             )}
             {!showCaseMeetingReport && !showPerformanceReport && typeof document !== 'undefined' && createPortal(
                 <div className="print-only">

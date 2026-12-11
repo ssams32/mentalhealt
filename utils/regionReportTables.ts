@@ -1,4 +1,4 @@
-import { deduplicateReferrals, normalizeAge, ReferralKeyTarget } from './clientIdentity';
+import { ClientLike, collapseSuspectedDuplicates, deduplicateReferrals, normalizeAge, ReferralKeyTarget } from './clientIdentity';
 
 export const REGION_MONTH_KEYS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'] as const;
 export type RegionMonthKey = typeof REGION_MONTH_KEYS[number];
@@ -6,7 +6,7 @@ export type RegionMonthKey = typeof REGION_MONTH_KEYS[number];
 export const REGION_AGE_GROUPS = ['10대', '20대', '30대', '40대', '50대', '60대', '65세 이상', '아동', '미상'] as const;
 export type RegionAgeGroup = typeof REGION_AGE_GROUPS[number];
 
-export interface RegionReferralInput extends ReferralKeyTarget {
+export interface RegionReferralInput extends ReferralKeyTarget, ClientLike {
     region?: string | null;
     age?: string | number | null;
     requestDate?: string | null;
@@ -205,23 +205,28 @@ export function buildRegionMonthTable(
 }
 
 export function buildRegionAgeTable(
-    referrals: readonly Pick<RegionReferralInput, 'region' | 'age'>[],
+    referrals: readonly Pick<RegionReferralInput, 'region' | 'age' | 'requestDate'>[],
+    targetYear?: string,
 ): RegionAgeTable {
-    if (referrals.length === 0) {
+    if (referrals.length === 0 || (targetYear !== undefined && !targetYear)) {
         return emptyRegionAgeTable();
     }
 
+    const matched: Pick<RegionReferralInput, 'region' | 'age'>[] = [];
     const regionSet = new Set<string>();
     for (const r of referrals) {
         if (!r) continue;
+        const ym = parseRequestYearMonth(r.requestDate);
+        if (!ym) continue;
+        if (targetYear !== undefined && ym.year !== targetYear) continue;
         regionSet.add(regionNameOf(r));
+        matched.push(r);
     }
 
     const regions = [...regionSet].sort(compareRegions);
     const counts = new Map<string, RegionAgeCounts>(regions.map((region) => [region, zeroAgeCounts()]));
 
-    for (const r of referrals) {
-        if (!r) continue;
+    for (const r of matched) {
         const bucket = counts.get(regionNameOf(r));
         if (bucket) {
             const group = classifyRegionAgeGroup(r.age);
@@ -258,7 +263,7 @@ export function buildCaseMeetingRegionTables({
     month: string;
 }): CaseMeetingRegionTables {
     const year = month.slice(0, 4);
-    const deduped = deduplicateReferrals([...referrals]);
+    const deduped = collapseSuspectedDuplicates(deduplicateReferrals([...referrals]));
     const monthReferrals = deduped.filter((r) => {
         const ym = parseRequestYearMonth(r?.requestDate);
         return ym !== null && `${ym.year}-${ym.month}` === month;
@@ -267,7 +272,7 @@ export function buildCaseMeetingRegionTables({
         year,
         month,
         regionMonth: buildRegionMonthTable(deduped, year),
-        regionAge: buildRegionAgeTable(monthReferrals),
+        regionAge: buildRegionAgeTable(monthReferrals, year),
     };
 }
 

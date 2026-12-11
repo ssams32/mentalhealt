@@ -15,7 +15,7 @@ import WorkQueuePanel from './WorkQueuePanel';
 import KeyStatsPanel from './KeyStatsPanel';
 import ReleaseNotesCard from './ReleaseNotesCard';
 import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from '../../utils/homeReferralVisibility';
-import { deduplicateReferrals, normalizeDate } from '../../utils/clientIdentity';
+import { collapseSuspectedDuplicates, deduplicateReferrals, normalizeDate } from '../../utils/clientIdentity';
 import { todayKST } from '../../utils/date';
 import { isWebsiteReferralItem } from '../../shared/referralDomain';
 import { canViewSuicideOverview } from '../../shared/suicideAccess';
@@ -114,7 +114,7 @@ const HomePage: React.FC<HomePageProps> = ({
     };
 
     const stats = useMemo(() => {
-        const uniqueReferrals = deduplicateReferrals(referrals);
+        const uniqueReferrals = collapseSuspectedDuplicates(deduplicateReferrals(referrals));
         const uniqueUnregistered = deduplicateReferrals(unregistered);
 
         // 자살시도자 중복 제거 (uid 기준)

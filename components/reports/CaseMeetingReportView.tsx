@@ -5,6 +5,7 @@ import { CaseMeetingOverview, CaseMeetingReportInput, CaseMeetingSource, Counsel
 import { apiClient } from '../../services/apiClient';
 import { getOrgConfig, getOrgName } from '../../services/orgConfig';
 import { todayKST } from '../../utils/date';
+import { collapseSuspectedDuplicates, deduplicateReferrals } from '../../utils/clientIdentity';
 import {
     CASE_GROUPS, EmergencyCandidate, StaffTeamMember,
     buildCaseManagementAuto, buildCaseMeetingReport, buildTeamCaseManagementSummary, emptyCaseManagementNumbers, selectedEmergencyKeys,
@@ -110,16 +111,21 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
         return () => { current = false; };
     }, [month, analysis]);
 
+    const collapsedReferrals = useMemo(
+        () => collapseSuspectedDuplicates(deduplicateReferrals(referrals)),
+        [referrals],
+    );
+
     const computed = useMemo(
         () => buildCaseMeetingReport({
-            referrals,
+            referrals: collapsedReferrals,
             suicideAttempters,
             registrations: analysis?.registrations || [],
             excelEmergencies: analysis?.source?.emergencies || [],
             month,
             grouping: orgConfig,
         }),
-        [referrals, suicideAttempters, analysis, month, orgConfig],
+        [collapsedReferrals, suicideAttempters, analysis, month, orgConfig],
     );
     const teamSummary = useMemo(
         () => buildTeamCaseManagementSummary({
@@ -136,12 +142,12 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
         [analysis, month, liveOrgTeams, orgConfig, staffUsers, extraStaff],
     );
     const monthlyCharts = useMemo(
-        () => buildMonthlyReferralCharts({ referrals, month }),
-        [referrals, month],
+        () => buildMonthlyReferralCharts({ referrals: collapsedReferrals, month }),
+        [collapsedReferrals, month],
     );
     const regionTables = useMemo(
-        () => buildCaseMeetingRegionTables({ referrals, month }),
-        [referrals, month],
+        () => buildCaseMeetingRegionTables({ referrals: collapsedReferrals, month }),
+        [collapsedReferrals, month],
     );
     const dirty = input !== null && JSON.stringify(input) !== savedJson;
     const selectedKeys = input ? selectedEmergencyKeys(computed.emergencyCandidates, input) : [];
