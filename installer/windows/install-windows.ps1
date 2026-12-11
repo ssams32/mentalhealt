@@ -27,6 +27,7 @@ $script:MinDiskGbWithDocker = 3.0
 $script:DockerWaitTimeoutSeconds = 180
 $script:DockerPollIntervalSeconds = 5
 $script:HealthWaitTimeoutSeconds = 60
+$script:InstallerScriptDir = if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Definition }
 
 function Invoke-NativeCommand {
     param(
@@ -216,8 +217,6 @@ function Classify-DockerFailure {
 }
 
 function New-WindowsSystemAdapter {
-    param([string]$ScriptDirectory)
-
     return @{
         IsAdmin = {
             if ($env:OS -ne 'Windows_NT') {
@@ -234,17 +233,17 @@ function New-WindowsSystemAdapter {
             }
         }
         CopySelfToInstallDir = {
-            param([string]$TargetInstallDir)
-            if ([string]::IsNullOrWhiteSpace($ScriptDirectory)) {
+            param([string]$SourceScriptDir, [string]$TargetInstallDir)
+            if ([string]::IsNullOrWhiteSpace($SourceScriptDir)) {
                 return
             }
-            $resolvedSource = [System.IO.Path]::GetFullPath($ScriptDirectory).TrimEnd('\', '/')
+            $resolvedSource = [System.IO.Path]::GetFullPath($SourceScriptDir).TrimEnd('\', '/')
             $resolvedTarget = [System.IO.Path]::GetFullPath($TargetInstallDir).TrimEnd('\', '/')
             if ($resolvedSource -ieq $resolvedTarget) {
                 return
             }
             foreach ($fileName in @('install-windows.bat', 'install-windows.ps1')) {
-                $srcFile = Join-Path $ScriptDirectory $fileName
+                $srcFile = Join-Path $SourceScriptDir $fileName
                 if (Test-Path -LiteralPath $srcFile) {
                     Copy-Item -LiteralPath $srcFile -Destination (Join-Path $TargetInstallDir $fileName) -Force
                 }
@@ -536,6 +535,7 @@ function Invoke-ReferralWindowsInstall {
     param(
         [Parameter(Mandatory = $true)][hashtable]$System,
         [string]$TargetInstallDir = 'C:\referral-system',
+        [string]$SourceScriptDir = $script:InstallerScriptDir,
         [bool]$IsResumed = $false,
         [bool]$SkipPause = $false
     )
@@ -571,7 +571,7 @@ function Invoke-ReferralWindowsInstall {
 
     Write-StepHeader -StepNumber 2 -TotalSteps $totalSteps -Title '설치 폴더 및 디스크 남은 용량 확인'
     & $System.EnsureDirectory $TargetInstallDir
-    & $System.CopySelfToInstallDir $TargetInstallDir
+    & $System.CopySelfToInstallDir $SourceScriptDir $TargetInstallDir
 
     $dockerState = & $System.FindDocker
     $requiredDiskGb = if ($dockerState.Installed) { $script:MinDiskGbWithDocker } else { $script:MinDiskGbWithoutDocker }
@@ -920,11 +920,12 @@ function Invoke-ReferralWindowsInstall {
 
 if ($MyInvocation.InvocationName -ne '.') {
     $currentScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
-    $realSystem = New-WindowsSystemAdapter -ScriptDirectory $currentScriptDir
+    $realSystem = New-WindowsSystemAdapter
     try {
         $code = Invoke-ReferralWindowsInstall `
             -System $realSystem `
             -TargetInstallDir $InstallDir `
+            -SourceScriptDir $currentScriptDir `
             -IsResumed ([bool]$Resumed) `
             -SkipPause ([bool]$NoPause)
         exit $code

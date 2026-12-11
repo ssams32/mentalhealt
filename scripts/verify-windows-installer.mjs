@@ -157,7 +157,13 @@ $capturedComposeFiles = @()
 $mockSystem = @{
     IsAdmin = { return $true }
     EnsureDirectory = { param($p) if (-not (Test-Path -LiteralPath $p)) { [void](New-Item -ItemType Directory -Path $p -Force) } }
-    CopySelfToInstallDir = { param($t) $events.Add("copySelf:$t") }
+    CopySelfToInstallDir = {
+        param($s, $t)
+        if ([string]::IsNullOrWhiteSpace($s) -or [string]::IsNullOrWhiteSpace($t)) {
+            throw 'CopySelfToInstallDir requires both source and target directories'
+        }
+        $events.Add("copySelf:$t")
+    }
     GetFreeDiskGb = { param($p) return 42.5 }
     FindDocker = { return @{ Installed = $true; DockerCli = 'mock-docker'; DockerDesktopExe = 'C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe' } }
     RegisterRebootResume = { param($t) $events.Add("registerResume:$t") }
@@ -365,6 +371,107 @@ check('13. Documentation and checklist exist and include required guidance items
     assert.ok(checklistText.includes('재부팅'));
     assert.ok(checklistText.includes('밤 12시'));
     assert.ok(checklistText.includes('watchtower'));
+});
+
+check('14. Real New-WindowsSystemAdapter CopySelfToInstallDir copies bat and ps1 cleanly under StrictMode', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-win-real-copy-'));
+    try {
+        const sourceDir = path.join(tempRoot, 'unpacked-download');
+        const targetInstallDir = path.join(tempRoot, 'install-target');
+        const explicitSourceTargetDir = path.join(tempRoot, 'explicit-source-target');
+        const directCopyDir = path.join(tempRoot, 'direct-target');
+        const emptySourceTargetDir = path.join(tempRoot, 'empty-source-target');
+        fs.mkdirSync(sourceDir, { recursive: true });
+        fs.mkdirSync(directCopyDir, { recursive: true });
+        fs.mkdirSync(emptySourceTargetDir, { recursive: true });
+
+        const stagedBatPath = path.join(sourceDir, 'install-windows.bat');
+        const stagedPs1Path = path.join(sourceDir, 'install-windows.ps1');
+        fs.copyFileSync(batPath, stagedBatPath);
+        fs.copyFileSync(ps1Path, stagedPs1Path);
+
+        const realCopyCheck = runPwsh(`
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile('${stagedPs1Path.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors)
+$adapterFn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'New-WindowsSystemAdapter' }, $true)
+$ht = $adapterFn.Body.Find({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $false)
+$autoVars = @('true','false','null','_','PSItem','args','input','this','Error','LASTEXITCODE','ErrorActionPreference','MyInvocation','PSScriptRoot','PSCommandPath','ExecutionContext')
+$unboundAdapterVars = New-Object System.Collections.Generic.List[string]
+foreach ($kv in $ht.KeyValuePairs) {
+    $keyName = $kv.Item1.Extent.Text
+    $sbe = $kv.Item2.Find({ param($n) $n -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $false)
+    if ($null -eq $sbe) { continue }
+    $sb = $sbe.ScriptBlock
+    $declared = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($av in $autoVars) { [void]$declared.Add($av) }
+    if ($sb.ParamBlock) {
+        foreach ($p in $sb.ParamBlock.Parameters) { [void]$declared.Add($p.Name.VariablePath.UserPath) }
+    }
+    $assigns = $sb.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $false)
+    foreach ($a in $assigns) {
+        $lhsVars = $a.Left.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $false)
+        foreach ($lv in $lhsVars) { [void]$declared.Add($lv.VariablePath.UserPath) }
+    }
+    $forEachs = $sb.FindAll({ param($n) $n -is [System.Management.Automation.Language.ForEachStatementAst] }, $false)
+    foreach ($fe in $forEachs) { [void]$declared.Add($fe.Variable.VariablePath.UserPath) }
+    $vars = $sb.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)
+    foreach ($v in $vars) {
+        $vp = $v.VariablePath
+        if ($vp.IsDriveQualified) { continue }
+        $up = $vp.UserPath
+        if ($up -like 'script:*' -or $up -like 'global:*') { continue }
+        if (-not $declared.Contains($up)) {
+            $unboundAdapterVars.Add(("{0}:{1}" -f $keyName, $up))
+        }
+    }
+}
+
+. '${stagedPs1Path.replace(/'/g, "''")}'
+$realSystem = New-WindowsSystemAdapter
+$realSystem.IsAdmin = { return $true }
+$realSystem.FindDocker = { return @{ Installed = $false; DockerCli = ''; DockerDesktopExe = '' } }
+$realSystem.RegisterRebootResume = { param($t) }
+$realSystem.ReadLine = { param($p) return 'B' }
+$realSystem.OpenUrl = { param($u) }
+
+$defaultExitCode = Invoke-ReferralWindowsInstall -System $realSystem -TargetInstallDir '${targetInstallDir.replace(/'/g, "''")}' -SkipPause $true
+$explicitExitCode = Invoke-ReferralWindowsInstall -System $realSystem -TargetInstallDir '${explicitSourceTargetDir.replace(/'/g, "''")}' -SourceScriptDir '${sourceDir.replace(/'/g, "''")}' -SkipPause $true
+& $realSystem.CopySelfToInstallDir '${sourceDir.replace(/'/g, "''")}' '${directCopyDir.replace(/'/g, "''")}'
+& $realSystem.CopySelfToInstallDir '${targetInstallDir.replace(/'/g, "''")}' '${targetInstallDir.replace(/'/g, "''")}'
+& $realSystem.CopySelfToInstallDir '' '${emptySourceTargetDir.replace(/'/g, "''")}'
+Write-Host '===REAL_COPY_JSON==='
+[PSCustomObject]@{
+    DefaultExitCode  = $defaultExitCode
+    ExplicitExitCode = $explicitExitCode
+    UnboundVars      = @($unboundAdapterVars)
+} | ConvertTo-Json -Compress
+`);
+        assert.equal(
+            realCopyCheck.status,
+            0,
+            `Real CopySelfToInstallDir failed under StrictMode:\n${realCopyCheck.stderr}\n${realCopyCheck.stdout}`
+        );
+        const [consoleOut, jsonPart] = realCopyCheck.stdout.split('===REAL_COPY_JSON===');
+        const parsed = JSON.parse(jsonPart.trim());
+        assert.equal(parsed.DefaultExitCode, 20);
+        assert.equal(parsed.ExplicitExitCode, 20);
+        assert.deepEqual(parsed.UnboundVars, []);
+        assert.ok(consoleOut.includes('[2/7 완료]'));
+
+        const expectedBatBytes = fs.readFileSync(batPath);
+        const expectedPs1Bytes = fs.readFileSync(ps1Path);
+        for (const dir of [targetInstallDir, explicitSourceTargetDir, directCopyDir]) {
+            const copiedBat = fs.readFileSync(path.join(dir, 'install-windows.bat'));
+            const copiedPs1 = fs.readFileSync(path.join(dir, 'install-windows.ps1'));
+            assert.equal(Buffer.compare(copiedBat, expectedBatBytes), 0);
+            assert.equal(Buffer.compare(copiedPs1, expectedPs1Bytes), 0);
+        }
+        assert.equal(fs.existsSync(path.join(emptySourceTargetDir, 'install-windows.bat')), false);
+        assert.equal(fs.existsSync(path.join(emptySourceTargetDir, 'install-windows.ps1')), false);
+    } finally {
+        fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
 });
 
 console.log(`\nALL ${results.length} VERIFICATION CHECKS PASSED.`);
