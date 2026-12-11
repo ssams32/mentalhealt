@@ -17,7 +17,11 @@ function storedNameFor(index, fileName) {
     return `attachment-${index + 1}${/^\.[a-z0-9]{1,8}$/.test(ext) ? ext : ''}`;
 }
 
-const isReadable = (attachment) => attachment.contentType === 'application/pdf' || /\.(pdf|hwp|hwpx)$/i.test(attachment.filename || '');
+const READABLE_CONTENT_TYPE = /^(application\/pdf|image\/(png|jpe?g))$/i;
+const READABLE_EXTENSION = /\.(pdf|hwp|hwpx|png|jpe?g)$/i;
+const isReadable = (attachment) =>
+    READABLE_CONTENT_TYPE.test(attachment.contentType || '')
+    || READABLE_EXTENSION.test(attachment.filename || '');
 
 function withTimeout(startTask, ms) {
     const controller = new AbortController();

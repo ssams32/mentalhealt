@@ -147,6 +147,7 @@ export function createReferralQueue({ getData, persistData, attachmentsDir, stor
                     locked: att.locked,
                     needsManualReview: att.needsManualReview,
                     passwordSource: att.passwordSource,
+                    ...(att.usedOcr ? { usedOcr: att.usedOcr } : {}),
                 })),
             },
         };

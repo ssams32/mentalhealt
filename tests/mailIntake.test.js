@@ -157,7 +157,7 @@ describe('runMailCycle', () => {
     });
 
     it('keeps attachments it cannot read as originals without analysing them', async () => {
-        const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'jpg@test', attachments: [{ fileName: '사진.jpg', contentType: 'image/jpeg', content: Buffer.from('JPEG') }] }) }]);
+        const source = fakeSource([{ uid: 1, raw: buildRawMail({ messageId: 'zip@test', attachments: [{ fileName: '첨부자료.zip', contentType: 'application/zip', content: Buffer.from('ZIPDATA') }] }) }]);
         await runMailCycle({ queue, sources: [source], store, parse, logger });
 
         const [record] = store.list();

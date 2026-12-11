@@ -199,7 +199,9 @@ describe('parseDocument: encrypted PDF', () => {
 
 describe('documentParser source', () => {
     it('does not use network modules', () => {
-        const source = fs.readFileSync(new URL('../server/mail-intake/documentParser.js', import.meta.url), 'utf8');
-        assert.doesNotMatch(source, /from ['"](node:)?(http|https|net)['"]|\bfetch\(/);
+        for (const rel of ['../server/mail-intake/documentParser.js', '../server/mail-intake/tesseractOcr.js']) {
+            const source = fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
+            assert.doesNotMatch(source, /from ['"](node:)?(http|https|net|tls|dns|dgram)['"]|\bfetch\(/);
+        }
     });
 });

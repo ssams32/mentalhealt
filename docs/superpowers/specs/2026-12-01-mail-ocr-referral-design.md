@@ -87,3 +87,4 @@
 - OCRia-nano-1 가중치: 모델을 받을 때 CLI가 "LiteParse 라이선스가 아닌 ocria-nano 모델 라이선스를 따르며, 받으면 동의한 것으로 본다"고 안내함. **라이선스 원문은 huggingface.co에 있는데 이 작업 환경에서 접속이 막혀 읽지 못함.** 지시서의 "modified Open RAIL-M, 개인·연구용"은 확인도 반박도 못 한 상태.
 - 확인 방법: jun이 브라우저로 https://huggingface.co/llamaindex/OCRia-nano-1 의 LICENSE를 열어 ① 상업·업무용 허용 여부 ② 공공기관 사용 ③ 의료·건강 정보 처리 같은 용도 제한 조항을 확인(또는 원문을 복사해 전달).
 - 업무용 불가 시: OCR 없이 글자 PDF만 자동 분석(위 실측처럼 정확), 스캔 문서는 "원본 확인 필요"로 큐에 넣는 방식으로 1차 진행. Tesseract는 대안이 되려면 새로 설치해야 함(현재 미사용).
+- **2026-12-11 확정 (Tesseract 로컬 OCR 채택):** 상업·운영 라이선스 제약이 없는 Tesseract(Apache-2.0, `tesseract.js` WASM + 공식 `tessdata_fast` 한국어 데이터 `kor.traineddata`)를 기본 스캔 OCR 엔진으로 채택함. `kor.traineddata`(약 1.6MB)는 런타임 CDN 다운로드나 Docker 빌드 시 외부 요청 없이 저장소의 `server/mail-intake/tessdata/kor.traineddata`에 직접 묶어 `COPY server/ ./server/`로 배포하며, 글자가 부족한 PDF 쪽(LiteParse PDFium `screenshot` 200 DPI 렌더링)과 PNG·JPG 이미지 첨부에만 로컬 실행하고 `usedOcr: 'tesseract'`로 기록함. 검토 큐 수동 확인 원칙은 그대로 유지함.
