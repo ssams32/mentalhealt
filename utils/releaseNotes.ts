@@ -23,6 +23,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
         date: '2026-12-11',
         changes: [
             '메일로 오는 스캔 PDF·이미지에서 글자를 읽어 자살시도자·일반 의뢰로 분류할 수 있게 했습니다. (로컬에서만 동작합니다)',
+            'NAS가 없는 센터도 Windows PC에서 더블클릭 한 번으로 설치할 수 있게 설치 파일을 추가했습니다. (앱 코드 변경 없음)',
         ],
     },
     {
