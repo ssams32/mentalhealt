@@ -19,6 +19,8 @@ try {
 $script:ComposeDownloadUrl = 'https://raw.githubusercontent.com/ssams32/mentalhealt/main/docker-compose.deploy.yml'
 $script:DockerDesktopDownloadPageUrl = 'https://www.docker.com/products/docker-desktop/'
 $script:DockerDesktopInstallerUrl = 'https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe'
+$script:DefaultAppPort = 3000
+$script:MaxAppPort = 3010
 $script:AppLocalUrl = 'http://localhost:3000'
 $script:AppHealthUrl = 'http://localhost:3000/api/health'
 $script:AppPort = 3000
@@ -28,6 +30,70 @@ $script:DockerWaitTimeoutSeconds = 180
 $script:DockerPollIntervalSeconds = 5
 $script:HealthWaitTimeoutSeconds = 60
 $script:InstallerScriptDir = if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Definition }
+
+function Set-SelectedAppPort {
+    param([int]$Port)
+    $script:AppPort = $Port
+    $script:AppLocalUrl = ("http://localhost:{0}" -f $Port)
+    $script:AppHealthUrl = ("http://localhost:{0}/api/health" -f $Port)
+}
+
+function Get-SavedAppPortPath {
+    param([string]$TargetInstallDir)
+    return (Join-Path $TargetInstallDir 'selected-port.txt')
+}
+
+function Read-SavedAppPort {
+    param([string]$TargetInstallDir)
+    $portFile = Get-SavedAppPortPath -TargetInstallDir $TargetInstallDir
+    if (-not (Test-Path -LiteralPath $portFile)) {
+        return $null
+    }
+    try {
+        $raw = (Get-Content -LiteralPath $portFile -Raw -Encoding UTF8).Trim()
+        $parsed = 0
+        if ([int]::TryParse($raw, [ref]$parsed) -and $parsed -ge 1 -and $parsed -le 65535) {
+            return $parsed
+        }
+    } catch {}
+    return $null
+}
+
+function Save-SelectedAppPort {
+    param(
+        [string]$TargetInstallDir,
+        [int]$Port
+    )
+    $portFile = Get-SavedAppPortPath -TargetInstallDir $TargetInstallDir
+    [System.IO.File]::WriteAllText($portFile, ("{0}`r`n" -f $Port), (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Select-AvailableAppPort {
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$System,
+        [int]$StartPort = $script:DefaultAppPort,
+        [int]$EndPort = $script:MaxAppPort
+    )
+    $firstConflict = $null
+    for ($candidatePort = $StartPort; $candidatePort -le $EndPort; $candidatePort++) {
+        $portCheck = & $System.TestPortInUse $candidatePort
+        if (-not $portCheck.InUse) {
+            return @{
+                Found         = $true
+                Port          = $candidatePort
+                FirstConflict = $firstConflict
+            }
+        }
+        if ($null -eq $firstConflict) {
+            $firstConflict = $portCheck
+        }
+    }
+    return @{
+        Found         = $false
+        Port          = 0
+        FirstConflict = $firstConflict
+    }
+}
 
 function Invoke-NativeCommand {
     param(
@@ -384,12 +450,13 @@ function New-WindowsSystemAdapter {
             } catch {}
 
             try {
-                $ruleName = 'MentalHealthReferral-TCP-3000'
+                $ruleName = ("MentalHealthReferral-TCP-{0}" -f $Port)
+                $displayName = ("의뢰대장 내부망 접속 (TCP {0})" -f $Port)
                 $existingRule = Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue
                 if ($null -eq $existingRule) {
                     [void](New-NetFirewallRule `
                         -Name $ruleName `
-                        -DisplayName '의뢰대장 내부망 접속 (TCP 3000)' `
+                        -DisplayName $displayName `
                         -Direction Inbound `
                         -Action Allow `
                         -Protocol TCP `
@@ -407,6 +474,17 @@ function New-WindowsSystemAdapter {
             }
             $names = @($res.Output -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -eq 'referral-system' })
             return ($names.Count -gt 0)
+        }
+        GetReferralContainerPort = {
+            param([string]$DockerCli)
+            $res = Invoke-NativeCommand -FilePath $DockerCli -Arguments @('port', 'referral-system', '3001/tcp')
+            if ($res.ExitCode -eq 0 -and (-not [string]::IsNullOrWhiteSpace($res.Output))) {
+                $match = [regex]::Match($res.Output, ':(\d+)\s*$', [System.Text.RegularExpressions.RegexOptions]::Multiline)
+                if ($match.Success) {
+                    return [int]$match.Groups[1].Value
+                }
+            }
+            return 0
         }
         TestPortInUse = {
             param([int]$Port)
@@ -541,6 +619,13 @@ function Invoke-ReferralWindowsInstall {
     )
 
     $totalSteps = 7
+    Set-SelectedAppPort -Port $script:DefaultAppPort
+    $hasResumeMarker = Test-Path -LiteralPath (Join-Path $TargetInstallDir 'resume-after-reboot.ps1')
+    $resumedSavedPort = if ($IsResumed -or $hasResumeMarker) { Read-SavedAppPort -TargetInstallDir $TargetInstallDir } else { $null }
+    $preselectedPort = $null
+    if ($null -ne $resumedSavedPort) {
+        Set-SelectedAppPort -Port ([int]$resumedSavedPort)
+    }
     Write-Host ''
     Write-Host '================================================================' -ForegroundColor White
     Write-Host '  의뢰대장 Windows 원클릭 설치 도우미' -ForegroundColor White
@@ -601,6 +686,14 @@ function Invoke-ReferralWindowsInstall {
         Write-Host '  4) 재부팅된 뒤 윈도우에 로그인하면 의뢰대장 설치가 자동으로 이어서 진행됩니다.' -ForegroundColor Green
         Write-Host ''
 
+        if ($null -eq $resumedSavedPort) {
+            $preSelection = Select-AvailableAppPort -System $System
+            if ($preSelection.Found) {
+                $preselectedPort = [int]$preSelection.Port
+                Set-SelectedAppPort -Port $preselectedPort
+                Save-SelectedAppPort -TargetInstallDir $TargetInstallDir -Port $preselectedPort
+            }
+        }
         & $System.RegisterRebootResume $TargetInstallDir
 
         $choice = (& $System.ReadLine '지금 공식 Docker Desktop 설치 파일을 자동으로 내려받아 실행할까요? (그냥 Enter = 자동 설치 / B 입력 후 Enter = 공식 홈페이지 직접 열기)')
@@ -696,22 +789,48 @@ function Invoke-ReferralWindowsInstall {
         return 11
     }
 
-    & $System.ConfigureAutoStartAndFirewall $dockerState.DockerDesktopExe $script:AppPort
     Write-StepConfirmed '[4/7 완료] Docker가 정상으로 켜졌습니다 (시계 옆 고래 아이콘 준비 완료).'
 
-    Write-StepHeader -StepNumber 5 -TotalSteps $totalSteps -Title '접속 통로(3000번 포트) 확인 및 보급용 설정 파일 받아오기'
+    Write-StepHeader -StepNumber 5 -TotalSteps $totalSteps -Title '접속 통로(포트) 확인 및 보급용 설정 파일 받아오기'
     $referralAlreadyRunning = [bool](& $System.IsReferralContainerRunning $dockerState.DockerCli)
-    if (-not $referralAlreadyRunning) {
-        $portCheck = & $System.TestPortInUse $script:AppPort
-        if ($portCheck.InUse) {
-            $ownerLabel = if (-not [string]::IsNullOrWhiteSpace($portCheck.ProcessName)) {
-                ("다른 프로그램({0}, 번호 {1})" -f $portCheck.ProcessName, $portCheck.ProcessId)
+    if ($referralAlreadyRunning) {
+        $runningPort = 0
+        if ($System.ContainsKey('GetReferralContainerPort')) {
+            $runningPort = [int](& $System.GetReferralContainerPort $dockerState.DockerCli)
+        }
+        if ($runningPort -le 0) {
+            $savedExistingPort = Read-SavedAppPort -TargetInstallDir $TargetInstallDir
+            if ($null -ne $savedExistingPort) {
+                $runningPort = [int]$savedExistingPort
+            }
+        }
+        if ($runningPort -le 0) {
+            $runningPort = $script:DefaultAppPort
+        }
+        Set-SelectedAppPort -Port $runningPort
+        Save-SelectedAppPort -TargetInstallDir $TargetInstallDir -Port $runningPort
+    } elseif ($null -ne $resumedSavedPort) {
+        Set-SelectedAppPort -Port ([int]$resumedSavedPort)
+        if ($script:AppPort -ne $script:DefaultAppPort) {
+            Write-Host ("재부팅 전 선택한 {0}번 접속 통로를 그대로 사용합니다." -f $script:AppPort) -ForegroundColor Cyan
+        }
+    } elseif ($null -ne $preselectedPort) {
+        Set-SelectedAppPort -Port ([int]$preselectedPort)
+        if ($script:AppPort -ne $script:DefaultAppPort) {
+            Write-Host ("3000번 통로를 다른 프로그램이 쓰고 있어 빈 통로인 {0}번으로 자동 변경했습니다." -f $script:AppPort) -ForegroundColor Yellow
+        }
+    } else {
+        $portSelection = Select-AvailableAppPort -System $System
+        if (-not $portSelection.Found) {
+            $firstBusy = $portSelection.FirstConflict
+            $ownerLabel = if (($null -ne $firstBusy) -and (-not [string]::IsNullOrWhiteSpace($firstBusy.ProcessName))) {
+                ("다른 프로그램({0}, 번호 {1} 등)" -f $firstBusy.ProcessName, $firstBusy.ProcessId)
             } else {
                 '다른 프로그램'
             }
             Write-FailureGuide `
-                -Title '3000번 접속 통로(포트)를 다른 프로그램이 이미 쓰고 있습니다.' `
-                -Cause ("이 컴퓨터에서 {0}이(가) 3000번 통로를 먼저 차지하고 있어 의뢰대장을 열 수 없습니다." -f $ownerLabel) `
+                -Title ("{0}번부터 {1}번까지 접속 통로(포트)를 다른 프로그램이 모두 쓰고 있습니다." -f $script:DefaultAppPort, $script:MaxAppPort) `
+                -Cause ("이 컴퓨터에서 {0}이(가) {1}~{2}번 통로를 모두 차지하고 있어 의뢰대장을 열 빈 통로가 없습니다." -f $ownerLabel, $script:DefaultAppPort, $script:MaxAppPort) `
                 -NextActions @(
                     '이 컴퓨터에 켜 둔 다른 웹 서버나 개발용 프로그램이 있다면 먼저 종료합니다.',
                     '어떤 프로그램인지 모르겠다면 컴퓨터를 한 번 재부팅한 뒤 install-windows를 다시 관리자 권한으로 실행합니다.',
@@ -720,7 +839,14 @@ function Invoke-ReferralWindowsInstall {
             Wait-BeforeExit -System $System -SkipPause $SkipPause
             return 12
         }
+        Set-SelectedAppPort -Port ([int]$portSelection.Port)
+        Save-SelectedAppPort -TargetInstallDir $TargetInstallDir -Port $script:AppPort
+        if ($script:AppPort -ne $script:DefaultAppPort) {
+            Write-Host ("3000번 통로를 다른 프로그램이 쓰고 있어 빈 통로인 {0}번으로 자동 변경했습니다." -f $script:AppPort) -ForegroundColor Yellow
+        }
     }
+
+    & $System.ConfigureAutoStartAndFirewall $dockerState.DockerDesktopExe $script:AppPort
 
     $composeDestPath = Join-Path $TargetInstallDir 'docker-compose.yml'
     $composeTmpPath = Join-Path $TargetInstallDir 'docker-compose.yml.tmp'
@@ -746,7 +872,7 @@ function Invoke-ReferralWindowsInstall {
 
     [System.IO.File]::WriteAllBytes($composeTmpPath, $composeBytes)
     Move-Item -LiteralPath $composeTmpPath -Destination $composeDestPath -Force
-    Write-StepConfirmed ("[5/7 완료] 3000번 통로 확인 완료, 보급용 설정 파일을 원본 그대로 저장했습니다 ({0})." -f $composeDestPath)
+    Write-StepConfirmed ("[5/7 완료] {0}번 통로 확인 완료, 보급용 설정 파일을 원본 그대로 저장했습니다 ({1})." -f $script:AppPort, $composeDestPath)
 
     Write-StepHeader -StepNumber 6 -TotalSteps $totalSteps -Title '의뢰대장 프로그램 내려받기 및 실행'
     Write-Host '인터넷에서 의뢰대장 최신 프로그램(약 583MB)을 내려받습니다.' -ForegroundColor Cyan
@@ -793,8 +919,23 @@ function Invoke-ReferralWindowsInstall {
 
     $hasExistingUsers = Test-ExistingUserAccounts -TargetInstallDir $TargetInstallDir
     $generatedPassword = ''
+    $portOverridePath = Join-Path $TargetInstallDir 'docker-compose.override.yml'
     $overridePath = Join-Path $TargetInstallDir 'docker-compose.init-override.yml'
-    $composeFilesToRun = @($composeDestPath)
+    $composeFileList = New-Object System.Collections.Generic.List[string]
+    $composeFileList.Add($composeDestPath)
+
+    if ($script:AppPort -ne $script:DefaultAppPort) {
+        $portOverrideYaml = @(
+            'services:',
+            '  referral:',
+            '    ports: !override',
+            ('      - "{0}:3001"' -f $script:AppPort)
+        ) -join "`n"
+        [System.IO.File]::WriteAllText($portOverridePath, ($portOverrideYaml + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+        $composeFileList.Add($portOverridePath)
+    } elseif (Test-Path -LiteralPath $portOverridePath) {
+        Remove-Item -LiteralPath $portOverridePath -Force -ErrorAction SilentlyContinue
+    }
 
     if (-not $hasExistingUsers) {
         $generatedPassword = New-RandomAdminInitPassword -Length 12
@@ -805,8 +946,10 @@ function Invoke-ReferralWindowsInstall {
             '      ADMIN_INIT_PASSWORD: ${ADMIN_INIT_PASSWORD}'
         ) -join "`n"
         [System.IO.File]::WriteAllText($overridePath, ($overrideYaml + "`n"), (New-Object System.Text.UTF8Encoding($false)))
-        $composeFilesToRun = @($composeDestPath, $overridePath)
+        $composeFileList.Add($overridePath)
     }
+
+    $composeFilesToRun = $composeFileList.ToArray()
 
     $upResult = $null
     try {
@@ -821,11 +964,11 @@ function Invoke-ReferralWindowsInstall {
         $upReason = Classify-DockerFailure -OutputText $upResult.Output
         if ($upReason -eq 'port') {
             Write-FailureGuide `
-                -Title '3000번 접속 통로(포트)가 사용 중이라 의뢰대장을 켜지 못했습니다.' `
-                -Cause '다른 프로그램이 3000번 통로를 차지하고 있습니다.' `
+                -Title ("{0}번 접속 통로(포트)가 사용 중이라 의뢰대장을 켜지 못했습니다." -f $script:AppPort) `
+                -Cause ("다른 프로그램이 {0}번 통로를 차지하고 있습니다." -f $script:AppPort) `
                 -NextActions @(
-                    '컴퓨터를 한 번 재부팅한 뒤 install-windows를 다시 관리자 권한으로 실행합니다.',
-                    '계속 같은 안내가 나오면 화면 사진을 찍어 문의처로 보내주세요.'
+                    'install-windows를 다시 관리자 권한으로 실행하면 다른 빈 통로를 자동으로 찾아 설치합니다.',
+                    '계속 같은 안내가 나오면 컴퓨터를 한 번 재부팅한 뒤 다시 실행하거나 화면 사진을 찍어 문의처로 보내주세요.'
                 ) `
                 -TechnicalDetail $upResult.Output
             Wait-BeforeExit -System $System -SkipPause $SkipPause
@@ -885,7 +1028,7 @@ function Invoke-ReferralWindowsInstall {
 
     Write-StepConfirmed '[6/7 완료] 의뢰대장(referral-system)과 매일 밤 12시 자동 업데이트(watchtower)가 켜졌습니다.'
 
-    Write-StepHeader -StepNumber 7 -TotalSteps $totalSteps -Title '의뢰대장 화면 열기 (http://localhost:3000)'
+    Write-StepHeader -StepNumber 7 -TotalSteps $totalSteps -Title ("의뢰대장 화면 열기 ({0})" -f $script:AppLocalUrl)
     Write-Host '의뢰대장 서버가 첫 화면을 준비하는 중입니다 (최대 1분 대기)...' -ForegroundColor Cyan
     $ready = [bool](& $System.WaitHttpReady $script:AppHealthUrl $script:HealthWaitTimeoutSeconds)
     & $System.ClearRebootResume $TargetInstallDir
@@ -908,6 +1051,9 @@ function Invoke-ReferralWindowsInstall {
         Write-Host ("  - 같은 사무실 다른 직원 PC: http://{0}:{1}" -f $lanIp, $script:AppPort) -ForegroundColor Cyan
     } else {
         Write-Host ("  - 같은 사무실 다른 직원 PC: http://[이 컴퓨터의 IP주소]:{0}" -f $script:AppPort) -ForegroundColor Cyan
+    }
+    if ($script:AppPort -ne $script:DefaultAppPort) {
+        Write-Host ("  - 안내: 3000번 대신 {0}번 통로로 설치되었습니다. 직원 접속 주소도 뒤의 :{0} 번호까지 그대로 입력해 주세요." -f $script:AppPort) -ForegroundColor Yellow
     }
     Write-Host ("  - 자료 저장 폴더(삭제 금지): {0}\data" -f $TargetInstallDir) -ForegroundColor Yellow
     Write-Host '  - 중요: 지금 설치한 이 PC가 우리 센터의 서버입니다. 이 PC가 꺼지거나 절전 모드로 들어가면' -ForegroundColor White

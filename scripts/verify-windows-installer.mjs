@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -49,6 +50,39 @@ function check(name, fn) {
     fn();
     results.push(name);
     console.log(`PASS: ${name}`);
+}
+
+async function checkAsync(name, fn) {
+    await fn();
+    results.push(name);
+    console.log(`PASS: ${name}`);
+}
+
+function parsePortOverrideYaml(yamlText) {
+    const pyCheck = spawnSync(
+        'python3',
+        [
+            '-c',
+            `
+import sys, json
+sys.path.insert(0, '/home/hatch/workspace/.pylibs')
+import yaml
+
+saw_override_tag = False
+def override_ctor(loader, node):
+    global saw_override_tag
+    saw_override_tag = True
+    return loader.construct_sequence(node)
+
+yaml.SafeLoader.add_constructor('!override', override_ctor)
+doc = yaml.safe_load(sys.stdin.read())
+print(json.dumps({"sawOverrideTag": saw_override_tag, "doc": doc}))
+`,
+        ],
+        { input: yamlText, encoding: 'utf8' }
+    );
+    assert.equal(pyCheck.status, 0, pyCheck.stderr);
+    return JSON.parse(pyCheck.stdout);
 }
 
 const pwshInfo = resolvePwshBinary();
@@ -143,8 +177,9 @@ print(json.dumps(doc))
     assert.equal(doc.services.watchtower.command.includes('--cleanup'), false);
 });
 
-function runInstallerScenario(scenarioPsBody) {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-win-installer-'));
+function runInstallerScenario(scenarioPsBody, options = {}) {
+    const ownsDir = !options.installDir;
+    const tmpDir = options.installDir || fs.mkdtempSync(path.join(os.tmpdir(), 'mh-win-installer-'));
     try {
         const composeB64 = originalComposeBytes.toString('base64');
         const script = `
@@ -209,6 +244,10 @@ if (Test-Path -LiteralPath $savedComposePath) {
     $savedComposeSha = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
 }
 $overrideLeftover = Test-Path -LiteralPath (Join-Path $testInstallDir 'docker-compose.init-override.yml')
+$portOverridePath = Join-Path $testInstallDir 'docker-compose.override.yml'
+$portOverrideYaml = if (Test-Path -LiteralPath $portOverridePath) { [System.IO.File]::ReadAllText($portOverridePath) } else { '' }
+$selectedPortPath = Join-Path $testInstallDir 'selected-port.txt'
+$selectedPortFile = if (Test-Path -LiteralPath $selectedPortPath) { ([System.IO.File]::ReadAllText($selectedPortPath)).Trim() } else { '' }
 $allFilesText = ''
 if (Test-Path -LiteralPath $testInstallDir) {
     Get-ChildItem -LiteralPath $testInstallDir -Recurse -File | ForEach-Object {
@@ -223,6 +262,8 @@ Write-Host '===JSON_RESULT_START==='
     ComposeFileCount = $script:capturedComposeFiles.Count
     SavedComposeSha  = $savedComposeSha
     OverrideLeftover = $overrideLeftover
+    PortOverrideYaml = $portOverrideYaml
+    SelectedPortFile = $selectedPortFile
     PasswordOnDisk   = (($script:capturedEnvPw -ne '') -and $allFilesText.Contains($script:capturedEnvPw))
 } | ConvertTo-Json -Compress
 `;
@@ -234,7 +275,9 @@ Write-Host '===JSON_RESULT_START==='
             result: JSON.parse(jsonPart.trim()),
         };
     } finally {
-        fs.rmSync(tmpDir, { recursive: true, force: true });
+        if (ownsDir) {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
     }
 }
 
@@ -288,20 +331,57 @@ $mockSystem.GetDockerEngineState = { param($c) return @{ Ready = $false; OSType 
     assert.ok(consoleOut.includes('[Accept]'));
 });
 
-check('9. Dry-run [포트 3000 사용 중]: blocks foreign process with exit 12, allows existing referral-system container', () => {
-    const conflict = runInstallerScenario(`
+check('9. Dry-run [포트 3000 사용 중 -> 3001 자동 선택 / 기존 컨테이너 유지]: selects 3001 via override, keeps compose untouched, shows 3001 URLs, and preserves running referral-system container', () => {
+    const autoFallback = runInstallerScenario(`
 $mockSystem.IsReferralContainerRunning = { param($c) return $false }
-$mockSystem.TestPortInUse = { param($port) return @{ InUse = $true; ProcessName = 'other-web-app'; ProcessId = 4321 } }
+$mockSystem.TestPortInUse = {
+    param($port)
+    if ($port -eq 3000) {
+        return @{ InUse = $true; ProcessName = 'other-web-app'; ProcessId = 4321 }
+    }
+    return @{ InUse = $false; ProcessName = ''; ProcessId = 0 }
+}
 `);
-    assert.equal(conflict.result.ExitCode, 12);
-    assert.ok(conflict.consoleOut.includes('3000번 접속 통로(포트)를 다른 프로그램이 이미 쓰고 있습니다'));
-    assert.ok(conflict.consoleOut.includes('other-web-app'));
+    assert.equal(autoFallback.result.ExitCode, 0);
+    assert.equal(autoFallback.result.SavedComposeSha, originalComposeSha256, 'docker-compose.yml must remain untouched');
+    assert.equal(autoFallback.result.OverrideLeftover, false, 'init-override must be removed');
+    assert.equal(autoFallback.result.PasswordOnDisk, false);
+    assert.equal(autoFallback.result.ComposeFileCount, 3);
+    assert.equal(autoFallback.result.SelectedPortFile, '3001');
 
-    const ownContainer = runInstallerScenario(`
+    const parsedOverride = parsePortOverrideYaml(autoFallback.result.PortOverrideYaml);
+    assert.equal(parsedOverride.sawOverrideTag, true, 'Port override must use !override YAML tag');
+    assert.deepEqual(parsedOverride.doc, {
+        services: {
+            referral: {
+                ports: ['3001:3001'],
+            },
+        },
+    });
+
+    assert.ok(autoFallback.result.Events.includes('autoStartFirewall:3001'));
+    assert.ok(autoFallback.result.Events.includes('waitReady:http://localhost:3001/api/health'));
+    assert.ok(autoFallback.result.Events.includes('openUrl:http://localhost:3001'));
+    assert.ok(autoFallback.consoleOut.includes('[5/7 완료] 3001번 통로 확인 완료'));
+    assert.ok(autoFallback.consoleOut.includes('http://localhost:3001'));
+    assert.ok(autoFallback.consoleOut.includes('http://192.168.0.25:3001'));
+
+    const ownContainerDefault = runInstallerScenario(`
 $mockSystem.IsReferralContainerRunning = { param($c) return $true }
 $mockSystem.TestPortInUse = { param($port) return @{ InUse = $true; ProcessName = 'com.docker.backend'; ProcessId = 999 } }
 `);
-    assert.equal(ownContainer.result.ExitCode, 0);
+    assert.equal(ownContainerDefault.result.ExitCode, 0);
+    assert.ok(ownContainerDefault.result.Events.includes('openUrl:http://localhost:3000'));
+
+    const ownContainerCustomPort = runInstallerScenario(`
+$mockSystem.IsReferralContainerRunning = { param($c) return $true }
+$mockSystem.GetReferralContainerPort = { param($c) return 3001 }
+$mockSystem.TestPortInUse = { param($port) return @{ InUse = $true; ProcessName = 'com.docker.backend'; ProcessId = 999 } }
+`);
+    assert.equal(ownContainerCustomPort.result.ExitCode, 0);
+    assert.equal(ownContainerCustomPort.result.SelectedPortFile, '3001');
+    assert.ok(ownContainerCustomPort.result.Events.includes('openUrl:http://localhost:3001'));
+    assert.ok(ownContainerCustomPort.consoleOut.includes('http://192.168.0.25:3001'));
 });
 
 check('10. Dry-run [이미지 받기 실패 / 풀 도중 디스크 부족]: exits 13 for network failure and 14 for disk exhaustion', () => {
@@ -367,6 +447,8 @@ check('13. Documentation and checklist exist and include required guidance items
     assert.ok(guideText.includes('서버'));
     assert.ok(guideText.includes('절전 모드'));
     assert.ok(guideText.includes('영문자와 숫자를 모두 섞어서 8자 이상'));
+    assert.ok(guideText.includes('3001'));
+    assert.ok(guideText.includes('완료 창에 나온'));
     assert.ok(checklistText.includes('Docker 미설치'));
     assert.ok(checklistText.includes('재부팅'));
     assert.ok(checklistText.includes('밤 12시'));
@@ -471,6 +553,160 @@ Write-Host '===REAL_COPY_JSON==='
         assert.equal(fs.existsSync(path.join(emptySourceTargetDir, 'install-windows.ps1')), false);
     } finally {
         fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+});
+
+check('15. Dry-run [포트 3000·3001 모두 사용 중 -> 3002 자동 선택 / 3000~3010 전부 사용 중 -> 종료 12]: steps sequentially and exits 12 when range is exhausted', () => {
+    const port3002Case = runInstallerScenario(`
+$mockSystem.TestPortInUse = {
+    param($port)
+    if ($port -in @(3000, 3001)) {
+        return @{ InUse = $true; ProcessName = 'busy-service'; ProcessId = 5000 }
+    }
+    return @{ InUse = $false; ProcessName = ''; ProcessId = 0 }
+}
+`);
+    assert.equal(port3002Case.result.ExitCode, 0);
+    assert.equal(port3002Case.result.SavedComposeSha, originalComposeSha256);
+    assert.equal(port3002Case.result.SelectedPortFile, '3002');
+    const parsed3002 = parsePortOverrideYaml(port3002Case.result.PortOverrideYaml);
+    assert.equal(parsed3002.sawOverrideTag, true);
+    assert.deepEqual(parsed3002.doc.services.referral.ports, ['3002:3001']);
+    assert.ok(port3002Case.result.Events.includes('autoStartFirewall:3002'));
+    assert.ok(port3002Case.result.Events.includes('waitReady:http://localhost:3002/api/health'));
+    assert.ok(port3002Case.result.Events.includes('openUrl:http://localhost:3002'));
+    assert.ok(port3002Case.consoleOut.includes('http://localhost:3002'));
+    assert.ok(port3002Case.consoleOut.includes('http://192.168.0.25:3002'));
+
+    const allPortsBusy = runInstallerScenario(`
+$mockSystem.TestPortInUse = {
+    param($port)
+    if ($port -ge 3000 -and $port -le 3010) {
+        return @{ InUse = $true; ProcessName = 'other-web-app'; ProcessId = 4321 }
+    }
+    return @{ InUse = $false; ProcessName = ''; ProcessId = 0 }
+}
+`);
+    assert.equal(allPortsBusy.result.ExitCode, 12);
+    assert.ok(allPortsBusy.consoleOut.includes('3000'));
+    assert.ok(allPortsBusy.consoleOut.includes('3010'));
+    assert.ok(allPortsBusy.consoleOut.includes('other-web-app'));
+    assert.equal(allPortsBusy.result.Events.some((e) => e.startsWith('composePull:')), false);
+    assert.equal(allPortsBusy.result.Events.some((e) => e.startsWith('composeUp:')), false);
+    assert.equal(allPortsBusy.result.Events.some((e) => e.startsWith('openUrl:')), false);
+});
+
+check('16. Dry-run [재부팅 이어하기 포트 고정 + 방화벽 규칙 이름 동적 반영]: reuses saved port on resume without re-picking and names firewall rule after selected port', () => {
+    const sharedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-win-resume-port-'));
+    try {
+        const beforeReboot = runInstallerScenario(
+            `
+$mockSystem.FindDocker = { return @{ Installed = $false; DockerCli = ''; DockerDesktopExe = '' } }
+$mockSystem.TestPortInUse = {
+    param($port)
+    if ($port -eq 3000) {
+        return @{ InUse = $true; ProcessName = 'existing-server'; ProcessId = 777 }
+    }
+    return @{ InUse = $false; ProcessName = ''; ProcessId = 0 }
+}
+`,
+            { installDir: sharedDir }
+        );
+        assert.equal(beforeReboot.result.ExitCode, 20);
+        assert.equal(beforeReboot.result.SelectedPortFile, '3001');
+
+        const afterReboot = runInstallerScenario(
+            `
+$isResumedFlag = $true
+$mockSystem.TestPortInUse = {
+    param($port)
+    $events.Add("probePort:$port")
+    return @{ InUse = $false; ProcessName = ''; ProcessId = 0 }
+}
+`,
+            { installDir: sharedDir }
+        );
+        assert.equal(afterReboot.result.ExitCode, 0);
+        assert.equal(
+            afterReboot.result.Events.some((e) => e.startsWith('probePort:')),
+            false,
+            'Resumed run must not re-pick or re-probe ports'
+        );
+        assert.equal(afterReboot.result.SelectedPortFile, '3001');
+        assert.ok(afterReboot.result.Events.includes('autoStartFirewall:3001'));
+        assert.ok(afterReboot.result.Events.includes('waitReady:http://localhost:3001/api/health'));
+        assert.ok(afterReboot.result.Events.includes('openUrl:http://localhost:3001'));
+        assert.ok(afterReboot.consoleOut.includes('http://192.168.0.25:3001'));
+        const parsedResumeOverride = parsePortOverrideYaml(afterReboot.result.PortOverrideYaml);
+        assert.deepEqual(parsedResumeOverride.doc.services.referral.ports, ['3001:3001']);
+    } finally {
+        fs.rmSync(sharedDir, { recursive: true, force: true });
+    }
+
+    const fwCheck = runPwsh(`
+. '${ps1Path.replace(/'/g, "''")}'
+$capturedRules = New-Object System.Collections.Generic.List[object]
+function Get-NetFirewallRule {
+    param($Name, $ErrorAction)
+    return $null
+}
+function New-NetFirewallRule {
+    param($Name, $DisplayName, $Direction, $Action, $Protocol, $LocalPort, $RemoteAddress, $Profile)
+    $capturedRules.Add([PSCustomObject]@{
+        Name        = $Name
+        DisplayName = $DisplayName
+        LocalPort   = $LocalPort
+    })
+    return $true
+}
+$realAdapter = New-WindowsSystemAdapter
+& $realAdapter.ConfigureAutoStartAndFirewall '' 3001
+$capturedRules | ConvertTo-Json -Compress
+`);
+    assert.equal(fwCheck.status, 0, fwCheck.stderr);
+    const fwRule = JSON.parse(fwCheck.stdout.trim());
+    assert.equal(fwRule.Name, 'MentalHealthReferral-TCP-3001');
+    assert.equal(fwRule.DisplayName, '의뢰대장 내부망 접속 (TCP 3001)');
+    assert.equal(fwRule.LocalPort, 3001);
+});
+
+await checkAsync('17. Real TCP socket occupation [127.0.0.1:3000 실소켓 점유 재현]: dummy listener occupies 3000 and real TestPortInUse selects 3001', async () => {
+    const dummyServer = net.createServer();
+    let boundByUs = false;
+    await new Promise((resolve, reject) => {
+        dummyServer.once('error', (err) => {
+            if (err && err.code === 'EADDRINUSE') {
+                resolve();
+                return;
+            }
+            reject(err);
+        });
+        dummyServer.listen(3000, '127.0.0.1', () => {
+            boundByUs = true;
+            resolve();
+        });
+    });
+
+    try {
+        const realSocketRun = runInstallerScenario(`
+$realAdapter = New-WindowsSystemAdapter
+$mockSystem.TestPortInUse = $realAdapter.TestPortInUse
+`);
+        assert.equal(realSocketRun.result.ExitCode, 0);
+        assert.equal(realSocketRun.result.SavedComposeSha, originalComposeSha256);
+        assert.equal(realSocketRun.result.SelectedPortFile, '3001');
+        assert.ok(realSocketRun.result.Events.includes('autoStartFirewall:3001'));
+        assert.ok(realSocketRun.result.Events.includes('waitReady:http://localhost:3001/api/health'));
+        assert.ok(realSocketRun.result.Events.includes('openUrl:http://localhost:3001'));
+        assert.ok(realSocketRun.consoleOut.includes('http://localhost:3001'));
+        assert.ok(realSocketRun.consoleOut.includes('http://192.168.0.25:3001'));
+        const parsedRealOverride = parsePortOverrideYaml(realSocketRun.result.PortOverrideYaml);
+        assert.equal(parsedRealOverride.sawOverrideTag, true);
+        assert.deepEqual(parsedRealOverride.doc.services.referral.ports, ['3001:3001']);
+    } finally {
+        if (boundByUs) {
+            await new Promise((resolve) => dummyServer.close(resolve));
+        }
     }
 });
 
