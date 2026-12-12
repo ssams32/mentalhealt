@@ -9,6 +9,8 @@ import {
 } from './tesseractOcr.js';
 
 const DEFAULT_MAX_PAGES = 30;
+const MAX_HANGUL_PREVIEW_FILE_BYTES = 25 * 1024 * 1024;
+const DEFAULT_HANGUL_PREVIEW_TIMEOUT_MS = 10_000;
 const OCR_MODEL = 'ocria-nano';
 const TESSERACT_BACKEND = 'tesseract';
 const OCR_DPI = 200;
@@ -294,4 +296,48 @@ export async function parseDocument(filePath, {
 
 function docErrorString(err) {
     return typeof err === 'string' ? err : String(err);
+}
+
+export async function previewHangulDocument(
+    filePath,
+    {
+        maxFileBytes = MAX_HANGUL_PREVIEW_FILE_BYTES,
+        maxOutputLength,
+        maxTotalOutputLength,
+        maxImageBytes,
+        timeoutMs = DEFAULT_HANGUL_PREVIEW_TIMEOUT_MS,
+        signal,
+    } = {},
+) {
+    try {
+        const stat = await fs.promises.stat(filePath);
+        if (!stat.isFile()) {
+            return { ok: false, format: 'unknown', locked: false, reason: 'PARSE_FAILED' };
+        }
+        if (stat.size > maxFileBytes) {
+            return { ok: false, format: 'unknown', locked: false, reason: 'FILE_TOO_LARGE' };
+        }
+        const format = detectFormat(filePath);
+        if (format !== 'hwp' && format !== 'hwpx') {
+            return { ok: false, format: 'unknown', locked: false, reason: 'UNSUPPORTED_FORMAT' };
+        }
+        const result = await runHangulWorker(
+            {
+                mode: 'preview',
+                filePath,
+                format,
+                maxOutputLength,
+                maxTotalOutputLength,
+                maxImageBytes,
+            },
+            { timeoutMs, signal },
+        );
+        return result;
+    } catch (err) {
+        const msg = err?.message || String(err);
+        if (/OUTPUT_LIMIT_EXCEEDED|maxOutputLength/i.test(msg)) {
+            return { ok: false, format: 'unknown', locked: false, reason: 'OUTPUT_LIMIT_EXCEEDED' };
+        }
+        return { ok: false, format: 'unknown', locked: false, reason: 'PARSE_FAILED' };
+    }
 }

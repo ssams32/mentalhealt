@@ -133,7 +133,7 @@ const MailReferralDetails: React.FC<MailReferralDetailsProps> = ({
                 <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/70">
                     <span className="text-[11px] font-black text-slate-500">
                         {onSelectAttachment
-                            ? '첨부 문서 (PDF·그림 클릭 시 왼쪽에 크게 표시)'
+                            ? '첨부 문서 (PDF·그림·한글 클릭 시 왼쪽에 크게 표시)'
                             : '첨부 (눌러서 열기)'}
                     </span>
                     <ul className="mt-1.5 space-y-1.5">

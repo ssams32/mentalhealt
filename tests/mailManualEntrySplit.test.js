@@ -566,37 +566,37 @@ describe('메일 검토 좌우 분할 뷰어 및 수기 입력 회귀 테스트'
         }
     });
 
-    it('③ HWP·TXT·EML 첨부는 새 탭 열기(_blank)로 유지하고 뷰어에서도 안내와 새 탭 열기 링크를 보여준다', async () => {
+    it('③ TXT·EML 등 직접 미리보기 대상이 아닌 첨부는 새 탭 열기(_blank)로 유지하고 뷰어에서도 안내와 새 탭 열기 링크를 보여준다', async () => {
         const { ReferralInbox } = await modulesPromise;
         const dom = createInteractiveMiniDom();
         const root = createRoot(dom.mountNode);
         try {
-            const hwpOnlyItem = {
-                id: 'mail-hwp-only-3',
-                externalIdx: 'mail-hwp-only-3',
+            const textOnlyItem = {
+                id: 'mail-txt-only-3',
+                externalIdx: 'mail-txt-only-3',
                 source: 'mail',
                 isWebsiteReferral: true,
-                name: '가짜최한글',
+                name: '가짜최본문',
                 registrationDate: '2026-12-11',
                 createdAt: '2026-12-11T03:00:00.000Z',
                 attachments: [
-                    { name: '의뢰서원본.hwp', url: '/attachments/mail-hwp-only-3/form.hwp' },
-                    { name: '[메일 본문].txt', url: '/attachments/mail-hwp-only-3/mail-body.txt' },
-                    { name: '[메일 원본].eml', url: '/attachments/mail-hwp-only-3/mail-original.eml' },
+                    { name: '참고메모.txt', url: '/attachments/mail-txt-only-3/memo.txt', type: 'text/plain' },
+                    { name: '[메일 본문].txt', url: '/attachments/mail-txt-only-3/mail-body.txt', type: 'text/plain' },
+                    { name: '[메일 원본].eml', url: '/attachments/mail-txt-only-3/mail-original.eml', type: 'message/rfc822' },
                 ],
                 mail: {
                     from: '가짜행정복지센터 <dong@example.test>',
-                    subject: '가짜 한글 문서 의뢰',
+                    subject: '가짜 텍스트 의뢰',
                     receivedAt: '2026-12-11T03:00:00.000Z',
                     needsCheck: ['phone'],
-                    files: [{ name: '의뢰서원본.hwp', format: 'hwp', analysed: true }],
+                    files: [],
                 },
             };
 
             await act(async () => {
                 root.render(
                     React.createElement(ReferralInbox, {
-                        pendingReferrals: [hwpOnlyItem],
+                        pendingReferrals: [textOnlyItem],
                         mailIntakeEnabled: true,
                         onDismiss: () => {},
                         onImport: () => {},
@@ -615,34 +615,40 @@ describe('메일 검토 좌우 분할 뷰어 및 수기 입력 회귀 테스트'
 
             assert.equal(dom.mountNode.findByTestId('mail-document-iframe'), null);
             assert.equal(dom.mountNode.findByTestId('mail-document-image'), null);
+            assert.equal(dom.mountNode.findByTestId('mail-document-hwp'), null);
 
             const emptyBox = dom.mountNode.findByTestId('mail-document-empty');
-            assert.ok(emptyBox, 'PDF·그림이 없을 때 안내 화면이 표시되어야 함');
-            assert.match(emptyBox.textContent, /브라우저에서 바로 볼 수 있는 PDF·그림파일이 없습니다/);
+            assert.ok(emptyBox, 'PDF·그림·한글이 없을 때 안내 화면이 표시되어야 함');
+            assert.match(emptyBox.textContent, /브라우저에서 바로 볼 수 있는 문서\(PDF·그림·한글\)가 없습니다/);
 
             const viewerExternalLinks = dom.mountNode.findAll(
                 (n) => n.getAttribute('data-testid') === 'mail-viewer-external-link',
             );
-            const hwpViewerLink = viewerExternalLinks.find((n) => n.textContent.includes('의뢰서원본.hwp'));
-            assert.ok(hwpViewerLink, '뷰어 안내 영역에 HWP 새 탭으로 열기 링크가 있어야 함');
-            assert.equal(hwpViewerLink.getAttribute('href'), '/attachments/mail-hwp-only-3/form.hwp');
-            assert.equal(hwpViewerLink.getAttribute('target'), '_blank');
+            const txtViewerLink = viewerExternalLinks.find((n) => n.textContent.includes('참고메모.txt'));
+            assert.ok(txtViewerLink, '뷰어 안내 영역에 TXT 새 탭으로 열기 링크가 있어야 함');
+            assert.equal(txtViewerLink.getAttribute('href'), '/attachments/mail-txt-only-3/memo.txt');
+            assert.equal(txtViewerLink.getAttribute('target'), '_blank');
+            assert.equal(
+                viewerExternalLinks.some((n) => n.textContent.includes('[메일 원본].eml')),
+                false,
+                'EML 원본은 뷰어 외부 링크 막대에 노출하지 않아야 함',
+            );
 
             const detailExternalLinks = dom.mountNode.findAll(
                 (n) => n.getAttribute('data-testid') === 'mail-attachment-external-link',
             );
-            const hwpDetailLink = detailExternalLinks.find((n) => n.textContent.includes('의뢰서원본.hwp'));
-            assert.ok(hwpDetailLink, '첨부 목록에서도 HWP는 a[target=_blank] 링크로 유지되어야 함');
-            assert.equal(hwpDetailLink.tagName, 'a');
-            assert.equal(hwpDetailLink.getAttribute('href'), '/attachments/mail-hwp-only-3/form.hwp');
-            assert.equal(hwpDetailLink.getAttribute('target'), '_blank');
+            const txtDetailLink = detailExternalLinks.find((n) => n.textContent.includes('참고메모.txt'));
+            assert.ok(txtDetailLink, '첨부 목록에서도 TXT는 a[target=_blank] 링크로 유지되어야 함');
+            assert.equal(txtDetailLink.tagName, 'a');
+            assert.equal(txtDetailLink.getAttribute('href'), '/attachments/mail-txt-only-3/memo.txt');
+            assert.equal(txtDetailLink.getAttribute('target'), '_blank');
         } finally {
             await act(async () => root.unmount());
             dom.restore();
         }
     });
 
-    it('④ 행을 펼치면 HWP·TXT를 건너뛰고 볼 수 있는 첫 첨부(PDF·그림)가 자동으로 표시된다', async () => {
+    it('④ 행을 펼치면 TXT·EML을 건너뛰고 볼 수 있는 첫 첨부(PDF·그림·HWP·HWPX)가 자동으로 표시된다', async () => {
         const { SuicideMailReviewInbox } = await modulesPromise;
         const dom = createInteractiveMiniDom();
         const root = createRoot(dom.mountNode);
@@ -653,8 +659,8 @@ describe('메일 검토 좌우 분할 뷰어 및 수기 입력 회귀 테스트'
                 registrationDate: '2026-12-11',
                 createdAt: '2026-12-11T04:00:00.000Z',
                 attachments: [
-                    { name: '협조공문.hwp', url: '/attachments/mail-auto-first-4/notice.hwp' },
                     { name: '[메일 본문].txt', url: '/attachments/mail-auto-first-4/mail-body.txt' },
+                    { name: '[메일 원본].eml', url: '/attachments/mail-auto-first-4/mail-original.eml' },
                     { name: '응급실스캔의뢰서.pdf', url: '/attachments/mail-auto-first-4/er-referral.pdf' },
                     { name: '추가메모스캔.webp', url: '/attachments/mail-auto-first-4/memo.webp' },
                 ],
@@ -667,7 +673,6 @@ describe('메일 검토 좌우 분할 뷰어 및 수기 입력 회귀 테스트'
                     matchedSources: ['첨부 문서'],
                     needsCheck: [],
                     files: [
-                        { name: '협조공문.hwp', format: 'hwp', analysed: true },
                         { name: '응급실스캔의뢰서.pdf', format: 'pdf', analysed: true },
                     ],
                 },
@@ -695,7 +700,7 @@ describe('메일 검토 좌우 분할 뷰어 및 수기 입력 회귀 테스트'
 
             assert.ok(dom.mountNode.findByTestId('suicide-mail-split-view'), '자살시도자 검토함도 펼치면 좌우 분할이어야 함');
             const iframe = dom.mountNode.findByTestId('mail-document-iframe');
-            assert.ok(iframe, 'HWP·TXT를 건너뛰고 첫 미리보기 가능 파일인 PDF가 자동 표시되어야 함');
+            assert.ok(iframe, 'TXT·EML을 건너뛰고 첫 미리보기 가능 파일인 PDF가 자동 표시되어야 함');
             assert.equal(iframe.getAttribute('src'), '/attachments/mail-auto-first-4/er-referral.pdf');
         } finally {
             await act(async () => root.unmount());

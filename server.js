@@ -63,6 +63,7 @@ import {
 // --- Track C: External Homepage API Engine ---
 import { createExternalApiEngine, startExternalApiEngine } from './server/external-api/index.js';
 import { createMailIntake } from './server/mail-intake/index.js';
+import { previewHangulDocument } from './server/mail-intake/documentParser.js';
 import { notifyCriEscalations } from './server/referrals/criEscalation.js';
 import { createIntakeAssignment } from './server/intake-assignment/index.js';
 import { createCaseMeetingReports } from './server/reports/caseMeetingReports.js';
@@ -2281,7 +2282,33 @@ function validateAttachmentPath(folder, file) {
 }
 
 const pdfPageCountCache = new Map();
+const hangulPreviewCache = new Map();
+const MAX_HANGUL_PREVIEW_CACHE_ENTRIES = 64;
 let liteParseModulePromise = null;
+
+async function readHangulPreviewCached(resolvedPath) {
+    const stat = await fs.promises.stat(resolvedPath);
+    const cacheKey = `${resolvedPath}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+    if (hangulPreviewCache.has(cacheKey)) {
+        const cachedValue = hangulPreviewCache.get(cacheKey);
+        hangulPreviewCache.delete(cacheKey);
+        hangulPreviewCache.set(cacheKey, cachedValue);
+        return { preview: cachedValue, cached: true };
+    }
+    const pathPrefix = `${resolvedPath}:`;
+    for (const existingKey of [...hangulPreviewCache.keys()]) {
+        if (existingKey.startsWith(pathPrefix)) {
+            hangulPreviewCache.delete(existingKey);
+        }
+    }
+    const preview = await previewHangulDocument(resolvedPath);
+    if (hangulPreviewCache.size >= MAX_HANGUL_PREVIEW_CACHE_ENTRIES) {
+        const oldestKey = hangulPreviewCache.keys().next().value;
+        if (oldestKey !== undefined) hangulPreviewCache.delete(oldestKey);
+    }
+    hangulPreviewCache.set(cacheKey, preview);
+    return { preview, cached: false };
+}
 
 async function readPdfPageCount(resolvedPath) {
     try {
@@ -2427,6 +2454,32 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
             res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
             res.setHeader('X-Content-Type-Options', 'nosniff');
             return res.json({ pageCount });
+        }
+
+        if (req.query.preview === '1' || req.query.preview === 'true') {
+            if (typeof surveyAuditLogger === 'function') {
+                surveyAuditLogger({
+                    actorUserId: currentUserId || 'unknown',
+                    action: 'ATTACHMENT_VIEWED',
+                    attachmentId: safeFile,
+                    folder: safeFolder,
+                    linkedReferralId: connectedReferral?.referralId || null,
+                    linkedSurveyId: connectedSurvey?.submissionId || null,
+                    result: 'SUCCESS'
+                });
+            }
+            activityLog.record(currentUserId, [{
+                menu: '첨부파일',
+                action: '열람',
+                target: connectedReferral ? [connectedReferral.refNo, connectedReferral.name].filter(Boolean).join(' ') : (connectedSurvey?.submissionId || safeFolder),
+                details: safeFile.replace(/^\d+_/, '')
+            }]).catch(err => console.error('❌ attachment preview log failed:', err.message));
+
+            const { preview, cached } = await readHangulPreviewCached(resolvedPath);
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('X-Preview-Cache', cached ? 'HIT' : 'MISS');
+            return res.json(preview);
         }
 
         const isDownload = req.query.download === 'true' || req.query.download === '1';
