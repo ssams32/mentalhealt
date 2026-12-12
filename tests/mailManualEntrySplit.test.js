@@ -715,7 +715,7 @@ describe('메일 검토 좌우 분할 뷰어 및 수기 입력 회귀 테스트'
             { id: 'mail-unnamed-check', source: 'mail', name: '', mail: { subject: '손글씨 스캔' } },
             [],
         );
-        assert.equal(unnamedMailSync.alert, true, '성명을 못 읽은 메일 의뢰도 홈 검토함(alert: true)에 유지되어야 함');
+        assert.equal(unnamedMailSync.alert, false, '성명을 못 읽은 메일은 예전처럼 홈 검토함에서 숨겨져야 함 (일반 메일 알람 방지, 2026-12-12 jun 결정)');
         const unnamedScraperSync = await realApiClient.syncRequest({ id: 'web-unnamed', source: 'website', name: '' }, []);
         assert.equal(unnamedScraperSync.alert, false, '성명이 비어 있는 일반 스크레이퍼 항목은 기존대로 제외 유지');
         const port = await getFreePort();

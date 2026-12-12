@@ -467,9 +467,6 @@ class ApiClient {
                 return { updated: false, alert: false };
             }
             if (!String(incoming.name || '').trim()) {
-                if (incoming.source === 'mail' || Boolean(incoming.mail)) {
-                    return { updated: false, alert: true };
-                }
                 console.warn('[Sync] 필수 데이터(이름)가 누락되어 비교를 건너뜁니다.');
                 return { updated: false, alert: false };
             }
