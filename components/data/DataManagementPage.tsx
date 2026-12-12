@@ -4,6 +4,8 @@ import { Referral, SuicideAttempterReferral, Page, User } from "../../types";
 import PageContainer from "../layout/PageContainer";
 import StatCard from "../common/StatCard";
 import { REFERRAL_EXCEL_HEADERS, SA_EXCEL_HEADERS } from "../../constants";
+import { getAnonymizeDestroyedSuicide } from "../../services/orgConfig";
+import { maskDestroyedSuicideRecordForExport } from "../../shared/suicideAccess";
 import { sanitizeExcelRows, sanitizeWorksheetStrings, latestNoteContent } from "../../utils/excelSanitize";
 import { toKSTDateString } from "../../utils/date";
 import { apiClient } from "../../services/apiClient";
@@ -294,7 +296,12 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
 
   const handleDownloadExcel = async (isSA: boolean) => {
     if (!isAdmin) return;
-    const dataToExport = isSA ? suicideAttempterReferrals : referrals;
+    const anonymizeDestroyed = getAnonymizeDestroyedSuicide();
+    const dataToExport = isSA
+      ? suicideAttempterReferrals.map((row) =>
+          maskDestroyedSuicideRecordForExport(row, anonymizeDestroyed)
+        )
+      : referrals;
     const fileName = isSA ? "자살시도자_의뢰대장.xlsx" : "일반_의뢰대장.xlsx";
     const headers = isSA ? SA_EXCEL_HEADERS : REFERRAL_EXCEL_HEADERS;
 

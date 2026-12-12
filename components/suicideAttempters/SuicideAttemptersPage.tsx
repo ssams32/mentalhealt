@@ -10,7 +10,12 @@ import NotesModal from '../common/NotesModal';
 import DocumentAttachmentModal from '../common/document-modal/DocumentAttachmentModal';
 import { Plus, Search, Filter, Trash2, FileText, Paperclip, Calendar, UserCheck, Activity } from 'lucide-react';
 import { INFO_TARGET_OPTIONS, PROCESSING_STATUS_OPTIONS } from '../../constants';
-import { getRegions } from '../../services/orgConfig';
+import { getOrgConfig, getRegions, getTeams } from '../../services/orgConfig';
+import {
+    normalizeAnonymizeDestroyedSuicide,
+    normalizeSuicideAccessScope,
+    shouldMaskDestroyedSuicideRecord,
+} from '../../shared/suicideAccess';
 
 import _ from 'lodash';
 declare const google: any;
@@ -102,11 +107,20 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
         return Array.from(new Set(assignees)).sort();
     }, [allReferrals]);
 
+    const orgCfg = getOrgConfig();
+    const suicideAccessScope = normalizeSuicideAccessScope(orgCfg?.suicideAccessScope);
+    const anonymizeDestroyed = normalizeAnonymizeDestroyedSuicide(orgCfg?.anonymizeDestroyedSuicide);
+    const configuredTeams = getTeams();
+
     const filteredReferrals = useMemo(() => {
+        const lowerSearch = searchTerm.toLowerCase();
         return allReferrals.filter(item => {
-            const matchesSearch =
-                item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (item.sn && item.sn.toLowerCase().includes(searchTerm.toLowerCase()));
+            const isMasked = shouldMaskDestroyedSuicideRecord(item, anonymizeDestroyed);
+            const matchesSearch = !lowerSearch
+                ? true
+                : isMasked
+                    ? Boolean((item.sn && item.sn.toLowerCase().includes(lowerSearch)) || (item.uid && item.uid.toLowerCase().includes(lowerSearch)))
+                    : (item.name.toLowerCase().includes(lowerSearch) || Boolean(item.sn && item.sn.toLowerCase().includes(lowerSearch)));
             let matchesAgency = agencyFilter === 'all';
             if (!matchesAgency) {
                 const agency = item.requestAgency || '';
@@ -123,7 +137,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
             const matchesDate = (!startDate || item.receiptDate >= startDate) && (!endDate || item.receiptDate <= endDate);
             return matchesSearch && matchesAgency && matchesTarget && matchesRegion && matchesAssignee && matchesStatus && matchesDate;
         }).sort((a, b) => new Date(b.receiptDate).getTime() - new Date(a.receiptDate).getTime());
-    }, [allReferrals, searchTerm, agencyFilter, targetFilter, regionFilter, assigneeFilter, processingStatusFilter, startDate, endDate]);
+    }, [allReferrals, searchTerm, agencyFilter, targetFilter, regionFilter, assigneeFilter, processingStatusFilter, startDate, endDate, anonymizeDestroyed]);
 
     const handleToggleSelect = useCallback((id: string) => {
         setSelectedIds(prev => {
@@ -294,6 +308,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                         onRegisterToLedger={onRegisterSuicideCandidate}
                         currentUser={currentUser}
                         users={users}
+                        suicideAccessScope={suicideAccessScope}
                         onItemUpdated={onSuicideCandidateUpdated}
                         onRefreshComplete={onRefreshSuicideCandidates}
                         showToast={showToast}
@@ -410,6 +425,8 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     onUpdateField={handleUpdateField}
                     currentUser={currentUser}
                     users={users}
+                    suicideAccessScope={suicideAccessScope}
+                    anonymizeDestroyed={anonymizeDestroyed}
                     onTransferToReferral={onTransferToReferral}
                 />
             </div>
@@ -431,6 +448,9 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     allReferrals={allReferrals}
                     showToast={showToast}
                     users={users}
+                    teams={configuredTeams}
+                    suicideAccessScope={suicideAccessScope}
+                    anonymizeDestroyed={anonymizeDestroyed}
                 />
             )}
 
@@ -446,10 +466,13 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     allReferrals={allReferrals}
                     showToast={showToast}
                     users={users}
+                    teams={configuredTeams}
+                    suicideAccessScope={suicideAccessScope}
+                    anonymizeDestroyed={anonymizeDestroyed}
                 />
             )}
 
-            {isNotesModalOpen && selectedReferralForNotes && (
+            {isNotesModalOpen && selectedReferralForNotes && !shouldMaskDestroyedSuicideRecord(selectedReferralForNotes, anonymizeDestroyed) && (
                 <NotesModal
                     isOpen={isNotesModalOpen}
                     onClose={() => { setSelectedReferralForNotes(null); setIsNotesModalOpen(false); }}
@@ -469,10 +492,10 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     currentUser={currentUser}
                     onUpdateAttachments={(updated) => handleUpdateAttachments(selectedReferralForAttachment.uid, updated)}
                     initialAttachments={selectedReferralForAttachment.attachments || []}
-                    initialNotes={selectedReferralForAttachment.notes || []}
+                    initialNotes={shouldMaskDestroyedSuicideRecord(selectedReferralForAttachment, anonymizeDestroyed) ? [] : (selectedReferralForAttachment.notes || [])}
                     onUpdateNotes={(updated) => handleUpdateNotes(selectedReferralForAttachment.uid, updated)}
                     folderType="suicideAttempter"
-                    referralName={selectedReferralForAttachment.name}
+                    referralName={shouldMaskDestroyedSuicideRecord(selectedReferralForAttachment, anonymizeDestroyed) ? (selectedReferralForAttachment.sn || selectedReferralForAttachment.uid) : selectedReferralForAttachment.name}
                 />
             )}
         </PageContainer>

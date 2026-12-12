@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Referral, SuicideAttempterReferral, Team, User } from '../../types';
 import { DIAGNOSIS_OPTIONS } from '../../constants';
-import { getOrgName, getSubTeamParent } from '../../services/orgConfig';
+import { getOrgConfig, getOrgName, getSubTeamParent } from '../../services/orgConfig';
 import { branchWordOf, mentionsBranch } from '../../utils/branchName';
 import { collapseSuspectedDuplicates, deduplicateReferrals, normalizeAge } from '../../utils/clientIdentity';
 import { todayKST } from '../../utils/date';
@@ -1047,6 +1047,7 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             branchTeam,
             filteredReferrals,
             filteredSaReferrals,
+            anonymizeDestroyedSuicide: getOrgConfig()?.anonymizeDestroyedSuicide === true,
         });
         if (plan.kind === 'empty') {
             setExportNotice(plan.message);

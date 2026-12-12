@@ -42,6 +42,7 @@ const ROUTE_ACTIONS = [
     ['PUT', /^\/api\/intake-assignment\/settings$/, '기관 설정', '신규 의뢰 팀 배정 담당 변경'],
     ['PUT', /^\/api\/intake-assignment\/pending\/([^/]+)\/team$/, '신규 의뢰', '팀 배정', req => req.body?.team || '배정 취소'],
     ['PUT', /^\/api\/intake-assignment\/pending\/([^/]+)\/staff$/, '신규 의뢰', '담당자 지정', req => req.body?.userId || '지정 취소'],
+    ['POST', /^\/api\/intake-assignment\/pending\/([^/]+)\/claim$/, '자살시도자 검토함', '직접 접수', (req, m) => safeDecodeURIComponent(m[1])],
     ['POST', /^\/api\/suicideattempters$/, '자살시도자', '등록', req => req.body?.name],
     ['PUT', /^\/api\/suicideattempters$/, '자살시도자', '수정', req => req.body?.name],
     ['DELETE', /^\/api\/suicideattempters\/([^/]+)$/, '자살시도자', '삭제', (req, m) => safeDecodeURIComponent(m[1])],

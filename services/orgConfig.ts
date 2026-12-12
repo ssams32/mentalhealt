@@ -11,9 +11,18 @@ export interface OrgTeam {
 }
 
 export type BudgetDocType = 'proposal' | 'resolution';
+export type SuicideAccessScope = 'suicide_team' | 'all_staff';
 
 export function normalizeBudgetDocType(value: unknown): BudgetDocType {
     return value === 'resolution' ? 'resolution' : 'proposal';
+}
+
+export function normalizeSuicideAccessScope(value: unknown): SuicideAccessScope {
+    return value === 'all_staff' ? 'all_staff' : 'suicide_team';
+}
+
+export function normalizeAnonymizeDestroyedSuicide(value: unknown): boolean {
+    return value === true;
 }
 
 export interface OrgSettings {
@@ -31,6 +40,8 @@ export interface OrgSettings {
     homeWorkQueueVisible: boolean;
     budgetDocType: BudgetDocType;
     notificationEmail: string;
+    suicideAccessScope: SuicideAccessScope;
+    anonymizeDestroyedSuicide: boolean;
 }
 
 export const DEFAULT_TEAMS: OrgTeam[] = [
@@ -71,10 +82,29 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     homeWorkQueueVisible: true,
     budgetDocType: 'proposal',
     notificationEmail: '',
+    suicideAccessScope: 'suicide_team',
+    anonymizeDestroyedSuicide: false,
 };
 
 let cache: OrgSettings | null = null;
 let initPromise: Promise<OrgSettings> | null = null;
+type OrgConfigListener = (settings: OrgSettings) => void;
+const listeners = new Set<OrgConfigListener>();
+
+export function subscribeOrgConfig(listener: OrgConfigListener): () => void {
+    listeners.add(listener);
+    return () => {
+        listeners.delete(listener);
+    };
+}
+
+function notifyOrgConfigListeners(next: OrgSettings): void {
+    listeners.forEach((fn) => {
+        try {
+            fn(next);
+        } catch {}
+    });
+}
 
 export function sanitizeOrgSettings(raw: any): OrgSettings | null {
     if (!raw || typeof raw !== 'object') return null;
@@ -97,6 +127,8 @@ export function sanitizeOrgSettings(raw: any): OrgSettings | null {
             setupCompleted: raw.setupCompleted !== false,
             budgetDocType: normalizeBudgetDocType(raw.budgetDocType),
             notificationEmail: typeof raw.notificationEmail === 'string' ? raw.notificationEmail.trim() : '',
+            suicideAccessScope: normalizeSuicideAccessScope(raw.suicideAccessScope),
+            anonymizeDestroyedSuicide: normalizeAnonymizeDestroyedSuicide(raw.anonymizeDestroyedSuicide),
         };
     }
     return {
@@ -114,6 +146,8 @@ export function sanitizeOrgSettings(raw: any): OrgSettings | null {
         homeWorkQueueVisible: raw.homeWorkQueueVisible !== false,
         budgetDocType: normalizeBudgetDocType(raw.budgetDocType),
         notificationEmail: typeof raw.notificationEmail === 'string' ? raw.notificationEmail.trim() : '',
+        suicideAccessScope: normalizeSuicideAccessScope(raw.suicideAccessScope),
+        anonymizeDestroyedSuicide: normalizeAnonymizeDestroyedSuicide(raw.anonymizeDestroyedSuicide),
     };
 }
 
@@ -142,11 +176,13 @@ export function initOrgConfig(): Promise<OrgSettings> {
                 const clean = sanitizeOrgSettings(data);
                 if (clean) {
                     cache = clean;
+                    notifyOrgConfigListeners(clean);
                     return clean;
                 }
             }
         } catch { /* 폴백 */ }
         cache = { ...DEFAULT_SETTINGS };
+        notifyOrgConfigListeners(cache);
         return cache;
     })();
     return initPromise;
@@ -264,6 +300,14 @@ export function getReferralPaths(): string[] {
 
 export function getBudgetDocType(): BudgetDocType {
     return getOrgConfig().budgetDocType;
+}
+
+export function getSuicideAccessScope(): SuicideAccessScope {
+    return normalizeSuicideAccessScope(getOrgConfig().suicideAccessScope);
+}
+
+export function getAnonymizeDestroyedSuicide(): boolean {
+    return normalizeAnonymizeDestroyedSuicide(getOrgConfig().anonymizeDestroyedSuicide);
 }
 
 /** 초기 설정 완료 여부 */

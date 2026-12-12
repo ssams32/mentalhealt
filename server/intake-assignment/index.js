@@ -1,6 +1,7 @@
 import { createAsyncRouter } from '../http/asyncRouter.js';
 import { canAssignTeam, isActive, normalizeSettings, staffAssignTeams } from './policy.js';
 import { mutatePendingReferrals } from '../referrals/pendingReferralsMutex.js';
+import { canBeSuicideAssignee, normalizeSuicideAccessScope } from '../../shared/suicideAccess.js';
 
 const PENDING = 'PendingReferrals';
 const SETTINGS = 'IntakeAssignmentSettings';
@@ -15,7 +16,15 @@ const without = (item, fields) => Object.fromEntries(Object.entries(item).filter
  * Routes: GET/PUT /settings, PUT /pending/:id/team ({ team | null }), PUT /pending/:id/staff ({ userId | null }).
  * Notifications carry no client details.
  */
-export function createIntakeAssignment({ getData, persistData, requireAuth, requireAdmin, getTeams, notificationRepository }) {
+export function createIntakeAssignment({
+    getData,
+    persistData,
+    requireAuth,
+    requireAdmin,
+    getTeams,
+    getSuicideAccessScope = () => 'suicide_team',
+    notificationRepository,
+}) {
     const settings = () => normalizeSettings(getData(SETTINGS, null));
     const users = () => getData('Users', []);
 
@@ -128,6 +137,52 @@ export function createIntakeAssignment({ getData, persistData, requireAuth, requ
                 deduplicationKey: `intake-staff:${outcome.item.id}:${at}`,
             });
         }
+        res.json({ item: outcome.item });
+    });
+
+    router.post('/pending/:id/claim', requireAuth, async (req, res) => {
+        const actor = users().find(u => u && u.id === req.auth?.id) || req.auth;
+        const scope = normalizeSuicideAccessScope(getSuicideAccessScope());
+        if (!canBeSuicideAssignee(actor, scope)) {
+            return res.status(403).json({ error: '자살시도자 건을 접수할 권한이 없습니다.' });
+        }
+
+        const at = new Date().toISOString();
+        const outcome = await mutatePendingReferrals({ getData, persistData }, (list) => {
+            const index = list.findIndex(item => item && item.id === req.params.id);
+            if (index === -1) {
+                return { persist: false, nextList: list, result: { status: 404, body: { error: '신규 의뢰를 찾을 수 없습니다.' } } };
+            }
+            const current = list[index];
+            // 직접 접수는 자살시도자 건 전용이다. 일반 의뢰 건은 팀 배정 절차를 거쳐야 한다.
+            const isSuicideItem = current.isSuicideCandidate === true
+                || current.intakeTarget === 'suicide_attempter'
+                || current.mail?.suicideCandidate === true;
+            if (!isSuicideItem) {
+                return { persist: false, nextList: list, result: { status: 403, body: { error: '자살시도자 건만 직접 접수할 수 있습니다.' } } };
+            }
+            const existingStaffId = typeof current.assignedStaffId === 'string' ? current.assignedStaffId.trim() : '';
+            const existingStaffName = typeof current.assignedStaffName === 'string' ? current.assignedStaffName.trim() : '';
+            if (existingStaffId || existingStaffName) {
+                const message = existingStaffName
+                    ? `이미 ${existingStaffName}님이 접수한 건입니다.`
+                    : '이미 다른 직원이 접수한 건입니다.';
+                return { persist: false, nextList: list, result: { status: 409, body: { error: message } } };
+            }
+            const actorTeam = typeof actor.team === 'string' ? actor.team.trim() : '';
+            const updated = {
+                ...without(current, [...TEAM_FIELDS, ...STAFF_FIELDS]),
+                ...(actorTeam ? { assignedTeam: actorTeam, assignedTeamBy: actor.id, assignedTeamAt: at } : {}),
+                assignedStaffId: actor.id,
+                assignedStaffName: actor.name,
+                assignedStaffBy: actor.id,
+                assignedStaffAt: at,
+            };
+            const nextList = list.map((entry, i) => (i === index ? updated : entry));
+            return { persist: true, nextList, result: { status: 200, item: updated } };
+        });
+
+        if (outcome.status !== 200) return res.status(outcome.status).json(outcome.body);
         res.json({ item: outcome.item });
     });
 

@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
 import { Referral, SuicideAttempterReferral, User } from '../../types';
-import { getTeams } from '../../services/orgConfig';
+import * as orgConfig from '../../services/orgConfig';
 import { todayKST } from '../../utils/date';
 import { ConsentCount, buildHomeKeyStats } from '../../utils/homeKeyStats';
-import { canViewSuicideOverview } from '../../shared/suicideAccess';
+import { canViewSuicideOverview, normalizeSuicideAccessScope } from '../../shared/suicideAccess';
 
 const PATHS_SHOWN = 6;
 const rateText = (consent: ConsentCount) => (consent.rate === null ? '-' : `${consent.rate}%`);
@@ -15,8 +15,12 @@ interface KeyStatsPanelProps {
 }
 
 const KeyStatsPanel: React.FC<KeyStatsPanelProps> = ({ referrals, suicideAttempters, currentUser }) => {
-    const showSuicideOverview = canViewSuicideOverview(currentUser);
-    const stats = useMemo(() => buildHomeKeyStats({ referrals, suicideAttempters, teams: getTeams(), today: todayKST() }), [referrals, suicideAttempters]);
+    const suicideAccessScope = normalizeSuicideAccessScope(
+        typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig()?.suicideAccessScope : undefined,
+    );
+    const showSuicideOverview = canViewSuicideOverview(currentUser, suicideAccessScope);
+    const teams = typeof orgConfig.getTeams === 'function' ? orgConfig.getTeams() : [];
+    const stats = useMemo(() => buildHomeKeyStats({ referrals, suicideAttempters, teams, today: todayKST() }), [referrals, suicideAttempters, teams]);
     const paths = stats.referrals.byPath.slice(0, PATHS_SHOWN);
     const otherPaths = stats.referrals.byPath.slice(PATHS_SHOWN).reduce((sum, row) => sum + row.count, 0);
     const largestPath = Math.max(1, ...paths.map(row => row.count));

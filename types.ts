@@ -278,6 +278,7 @@ export interface SuicideAttempterReferral {
     interventionStatus: '일반상담(미등록)' | '자살위기지원서비스(등록_미등록)' | '퇴록(등록)' | '연계(등록)' | '';
     registrationStatus: '등록' | '미등록' | '확인중' | '기등록' | '기등록자' | '종결';
     region: string;
+    team?: string;
     assignee: string;
     // 첨부파일 배열 추가
     attachments: Attachment[];

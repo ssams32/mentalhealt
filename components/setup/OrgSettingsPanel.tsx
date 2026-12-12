@@ -1,6 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { apiClient } from '../../services/apiClient';
-import { getOrgConfig, refreshOrgConfig, OrgTeam, BudgetDocType, normalizeBudgetDocType } from '../../services/orgConfig';
+import {
+    getOrgConfig,
+    refreshOrgConfig,
+    OrgTeam,
+    BudgetDocType,
+    SuicideAccessScope,
+    normalizeBudgetDocType,
+    normalizeSuicideAccessScope,
+    normalizeAnonymizeDestroyedSuicide,
+} from '../../services/orgConfig';
 import { REPORT_GROUPS, BY_AGE, ReportGroup } from '../../utils/caseMeetingReport';
 
 interface OrgSettingsPanelProps {
@@ -144,6 +153,8 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
     const [surveyPublicUrl, setSurveyPublicUrl] = useState('');
     const [savedSurveyUrl, setSavedSurveyUrl] = useState('');
     const [budgetDocType, setBudgetDocType] = useState<BudgetDocType>('proposal');
+    const [suicideAccessScope, setSuicideAccessScope] = useState<SuicideAccessScope>('suicide_team');
+    const [anonymizeDestroyedSuicide, setAnonymizeDestroyedSuicide] = useState<boolean>(false);
 
     useEffect(() => {
         apiClient.getSettings().then((s: any) => {
@@ -158,6 +169,8 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             setSurveyPublicUrl(s.surveyPublicUrl || '');
             setSavedSurveyUrl(s.surveyPublicUrl || '');
             setBudgetDocType(normalizeBudgetDocType(s.budgetDocType));
+            setSuicideAccessScope(normalizeSuicideAccessScope(s.suicideAccessScope));
+            setAnonymizeDestroyedSuicide(normalizeAnonymizeDestroyedSuicide(s.anonymizeDestroyedSuicide));
         }).catch(() => {
             const c = getOrgConfig();
             setOrgName(c.orgName); setOrgShortName(c.orgShortName); setRegion(c.region);
@@ -167,6 +180,8 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             setSurveyPublicUrl(c.surveyPublicUrl);
             setSavedSurveyUrl(c.surveyPublicUrl);
             setBudgetDocType(normalizeBudgetDocType(c.budgetDocType));
+            setSuicideAccessScope(normalizeSuicideAccessScope(c.suicideAccessScope));
+            setAnonymizeDestroyedSuicide(normalizeAnonymizeDestroyedSuicide(c.anonymizeDestroyedSuicide));
         }).finally(() => setLoading(false));
     }, []);
 
@@ -202,9 +217,13 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
                 referralPaths: pathsText.split('\n').map(s => s.trim()).filter(Boolean),
                 surveyPublicUrl: surveyPublicUrl.trim(),
                 budgetDocType,
+                suicideAccessScope,
+                anonymizeDestroyedSuicide,
             });
             setSavedSurveyUrl(surveyPublicUrl.trim());
             setBudgetDocType(normalizeBudgetDocType(saved.settings?.budgetDocType ?? budgetDocType));
+            setSuicideAccessScope(normalizeSuicideAccessScope(saved.settings?.suicideAccessScope ?? suicideAccessScope));
+            setAnonymizeDestroyedSuicide(normalizeAnonymizeDestroyedSuicide(saved.settings?.anonymizeDestroyedSuicide ?? anonymizeDestroyedSuicide));
             setTeams(teamRowsOf(saved.settings.teams));
             setSubTeams(subTeamRowsOf(saved.settings.subTeams, saved.settings.subTeamReports));
             await refreshOrgConfig();
@@ -279,6 +298,74 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
                     <textarea className={inputCls + " h-40 resize-none"} value={regionsText} onChange={e => setRegionsText(e.target.value)} /></div>
                 <div><label className={labelCls}>의뢰경로 목록 (줄바꿈 구분)</label>
                     <textarea className={inputCls + " h-40 resize-none"} value={pathsText} onChange={e => setPathsText(e.target.value)} /></div>
+            </div>
+
+            <div>
+                <label className={labelCls}>자살시도자 담당 범위</label>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3" role="radiogroup" aria-label="자살시도자 담당 범위">
+                    <label className={`flex items-start gap-3 p-4 rounded-xl border-2 cursor-pointer transition ${suicideAccessScope === 'suicide_team' ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 bg-slate-50 hover:border-slate-300'}`}>
+                        <input
+                            type="radio"
+                            name="suicideAccessScope"
+                            value="suicide_team"
+                            checked={suicideAccessScope === 'suicide_team'}
+                            onChange={() => setSuicideAccessScope('suicide_team')}
+                            className="mt-1 accent-blue-600"
+                        />
+                        <div>
+                            <div className="text-sm font-black text-slate-800">자살예방팀만 (기본값)</div>
+                            <p className="text-xs text-slate-500 mt-0.5">담당자 지정·검토함 접수·메인화면 표시를 자살예방팀원과 팀장·관리자에게만 허용합니다.</p>
+                        </div>
+                    </label>
+                    <label className={`flex items-start gap-3 p-4 rounded-xl border-2 cursor-pointer transition ${suicideAccessScope === 'all_staff' ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 bg-slate-50 hover:border-slate-300'}`}>
+                        <input
+                            type="radio"
+                            name="suicideAccessScope"
+                            value="all_staff"
+                            checked={suicideAccessScope === 'all_staff'}
+                            onChange={() => setSuicideAccessScope('all_staff')}
+                            className="mt-1 accent-blue-600"
+                        />
+                        <div>
+                            <div className="text-sm font-black text-slate-800">전 직원</div>
+                            <p className="text-xs text-slate-500 mt-0.5">다른 부서 직원도 자살시도자 내용을 보고 직접 접수하거나 담당자로 지정할 수 있습니다.</p>
+                        </div>
+                    </label>
+                </div>
+            </div>
+
+            <div>
+                <label className={labelCls}>파기된 자살시도자 익명 처리</label>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3" role="radiogroup" aria-label="파기된 자살시도자 익명 처리">
+                    <label className={`flex items-start gap-3 p-4 rounded-xl border-2 cursor-pointer transition ${anonymizeDestroyedSuicide ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 bg-slate-50 hover:border-slate-300'}`}>
+                        <input
+                            type="radio"
+                            name="anonymizeDestroyedSuicide"
+                            value="on"
+                            checked={anonymizeDestroyedSuicide}
+                            onChange={() => setAnonymizeDestroyedSuicide(true)}
+                            className="mt-1 accent-blue-600"
+                        />
+                        <div>
+                            <div className="text-sm font-black text-slate-800">켜기</div>
+                            <p className="text-xs text-slate-500 mt-0.5">처리구분이 '개인정보파기'인 건은 대장·상세 화면·엑셀 내보내기에서 이름·성별·나이·연락처·상담 메모를 숨기고 일련번호(SN)만 표시합니다.</p>
+                        </div>
+                    </label>
+                    <label className={`flex items-start gap-3 p-4 rounded-xl border-2 cursor-pointer transition ${!anonymizeDestroyedSuicide ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 bg-slate-50 hover:border-slate-300'}`}>
+                        <input
+                            type="radio"
+                            name="anonymizeDestroyedSuicide"
+                            value="off"
+                            checked={!anonymizeDestroyedSuicide}
+                            onChange={() => setAnonymizeDestroyedSuicide(false)}
+                            className="mt-1 accent-blue-600"
+                        />
+                        <div>
+                            <div className="text-sm font-black text-slate-800">끄기 (기본값)</div>
+                            <p className="text-xs text-slate-500 mt-0.5">처리구분이 '개인정보파기'여도 기존 입력 정보를 화면에 그대로 표시합니다.</p>
+                        </div>
+                    </label>
+                </div>
             </div>
 
             <div>

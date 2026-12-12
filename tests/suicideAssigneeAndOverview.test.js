@@ -286,11 +286,32 @@ describe('assignee dropdowns & home overview rendering', () => {
                 }),
             );
 
-            assert.match(newModalHtml, /가짜자살담당 \(자살예방센터\)/);
-            assert.match(newModalHtml, /가짜증진팀장 \(증진팀\)/);
-            assert.match(newModalHtml, /가짜센터관리 \(회복팀\)/);
-            assert.doesNotMatch(newModalHtml, /가짜일반직원/);
-            assert.doesNotMatch(newModalHtml, /가짜휴직담당/);
+            assert.match(newModalHtml, /담당팀을 먼저 선택하세요/);
+            assert.match(newModalHtml, /<option value="자살예방센터">자살예방센터<\/option>/);
+            assert.match(newModalHtml, /<option value="증진팀">증진팀<\/option>/);
+            assert.match(newModalHtml, /<option value="회복팀">회복팀<\/option>/);
+            assert.doesNotMatch(newModalHtml, /<option value="아동청소년">아동청소년<\/option>/);
+            assert.doesNotMatch(newModalHtml, /<option[^>]*>가짜자살담당/);
+            assert.doesNotMatch(newModalHtml, /<option[^>]*>가짜일반직원/);
+            assert.doesNotMatch(newModalHtml, /<option[^>]*>가짜휴직담당/);
+
+            const selectedTeamModalHtml = renderToStaticMarkup(
+                React.createElement(harness.SuicideAttempterFormModal, {
+                    isOpen: true,
+                    isEditing: false,
+                    initialData: { team: '자살예방센터' },
+                    onClose: () => {},
+                    onSubmit: () => {},
+                    allReferrals: [],
+                    currentUser: roster[0],
+                    showToast: () => {},
+                    users: roster,
+                }),
+            );
+            assert.match(selectedTeamModalHtml, /<option value="가짜자살담당">가짜자살담당<\/option>/);
+            assert.doesNotMatch(selectedTeamModalHtml, /가짜증진팀장/);
+            assert.doesNotMatch(selectedTeamModalHtml, /가짜일반직원/);
+            assert.doesNotMatch(selectedTeamModalHtml, /가짜휴직담당/);
 
             const legacyRecord = {
                 uid: '2026-001',

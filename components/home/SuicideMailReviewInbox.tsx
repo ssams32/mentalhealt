@@ -11,7 +11,7 @@ import MailDocumentViewer, {
     mergeMailDraftIntoItem,
     resolveActiveMailAttachment,
 } from './MailDocumentViewer';
-import { AssignmentChip, AssignmentControls } from './PendingAssignment';
+import * as PendingAssignment from './PendingAssignment';
 
 export interface SuicideMailCandidateItem {
     id: string;
@@ -54,6 +54,7 @@ interface SuicideMailReviewInboxProps {
     currentUser: UserType;
     users: UserType[];
     assignment?: IntakeAssignmentInfo | null;
+    suicideAccessScope?: 'suicide_team' | 'all_staff';
     onItemUpdated?: (item: SuicideMailCandidateItem) => void;
     onRefreshComplete?: () => void | Promise<void>;
     showToast?: (message: string) => void;
@@ -75,6 +76,7 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
     currentUser,
     users,
     assignment = null,
+    suicideAccessScope,
     onItemUpdated,
     onRefreshComplete,
     showToast,
@@ -242,7 +244,7 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
                                             <span className="text-[10px] font-black text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded-full">
                                                 메일
                                             </span>
-                                            <AssignmentChip item={candidate as any} />
+                                            {PendingAssignment.AssignmentChip && <PendingAssignment.AssignmentChip item={candidate as any} />}
                                             <span className="text-xs font-bold text-slate-400">
                                                 ({mergedCandidate.gender || '성별미상'}{mergedCandidate.age ? `, ${String(mergedCandidate.age).replace('세', '')}세` : ''})
                                             </span>
@@ -262,6 +264,16 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
                                     </div>
                                 </div>
                                 <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                                    {PendingAssignment.SuicideClaimButton && (
+                                        <PendingAssignment.SuicideClaimButton
+                                            item={candidate as any}
+                                            currentUser={currentUser}
+                                            suicideAccessScope={suicideAccessScope}
+                                            onUpdated={onItemUpdated as any}
+                                            onConflict={onRefreshComplete}
+                                            showToast={showToast}
+                                        />
+                                    )}
                                     <span className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap">
                                         {candidate.registrationDate || new Date(candidate.createdAt).toLocaleDateString('ko-KR')}
                                     </span>
@@ -297,16 +309,6 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
                                                     감지 단어({matchedKeywords.join(', ')})가 {matchedSources.length > 0 ? matchedSources.join(', ') : '메일 내용'}에서 확인되어 일반 의뢰함과 분리되었습니다. 첨부·본문 원본을 확인한 뒤 자살시도자 대장에 등록하거나, 대상이 아니면 제외하세요.
                                                 </p>
                                             </div>
-
-                                            {assignment && onItemUpdated && (
-                                                <AssignmentControls
-                                                    item={candidate as any}
-                                                    info={assignment}
-                                                    users={users}
-                                                    onUpdated={onItemUpdated as any}
-                                                    showToast={showToast}
-                                                />
-                                            )}
 
                                             {candidate.mail && (
                                                 <MailReferralDetails

@@ -1112,6 +1112,7 @@ app.use('/api/intake-assignment', createIntakeAssignment({
     requireAuth,
     requireAdmin,
     getTeams: () => (getOrgSettings().teams || []).map(team => team.name),
+    getSuicideAccessScope: () => getOrgSettings().suicideAccessScope,
     notificationRepository: internalNotificationRepository,
 }).router);
 app.use('/api/notifications', notificationRouter);
@@ -1282,6 +1283,8 @@ const DEFAULT_ORG_SETTINGS = {
     referralPaths: ['가족', '경찰서', '소방', '의료기관', '기타', '본인', '읍면동 행정복지센터', '의뢰기관', '정신보건기관', '보건소', '지역사회복지관', '지인', '게이트키퍼'],
     budgetDocType: 'proposal',
     notificationEmail: '',
+    suicideAccessScope: 'suicide_team',
+    anonymizeDestroyedSuicide: false,
 };
 
 // 신규 설치 vs 기존 운영 판단: 데이터 파일이 하나라도 있으면 기존 운영으로 간주
@@ -1306,6 +1309,8 @@ const getOrgSettings = () => {
             ...normalized,
             budgetDocType: normalized.budgetDocType === 'resolution' ? 'resolution' : 'proposal',
             notificationEmail: typeof normalized.notificationEmail === 'string' ? normalized.notificationEmail.trim() : '',
+            suicideAccessScope: normalized.suicideAccessScope === 'all_staff' ? 'all_staff' : 'suicide_team',
+            anonymizeDestroyedSuicide: normalized.anonymizeDestroyedSuicide === true,
         };
     }
     // 깊은 복사로 기본값 공유 참조 방지. 값은 constants.ts와 100% 동일해야 함.
@@ -1384,6 +1389,12 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
         }
         if (body.budgetDocType !== undefined && body.budgetDocType !== 'proposal' && body.budgetDocType !== 'resolution') {
             return res.status(400).json({ success: false, error: '예산에 올릴 문서는 품의서(proposal) 또는 결의서(resolution)여야 합니다.' });
+        }
+        if (body.suicideAccessScope !== undefined && body.suicideAccessScope !== 'suicide_team' && body.suicideAccessScope !== 'all_staff') {
+            return res.status(400).json({ success: false, error: '자살시도자 담당 범위는 자살예방팀만(suicide_team) 또는 전 직원(all_staff)이어야 합니다.' });
+        }
+        if (body.anonymizeDestroyedSuicide !== undefined && typeof body.anonymizeDestroyedSuicide !== 'boolean') {
+            return res.status(400).json({ success: false, error: '파기된 자살시도자 익명 처리 설정은 켜기 또는 끄기여야 합니다.' });
         }
         if (body.notificationEmail !== undefined) {
             const emailCheck = validateNotificationEmail(body.notificationEmail);
@@ -3270,7 +3281,7 @@ const isAllowedSuicideAssigneeInput = (assigneeValue, users, preservedAssignee =
     if (preservedTrimmed && trimmed === preservedTrimmed) {
         return true;
     }
-    return isEligibleSuicideAssigneeName(trimmed, users);
+    return isEligibleSuicideAssigneeName(trimmed, users, getOrgSettings().suicideAccessScope);
 };
 
 app.post('/api/suicideattempters', requireAuth, async (req, res) => {

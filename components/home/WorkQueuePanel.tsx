@@ -3,11 +3,12 @@ import { CalendarClock, Hourglass, MailQuestion } from 'lucide-react';
 import { Referral, SuicideAttempterReferral, User } from '../../types';
 import { CRI_LEVELS } from '../../constants';
 import { todayKST } from '../../utils/date';
+import * as orgConfig from '../../services/orgConfig';
 import {
     ATTEMPTER_NEGLECT_DAYS, NEGLECT_DAYS_BY_CRI, REPLY_DUE_DAYS,
     WorkQueueItem, WorkQueueScope, buildWorkQueue, filterWorkQueue,
 } from '../../utils/workQueue';
-import { canViewSuicideOverview } from '../../shared/suicideAccess';
+import { canViewSuicideOverview, normalizeSuicideAccessScope, SuicideAccessScope } from '../../shared/suicideAccess';
 
 const COLLAPSED_ROWS = 5;
 
@@ -76,13 +77,17 @@ interface WorkQueuePanelProps {
     suicideAttempters: SuicideAttempterReferral[];
     currentUser: User;
     users?: User[];
+    suicideAccessScope?: SuicideAccessScope;
     onOpenReferral: (refNo: string) => void;
     onOpenSuicideAttempters: () => void;
 }
 
-const WorkQueuePanel: React.FC<WorkQueuePanelProps> = ({ referrals, suicideAttempters, currentUser, users, onOpenReferral, onOpenSuicideAttempters }) => {
+const WorkQueuePanel: React.FC<WorkQueuePanelProps> = ({ referrals, suicideAttempters, currentUser, users, suicideAccessScope, onOpenReferral, onOpenSuicideAttempters }) => {
     const [scope, setScope] = useState<WorkQueueScope>(DEFAULT_SCOPE[currentUser.role] || 'mine');
-    const showSuicideOverview = canViewSuicideOverview(currentUser);
+    const effectiveAccessScope = normalizeSuicideAccessScope(
+        suicideAccessScope ?? (typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig()?.suicideAccessScope : undefined),
+    );
+    const showSuicideOverview = canViewSuicideOverview(currentUser, effectiveAccessScope);
     const queue = useMemo(
         () => buildWorkQueue({
             referrals,

@@ -18,7 +18,7 @@ import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from '../../utils/ho
 import { collapseSuspectedDuplicates, deduplicateReferrals, normalizeDate } from '../../utils/clientIdentity';
 import { todayKST } from '../../utils/date';
 import { isWebsiteReferralItem } from '../../shared/referralDomain';
-import { canViewSuicideOverview } from '../../shared/suicideAccess';
+import { canViewSuicideOverview, normalizeSuicideAccessScope } from '../../shared/suicideAccess';
 
 interface HomePageProps {
     referrals: Referral[];
@@ -75,7 +75,8 @@ const HomePage: React.FC<HomePageProps> = ({
 }) => {
     const activeWebsiteItems = websiteReferralItems || pendingReferrals || [];
     const updateWebsiteItems = setWebsiteReferralItems || setPendingReferrals || (() => {});
-    const showSuicideOverview = canViewSuicideOverview(currentUser);
+    const suicideAccessScope = normalizeSuicideAccessScope(getOrgConfig()?.suicideAccessScope);
+    const showSuicideOverview = canViewSuicideOverview(currentUser, suicideAccessScope);
 
     const [assignment, setAssignment] = useState<IntakeAssignmentInfo | null>(null);
     const [mailIntakeEnabled, setMailIntakeEnabled] = useState(true);
@@ -244,6 +245,7 @@ const HomePage: React.FC<HomePageProps> = ({
                         currentUser={currentUser}
                         users={users}
                         assignment={assignment}
+                        suicideAccessScope={suicideAccessScope}
                         onItemUpdated={(item) => setSuicideMailCandidates?.(prev => prev.map(p => (p.id === item.id ? { ...p, ...item } : p)))}
                         onRefreshComplete={onRefreshPendingLists}
                         showToast={showToast}
@@ -261,6 +263,7 @@ const HomePage: React.FC<HomePageProps> = ({
                     suicideAttempters={suicideAttempters}
                     currentUser={currentUser}
                     users={users}
+                    suicideAccessScope={suicideAccessScope}
                     onOpenReferral={(refNo) => onImportReferral({ targetReferralId: refNo, source: 'registered' })}
                     onOpenSuicideAttempters={() => onNavigate('suicideAttempters')}
                 />

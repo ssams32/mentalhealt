@@ -1040,6 +1040,10 @@ class ApiClient {
         return this.request(`/intake-assignment/pending/${encodeURIComponent(id)}/staff`, { method: 'PUT', body: JSON.stringify({ userId }) });
     }
 
+    async claimPendingSuicide(id: string): Promise<{ item: any }> {
+        return this.request(`/intake-assignment/pending/${encodeURIComponent(id)}/claim`, { method: 'POST' });
+    }
+
     // Case-meeting report (hand-entered parts, per month)
     async getCaseMeetingReport(month: string): Promise<{ report: CaseMeetingReportInput | null; carryOver: CaseMeetingOverview | null }> {
         return this.request(`/case-meeting-reports/${month}`);

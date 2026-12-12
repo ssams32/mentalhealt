@@ -33,6 +33,7 @@ export interface BulkExportInput<TRef, TSa> {
     branchTeam: string;
     filteredReferrals: TRef[];
     filteredSaReferrals: TSa[];
+    anonymizeDestroyedSuicide?: boolean;
 }
 
 export type BulkExportPlan<TRow = unknown> =
@@ -54,9 +55,32 @@ export function resolveReportsBulkExport<TRef, TSa>(
         if (input.filteredSaReferrals.length === 0) {
             return { kind: 'empty', message: EMPTY_EXPORT_NOTICE };
         }
+        const shouldAnonymize = input.anonymizeDestroyedSuicide === true;
+        const rows = shouldAnonymize
+            ? input.filteredSaReferrals.map((row) => {
+                  if (
+                      row &&
+                      typeof row === 'object' &&
+                      !Array.isArray(row) &&
+                      (row as Record<string, unknown>).processingStatus === '개인정보파기'
+                  ) {
+                      return {
+                          ...(row as Record<string, unknown>),
+                          name: '',
+                          gender: '',
+                          age: '',
+                          birthDate: '',
+                          phoneNumber: '',
+                          address: '',
+                          notes: [],
+                      } as unknown as TSa;
+                  }
+                  return row;
+              })
+            : input.filteredSaReferrals;
         return {
             kind: 'download',
-            rows: input.filteredSaReferrals,
+            rows,
             fileName: '자살시도자데이터',
             logAction: '자살시도자 데이터 엑셀 다운로드',
             logDetail: `자살시도자데이터.xlsx (${input.filteredSaReferrals.length}건)`,

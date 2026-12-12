@@ -7,7 +7,7 @@ import { todayKST } from './utils/date';
 import { clearBrowserStoredClientData, removeLedgerCacheLeftByOlderVersions } from './utils/sessionCleanup';
 import LoginScreen from './components/auth/LoginScreen';
 import SetupWizard from './components/setup/SetupWizard';
-import { initOrgConfig, refreshOrgConfig, getTeams, getRegions, getOrgShortName } from './services/orgConfig';
+import { initOrgConfig, refreshOrgConfig, subscribeOrgConfig, getTeams, getRegions, getOrgShortName, getSuicideAccessScope, getAnonymizeDestroyedSuicide } from './services/orgConfig';
 import Sidebar from './components/layout/Sidebar';
 import ReferralDashboardV2 from './components/referrals/ReferralDashboardV2';
 
@@ -25,7 +25,7 @@ import { lazyPage } from './utils/lazyPage';
 import { qrTokenFromSearch } from './utils/assetLabels';
 import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from './utils/homeReferralVisibility';
 import { isWebsiteReferralItem, normalizeReferralPath, toKstDateString } from './shared/referralDomain';
-import { canBeSuicideAssignee, isEligibleSuicideAssigneeName } from './shared/suicideAccess';
+import { canBeSuicideAssignee, isEligibleSuicideAssigneeName, shouldMaskDestroyedSuicideRecord } from './shared/suicideAccess';
 import { buildReferralCompositeIndex, normalizeAge } from './utils/clientIdentity';
 
 const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
@@ -122,6 +122,8 @@ function App() {
     // 🏢 기관 설정 (다센터 지원): 부팅 시 /api/settings 로드, 실패 시 constants 폴백
     const [orgReady, setOrgReady] = useState(false);
     const [needsSetup, setNeedsSetup] = useState(false);
+    const [, setOrgConfigVersion] = useState(0);
+    useEffect(() => subscribeOrgConfig(() => setOrgConfigVersion(v => v + 1)), []);
     useEffect(() => {
         let cancelled = false;
         initOrgConfig().then((cfg) => {
@@ -836,14 +838,17 @@ function App() {
             item.reason ? `의뢰 사유: ${cleanStr(item.reason)}` : '',
         ].filter(Boolean);
 
+        const accessScope = getSuicideAccessScope();
         const candidateAssignee = cleanStr(item.assignedStaffName);
-        const fallbackAssignee = canBeSuicideAssignee(currentUser) ? cleanStr(currentUser?.name) : '';
-        const resolvedAssignee = isEligibleSuicideAssigneeName(candidateAssignee, users)
+        const fallbackAssignee = canBeSuicideAssignee(currentUser, accessScope) ? cleanStr(currentUser?.name) : '';
+        const resolvedAssignee = isEligibleSuicideAssigneeName(candidateAssignee, users, accessScope)
             ? candidateAssignee
             : fallbackAssignee;
+        const candidateTeam = cleanStr(item.assignedTeam);
 
         return {
             ...(item.id ? { pendingReferralId: cleanStr(item.id) } : {}),
+            ...(candidateTeam ? { team: candidateTeam } : {}),
             name: cleanStr(item.name),
             phoneNumber: cleanStr(item.phone),
             birthDate: cleanStr(item.birthDate),
@@ -885,6 +890,10 @@ function App() {
     }, [showToast]);
 
     const handleTransferToReferral = useCallback((sa: SuicideAttempterReferral) => {
+        if (shouldMaskDestroyedSuicideRecord(sa, getAnonymizeDestroyedSuicide())) {
+            showToast('개인정보가 파기된 건은 의뢰대장으로 이동할 수 없습니다.');
+            return;
+        }
         console.log("[App] Multi-Step Transfer: Initiating for", sa.name);
         const today = todayKST();
 

@@ -2,10 +2,19 @@ import { AlertCircleIcon, CircleUserIcon, FileIcon, HistoryIcon, HospitalIcon, L
 import React, { useState, useEffect, useCallback } from 'react';
 import { SuicideAttempterReferral, ReferralNote, Attachment, User } from '../../types';
 import { GENDER_OPTIONS, PROCESSING_STATUS_OPTIONS, DISPOSAL_REASON_OPTIONS, INTERVENTION_STATUS_OPTIONS, REGISTRATION_STATUS_OPTIONS, DIAGNOSIS_OPTIONS, INFO_TARGET_OPTIONS } from '../../constants';
-import { getRegions } from '../../services/orgConfig';
+import * as orgConfig from '../../services/orgConfig';
 import DocumentAttachmentModal from '../common/document-modal/DocumentAttachmentModal';
 import { todayKST } from '../../utils/date';
-import { filterSuicideAssigneeUsers, isEligibleSuicideAssigneeName } from '../../shared/suicideAccess';
+import {
+    filterSuicideAssigneeUsers,
+    filterSuicideAssigneesByTeam,
+    getEligibleSuicideTeams,
+    isEligibleSuicideAssigneeName,
+    normalizeAnonymizeDestroyedSuicide,
+    normalizeSuicideAccessScope,
+    shouldMaskDestroyedSuicideRecord,
+    SuicideAccessScope,
+} from '../../shared/suicideAccess';
 
 export function nextSuicideAttempterUid(
     allReferrals: readonly { uid?: string | null }[],
@@ -66,6 +75,17 @@ interface SuicideAttempterFormModalProps {
     currentUser: User;
     showToast: (message: string) => void;
     users: User[];
+    teams?: readonly string[];
+    suicideAccessScope?: SuicideAccessScope;
+    anonymizeDestroyed?: boolean;
+}
+
+function resolveTeamOfEligibleAssignee(assigneeName: unknown, eligibleList: readonly User[]): string {
+    if (typeof assigneeName !== 'string') return '';
+    const trimmed = assigneeName.trim();
+    if (!trimmed) return '';
+    const matched = eligibleList.find(u => u && typeof u.name === 'string' && u.name.trim() === trimmed);
+    return matched && typeof matched.team === 'string' ? matched.team.trim() : '';
 }
 
 const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
@@ -79,11 +99,129 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
     allReferrals,
     currentUser,
     showToast,
-    users
+    users,
+    teams,
+    suicideAccessScope,
+    anonymizeDestroyed,
 }) => {
-    const [formData, setFormData] = useState<Partial<SuicideAttempterReferral>>(() =>
-        isOpen && isEditing && referralData ? referralData : {},
+    const rawOrgCfg = typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig() : undefined;
+    const effectiveScope = normalizeSuicideAccessScope(suicideAccessScope ?? rawOrgCfg?.suicideAccessScope);
+    const effectiveAnonymize = normalizeAnonymizeDestroyedSuicide(
+        anonymizeDestroyed ?? rawOrgCfg?.anonymizeDestroyedSuicide,
     );
+    const regions = typeof orgConfig.getRegions === 'function' ? orgConfig.getRegions() : [];
+    const configuredTeams = teams ?? (typeof orgConfig.getTeams === 'function' ? orgConfig.getTeams() : []);
+    const eligibleUsers = filterSuicideAssigneeUsers(users, effectiveScope);
+    const eligibleTeams = getEligibleSuicideTeams(users, configuredTeams, effectiveScope);
+
+    const computeInitialState = useCallback(() => {
+        if (!isOpen) {
+            return { data: {} as Partial<SuicideAttempterReferral>, genderCustom: false, agencyCustom: false };
+        }
+        if (isEditing && referralData) {
+            const explicitTeam = typeof referralData.team === 'string' ? referralData.team.trim() : '';
+            const inferredTeam = explicitTeam || resolveTeamOfEligibleAssignee(referralData.assignee, eligibleUsers);
+            return {
+                data: { ...referralData, ...(inferredTeam ? { team: inferredTeam } : {}) },
+                genderCustom: Boolean(referralData.gender && !GENDER_OPTIONS.includes(referralData.gender as any)),
+                agencyCustom: Boolean(referralData.requestAgency && !['경찰', '소방'].includes(referralData.requestAgency)),
+            };
+        }
+        if (initialData) {
+            const defaultNew: Partial<SuicideAttempterReferral> = {
+                sn: '',
+                receiptDate: todayKST(),
+                privacyAcquisitionDate: todayKST(),
+                gender: '기타',
+                region: regions[0] || '',
+                processingStatus: '처리중',
+                interventionStatus: '일반상담(미등록)',
+                registrationStatus: '미등록',
+                requestAgency: '경찰',
+                notes: [],
+                attachments: [],
+            };
+            const merged = { ...defaultNew, ...initialData };
+            const safeInitialAssignee = isEligibleSuicideAssigneeName(merged.assignee, users, effectiveScope)
+                ? merged.assignee
+                : '';
+            const explicitTeam = typeof merged.team === 'string' ? merged.team.trim() : '';
+            const inferredTeam = explicitTeam || resolveTeamOfEligibleAssignee(safeInitialAssignee, eligibleUsers);
+            const uidConflict = !merged.uid || allReferrals.some(r => r.uid === merged.uid);
+            const safeUid = uidConflict
+                ? nextSuicideAttempterUid(allReferrals, (/^(\d{4})-/.exec(String(merged.uid || '')) || [])[1])
+                : merged.uid;
+            return {
+                data: {
+                    ...merged,
+                    uid: safeUid,
+                    assignee: safeInitialAssignee,
+                    ...(inferredTeam ? { team: inferredTeam } : {}),
+                },
+                genderCustom: Boolean(merged.gender && !GENDER_OPTIONS.includes(merged.gender as any)),
+                agencyCustom: Boolean(merged.requestAgency && !['경찰', '소방'].includes(merged.requestAgency)),
+            };
+        }
+
+        let recovered: Partial<SuicideAttempterReferral> | null = null;
+        if (typeof sessionStorage !== 'undefined') {
+            const saved = sessionStorage.getItem('pending_sa_registration');
+            if (saved) {
+                try {
+                    const parsed = JSON.parse(saved);
+                    if (parsed && typeof parsed === 'object') {
+                        recovered = parsed;
+                    }
+                } catch (e) {
+                    console.error('Failed to recover form data', e);
+                }
+            }
+        }
+        if (recovered) {
+            const safeRecoveredAssignee = isEligibleSuicideAssigneeName(recovered.assignee, users, effectiveScope)
+                ? recovered.assignee
+                : '';
+            const explicitTeam = typeof recovered.team === 'string' ? recovered.team.trim() : '';
+            const inferredTeam = explicitTeam || resolveTeamOfEligibleAssignee(safeRecoveredAssignee, eligibleUsers);
+            const uidConflict = !recovered.uid || allReferrals.some(r => r.uid === recovered!.uid);
+            const safeUid = uidConflict
+                ? nextSuicideAttempterUid(allReferrals, (/^(\d{4})-/.exec(String(recovered.uid || '')) || [])[1])
+                : recovered.uid;
+            return {
+                data: {
+                    ...recovered,
+                    uid: safeUid,
+                    assignee: safeRecoveredAssignee,
+                    ...(inferredTeam ? { team: inferredTeam } : {}),
+                },
+                genderCustom: Boolean(recovered.gender && !GENDER_OPTIONS.includes(recovered.gender as any)),
+                agencyCustom: Boolean(recovered.requestAgency && !['경찰', '소방'].includes(recovered.requestAgency)),
+            };
+        }
+
+        const newCaseId = nextSuicideAttempterUid(allReferrals);
+        return {
+            data: {
+                uid: newCaseId,
+                sn: '',
+                receiptDate: todayKST(),
+                gender: '기타',
+                region: regions[0] || '',
+                team: '',
+                assignee: '',
+                processingStatus: '처리중',
+                interventionStatus: '일반상담(미등록)',
+                registrationStatus: '미등록',
+                requestAgency: '경찰',
+                notes: [],
+                attachments: [],
+            } as Partial<SuicideAttempterReferral>,
+            genderCustom: false,
+            agencyCustom: false,
+        };
+    }, [isOpen, isEditing, referralData, initialData, allReferrals, users, effectiveScope, eligibleUsers, regions]);
+
+    const [formData, setFormData] = useState<Partial<SuicideAttempterReferral>>(() => computeInitialState().data);
     const [error, setError] = useState('');
     const [currentNote, setCurrentNote] = useState('');
     const [isAttachmentModalOpen, setIsAttachmentModalOpen] = useState(false);
@@ -91,14 +229,8 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
     const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
     const [editedNoteContent, setEditedNoteContent] = useState('');
 
-    const eligibleUsers = filterSuicideAssigneeUsers(users);
-    const staffList = eligibleUsers.map((u, idx) => ({
-        key: u.id || `${u.name}-${u.team}-${idx}`,
-        name: u.name,
-        team: u.team,
-    }));
-    const [isGenderCustom, setIsGenderCustom] = useState(false);
-    const [isRequestAgencyCustom, setIsRequestAgencyCustom] = useState(false);
+    const [isGenderCustom, setIsGenderCustom] = useState(() => computeInitialState().genderCustom);
+    const [isRequestAgencyCustom, setIsRequestAgencyCustom] = useState(() => computeInitialState().agencyCustom);
     const [isInitialized, setIsInitialized] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
 
@@ -109,95 +241,24 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
         }
 
         if (!isInitialized) {
-            if (isEditing && referralData) {
-                setFormData(referralData);
-                setIsGenderCustom(Boolean(referralData.gender && !GENDER_OPTIONS.includes(referralData.gender as any)));
-                setIsRequestAgencyCustom(Boolean(referralData.requestAgency && !['경찰', '소방'].includes(referralData.requestAgency)));
-            } else if (initialData) {
-                const defaultNew: Partial<SuicideAttempterReferral> = {
-                    sn: '',
-                    receiptDate: todayKST(),
-                    privacyAcquisitionDate: todayKST(),
-                    gender: '기타',
-                    region: getRegions()[0] || '',
-                    processingStatus: '처리중',
-                    interventionStatus: '일반상담(미등록)',
-                    registrationStatus: '미등록',
-                    requestAgency: '경찰',
-                    notes: [],
-                    attachments: [],
-                };
-                const merged = { ...defaultNew, ...initialData };
-                const safeInitialAssignee = isEligibleSuicideAssigneeName(merged.assignee, users)
-                    ? merged.assignee
-                    : '';
-                const uidConflict = !merged.uid || allReferrals.some(r => r.uid === merged.uid);
-                const safeUid = uidConflict
-                    ? nextSuicideAttempterUid(allReferrals, (/^(\d{4})-/.exec(String(merged.uid || '')) || [])[1])
-                    : merged.uid;
-                setFormData({ ...merged, uid: safeUid, assignee: safeInitialAssignee });
-                setIsGenderCustom(Boolean(merged.gender && !GENDER_OPTIONS.includes(merged.gender as any)));
-                setIsRequestAgencyCustom(Boolean(merged.requestAgency && !['경찰', '소방'].includes(merged.requestAgency)));
-            } else {
-                const saved = sessionStorage.getItem('pending_sa_registration');
-                let recovered: Partial<SuicideAttempterReferral> | null = null;
-                if (saved) {
-                    try {
-                        const parsed = JSON.parse(saved);
-                        if (parsed && typeof parsed === 'object') {
-                            recovered = parsed;
-                        }
-                    } catch (e) {
-                        console.error('Failed to recover form data', e);
-                    }
-                }
-                if (recovered) {
-                    const safeRecoveredAssignee = isEligibleSuicideAssigneeName(recovered.assignee, users)
-                        ? recovered.assignee
-                        : '';
-                    const uidConflict = !recovered.uid || allReferrals.some(r => r.uid === recovered!.uid);
-                    const safeUid = uidConflict
-                        ? nextSuicideAttempterUid(allReferrals, (/^(\d{4})-/.exec(String(recovered.uid || '')) || [])[1])
-                        : recovered.uid;
-                    setFormData({ ...recovered, uid: safeUid, assignee: safeRecoveredAssignee });
-                    setIsGenderCustom(Boolean(recovered.gender && !GENDER_OPTIONS.includes(recovered.gender as any)));
-                    setIsRequestAgencyCustom(Boolean(recovered.requestAgency && !['경찰', '소방'].includes(recovered.requestAgency)));
-                } else {
-                    const newCaseId = nextSuicideAttempterUid(allReferrals);
-
-                    setFormData({
-                        uid: newCaseId,
-                        sn: '',
-                        receiptDate: todayKST(),
-                        gender: '기타',
-                        region: getRegions()[0] || '',
-                        processingStatus: '처리중',
-                        interventionStatus: '일반상담(미등록)',
-                        registrationStatus: '미등록',
-                        requestAgency: '경찰',
-                        notes: [],
-                        attachments: []
-                    });
-                    setIsGenderCustom(false);
-                    setIsRequestAgencyCustom(false);
-                }
-            }
+            const init = computeInitialState();
+            setFormData(init.data);
+            setIsGenderCustom(init.genderCustom);
+            setIsRequestAgencyCustom(init.agencyCustom);
             setIsInitialized(true);
         }
 
         setError('');
-    }, [isOpen, isEditing, referralData, initialData, allReferrals, isInitialized]);
+    }, [isOpen, isInitialized, computeInitialState]);
 
-    // Backup to sessionStorage when formData changes (only for new records)
     useEffect(() => {
-        if (isOpen && !isEditing && Object.keys(formData).length > 0) {
+        if (isOpen && !isEditing && Object.keys(formData).length > 0 && typeof sessionStorage !== 'undefined') {
             sessionStorage.setItem('pending_sa_registration', JSON.stringify(formData));
         }
     }, [formData, isOpen, isEditing]);
 
-    // Clear backup on successful submit or explicit close
     const handleModalClose = () => {
-        if (!isEditing) sessionStorage.removeItem('pending_sa_registration');
+        if (!isEditing && typeof sessionStorage !== 'undefined') sessionStorage.removeItem('pending_sa_registration');
         onClose();
     };
 
@@ -228,6 +289,17 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                 ? parsedBirth.age
                 : formData.age;
             setFormData(prev => ({ ...prev, [name]: value, age: nextAge }));
+        } else if (name === 'team') {
+            const nextTeamStaff = filterSuicideAssigneesByTeam(users, value, effectiveScope);
+            setFormData(prev => {
+                const currentAssignee = (prev.assignee || '').trim();
+                const stillInTeam = Boolean(currentAssignee) && nextTeamStaff.some(u => u.name.trim() === currentAssignee);
+                return {
+                    ...prev,
+                    team: value,
+                    assignee: stillInTeam ? prev.assignee : '',
+                };
+            });
         } else if (name === 'processingStatus') {
             // [v5.0 Automation] Service Agreement -> Auto-set Path
             let updates: any = { processingStatus: value };
@@ -248,13 +320,20 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
 
         setError('');
 
-        const requiredFields = [
-            { key: 'uid', label: '의뢰번호' },
-            { key: 'name', label: '대상자 성명' },
-            { key: 'receiptDate', label: '접수 일자' },
-            { key: 'assignee', label: '담당자' },
-            { key: 'age', label: '나이' }
-        ];
+        const isMaskedNow = shouldMaskDestroyedSuicideRecord(formData, effectiveAnonymize);
+        const requiredFields = isMaskedNow && isEditing
+            ? [
+                { key: 'uid', label: '의뢰번호' },
+                { key: 'receiptDate', label: '접수 일자' },
+                { key: 'assignee', label: '담당자' },
+            ]
+            : [
+                { key: 'uid', label: '의뢰번호' },
+                { key: 'name', label: '대상자 성명' },
+                { key: 'receiptDate', label: '접수 일자' },
+                { key: 'assignee', label: '담당자' },
+                { key: 'age', label: '나이' },
+            ];
 
         for (const field of requiredFields) {
             const value = formData[field.key as keyof SuicideAttempterReferral];
@@ -268,7 +347,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
             }
         }
 
-        if (formData.birthDate && String(formData.birthDate).trim()) {
+        if (!isMaskedNow && formData.birthDate && String(formData.birthDate).trim()) {
             const birthCheck = parseEightDigitBirthDate(formData.birthDate);
             if (!birthCheck.valid) {
                 setError('생년월일은 8자리 연월일(예: 1990-01-01 또는 19900101)로 입력해 주세요.');
@@ -292,7 +371,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
         }
 
         const finalFormData = { ...formData, uid: resolvedUid };
-        if (currentNote.trim()) {
+        if (!isMaskedNow && currentNote.trim()) {
             const newNote: ReferralNote = {
                 id: `note_${Date.now()}`,
                 content: currentNote,
@@ -305,7 +384,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
         setIsSubmitting(true);
         try {
             await onSubmit(finalFormData);
-            if (!isEditing) sessionStorage.removeItem('pending_sa_registration');
+            if (!isEditing && typeof sessionStorage !== 'undefined') sessionStorage.removeItem('pending_sa_registration');
             onClose();
         } catch (err) {
             console.error('Submit error:', err);
@@ -371,6 +450,15 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
     };
 
     if (!isOpen) return null;
+
+    const isDestroyedMasked = shouldMaskDestroyedSuicideRecord(formData, effectiveAnonymize);
+    const rawSelectedTeam = typeof formData.team === 'string' ? formData.team.trim() : '';
+    const selectedTeam = eligibleTeams.includes(rawSelectedTeam) ? rawSelectedTeam : '';
+    const teamStaffList = filterSuicideAssigneesByTeam(users, selectedTeam, effectiveScope).map((u, idx) => ({
+        key: u.id || `${u.name}-${u.team}-${idx}`,
+        name: u.name,
+        team: u.team,
+    }));
 
     const inputClass = "w-full p-4 rounded-2xl border-2 border-slate-200 bg-white text-sm font-bold focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all placeholder:text-slate-300";
     const labelClass = "block text-[11px] font-black text-slate-500 mb-2 uppercase tracking-widest pl-1";
@@ -448,44 +536,53 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                 <div className="h-0.5 flex-1 bg-gradient-to-r from-blue-100 to-transparent rounded-full"></div>
                             </div>
 
-                            {/* ROW 1: Identity (Manual SN Added) */}
                             <div className="col-span-12 md:col-span-2">
                                 <label className={labelClass}>연번 (수동번호)</label>
                                 <input type="text" name="sn" value={formData.sn || ''} onChange={handleInputChange} className={`${inputClass} !bg-slate-100 !border-slate-300 focus:!bg-white focus:!border-indigo-500`} placeholder="예: 24-001" />
                             </div>
-                            <div className="col-span-12 md:col-span-2">
-                                <label className={labelClass}>대상자 성명 <span className="text-red-500">*</span></label>
-                                <input type="text" name="name" value={formData.name || ''} onChange={handleInputChange} className={inputClass} required />
-                            </div>
-                            <div className="col-span-12 md:col-span-2">
-                                <label className={labelClass}>생년월일</label>
-                                <input type="text" name="birthDate" value={formData.birthDate || ''} onChange={handleInputChange} placeholder="YYYY-MM-DD" className={inputClass} />
-                            </div>
-                            <div className="col-span-12 md:col-span-2">
-                                <label className={labelClass}>나이 <span className="text-red-500">*</span></label>
-                                <input type="number" name="age" min={0} max={130} value={formData.age ?? ''} onChange={handleInputChange} className={`${inputClass} !text-[16px] !bg-indigo-50 !border-indigo-200 focus:!bg-white focus:!border-indigo-500`} required />
-                            </div>
-                            <div className="col-span-12 md:col-span-2">
-                                <label className={labelClass}>성별</label>
-                                <select name="gender"
-                                    value={isGenderCustom ? 'direct_input' : (formData.gender || '기타')}
-                                    onChange={handleInputChange}
-                                    className={inputClass}>
-                                    {GENDER_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
-                                    <option value="direct_input">직접 입력</option>
-                                </select>
-                            </div>
-                            <div className="col-span-12 md:col-span-2">
-                                <label className={labelClass}>연락처</label>
-                                <input type="text" name="phoneNumber" value={formData.phoneNumber || ''} onChange={handleInputChange} className={inputClass} placeholder="010-0000-0000" />
-                            </div>
+                            {isDestroyedMasked ? (
+                                <div
+                                    data-testid="destroyed-identity-masked"
+                                    className="col-span-12 md:col-span-10 p-4 rounded-2xl border-2 border-slate-200 bg-slate-100/80 text-slate-600 text-xs font-bold flex items-center"
+                                >
+                                    개인정보파기 상태이므로 일련번호(SN) 외 성명·생년월일·나이·성별·연락처는 표시되지 않습니다.
+                                </div>
+                            ) : (
+                                <>
+                                    <div className="col-span-12 md:col-span-2">
+                                        <label className={labelClass}>대상자 성명 <span className="text-red-500">*</span></label>
+                                        <input type="text" name="name" value={formData.name || ''} onChange={handleInputChange} className={inputClass} required />
+                                    </div>
+                                    <div className="col-span-12 md:col-span-2">
+                                        <label className={labelClass}>생년월일</label>
+                                        <input type="text" name="birthDate" value={formData.birthDate || ''} onChange={handleInputChange} placeholder="YYYY-MM-DD" className={inputClass} />
+                                    </div>
+                                    <div className="col-span-12 md:col-span-2">
+                                        <label className={labelClass}>나이 <span className="text-red-500">*</span></label>
+                                        <input type="number" name="age" min={0} max={130} value={formData.age ?? ''} onChange={handleInputChange} className={`${inputClass} !text-[16px] !bg-indigo-50 !border-indigo-200 focus:!bg-white focus:!border-indigo-500`} required />
+                                    </div>
+                                    <div className="col-span-12 md:col-span-2">
+                                        <label className={labelClass}>성별</label>
+                                        <select name="gender"
+                                            value={isGenderCustom ? 'direct_input' : (formData.gender || '기타')}
+                                            onChange={handleInputChange}
+                                            className={inputClass}>
+                                            {GENDER_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+                                            <option value="direct_input">직접 입력</option>
+                                        </select>
+                                    </div>
+                                    <div className="col-span-12 md:col-span-2">
+                                        <label className={labelClass}>연락처</label>
+                                        <input type="text" name="phoneNumber" value={formData.phoneNumber || ''} onChange={handleInputChange} className={inputClass} placeholder="010-0000-0000" />
+                                    </div>
+                                </>
+                            )}
 
-                            {/* SECTION 2: AGENCY & STAFF */}
                             <div className={sectionHeaderClass}>
                                 <span className={`${sectionTitleClass} bg-emerald-600 text-white border-emerald-800`}><HospitalIcon className="inline-block w-[1em] h-[1em] mr-2" /> 의뢰 및 담당자 정보</span>
                                 <div className="h-0.5 flex-1 bg-gradient-to-r from-emerald-100 to-transparent rounded-full"></div>
                             </div>
-                            <div className="col-span-12 md:col-span-3">
+                            <div className="col-span-12 md:col-span-4">
                                 <label className={labelClass}>의뢰기관명</label>
                                 <select name="requestAgencyDropdown"
                                     value={isRequestAgencyCustom ? 'direct_input' : (formData.requestAgency || '경찰')}
@@ -500,12 +597,36 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                 )}
                             </div>
 
-                            <div className="col-span-12 md:col-span-3">
+                            <div className="col-span-12 md:col-span-4">
                                 <label className={labelClass}>의뢰기관 담당자 (실명)</label>
                                 <input type="text" name="pic" value={formData.pic || ''} onChange={handleInputChange} className={inputClass} placeholder="예: 김경찰" />
                             </div>
 
-                            <div className="col-span-12 md:col-span-3">
+                            <div className="col-span-12 md:col-span-4">
+                                <label className={labelClass}>정보제공 대상</label>
+                                <select name="infoTarget" value={formData.infoTarget || ''} onChange={handleInputChange} className={inputClass}>
+                                    <option value="">선택</option>
+                                    {INFO_TARGET_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+                                </select>
+                            </div>
+
+                            <div className="col-span-12 md:col-span-6">
+                                <label className={labelClass}>담당팀</label>
+                                <select
+                                    name="team"
+                                    aria-label="담당팀"
+                                    value={selectedTeam}
+                                    onChange={handleInputChange}
+                                    className={inputClass}
+                                >
+                                    <option value="">담당팀 선택</option>
+                                    {eligibleTeams.map(teamName => (
+                                        <option key={teamName} value={teamName}>{teamName}</option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div className="col-span-12 md:col-span-6">
                                 <label className={labelClass}>센터 담당자 <span className="text-red-500">*</span></label>
                                 {(() => {
                                     const preservedAssignee = isEditing && typeof referralData?.assignee === 'string'
@@ -513,30 +634,32 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                         : '';
                                     const showPreservedOption =
                                         Boolean(preservedAssignee) &&
-                                        !staffList.some(staff => staff.name.trim() === preservedAssignee) &&
+                                        !teamStaffList.some(staff => staff.name.trim() === preservedAssignee) &&
                                         (formData.assignee || '').trim() === preservedAssignee;
+                                    const isPreservedEligible =
+                                        showPreservedOption &&
+                                        isEligibleSuicideAssigneeName(preservedAssignee, users, effectiveScope);
                                     return (
-                                        <select name="assignee" value={formData.assignee || ''} onChange={handleInputChange} className={inputClass} required>
-                                            <option value="">담당자 선택</option>
+                                        <select
+                                            name="assignee"
+                                            aria-label="센터 담당자"
+                                            value={formData.assignee || ''}
+                                            onChange={handleInputChange}
+                                            className={inputClass}
+                                            required
+                                        >
+                                            <option value="">{selectedTeam ? '담당자 선택' : '담당팀을 먼저 선택하세요'}</option>
                                             {showPreservedOption && (
-                                                <option value={formData.assignee || preservedAssignee} disabled>
+                                                <option value={formData.assignee || preservedAssignee} disabled={!isPreservedEligible}>
                                                     {preservedAssignee} (기존 배정)
                                                 </option>
                                             )}
-                                            {staffList.map(staff => (
-                                                <option key={staff.key} value={staff.name}>{staff.name} ({staff.team})</option>
+                                            {teamStaffList.map(staff => (
+                                                <option key={staff.key} value={staff.name}>{staff.name}</option>
                                             ))}
                                         </select>
                                     );
                                 })()}
-                            </div>
-
-                            <div className="col-span-12 md:col-span-3">
-                                <label className={labelClass}>정보제공 대상</label>
-                                <select name="infoTarget" value={formData.infoTarget || ''} onChange={handleInputChange} className={inputClass}>
-                                    <option value="">선택</option>
-                                    {INFO_TARGET_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
-                                </select>
                             </div>
 
                             {/* SECTION 3: LOCATION & STATUS */}
@@ -546,8 +669,8 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                             </div>
                             <div className="col-span-12 md:col-span-4">
                                 <label className={labelClass}>주소(읍면동)</label>
-                                <select name="region" value={formData.region || getRegions()[0] || ''} onChange={handleInputChange} className={inputClass}>
-                                    {getRegions().length > 0 ? getRegions().map(r => <option key={r} value={r}>{r}</option>) : <option value="">미지정</option>}
+                                <select name="region" value={formData.region || regions[0] || ''} onChange={handleInputChange} className={inputClass}>
+                                    {regions.length > 0 ? regions.map(r => <option key={r} value={r}>{r}</option>) : <option value="">미지정</option>}
                                 </select>
                             </div>
 
@@ -608,47 +731,58 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                             </div>
 
                             <div className="col-span-12 md:col-span-12 flex flex-col h-full pt-2">
-                                <label className="flex items-center justify-between text-[11px] font-black text-slate-400 mb-3 uppercase pl-1">
-                                    <span><HistoryIcon className="inline-block w-[1em] h-[1em] mr-1 opacity-50" /> 과거 기록 아카이브</span>
-                                    <span className="font-bold">기록 담당: {currentUser.name}</span>
-                                </label>
+                                {isDestroyedMasked ? (
+                                    <div
+                                        data-testid="destroyed-notes-masked"
+                                        className="p-4 rounded-2xl border-2 border-slate-200 bg-slate-100/80 text-slate-600 text-xs font-bold"
+                                    >
+                                        개인정보파기 상태이므로 상담/개입내역은 표시되지 않습니다.
+                                    </div>
+                                ) : (
+                                    <>
+                                        <label className="flex items-center justify-between text-[11px] font-black text-slate-400 mb-3 uppercase pl-1">
+                                            <span><HistoryIcon className="inline-block w-[1em] h-[1em] mr-1 opacity-50" /> 과거 기록 아카이브</span>
+                                            <span className="font-bold">기록 담당: {currentUser.name}</span>
+                                        </label>
 
-                                <div className="flex-grow flex flex-col gap-3">
-                                    {(formData.notes && formData.notes.length > 0) && (
-                                        <div className="bg-amber-50 rounded-xl p-3 border border-amber-100 max-h-[120px] overflow-y-auto custom-scrollbar">
-                                            <ul className="space-y-2">
-                                                {formData.notes.map((note) => (
-                                                    <li key={note.id} className="text-sm bg-white p-2.5 rounded-lg border border-amber-200/50 shadow-sm relative group">
-                                                        <div className="flex justify-between items-center mb-1">
-                                                            <div className="text-xs font-bold text-amber-600/80">{note.author} <span className="text-slate-400 font-normal ml-1">{note.createdAt}</span></div>
-                                                            {editingNoteId !== note.id && (
-                                                                <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                                                    <button type="button" onClick={() => handleEditStart(note)} className="text-slate-400 hover:text-blue-500"><PenIcon className="inline-block w-[1em] h-[1em] text-[10px]" /></button>
-                                                                    <button type="button" onClick={() => handleDeleteNote(note.id)} className="text-slate-400 hover:text-red-500"><Trash2Icon className="inline-block w-[1em] h-[1em] text-[10px]" /></button>
+                                        <div className="flex-grow flex flex-col gap-3">
+                                            {(formData.notes && formData.notes.length > 0) && (
+                                                <div className="bg-amber-50 rounded-xl p-3 border border-amber-100 max-h-[120px] overflow-y-auto custom-scrollbar">
+                                                    <ul className="space-y-2">
+                                                        {formData.notes.map((note) => (
+                                                            <li key={note.id} className="text-sm bg-white p-2.5 rounded-lg border border-amber-200/50 shadow-sm relative group">
+                                                                <div className="flex justify-between items-center mb-1">
+                                                                    <div className="text-xs font-bold text-amber-600/80">{note.author} <span className="text-slate-400 font-normal ml-1">{note.createdAt}</span></div>
+                                                                    {editingNoteId !== note.id && (
+                                                                        <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                                                            <button type="button" onClick={() => handleEditStart(note)} className="text-slate-400 hover:text-blue-500"><PenIcon className="inline-block w-[1em] h-[1em] text-[10px]" /></button>
+                                                                            <button type="button" onClick={() => handleDeleteNote(note.id)} className="text-slate-400 hover:text-red-500"><Trash2Icon className="inline-block w-[1em] h-[1em] text-[10px]" /></button>
+                                                                        </div>
+                                                                    )}
                                                                 </div>
-                                                            )}
-                                                        </div>
-                                                        {editingNoteId === note.id ? (
-                                                            <div className="space-y-2">
-                                                                <textarea value={editedNoteContent} onChange={(e) => setEditedNoteContent(e.target.value)} className="w-full p-2 text-sm border border-blue-300 rounded" rows={2} />
-                                                                <div className="flex justify-end gap-1"><button type="button" onClick={handleEditCancel} className="text-xs bg-slate-200 px-2 py-1 rounded">취소</button><button type="button" onClick={handleEditSave} className="text-xs bg-blue-500 text-white px-2 py-1 rounded">저장</button></div>
-                                                            </div>
-                                                        ) : (
-                                                            <p className="text-slate-700 whitespace-pre-line text-xs">{note.content}</p>
-                                                        )}
-                                                    </li>
-                                                ))}
-                                            </ul>
-                                        </div>
-                                    )}
+                                                                {editingNoteId === note.id ? (
+                                                                    <div className="space-y-2">
+                                                                        <textarea value={editedNoteContent} onChange={(e) => setEditedNoteContent(e.target.value)} className="w-full p-2 text-sm border border-blue-300 rounded" rows={2} />
+                                                                        <div className="flex justify-end gap-1"><button type="button" onClick={handleEditCancel} className="text-xs bg-slate-200 px-2 py-1 rounded">취소</button><button type="button" onClick={handleEditSave} className="text-xs bg-blue-500 text-white px-2 py-1 rounded">저장</button></div>
+                                                                    </div>
+                                                                ) : (
+                                                                    <p className="text-slate-700 whitespace-pre-line text-xs">{note.content}</p>
+                                                                )}
+                                                            </li>
+                                                        ))}
+                                                    </ul>
+                                                </div>
+                                            )}
 
-                                    <textarea
-                                        value={currentNote}
-                                        onChange={(e) => setCurrentNote(e.target.value)}
-                                        className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50 text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all flex-grow min-h-[140px] resize-none border-slate-300 focus:border-indigo-500"
-                                        placeholder="상담/개입 내용을 입력하세요..."
-                                    />
-                                </div>
+                                            <textarea
+                                                value={currentNote}
+                                                onChange={(e) => setCurrentNote(e.target.value)}
+                                                className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50 text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all flex-grow min-h-[140px] resize-none border-slate-300 focus:border-indigo-500"
+                                                placeholder="상담/개입 내용을 입력하세요..."
+                                            />
+                                        </div>
+                                    </>
+                                )}
                             </div>
 
                         </div>
@@ -686,10 +820,10 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                             currentUser={currentUser}
                             onUpdateAttachments={(updated) => handleUpdateAttachments(formData.uid || 'new-sa', updated)}
                             initialAttachments={formData.attachments || []}
-                            initialNotes={formData.notes || []}
+                             initialNotes={isDestroyedMasked ? [] : (formData.notes || [])}
                             onUpdateNotes={(updated) => setFormData(prev => ({ ...prev, notes: updated }))}
                             folderType="suicideAttempter"
-                            referralName={formData.name}
+                            referralName={isDestroyedMasked ? (formData.sn || formData.uid) : formData.name}
                         />
                     )}
                 </div>

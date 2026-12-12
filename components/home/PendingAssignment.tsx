@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { UserCheck } from 'lucide-react';
 import { IntakeAssignmentInfo, User } from '../../types';
 import { apiClient } from '../../services/apiClient';
+import * as orgConfig from '../../services/orgConfig';
+import { canBeSuicideAssignee, normalizeSuicideAccessScope, SuicideAccessScope } from '../../shared/suicideAccess';
 
 interface AssignablePending {
     id: string;
@@ -82,5 +84,64 @@ export const AssignmentControls: React.FC<AssignmentControlsProps> = ({ item, in
                 </label>
             )}
         </div>
+    );
+};
+
+interface SuicideClaimButtonProps {
+    item: AssignablePending;
+    currentUser: User;
+    suicideAccessScope?: SuicideAccessScope;
+    onUpdated?: (item: AssignablePending) => void;
+    onConflict?: () => void | Promise<void>;
+    showToast?: (message: string) => void;
+}
+
+export const SuicideClaimButton: React.FC<SuicideClaimButtonProps> = ({
+    item,
+    currentUser,
+    suicideAccessScope,
+    onUpdated,
+    onConflict,
+    showToast,
+}) => {
+    const [claiming, setClaiming] = useState(false);
+    const hasAssignedStaff = Boolean(
+        (typeof item.assignedStaffId === 'string' && item.assignedStaffId.trim()) ||
+        (typeof item.assignedStaffName === 'string' && item.assignedStaffName.trim()),
+    );
+    const effectiveScope = normalizeSuicideAccessScope(
+        suicideAccessScope ?? (typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig()?.suicideAccessScope : undefined),
+    );
+    if (hasAssignedStaff || !canBeSuicideAssignee(currentUser, effectiveScope)) {
+        return null;
+    }
+
+    const handleClaim = async (e: React.MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        if (claiming) return;
+        setClaiming(true);
+        try {
+            const res = await apiClient.claimPendingSuicide(item.id);
+            onUpdated?.(res.item);
+            showToast?.('내가 접수했습니다.');
+        } catch (err: any) {
+            showToast?.(err?.message || '접수하지 못했습니다.');
+            await onConflict?.();
+        } finally {
+            setClaiming(false);
+        }
+    };
+
+    return (
+        <button
+            type="button"
+            data-testid="suicide-claim-button"
+            disabled={claiming}
+            onClick={handleClaim}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-sm transition-all disabled:opacity-50 shrink-0 whitespace-nowrap"
+        >
+            <UserCheck size={14} />
+            <span>{claiming ? '접수 중...' : '내가 접수하기'}</span>
+        </button>
     );
 };

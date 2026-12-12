@@ -6,8 +6,15 @@ import {
     PROCESSING_STATUS_OPTIONS, REGISTRATION_STATUS_OPTIONS,
     INFO_TARGET_OPTIONS, DISPOSAL_REASON_OPTIONS, INTERVENTION_STATUS_OPTIONS
 } from '../../constants';
+import * as orgConfig from '../../services/orgConfig';
 import { buildNextSuicideAttempterNotes, resolveNoteSyncStatus } from '../../utils/suicideAttempterNoteDraft';
-import { filterSuicideAssigneeUsers } from '../../shared/suicideAccess';
+import {
+    filterSuicideAssigneeUsers,
+    normalizeAnonymizeDestroyedSuicide,
+    normalizeSuicideAccessScope,
+    shouldMaskDestroyedSuicideRecord,
+    SuicideAccessScope,
+} from '../../shared/suicideAccess';
 import {
     Phone, Building2, User as UserIcon, MapPin, Tag, FileText, Edit2, Trash2,
     MoreHorizontal, CheckCircle2, AlertCircle, Plus, Paperclip, Calendar,
@@ -25,6 +32,8 @@ interface SuicideAttempterTableProps {
     onUpdateField?: (uid: string, field: keyof SuicideAttempterReferral, value: any) => Promise<unknown> | void;
     currentUser?: User;
     users?: User[];
+    suicideAccessScope?: SuicideAccessScope;
+    anonymizeDestroyed?: boolean;
     onTransferToReferral?: (sa: SuicideAttempterReferral) => void;
 }
 
@@ -39,9 +48,19 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     onUpdateField,
     currentUser,
     users = [],
+    suicideAccessScope,
+    anonymizeDestroyed,
     onTransferToReferral,
 }) => {
-    const eligibleUsers = useMemo(() => filterSuicideAssigneeUsers(users), [users]);
+    const rawOrgCfg = typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig() : undefined;
+    const effectiveScope = normalizeSuicideAccessScope(suicideAccessScope ?? rawOrgCfg?.suicideAccessScope);
+    const effectiveAnonymize = normalizeAnonymizeDestroyedSuicide(
+        anonymizeDestroyed ?? rawOrgCfg?.anonymizeDestroyedSuicide,
+    );
+    const eligibleUsers = useMemo(
+        () => filterSuicideAssigneeUsers(users, effectiveScope),
+        [users, effectiveScope],
+    );
     const [newNotes, setNewNotes] = useState<Record<string, string>>({});
     const [syncedDraftContent, setSyncedDraftContent] = useState<Record<string, string>>({});
     const [isSavingNote, setIsSavingNote] = useState<Record<string, boolean>>({});
@@ -141,6 +160,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     const duplicateData = useMemo(() => {
         const groups = new Map<string, SuicideAttempterReferral[]>();
         data.forEach(r => {
+            if (shouldMaskDestroyedSuicideRecord(r, effectiveAnonymize)) return;
             const key = `${r.name}-${r.birthDate}`;
             if (!groups.has(key)) groups.set(key, []);
             groups.get(key)!.push(r);
@@ -165,7 +185,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
         });
 
         return { dupSet, mergedNotesMap };
-    }, [data]);
+    }, [data, effectiveAnonymize]);
 
     const { dupSet: duplicates, mergedNotesMap } = duplicateData;
 
@@ -211,6 +231,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
             {data.map((item) => {
                 const isSelected = selectedIds.has(item.uid);
                 const isDuplicate = duplicates.has(item.uid);
+                const isMasked = shouldMaskDestroyedSuicideRecord(item, effectiveAnonymize);
 
                 return (
                     <div
@@ -242,22 +263,38 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                             title="연번 수정"
                                         />
                                     </div>
-                                    <div className="flex items-center gap-2">
-                                        <h3 className={`text-[16px] font-extrabold tracking-tight truncate ${isDuplicate ? 'text-rose-600 underline decoration-rose-200 underline-offset-4' : 'text-slate-800'}`}>{item.name}</h3>
-                                        <span className="text-[12px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-lg whitespace-nowrap">
-                                            [{item.gender || '미상'} / {item.age || '??'}세]
-                                        </span>
-                                        {isDuplicate && (
-                                            <span title="중복 대상자 (!)">
-                                                <AlertCircle size={15} className="text-rose-500 shrink-0 animate-pulse" />
+                                    {isMasked ? (
+                                        <div className="flex items-center gap-2">
+                                            <h3
+                                                data-testid="destroyed-card-sn"
+                                                className="text-[15px] font-extrabold tracking-tight text-slate-600 truncate"
+                                            >
+                                                {item.sn || item.uid}
+                                            </h3>
+                                            <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-lg whitespace-nowrap">
+                                                익명 처리됨
                                             </span>
-                                        )}
+                                        </div>
+                                    ) : (
+                                        <div className="flex items-center gap-2">
+                                            <h3 className={`text-[16px] font-extrabold tracking-tight truncate ${isDuplicate ? 'text-rose-600 underline decoration-rose-200 underline-offset-4' : 'text-slate-800'}`}>{item.name}</h3>
+                                            <span className="text-[12px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-lg whitespace-nowrap">
+                                                [{item.gender || '미상'} / {item.age || '??'}세]
+                                            </span>
+                                            {isDuplicate && (
+                                                <span title="중복 대상자 (!)">
+                                                    <AlertCircle size={15} className="text-rose-500 shrink-0 animate-pulse" />
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                                {!isMasked && (
+                                    <div className="flex items-center gap-2 text-[11px] text-slate-500 font-semibold whitespace-nowrap mt-1">
+                                        <Phone size={10} className="text-indigo-400" />
+                                        <span>{item.phoneNumber || '연락처 미상'}</span>
                                     </div>
-                                </div>
-                                <div className="flex items-center gap-2 text-[11px] text-slate-500 font-semibold whitespace-nowrap mt-1">
-                                    <Phone size={10} className="text-indigo-400" />
-                                    <span>{item.phoneNumber || '연락처 미상'}</span>
-                                </div>
+                                )}
                                 <div className="flex items-center gap-2 text-[11px] text-slate-400 font-medium">
                                     <Building2 size={10} className="text-slate-300" />
                                     <span className="truncate max-w-[160px]">{item.requestAgency || '기관미상'} | {item.pic || '요청자미상'}</span>
@@ -371,7 +408,14 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                             </div>
 
                             <div className="flex-grow px-3 flex flex-col justify-center gap-1 relative h-full border-l border-slate-100 group/editor min-w-[160px] max-w-[560px]">
-                                {(() => {
+                                {isMasked ? (
+                                    <div
+                                        data-testid="destroyed-card-notes-masked"
+                                        className="w-full px-3 py-3 rounded-xl bg-slate-50 border border-slate-100 text-[11px] font-bold text-slate-400 text-center"
+                                    >
+                                        개인정보 파기로 상담 메모 비공개
+                                    </div>
+                                ) : (() => {
                                     const activeDraftId = draftNoteIdsRef.current[item.uid];
                                     const savedHistory = (item.notes || []).filter(n => n && n.id !== activeDraftId);
                                     const latestSaved = savedHistory.length > 0 ? savedHistory[savedHistory.length - 1] : null;
@@ -455,8 +499,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                             {/* Removed Old Centered Ghost History Snippet (V14.0 Moving to Left Panel) */}
                         </div>
 
-                        {/* 4. TRANSFER BUTTON (FAR RIGHT) */}
-                        {onTransferToReferral && (
+                        {onTransferToReferral && !isMasked && (
                             <div className="shrink-0 w-[72px] flex flex-col items-center justify-center border-l border-slate-100 h-full">
                                 <button
                                     onClick={(e) => {
