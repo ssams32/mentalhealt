@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.4';
+export const APP_VERSION = '3.4.5';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-12',
+        changes: [
+            '메일 검토 화면을 왼쪽 원본 문서 크게 보기와 오른쪽 접수 입력으로 나눴습니다. PDF·그림파일을 누르면 왼쪽에 크게 보이고, 여러 장 PDF는 이전 장·다음 장 단추로 넘길 수 있습니다. 손글씨처럼 글자가 안 읽힌 칸은 왼쪽 원본을 보면서 오른쪽에 직접 입력해 등록할 수 있습니다.',
+        ],
+    },
+    {
+        version: '3.4.4',
         date: '2026-12-11',
         changes: [
             '메일로 오는 스캔 PDF·이미지에서 글자를 읽어 자살시도자·일반 의뢰로 분류할 수 있게 했습니다. (로컬에서만 동작합니다)',

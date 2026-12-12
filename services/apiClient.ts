@@ -458,16 +458,18 @@ class ApiClient {
         return this.request(`/deleteFile/${encodeURIComponent(folder)}/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
     }
 
-    /**
-     * Stage 2: Data Synchronization & Comparison Logic
-     * 홈페이지 인입 데이터와 기존 의뢰대장을 비교하여 동기화합니다.
-     */
     async syncRequest(
         incoming: any,
         existingReferrals: Referral[] | ReferralCompositeIndex<Referral>
     ): Promise<{ updated: boolean; alert: boolean; matchKind?: ReferralMatchKind; matchedRefNo?: string; error?: string }> {
         try {
-            if (!incoming || !incoming.name) {
+            if (!incoming) {
+                return { updated: false, alert: false };
+            }
+            if (!String(incoming.name || '').trim()) {
+                if (incoming.source === 'mail' || Boolean(incoming.mail)) {
+                    return { updated: false, alert: true };
+                }
                 console.warn('[Sync] 필수 데이터(이름)가 누락되어 비교를 건너뜁니다.');
                 return { updated: false, alert: false };
             }

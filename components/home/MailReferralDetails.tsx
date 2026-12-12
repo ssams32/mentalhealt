@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, Mail, Paperclip } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Eye, Mail, Paperclip } from 'lucide-react';
 
 interface MailFile {
     name: string;
@@ -20,10 +20,29 @@ interface MailInfo {
     files?: MailFile[];
 }
 
+export interface MailReferralAttachment {
+    id?: string;
+    name: string;
+    url?: string;
+    type?: string;
+    size?: number;
+    uploadedAt?: string;
+}
+
 interface MailReferralItem {
     mail: MailInfo;
-    attachments?: { name: string; url?: string }[];
+    attachments?: MailReferralAttachment[];
     [field: string]: any;
+}
+
+interface MailReferralDetailsProps {
+    item: MailReferralItem;
+    activeAttachmentKey?: string | null;
+    onSelectAttachment?: (att: MailReferralAttachment) => void;
+    isPreviewableAttachment?: (att: MailReferralAttachment) => boolean;
+    getAttachmentKey?: (att: MailReferralAttachment) => string;
+    draftValues?: Record<string, string>;
+    onFieldChange?: (field: string, value: string) => void;
 }
 
 const FIELD_LABELS: [string, string][] = [
@@ -41,6 +60,22 @@ const FIELD_LABELS: [string, string][] = [
     ['reason', '의뢰사유'],
 ];
 
+const FIELD_PLACEHOLDERS: Record<string, string> = {
+    name: '성명 입력',
+    birthDate: '예: 1988-05-14',
+    age: '숫자 입력',
+    phone: '예: 010-1234-5678',
+    address: '거주지 주소 입력',
+    agency: '의뢰기관명 입력',
+    requesterName: '의뢰자 성명 입력',
+    requesterPhone: '의뢰자 연락처 입력',
+    requestDate: '예: 2026-12-11',
+    referralPath: '예: 공문 / 메일 / 보건소',
+    reason: '왼쪽 원본을 보며 의뢰 사유를 입력하세요',
+};
+
+const STANDARD_GENDERS = ['남성', '여성', '기타'];
+
 const PASSWORD_SOURCE_LABELS = { subject: '메일 제목', body: '메일 본문', filename: '파일 이름', attachment: '첨부 문서' };
 
 function fileNote(file?: MailFile): { text: string; warn: boolean } | null {
@@ -52,15 +87,35 @@ function fileNote(file?: MailFile): { text: string; warn: boolean } | null {
     return null;
 }
 
-const MailReferralDetails: React.FC<{ item: MailReferralItem }> = ({ item }) => {
+const MailReferralDetails: React.FC<MailReferralDetailsProps> = ({
+    item,
+    activeAttachmentKey = null,
+    onSelectAttachment,
+    isPreviewableAttachment,
+    getAttachmentKey,
+    draftValues,
+    onFieldChange,
+}) => {
     const { mail } = item;
     const needsCheck = new Set(mail.needsCheck || []);
     const hasNoAttachment = (mail.files || []).length === 0;
     const hasNeedsCheck = needsCheck.size > 0;
     const receivedAt = mail.receivedAt ? new Date(mail.receivedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : '';
 
+    const resolveFieldValue = (field: string): string => {
+        if (draftValues && Object.prototype.hasOwnProperty.call(draftValues, field)) {
+            return draftValues[field];
+        }
+        const raw = item[field];
+        return raw === undefined || raw === null ? '' : String(raw);
+    };
+
+    const remainingNeedsCheckCount = Array.from(needsCheck).filter(
+        (field) => resolveFieldValue(field).trim() === '',
+    ).length;
+
     return (
-        <div className="mt-3 space-y-3">
+        <div className="space-y-3">
             <div className="p-3 bg-indigo-50 rounded-xl text-xs font-bold text-slate-700 space-y-1">
                 <div className="flex items-center gap-1 text-indigo-700 font-black"><Mail size={12} />받은 메일</div>
                 <div>보낸 사람: {mail.from || '-'}</div>
@@ -75,17 +130,83 @@ const MailReferralDetails: React.FC<{ item: MailReferralItem }> = ({ item }) => 
             )}
 
             {(item.attachments || []).length > 0 && (
-                <div className="p-3 bg-slate-50 rounded-xl">
-                    <span className="text-[10px] font-black text-slate-400">첨부 (눌러서 열기)</span>
-                    <ul className="mt-1 space-y-1">
-                        {(item.attachments || []).map(att => {
-                            const note = fileNote(mail.files?.find(f => f.name === att.name));
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/70">
+                    <span className="text-[11px] font-black text-slate-500">
+                        {onSelectAttachment
+                            ? '첨부 문서 (PDF·그림 클릭 시 왼쪽에 크게 표시)'
+                            : '첨부 (눌러서 열기)'}
+                    </span>
+                    <ul className="mt-1.5 space-y-1.5">
+                        {(item.attachments || []).map((att) => {
+                            const note = fileNote(mail.files?.find((f) => f.name === att.name));
+                            const attKey = getAttachmentKey
+                                ? getAttachmentKey(att)
+                                : String(att.url || att.id || att.name || '');
+                            const canPreview = Boolean(onSelectAttachment && isPreviewableAttachment?.(att));
+                            const isActive = Boolean(canPreview && activeAttachmentKey && attKey === activeAttachmentKey);
+
                             return (
-                                <li key={att.url || att.name} className="text-xs font-bold">
-                                    <a href={att.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-600 hover:underline">
-                                        <Paperclip size={12} />{att.name}
-                                    </a>
-                                    {note && <span className={`ml-2 ${note.warn ? 'text-amber-600' : 'text-slate-400'}`}>{note.text}</span>}
+                                <li key={attKey} className="text-xs font-bold">
+                                    {canPreview ? (
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <button
+                                                type="button"
+                                                data-testid="mail-attachment-preview-btn"
+                                                aria-pressed={isActive}
+                                                onClick={() => onSelectAttachment?.(att)}
+                                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-left transition-colors ${
+                                                    isActive
+                                                        ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                                                        : 'bg-white text-slate-800 border-slate-200 hover:border-slate-400 hover:bg-slate-100'
+                                                }`}
+                                            >
+                                                <Eye size={12} className={isActive ? 'text-sky-300 shrink-0' : 'text-blue-600 shrink-0'} />
+                                                <span className="break-all">{att.name}</span>
+                                                <span
+                                                    className={`text-[10px] font-black px-1.5 py-0.5 rounded whitespace-nowrap ${
+                                                        isActive
+                                                            ? 'bg-sky-500/20 text-sky-200'
+                                                            : 'bg-blue-50 text-blue-700'
+                                                    }`}
+                                                >
+                                                    {isActive ? '왼쪽에 표시 중' : '왼쪽에 보기'}
+                                                </span>
+                                            </button>
+                                            {att.url && (
+                                                <a
+                                                    href={att.url}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="inline-flex items-center gap-0.5 px-2 py-1 rounded-lg text-[11px] font-bold text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 transition-colors whitespace-nowrap"
+                                                >
+                                                    <ExternalLink size={11} />
+                                                    <span>새 탭</span>
+                                                </a>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <a
+                                            href={att.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            data-testid="mail-attachment-external-link"
+                                            className="inline-flex items-center gap-1.5 text-blue-600 hover:underline"
+                                        >
+                                            <Paperclip size={12} className="shrink-0" />
+                                            <span className="break-all">{att.name}</span>
+                                            {onSelectAttachment && (
+                                                <span className="inline-flex items-center gap-0.5 text-[10px] font-black text-slate-600 bg-slate-200/80 px-1.5 py-0.5 rounded no-underline whitespace-nowrap">
+                                                    <span>새 탭 열기</span>
+                                                    <ExternalLink size={10} />
+                                                </span>
+                                            )}
+                                        </a>
+                                    )}
+                                    {note && (
+                                        <div className={`mt-0.5 text-[11px] ${note.warn ? 'text-amber-600' : 'text-slate-400'}`}>
+                                            {note.text}
+                                        </div>
+                                    )}
                                 </li>
                             );
                         })}
@@ -109,24 +230,139 @@ const MailReferralDetails: React.FC<{ item: MailReferralItem }> = ({ item }) => 
                 </div>
             ) : null}
 
-            <div className="p-3 bg-slate-50 rounded-xl">
-                <span className="text-[10px] font-black text-slate-400">자동으로 읽은 항목 · 등록 전에 원본과 대조하세요</span>
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/70">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <span className="text-[11px] font-black text-slate-600">
+                        {onFieldChange
+                            ? '접수 항목 대조 · 못 읽은 칸은 왼쪽 원본을 보고 직접 입력하세요'
+                            : '자동으로 읽은 항목 · 등록 전에 원본과 대조하세요'}
+                    </span>
+                    {onFieldChange && hasNeedsCheck && (
+                        <span
+                            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                                remainingNeedsCheckCount > 0
+                                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                    : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                            }`}
+                        >
+                            {remainingNeedsCheckCount > 0
+                                ? `수기 확인 필요 ${remainingNeedsCheckCount}건`
+                                : '빈 항목 입력됨'}
+                        </span>
+                    )}
+                </div>
                 <table className="w-full mt-1 text-xs">
                     <tbody>
                         {FIELD_LABELS.map(([field, label]) => {
-                            const value = item[field];
+                            const rawValue = item[field];
+                            const ocrString = rawValue === undefined || rawValue === null ? '' : String(rawValue);
+                            const currentValue = resolveFieldValue(field);
                             const evidence = mail.evidence?.[field];
-                            const missing = value === undefined || value === null || value === '';
+                            const missing = currentValue.trim() === '';
+                            const hasDraftOverride = Boolean(
+                                draftValues && Object.prototype.hasOwnProperty.call(draftValues, field),
+                            );
+                            const isManuallyEdited = hasDraftOverride && currentValue !== ocrString && !missing;
+                            const isFlaggedMissing = missing && needsCheck.has(field);
+
+                            if (!onFieldChange) {
+                                return (
+                                    <tr key={field} className="border-t border-slate-100 align-top">
+                                        <th className="py-1 pr-2 text-left font-black text-slate-500 whitespace-nowrap">{label}</th>
+                                        <td className="py-1 font-bold text-slate-800 whitespace-pre-wrap">
+                                            {missing
+                                                ? <span className={needsCheck.has(field) ? 'text-amber-600' : 'text-slate-300'}>{needsCheck.has(field) ? '찾지 못함 · 확인 필요' : '-'}</span>
+                                                : currentValue}
+                                            {!missing && evidence && (
+                                                <div className="text-[10px] font-medium text-slate-400 whitespace-pre-wrap">근거({evidence.source}): {evidence.text}</div>
+                                            )}
+                                        </td>
+                                    </tr>
+                                );
+                            }
+
+                            const inputToneClass = isFlaggedMissing
+                                ? 'border-amber-300 bg-amber-50/70 text-slate-900 placeholder:text-amber-700/70 focus:border-amber-500 focus:bg-white'
+                                : isManuallyEdited
+                                    ? 'border-sky-400 bg-sky-50/40 text-slate-900 focus:border-sky-600 focus:bg-white'
+                                    : 'border-slate-200 bg-white text-slate-800 placeholder:text-slate-400 focus:border-slate-500';
+
                             return (
-                                <tr key={field} className="border-t border-slate-100 align-top">
-                                    <th className="py-1 pr-2 text-left font-black text-slate-500 whitespace-nowrap">{label}</th>
-                                    <td className="py-1 font-bold text-slate-800 whitespace-pre-wrap">
-                                        {missing
-                                            ? <span className={needsCheck.has(field) ? 'text-amber-600' : 'text-slate-300'}>{needsCheck.has(field) ? '찾지 못함 · 확인 필요' : '-'}</span>
-                                            : String(value)}
-                                        {!missing && evidence && (
-                                            <div className="text-[10px] font-medium text-slate-400 whitespace-pre-wrap">근거({evidence.source}): {evidence.text}</div>
+                                <tr key={field} className="border-t border-slate-200/70 align-top">
+                                    <th className="py-1.5 pr-2.5 text-left font-black text-slate-600 whitespace-nowrap w-24">
+                                        <label htmlFor={`mail-intake-${item.id || 'row'}-${field}`} className="cursor-pointer">
+                                            {label}
+                                        </label>
+                                    </th>
+                                    <td className="py-1.5 font-bold text-slate-800">
+                                        {field === 'gender' ? (
+                                            <select
+                                                id={`mail-intake-${item.id || 'row'}-${field}`}
+                                                name={field}
+                                                aria-label={label}
+                                                data-testid={`mail-field-input-${field}`}
+                                                value={currentValue}
+                                                onChange={(e) => onFieldChange(field, e.target.value)}
+                                                className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold outline-none transition-colors ${inputToneClass}`}
+                                            >
+                                                <option value="">{isFlaggedMissing ? '찾지 못함 · 성별 선택' : '선택 안 함'}</option>
+                                                {currentValue && !STANDARD_GENDERS.includes(currentValue) && (
+                                                    <option value={currentValue}>{currentValue}</option>
+                                                )}
+                                                {STANDARD_GENDERS.map((opt) => (
+                                                    <option key={opt} value={opt}>{opt}</option>
+                                                ))}
+                                            </select>
+                                        ) : field === 'reason' ? (
+                                            <textarea
+                                                id={`mail-intake-${item.id || 'row'}-${field}`}
+                                                name={field}
+                                                aria-label={label}
+                                                data-testid={`mail-field-input-${field}`}
+                                                rows={2}
+                                                value={currentValue}
+                                                placeholder={
+                                                    isFlaggedMissing
+                                                        ? '찾지 못함 · 왼쪽 원본을 보고 직접 입력'
+                                                        : FIELD_PLACEHOLDERS[field] || ''
+                                                }
+                                                onChange={(e) => onFieldChange(field, e.target.value)}
+                                                className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold outline-none transition-colors resize-y ${inputToneClass}`}
+                                            />
+                                        ) : (
+                                            <input
+                                                id={`mail-intake-${item.id || 'row'}-${field}`}
+                                                type="text"
+                                                name={field}
+                                                aria-label={label}
+                                                data-testid={`mail-field-input-${field}`}
+                                                value={currentValue}
+                                                placeholder={
+                                                    isFlaggedMissing
+                                                        ? '찾지 못함 · 왼쪽 원본을 보고 직접 입력'
+                                                        : FIELD_PLACEHOLDERS[field] || ''
+                                                }
+                                                onChange={(e) => onFieldChange(field, e.target.value)}
+                                                className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold outline-none transition-colors ${inputToneClass}`}
+                                            />
                                         )}
+                                        <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                                            {isFlaggedMissing && (
+                                                <span className="text-[10px] font-black text-amber-600">
+                                                    찾지 못함 · 확인 필요
+                                                </span>
+                                            )}
+                                            {isManuallyEdited && (
+                                                <span className="text-[10px] font-black text-sky-700">
+                                                    수기 입력됨
+                                                </span>
+                                            )}
+                                            {ocrString.trim() !== '' && evidence && (
+                                                <span className="text-[10px] font-medium text-slate-400 whitespace-pre-wrap">
+                                                    근거({evidence.source}): {evidence.text}
+                                                </span>
+                                            )}
+                                        </div>
                                     </td>
                                 </tr>
                             );

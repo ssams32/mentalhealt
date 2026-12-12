@@ -278,6 +278,7 @@ describe('SuicideMailReviewInbox badge and guidance rendering', () => {
         const stubModules = {
             'apiClient.mjs': 'export const apiClient = { refreshMailIntake: async () => ({ ok: true }) };',
             'MailReferralDetails.mjs': `import React from '${reactUrl}'; export default function MailReferralDetails() { return React.createElement('div', null, 'MAIL_DETAILS'); }`,
+            'MailDocumentViewer.mjs': `import React from '${reactUrl}'; export function applyMailDraftFieldChange(prev, _item, field, value) { return { ...(prev || {}), [field]: value }; } export function getMailAttachmentKey(att) { return String(att?.url || att?.name || ''); } export function isPreviewableMailAttachment() { return true; } export function mergeMailDraftIntoItem(item, draft) { return { ...item, ...(draft || {}) }; } export function resolveActiveMailAttachment(list) { return Array.isArray(list) && list.length > 0 ? list[0] : null; } export default function MailDocumentViewer() { return React.createElement('div', null, 'MAIL_VIEWER'); }`,
             'PendingAssignment.mjs': `import React from '${reactUrl}'; export function AssignmentChip() { return null; } export function AssignmentControls() { return null; }`,
         };
         for (const [file, code] of Object.entries(stubModules)) {
@@ -299,6 +300,7 @@ describe('SuicideMailReviewInbox badge and guidance rendering', () => {
             .replaceAll('from "lucide-react"', `from "${lucideUrl}"`)
             .replaceAll('../../services/apiClient', './apiClient.mjs')
             .replaceAll('./MailReferralDetails', './MailReferralDetails.mjs')
+            .replaceAll('./MailDocumentViewer', './MailDocumentViewer.mjs')
             .replaceAll('./PendingAssignment', './PendingAssignment.mjs');
 
         const inboxMjs = path.join(tmpDir, 'SuicideMailReviewInbox.mjs');

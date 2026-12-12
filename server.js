@@ -2280,6 +2280,37 @@ function validateAttachmentPath(folder, file) {
     return { ok: true, safeFolder, safeFile, resolvedPath };
 }
 
+const pdfPageCountCache = new Map();
+let liteParseModulePromise = null;
+
+async function readPdfPageCount(resolvedPath) {
+    try {
+        const stat = await fs.promises.stat(resolvedPath);
+        const cacheKey = `${resolvedPath}:${stat.size}:${stat.mtimeMs}`;
+        if (pdfPageCountCache.has(cacheKey)) {
+            return pdfPageCountCache.get(cacheKey);
+        }
+        liteParseModulePromise ??= import('@llamaindex/liteparse');
+        const { LiteParse } = await liteParseModulePromise;
+        const parsed = await new LiteParse({
+            ocrEnabled: false,
+            maxPages: 1,
+            quiet: true,
+        }).parse(resolvedPath);
+        const pageCount = Number.isInteger(parsed?.totalPages) && parsed.totalPages > 0 ? parsed.totalPages : null;
+        if (pageCount !== null) {
+            if (pdfPageCountCache.size >= 256) {
+                const oldestKey = pdfPageCountCache.keys().next().value;
+                if (oldestKey !== undefined) pdfPageCountCache.delete(oldestKey);
+            }
+            pdfPageCountCache.set(cacheKey, pageCount);
+        }
+        return pageCount;
+    } catch {
+        return null;
+    }
+}
+
 app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
     try {
         if (!req.auth || req.auth.status !== 'active') {
@@ -2386,9 +2417,16 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
             return res.status(403).json({ error: { code: 'FORBIDDEN', message: '해당 첨부파일에 접근할 권한이 없습니다.' } });
         }
 
-        // 3. Check existence only after authorization
         if (!fs.existsSync(resolvedPath)) {
             return res.status(404).json({ error: { code: 'NOT_FOUND', message: '첨부파일을 찾을 수 없습니다.' } });
+        }
+
+        const ext = path.extname(safeFile).toLowerCase();
+        if (req.query.meta === '1' || req.query.meta === 'true') {
+            const pageCount = ext === '.pdf' ? await readPdfPageCount(resolvedPath) : null;
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            return res.json({ pageCount });
         }
 
         const isDownload = req.query.download === 'true' || req.query.download === '1';
@@ -2412,10 +2450,12 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
             details: safeFile.replace(/^\d+_/, '')
         }]).catch(err => console.error('❌ attachment view log failed:', err.message));
 
-        const ext = path.extname(safeFile).toLowerCase();
         const mimeType = ext === '.pdf' ? 'application/pdf'
             : (ext === '.png' ? 'image/png'
-            : (ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'application/octet-stream'));
+            : (ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg'
+            : (ext === '.gif' ? 'image/gif'
+            : (ext === '.webp' ? 'image/webp'
+            : (ext === '.bmp' ? 'image/bmp' : 'application/octet-stream')))));
 
         res.setHeader('Content-Type', mimeType);
         res.setHeader('Content-Disposition', `${isDownload ? 'attachment' : 'inline'}; filename="${encodeURIComponent(safeFile)}"`);

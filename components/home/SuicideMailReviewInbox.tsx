@@ -1,8 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { IntakeAssignmentInfo, User as UserType } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import { ShieldAlert, User, Phone, Building2, ChevronRight, FileInput, Trash2, X, RefreshCw } from 'lucide-react';
 import MailReferralDetails from './MailReferralDetails';
+import MailDocumentViewer, {
+    MailDraftFieldValues,
+    applyMailDraftFieldChange,
+    getMailAttachmentKey,
+    isPreviewableMailAttachment,
+    mergeMailDraftIntoItem,
+    resolveActiveMailAttachment,
+} from './MailDocumentViewer';
 import { AssignmentChip, AssignmentControls } from './PendingAssignment';
 
 export interface SuicideMailCandidateItem {
@@ -72,8 +80,22 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
     showToast,
 }) => {
     const [expandedId, setExpandedId] = useState<string | null>(null);
+    const [selectedAttachmentByItem, setSelectedAttachmentByItem] = useState<Record<string, string | null>>({});
+    const [draftEditsByItem, setDraftEditsByItem] = useState<Record<string, MailDraftFieldValues>>({});
     const [scope, setScope] = useState<InboxScope>('all');
     const [isRefreshing, setIsRefreshing] = useState(false);
+
+    const handleDraftFieldChange = useCallback(
+        (candidate: SuicideMailCandidateItem, field: string, value: string) => {
+            const rowKey = String(candidate.id || '');
+            if (!rowKey) return;
+            setDraftEditsByItem((prev) => ({
+                ...prev,
+                [rowKey]: applyMailDraftFieldChange(prev[rowKey], candidate, field, value),
+            }));
+        },
+        [],
+    );
 
     const visibleCandidates = useMemo(
         () => (mailIntakeEnabled ? (candidates || []) : []),
@@ -179,9 +201,16 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
                 )}
                 {shownCandidates.map((candidate, index) => {
                     const itemKey = candidate.id || `sa_mail_${index}`;
+                    const rowStateKey = String(candidate.id || itemKey);
+                    const rowDraft = draftEditsByItem[rowStateKey];
+                    const mergedCandidate = mergeMailDraftIntoItem(candidate, rowDraft);
                     const isExpanded = expandedId === candidate.id;
                     const matchedSources = candidate.mail?.matchedSources || [];
                     const matchedKeywords = candidate.mail?.matchedKeywords || ['자살시도'];
+                    const selectedAttachmentKey = selectedAttachmentByItem[rowStateKey] ?? null;
+                    const activeAttachment = resolveActiveMailAttachment(candidate.attachments, selectedAttachmentKey);
+                    const activeAttachmentKey = activeAttachment ? getMailAttachmentKey(activeAttachment) : null;
+
                     return (
                         <div
                             key={itemKey}
@@ -191,6 +220,7 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
                                 : 'border-indigo-200 hover:border-indigo-400 hover:shadow-md'}`}
                         >
                             <div
+                                data-testid="suicide-inbox-row-header"
                                 className="p-4 cursor-pointer flex items-center justify-between gap-2"
                                 onClick={() => setExpandedId(isExpanded ? null : candidate.id)}
                             >
@@ -201,7 +231,7 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
                                     <div className="min-w-0">
                                         <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
                                             <span className="text-base sm:text-lg font-black text-slate-900">
-                                                {candidate.name || '이름 미입력'}
+                                                {mergedCandidate.name || '이름 미입력'}
                                             </span>
                                             <span
                                                 data-testid="suicide-suspect-badge"
@@ -214,7 +244,7 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
                                             </span>
                                             <AssignmentChip item={candidate as any} />
                                             <span className="text-xs font-bold text-slate-400">
-                                                ({candidate.gender || '성별미상'}{candidate.age ? `, ${String(candidate.age).replace('세', '')}세` : ''})
+                                                ({mergedCandidate.gender || '성별미상'}{mergedCandidate.age ? `, ${String(mergedCandidate.age).replace('세', '')}세` : ''})
                                             </span>
                                         </div>
                                         {!String(candidate.name || '').trim() && (
@@ -226,8 +256,8 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
                                             {candidate.mail?.subject && (
                                                 <span className="text-slate-700 truncate max-w-md">제목: {candidate.mail.subject}</span>
                                             )}
-                                            {candidate.phone && <span className="flex items-center gap-1"><Phone size={10} />{candidate.phone}</span>}
-                                            {candidate.agency && <span className="flex items-center gap-1"><Building2 size={10} />{candidate.agency}</span>}
+                                            {mergedCandidate.phone && <span className="flex items-center gap-1"><Phone size={10} />{mergedCandidate.phone}</span>}
+                                            {mergedCandidate.agency && <span className="flex items-center gap-1"><Building2 size={10} />{mergedCandidate.agency}</span>}
                                         </div>
                                     </div>
                                 </div>
@@ -241,53 +271,90 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
 
                             {isExpanded && (
                                 <div className="px-4 pb-4 border-t border-indigo-100">
-                                    <div role="note" className="mt-3 p-3 bg-indigo-50 border border-indigo-200 rounded-xl text-xs text-indigo-900 space-y-1">
-                                        <div className="flex items-center gap-1.5 font-black text-indigo-800">
-                                            <ShieldAlert size={14} className="shrink-0" />
-                                            <span>자살시도자 의심 · 원본 확인 후 대장에 등록하세요</span>
+                                    <div
+                                        data-testid="suicide-mail-split-view"
+                                        className="mt-3 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start"
+                                    >
+                                        <div className="lg:col-span-7 lg:sticky lg:top-4 min-w-0">
+                                            <MailDocumentViewer
+                                                attachments={candidate.attachments}
+                                                selectedKey={selectedAttachmentKey}
+                                                onSelectAttachment={(att) =>
+                                                    setSelectedAttachmentByItem((prev) => ({
+                                                        ...prev,
+                                                        [rowStateKey]: getMailAttachmentKey(att),
+                                                    }))
+                                                }
+                                            />
                                         </div>
-                                        <p className="font-bold leading-relaxed text-indigo-800/90">
-                                            감지 단어({matchedKeywords.join(', ')})가 {matchedSources.length > 0 ? matchedSources.join(', ') : '메일 내용'}에서 확인되어 일반 의뢰함과 분리되었습니다. 첨부·본문 원본을 확인한 뒤 자살시도자 대장에 등록하거나, 대상이 아니면 제외하세요.
-                                        </p>
-                                    </div>
+                                        <div className="lg:col-span-5 min-w-0 space-y-3">
+                                            <div role="note" className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl text-xs text-indigo-900 space-y-1">
+                                                <div className="flex items-center gap-1.5 font-black text-indigo-800">
+                                                    <ShieldAlert size={14} className="shrink-0" />
+                                                    <span>자살시도자 의심 · 원본 확인 후 대장에 등록하세요</span>
+                                                </div>
+                                                <p className="font-bold leading-relaxed text-indigo-800/90">
+                                                    감지 단어({matchedKeywords.join(', ')})가 {matchedSources.length > 0 ? matchedSources.join(', ') : '메일 내용'}에서 확인되어 일반 의뢰함과 분리되었습니다. 첨부·본문 원본을 확인한 뒤 자살시도자 대장에 등록하거나, 대상이 아니면 제외하세요.
+                                                </p>
+                                            </div>
 
-                                    {assignment && onItemUpdated && (
-                                        <AssignmentControls
-                                            item={candidate as any}
-                                            info={assignment}
-                                            users={users}
-                                            onUpdated={onItemUpdated as any}
-                                            showToast={showToast}
-                                        />
-                                    )}
+                                            {assignment && onItemUpdated && (
+                                                <AssignmentControls
+                                                    item={candidate as any}
+                                                    info={assignment}
+                                                    users={users}
+                                                    onUpdated={onItemUpdated as any}
+                                                    showToast={showToast}
+                                                />
+                                            )}
 
-                                    {candidate.mail && <MailReferralDetails item={candidate as any} />}
+                                            {candidate.mail && (
+                                                <MailReferralDetails
+                                                    item={candidate as any}
+                                                    activeAttachmentKey={activeAttachmentKey}
+                                                    onSelectAttachment={(att) =>
+                                                        setSelectedAttachmentByItem((prev) => ({
+                                                            ...prev,
+                                                            [rowStateKey]: getMailAttachmentKey(att),
+                                                        }))
+                                                    }
+                                                    isPreviewableAttachment={isPreviewableMailAttachment}
+                                                    getAttachmentKey={getMailAttachmentKey}
+                                                    draftValues={rowDraft}
+                                                    onFieldChange={(field, value) =>
+                                                        handleDraftFieldChange(candidate, field, value)
+                                                    }
+                                                />
+                                            )}
 
-                                    <div className="flex flex-wrap gap-2 mt-4">
-                                        <button
-                                            type="button"
-                                            onClick={() => setExpandedId(null)}
-                                            className="px-4 py-3 bg-slate-100 text-slate-600 rounded-xl font-black text-sm hover:bg-slate-200 transition-all flex items-center justify-center gap-2 whitespace-nowrap"
-                                        >
-                                            <X size={16} />
-                                            나중에
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => onDismiss(candidate.id)}
-                                            className="px-4 py-3 bg-indigo-50 text-indigo-600 border border-indigo-200 rounded-xl font-black text-sm hover:bg-indigo-100 transition-all flex items-center justify-center gap-2 whitespace-nowrap"
-                                        >
-                                            <Trash2 size={16} />
-                                            제외
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => onRegisterToLedger(candidate)}
-                                            className="flex-1 py-3 bg-indigo-600 text-white rounded-xl font-black text-sm shadow-lg shadow-indigo-200 hover:bg-indigo-700 transition-all flex items-center justify-center gap-2 whitespace-nowrap"
-                                        >
-                                            <FileInput size={16} />
-                                            원본 확인 후 자살시도자 대장 등록
-                                        </button>
+                                            <div className="flex flex-wrap gap-2 pt-1">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setExpandedId(null)}
+                                                    className="px-4 py-3 bg-slate-100 text-slate-600 rounded-xl font-black text-sm hover:bg-slate-200 transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                                                >
+                                                    <X size={16} />
+                                                    나중에
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onDismiss(candidate.id)}
+                                                    className="px-4 py-3 bg-indigo-50 text-indigo-600 border border-indigo-200 rounded-xl font-black text-sm hover:bg-indigo-100 transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                                                >
+                                                    <Trash2 size={16} />
+                                                    제외
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    data-testid="suicide-mail-register-btn"
+                                                    onClick={() => onRegisterToLedger(mergedCandidate)}
+                                                    className="flex-1 py-3 bg-indigo-600 text-white rounded-xl font-black text-sm shadow-lg shadow-indigo-200 hover:bg-indigo-700 transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                                                >
+                                                    <FileInput size={16} />
+                                                    원본 확인 후 자살시도자 대장 등록
+                                                </button>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                             )}
