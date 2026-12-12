@@ -1,5 +1,6 @@
 export const SUICIDE_MAIL_KEYWORDS = Object.freeze([
     '자살시도',
+    '시도자유가족',
 ]);
 
 const compactText = (value) => String(value ?? '').replace(/\s+/g, '');

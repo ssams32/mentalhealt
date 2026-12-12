@@ -72,6 +72,10 @@ export function createMailIntake({
     const sourceFor = createSource ?? defaultSourceFactory(getCredentials, fetchImpl);
     const store = createMailStore({ dir: mailDir, getData, persistData });
     const queue = createReferralQueue({ getData, persistData, attachmentsDir, store });
+    // 의뢰 내용 검수 기준이 생기기 전에 쌓인 일반 메일 대기 건을 시작할 때 한 번 정리한다.
+    queue.cleanupStaleMailPending()
+        .then((cleaned) => { if (cleaned > 0) logger.info(`[mail-intake] stale non-referral mail pending cleaned=${cleaned}`); })
+        .catch((err) => logger.warn(`[mail-intake] stale mail cleanup failed: ${describeMailError(err)}`));
     let running = null;
     let lastRun = null;
     let lastFinishedAtMs = null;

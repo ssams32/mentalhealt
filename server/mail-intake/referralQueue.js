@@ -7,15 +7,13 @@ import { mutatePendingReferrals } from '../referrals/pendingReferralsMutex.js';
 
 const PENDING = 'PendingReferrals';
 const BODY_SOURCE = '메일 본문';
-const MEANINGFUL_REFERRAL_FIELDS = [
+// 의뢰 내용 검수: 대상자를 특정할 수 있는 정보가 하나라도 읽혀야 의뢰로 본다.
+// 기관명·의뢰 사유·담당자 이름만 읽힌 공문·일반 메일은 의뢰가 아니다 (2026-12-12 jun 결정).
+const PERSON_FIELDS = [
     'name',
     'birthDate',
     'phone',
     'requesterPhone',
-    'address',
-    'agency',
-    'requesterName',
-    'reason',
 ];
 const NO_REPLY_TOKEN = /(?:^|[^a-z])(?:no[-_.]?reply|do[-_.]?not[-_.]?reply)(?:$|[^a-z])/i;
 
@@ -31,9 +29,9 @@ export function isNoReplySender(from) {
     });
 }
 
-function hasMeaningfulReferralField(fields) {
-    return MEANINGFUL_REFERRAL_FIELDS.some((key) => {
-        const value = fields[key];
+export function hasReferralContent(fields) {
+    return PERSON_FIELDS.some((key) => {
+        const value = fields?.[key];
         return typeof value === 'string' ? value.trim().length > 0 : value !== undefined && value !== null;
     });
 }
@@ -106,7 +104,7 @@ export function createReferralQueue({ getData, persistData, attachmentsDir, stor
         const { fields, evidence, needsCheck } = extractReferral({ documents, receivedAt: record.receivedAt });
         if (record.status !== 'failed' && !hasUnreadableAttachment(record.attachments) && !isSuicideCandidate) {
             if (isNoReplySender(record.from)) return { pendingId: null, created: false, notReferral: true };
-            if (!hasMeaningfulReferralField(fields)) {
+            if (!hasReferralContent(fields)) {
                 return { pendingId: null, created: false, notReferral: true };
             }
         }
@@ -159,5 +157,25 @@ export function createReferralQueue({ getData, persistData, attachmentsDir, stor
         });
     }
 
-    return { enqueue };
+    // 옛 메일 정리: 검수 기준이 생기기 전에 쌓인, 의뢰 내용이 없는 메일 대기 건을
+    // '의뢰 아님'으로 제외한다. 삭제가 아니라 제외 표시라 관리자 화면에서 되돌릴 수 있다.
+    // 자살시도자 건과 첨부를 못 읽은 건, 분석 실패 건은 직원이 확인해야 하므로 건드리지 않는다.
+    async function cleanupStaleMailPending() {
+        const now = new Date().toISOString();
+        return mutatePendingReferrals({ getData, persistData }, (list) => {
+            let cleaned = 0;
+            const nextList = list.map((item) => {
+                if (!item || item.source !== 'mail' || item.dismissedAt) return item;
+                if (item.isSuicideCandidate || item.intakeTarget === 'suicide_attempter') return item;
+                if (hasReferralContent(item)) return item;
+                if (item.mail?.failed) return item;
+                if (hasUnreadableAttachment(item.mail?.files || [])) return item;
+                cleaned += 1;
+                return { ...item, dismissedAt: now, dismissedBy: '자동 정리' };
+            });
+            return { persist: cleaned > 0, nextList, result: cleaned };
+        });
+    }
+
+    return { enqueue, cleanupStaleMailPending };
 }

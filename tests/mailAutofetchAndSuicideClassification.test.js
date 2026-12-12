@@ -79,7 +79,7 @@ describe('suicide keyword classification and separate review queue', () => {
     });
 
     it('matches whitespace variations of 자살시도 across subject, body, and parsed attachments', () => {
-        assert.deepEqual(SUICIDE_MAIL_KEYWORDS, ['자살시도']);
+        assert.deepEqual(SUICIDE_MAIL_KEYWORDS, ['자살시도', '시도자유가족']);
         assert.equal(matchSuicideKeywords({ subject: '응급실 자살 시도 대상자 의뢰' }).matched, true);
         assert.equal(matchSuicideKeywords({ documents: [{ source: '메일 본문', text: '자살 시도자 사후관리 연계 요청' }] }).matched, true);
         assert.equal(matchSuicideKeywords({ documents: [{ source: '의뢰서.hwp', text: '주요문제: 자살\n시도 이력 확인' }] }).matched, true);
