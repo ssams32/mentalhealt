@@ -16,6 +16,10 @@ if (Test-Path "server") {
     Copy-Item -Path "server" -Destination "$target\server" -Recurse
 }
 
+if (Test-Path "shared") {
+    Copy-Item -Path "shared" -Destination "$target\shared" -Recurse
+}
+
 $files = @("server.js", "package.json", "package-lock.json", ".dockerignore", ".env.example")
 foreach ($f in $files) {
     if (Test-Path $f) { Copy-Item $f $target }
@@ -29,6 +33,7 @@ RUN npm install --omit=dev
 COPY dist ./dist
 COPY server.js ./
 COPY server ./server
+COPY shared ./shared
 RUN mkdir -p /app/data /app/attachments
 ENV PORT=3001 NODE_ENV=production TZ=Asia/Seoul FRONTEND_DIST=/app/dist
 EXPOSE 3001

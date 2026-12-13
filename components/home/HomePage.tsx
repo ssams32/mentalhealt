@@ -253,7 +253,20 @@ const HomePage: React.FC<HomePageProps> = ({
                     />
                 )}
 
-                <DismissedWebsiteReferrals onRestored={(item) => updateWebsiteItems(prev => [item, ...prev.filter(p => p.id !== item.id)])} showToast={showToast} />
+                <DismissedWebsiteReferrals
+                    onRestored={(item) => {
+                        const isSuicideItem =
+                            item?.isSuicideCandidate === true
+                            || item?.intakeTarget === 'suicide_attempter'
+                            || item?.mail?.suicideCandidate === true;
+                        if (isSuicideItem) {
+                            setSuicideMailCandidates?.(prev => [item, ...prev.filter(p => p.id !== item.id)]);
+                        } else {
+                            updateWebsiteItems(prev => [item, ...prev.filter(p => p.id !== item.id)]);
+                        }
+                    }}
+                    showToast={showToast}
+                />
             </div>
 
             <KeyStatsPanel referrals={stats.uniqueReferrals} suicideAttempters={stats.uniqueSuicide} currentUser={currentUser} />

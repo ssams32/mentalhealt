@@ -39,6 +39,22 @@ class ApiClient {
     private baseUrl = import.meta.env.VITE_API_BASE_URL || '/api';
     private loadingListeners: ((isLoading: boolean) => void)[] = [];
     private activeRequests = 0;
+    private resourceVersions: Record<string, number> = {};
+
+    private resolveVersionedStoreKey(url: string): string | null {
+        const cleanPath = url.split('?')[0];
+        if (cleanPath === '/budget/plans' || cleanPath.startsWith('/budget/plans/')) return '/budget/plans';
+        if (cleanPath === '/budget/transactions' && !cleanPath.endsWith('/years')) return '/budget/transactions';
+        if (cleanPath.startsWith('/budget/transactions/') && cleanPath !== '/budget/transactions/years') return '/budget/transactions';
+        if (cleanPath === '/budget/metadata') return '/budget/metadata';
+        if (cleanPath === '/budget/item-mappings') return '/budget/item-mappings';
+        if (cleanPath === '/pcassets' || cleanPath.startsWith('/pcassets/')) return '/pcassets';
+        return null;
+    }
+
+    getTrackedResourceVersion(resourceKey: string): number | undefined {
+        return this.resourceVersions[resourceKey];
+    }
 
 
     addLoadingListener(listener: (isLoading: boolean) => void) {
@@ -145,7 +161,22 @@ class ApiClient {
                 throw err;
             }
 
+            const headerVersion = response.headers?.get?.('x-resource-version');
+            const storeKey = this.resolveVersionedStoreKey(url);
+            if (storeKey && headerVersion !== null && headerVersion !== undefined && headerVersion !== '') {
+                const parsedHeaderVer = Number(headerVersion);
+                if (Number.isFinite(parsedHeaderVer) && parsedHeaderVer > 0) {
+                    this.resourceVersions[storeKey] = parsedHeaderVer;
+                }
+            }
+
             const data = await response.json();
+            if (storeKey && data && typeof data === 'object' && !Array.isArray(data)) {
+                const nextVer = Number((data as any).storeVersion ?? (data as any).version);
+                if (Number.isFinite(nextVer) && nextVer > 0) {
+                    this.resourceVersions[storeKey] = nextVer;
+                }
+            }
             return data as T;
 
         } catch (error: any) {
@@ -339,7 +370,8 @@ class ApiClient {
     async getBudgetPlans(): Promise<Record<string, any>> { return this.request<Record<string, any>>('/budget/plans'); }
     async saveBudgetPlans(plans: Record<string, any>, expectedVersion?: number): Promise<any> {
         const headers: Record<string, string> = {};
-        if (expectedVersion !== undefined) headers['X-Expected-Version'] = String(expectedVersion);
+        const resolvedVersion = expectedVersion ?? this.resourceVersions['/budget/plans'];
+        if (resolvedVersion !== undefined) headers['X-Expected-Version'] = String(resolvedVersion);
         return this.request('/budget/plans', { method: 'POST', headers, body: JSON.stringify(plans) });
     }
     async patchBudgetPlan(key: string, plan: Record<string, any>, expectedVersion?: number): Promise<{ success: boolean; key: string; plan: any }> {
@@ -361,7 +393,8 @@ class ApiClient {
     }
     async saveBudgetTransactions(transactions: any[], expectedVersion?: number): Promise<any> {
         const headers: Record<string, string> = {};
-        if (expectedVersion !== undefined) headers['X-Expected-Version'] = String(expectedVersion);
+        const resolvedVersion = expectedVersion ?? this.resourceVersions['/budget/transactions'];
+        if (resolvedVersion !== undefined) headers['X-Expected-Version'] = String(resolvedVersion);
         return this.request('/budget/transactions', { method: 'POST', headers, body: JSON.stringify(transactions) });
     }
     async updateBudgetTransaction(id: string, changes: Record<string, any>, expectedVersion?: number): Promise<{ success: boolean; data: any }> {
@@ -381,13 +414,15 @@ class ApiClient {
     async getBudgetMetadata(): Promise<any> { return this.request('/budget/metadata'); }
     async saveBudgetMetadata(metadata: any, expectedVersion?: number): Promise<any> {
         const headers: Record<string, string> = {};
-        if (expectedVersion !== undefined) headers['X-Expected-Version'] = String(expectedVersion);
+        const resolvedVersion = expectedVersion ?? this.resourceVersions['/budget/metadata'];
+        if (resolvedVersion !== undefined) headers['X-Expected-Version'] = String(resolvedVersion);
         return this.request('/budget/metadata', { method: 'POST', headers, body: JSON.stringify(metadata) });
     }
     async getBudgetItemMappings(): Promise<any> { return this.request('/budget/item-mappings'); }
     async saveBudgetItemMappings(mappings: any, expectedVersion?: number): Promise<any> {
         const headers: Record<string, string> = {};
-        if (expectedVersion !== undefined) headers['X-Expected-Version'] = String(expectedVersion);
+        const resolvedVersion = expectedVersion ?? this.resourceVersions['/budget/item-mappings'];
+        if (resolvedVersion !== undefined) headers['X-Expected-Version'] = String(resolvedVersion);
         return this.request('/budget/item-mappings', { method: 'PUT', headers, body: JSON.stringify(mappings) });
     }
 
@@ -1045,6 +1080,17 @@ class ApiClient {
 
     async claimPendingSuicide(id: string): Promise<{ item: any }> {
         return this.request(`/intake-assignment/pending/${encodeURIComponent(id)}/claim`, { method: 'POST' });
+    }
+
+    async unclaimPendingSuicide(id: string): Promise<{ item: any }> {
+        return this.request(`/intake-assignment/pending/${encodeURIComponent(id)}/unclaim`, { method: 'POST' });
+    }
+
+    async reassignPendingSuicide(id: string, userId: string | null): Promise<{ item: any }> {
+        return this.request(`/intake-assignment/pending/${encodeURIComponent(id)}/reassign`, {
+            method: 'POST',
+            body: JSON.stringify({ userId }),
+        });
     }
 
     // Case-meeting report (hand-entered parts, per month)

@@ -230,6 +230,134 @@ function Test-ComposeBytesValid {
     )
 }
 
+function Test-ExistingComposePreservable {
+    param([byte[]]$Bytes)
+    if ($null -eq $Bytes -or $Bytes.Length -lt 40) {
+        return $false
+    }
+    $text = [System.Text.Encoding]::UTF8.GetString($Bytes)
+    return (
+        $text.Contains('services:') -and
+        $text.Contains('referral:')
+    )
+}
+
+function Test-ByteArraysEqual {
+    param(
+        [byte[]]$Left,
+        [byte[]]$Right
+    )
+    if ($null -eq $Left -or $null -eq $Right) {
+        return $false
+    }
+    if ($Left.Length -ne $Right.Length) {
+        return $false
+    }
+    for ($idx = 0; $idx -lt $Left.Length; $idx++) {
+        if ($Left[$idx] -ne $Right[$idx]) {
+            return $false
+        }
+    }
+    return $true
+}
+
+function Test-DockerInstallerAuthenticode {
+    param([string]$InstallerPath)
+    if ([string]::IsNullOrWhiteSpace($InstallerPath) -or (-not (Test-Path -LiteralPath $InstallerPath))) {
+        return $false
+    }
+    $fileItem = Get-Item -LiteralPath $InstallerPath -ErrorAction SilentlyContinue
+    if ($null -eq $fileItem -or $fileItem.Length -le 0) {
+        return $false
+    }
+    $sigCmd = Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue
+    if ($null -eq $sigCmd) {
+        return $false
+    }
+    try {
+        $sig = Get-AuthenticodeSignature -FilePath $InstallerPath -ErrorAction Stop
+        if ($null -eq $sig -or ([string]$sig.Status) -ne 'Valid' -or $null -eq $sig.SignerCertificate) {
+            return $false
+        }
+        $subject = [string]$sig.SignerCertificate.Subject
+        return ($subject -match 'Docker\s+Inc')
+    } catch {
+        return $false
+    }
+}
+
+function Test-TcpPortBoundBySocket {
+    param([int]$Port)
+    $ipv4Targets = New-Object System.Collections.Generic.List[System.Net.IPAddress]
+    $seenAddrs = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($baseAddr in @([System.Net.IPAddress]::Any, [System.Net.IPAddress]::Loopback)) {
+        if ($seenAddrs.Add($baseAddr.ToString())) {
+            $ipv4Targets.Add($baseAddr)
+        }
+    }
+    try {
+        $nics = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()
+        foreach ($nic in $nics) {
+            if ($nic.OperationalStatus -ne [System.Net.NetworkInformation.OperationalStatus]::Up) {
+                continue
+            }
+            $ipProps = $nic.GetIPProperties()
+            foreach ($uni in $ipProps.UnicastAddresses) {
+                if ($uni.Address.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) {
+                    $addrStr = $uni.Address.ToString()
+                    if ((-not $addrStr.StartsWith('169.254.')) -and $seenAddrs.Add($addrStr)) {
+                        $ipv4Targets.Add($uni.Address)
+                    }
+                }
+            }
+        }
+    } catch {}
+
+    foreach ($bindAddr in $ipv4Targets) {
+        $probeListener = $null
+        try {
+            $probeListener = New-Object System.Net.Sockets.TcpListener($bindAddr, $Port)
+            try { $probeListener.Server.ExclusiveAddressUse = $true } catch {}
+            $probeListener.Start()
+            $probeListener.Stop()
+        } catch {
+            return $true
+        } finally {
+            if ($null -ne $probeListener) {
+                try { $probeListener.Stop() } catch {}
+            }
+        }
+    }
+
+    foreach ($v6Addr in @([System.Net.IPAddress]::IPv6Any, [System.Net.IPAddress]::IPv6Loopback)) {
+        $v6Listener = $null
+        try {
+            $v6Listener = New-Object System.Net.Sockets.TcpListener($v6Addr, $Port)
+            try { $v6Listener.Server.ExclusiveAddressUse = $true } catch {}
+            $v6Listener.Start()
+            $v6Listener.Stop()
+        } catch {
+            $sockEx = $_.Exception
+            while ($null -ne $sockEx -and (-not ($sockEx -is [System.Net.Sockets.SocketException]))) {
+                $sockEx = $sockEx.InnerException
+            }
+            if ($null -ne $sockEx -and ($sockEx.SocketErrorCode -in @(
+                [System.Net.Sockets.SocketError]::AddressFamilyNotSupported,
+                [System.Net.Sockets.SocketError]::AddressNotAvailable,
+                [System.Net.Sockets.SocketError]::ProtocolNotSupported
+            ))) {
+                continue
+            }
+            return $true
+        } finally {
+            if ($null -ne $v6Listener) {
+                try { $v6Listener.Stop() } catch {}
+            }
+        }
+    }
+    return $false
+}
+
 function Test-ExistingUserAccounts {
     param([string]$TargetInstallDir)
     $usersFile = Join-Path (Join-Path $TargetInstallDir 'data') 'Users.json'
@@ -403,10 +531,24 @@ function New-WindowsSystemAdapter {
                 Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
             }
             Invoke-WebRequest -Uri $Url -OutFile $tmpPath -UseBasicParsing
+            if (-not (Test-DockerInstallerAuthenticode -InstallerPath $tmpPath)) {
+                Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+                throw '내려받은 Docker Desktop 설치 파일의 전자서명(Docker Inc.) 검증에 실패했습니다.'
+            }
             Move-Item -LiteralPath $tmpPath -Destination $DestinationPath -Force
+        }
+        VerifyDockerInstaller = {
+            param([string]$InstallerPath)
+            return (Test-DockerInstallerAuthenticode -InstallerPath $InstallerPath)
         }
         LaunchDockerInstaller = {
             param([string]$InstallerPath)
+            if (-not (Test-DockerInstallerAuthenticode -InstallerPath $InstallerPath)) {
+                if (Test-Path -LiteralPath $InstallerPath) {
+                    Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
+                }
+                throw 'Docker Desktop 설치 파일의 전자서명(Docker Inc.)이 유효하지 않아 실행을 차단했습니다.'
+            }
             $proc = Start-Process -FilePath $InstallerPath -PassThru -Wait
             return @{ ExitCode = if ($null -ne $proc) { [int]$proc.ExitCode } else { 0 } }
         }
@@ -462,7 +604,16 @@ function New-WindowsSystemAdapter {
                         -Protocol TCP `
                         -LocalPort $Port `
                         -RemoteAddress LocalSubnet `
-                        -Profile Any)
+                        -Profile @('Domain', 'Private'))
+                } else {
+                    $setFwCmd = Get-Command Set-NetFirewallRule -ErrorAction SilentlyContinue
+                    if ($null -ne $setFwCmd) {
+                        [void](Set-NetFirewallRule `
+                            -Name $ruleName `
+                            -RemoteAddress LocalSubnet `
+                            -Profile @('Domain', 'Private') `
+                            -ErrorAction SilentlyContinue)
+                    }
                 }
             } catch {}
         }
@@ -511,19 +662,10 @@ function New-WindowsSystemAdapter {
                 }
             } catch {}
 
-            $listener = $null
-            try {
-                $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
-                $listener.Start()
-                $listener.Stop()
-                return @{ InUse = $false; ProcessName = ''; ProcessId = 0 }
-            } catch {
+            if (Test-TcpPortBoundBySocket -Port $Port) {
                 return @{ InUse = $true; ProcessName = ''; ProcessId = 0 }
-            } finally {
-                if ($null -ne $listener) {
-                    try { $listener.Stop() } catch {}
-                }
             }
+            return @{ InUse = $false; ProcessName = ''; ProcessId = 0 }
         }
         DownloadComposeBytes = {
             param([string]$Url)
@@ -704,9 +846,20 @@ function Invoke-ReferralWindowsInstall {
             Write-Host 'Docker 공식 서버에서 설치 파일을 내려받는 중입니다 (약 600MB, 1~5분 소요)...' -ForegroundColor Cyan
             try {
                 & $System.DownloadDockerInstaller $script:DockerDesktopInstallerUrl $installerExePath
+                if ($System.ContainsKey('VerifyDockerInstaller')) {
+                    if (-not [bool](& $System.VerifyDockerInstaller $installerExePath)) {
+                        if (Test-Path -LiteralPath $installerExePath) {
+                            Remove-Item -LiteralPath $installerExePath -Force -ErrorAction SilentlyContinue
+                        }
+                        throw 'Docker Desktop 전자서명 검증 실패'
+                    }
+                }
                 $downloaded = $true
             } catch {
-                Write-Host '자동 내려받기가 막혀 공식 다운로드 홈페이지를 인터넷 창으로 열어 드립니다.' -ForegroundColor Yellow
+                if (Test-Path -LiteralPath $installerExePath) {
+                    Remove-Item -LiteralPath $installerExePath -Force -ErrorAction SilentlyContinue
+                }
+                Write-Host '자동 내려받기 또는 전자서명 검증이 막혀 공식 다운로드 홈페이지를 인터넷 창으로 열어 드립니다.' -ForegroundColor Yellow
             }
         }
 
@@ -850,14 +1003,18 @@ function Invoke-ReferralWindowsInstall {
 
     $composeDestPath = Join-Path $TargetInstallDir 'docker-compose.yml'
     $composeTmpPath = Join-Path $TargetInstallDir 'docker-compose.yml.tmp'
+    $hasExistingCompose = Test-Path -LiteralPath $composeDestPath
+    $existingComposeBytes = if ($hasExistingCompose) { [System.IO.File]::ReadAllBytes($composeDestPath) } else { $null }
+    $existingComposePreservable = Test-ExistingComposePreservable -Bytes $existingComposeBytes
     $composeBytes = $null
     try {
         $composeBytes = & $System.DownloadComposeBytes $script:ComposeDownloadUrl
     } catch {
         $composeBytes = $null
     }
+    $downloadedComposeValid = Test-ComposeBytesValid -Bytes $composeBytes
 
-    if (-not (Test-ComposeBytesValid -Bytes $composeBytes)) {
+    if ((-not $downloadedComposeValid) -and (-not $existingComposePreservable)) {
         Write-FailureGuide `
             -Title '의뢰대장 설정 파일을 인터넷에서 받아오지 못했습니다.' `
             -Cause '인터넷 연결이 끊겼거나 기관 방화벽·보안 프로그램이 GitHub(raw.githubusercontent.com) 접속을 막고 있습니다.' `
@@ -870,9 +1027,29 @@ function Invoke-ReferralWindowsInstall {
         return 13
     }
 
-    [System.IO.File]::WriteAllBytes($composeTmpPath, $composeBytes)
-    Move-Item -LiteralPath $composeTmpPath -Destination $composeDestPath -Force
-    Write-StepConfirmed ("[5/7 완료] {0}번 통로 확인 완료, 보급용 설정 파일을 원본 그대로 저장했습니다 ({1})." -f $script:AppPort, $composeDestPath)
+    if ($hasExistingCompose -and $existingComposePreservable) {
+        if ($downloadedComposeValid -and (Test-ByteArraysEqual -Left $existingComposeBytes -Right $composeBytes)) {
+            Write-StepConfirmed ("[5/7 완료] {0}번 통로 확인 완료, 보급용 설정 파일을 원본 그대로 유지했습니다 ({1})." -f $script:AppPort, $composeDestPath)
+        } else {
+            $backupStamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
+            $composeBackupPath = ("{0}.bak-{1}" -f $composeDestPath, $backupStamp)
+            [System.IO.File]::WriteAllBytes($composeBackupPath, $existingComposeBytes)
+            if ($downloadedComposeValid) {
+                $latestTemplatePath = Join-Path $TargetInstallDir 'docker-compose.deploy.latest.yml'
+                [System.IO.File]::WriteAllBytes($latestTemplatePath, $composeBytes)
+            }
+            Write-StepConfirmed ("[5/7 완료] {0}번 통로 확인 완료, 기존 설정 파일을 백업({1})하고 사용자 설정을 그대로 보존했습니다." -f $script:AppPort, $composeBackupPath)
+        }
+    } else {
+        if ($hasExistingCompose -and $null -ne $existingComposeBytes -and $existingComposeBytes.Length -gt 0) {
+            $backupStamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
+            $composeBackupPath = ("{0}.bak-{1}" -f $composeDestPath, $backupStamp)
+            [System.IO.File]::WriteAllBytes($composeBackupPath, $existingComposeBytes)
+        }
+        [System.IO.File]::WriteAllBytes($composeTmpPath, $composeBytes)
+        Move-Item -LiteralPath $composeTmpPath -Destination $composeDestPath -Force
+        Write-StepConfirmed ("[5/7 완료] {0}번 통로 확인 완료, 보급용 설정 파일을 원본 그대로 저장했습니다 ({1})." -f $script:AppPort, $composeDestPath)
+    }
 
     Write-StepHeader -StepNumber 6 -TotalSteps $totalSteps -Title '의뢰대장 프로그램 내려받기 및 실행'
     Write-Host '인터넷에서 의뢰대장 최신 프로그램(약 583MB)을 내려받습니다.' -ForegroundColor Cyan

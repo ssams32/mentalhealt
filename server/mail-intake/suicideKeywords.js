@@ -3,9 +3,21 @@ export const SUICIDE_MAIL_KEYWORDS = Object.freeze([
     '시도자유가족',
 ]);
 
+export const SUICIDE_BEREAVED_KEYWORDS = Object.freeze([
+    '자살유족',
+    '자살유가족',
+    '시도자유족',
+    '유가족',
+]);
+
+export const DEFAULT_SUICIDE_MATCH_KEYWORDS = Object.freeze([
+    ...SUICIDE_MAIL_KEYWORDS,
+    ...SUICIDE_BEREAVED_KEYWORDS,
+]);
+
 const compactText = (value) => String(value ?? '').replace(/\s+/g, '');
 
-export function hasSuicideKeyword(text, keywords = SUICIDE_MAIL_KEYWORDS) {
+export function hasSuicideKeyword(text, keywords = DEFAULT_SUICIDE_MATCH_KEYWORDS) {
     const target = compactText(text);
     if (!target) return false;
     return keywords.some((kw) => {
@@ -14,7 +26,7 @@ export function hasSuicideKeyword(text, keywords = SUICIDE_MAIL_KEYWORDS) {
     });
 }
 
-export function matchSuicideKeywords({ subject = '', documents = [] } = {}, keywords = SUICIDE_MAIL_KEYWORDS) {
+export function matchSuicideKeywords({ subject = '', documents = [] } = {}, keywords = DEFAULT_SUICIDE_MATCH_KEYWORDS) {
     const normalizedKeywords = keywords
         .map((kw) => ({ raw: kw, compact: compactText(kw) }))
         .filter((kw) => kw.compact.length > 0);

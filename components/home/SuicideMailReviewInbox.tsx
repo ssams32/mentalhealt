@@ -212,6 +212,14 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
                     const selectedAttachmentKey = selectedAttachmentByItem[rowStateKey] ?? null;
                     const activeAttachment = resolveActiveMailAttachment(candidate.attachments, selectedAttachmentKey);
                     const activeAttachmentKey = activeAttachment ? getMailAttachmentKey(activeAttachment) : null;
+                    const claimedStaffId = typeof candidate.assignedStaffId === 'string' ? candidate.assignedStaffId.trim() : '';
+                    const claimedStaffName = typeof candidate.assignedStaffName === 'string' ? candidate.assignedStaffName.trim() : '';
+                    const hasClaimOwner = Boolean(claimedStaffId || claimedStaffName);
+                    const isClaimedByOther = hasClaimOwner && claimedStaffId !== currentUser.id;
+                    const canManageClaim = PendingAssignment.canUserManageSuicideClaim
+                        ? PendingAssignment.canUserManageSuicideClaim(candidate as any, currentUser, assignment)
+                        : currentUser.role === 'admin';
+                    const isLockedByOtherClaim = isClaimedByOther && !canManageClaim;
 
                     return (
                         <div
@@ -310,6 +318,29 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
                                                 </p>
                                             </div>
 
+                                            {PendingAssignment.SuicideClaimManageControls && (
+                                                <PendingAssignment.SuicideClaimManageControls
+                                                    item={candidate as any}
+                                                    currentUser={currentUser}
+                                                    users={users}
+                                                    assignment={assignment}
+                                                    suicideAccessScope={suicideAccessScope}
+                                                    onUpdated={onItemUpdated as any}
+                                                    onConflict={onRefreshComplete}
+                                                    showToast={showToast}
+                                                />
+                                            )}
+
+                                            {isLockedByOtherClaim && (
+                                                <div
+                                                    role="alert"
+                                                    data-testid="suicide-claim-locked-notice"
+                                                    className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs font-bold text-amber-900"
+                                                >
+                                                    이미 {claimedStaffName || '다른 직원'}님이 접수하여 검토 중인 메일입니다. 중복 처리를 막기 위해 대장 등록과 제외가 잠겨 있습니다.
+                                                </div>
+                                            )}
+
                                             {candidate.mail && (
                                                 <MailReferralDetails
                                                     item={candidate as any}
@@ -340,8 +371,13 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
                                                 </button>
                                                 <button
                                                     type="button"
-                                                    onClick={() => onDismiss(candidate.id)}
-                                                    className="px-4 py-3 bg-indigo-50 text-indigo-600 border border-indigo-200 rounded-xl font-black text-sm hover:bg-indigo-100 transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                                                    data-testid="suicide-mail-dismiss-btn"
+                                                    disabled={isLockedByOtherClaim}
+                                                    onClick={() => {
+                                                        if (isLockedByOtherClaim) return;
+                                                        onDismiss(candidate.id);
+                                                    }}
+                                                    className="px-4 py-3 bg-indigo-50 text-indigo-600 border border-indigo-200 rounded-xl font-black text-sm hover:bg-indigo-100 transition-all flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
                                                 >
                                                     <Trash2 size={16} />
                                                     제외
@@ -349,8 +385,12 @@ const SuicideMailReviewInbox: React.FC<SuicideMailReviewInboxProps> = ({
                                                 <button
                                                     type="button"
                                                     data-testid="suicide-mail-register-btn"
-                                                    onClick={() => onRegisterToLedger(mergedCandidate)}
-                                                    className="flex-1 py-3 bg-indigo-600 text-white rounded-xl font-black text-sm shadow-lg shadow-indigo-200 hover:bg-indigo-700 transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                                                    disabled={isLockedByOtherClaim}
+                                                    onClick={() => {
+                                                        if (isLockedByOtherClaim) return;
+                                                        onRegisterToLedger(mergedCandidate);
+                                                    }}
+                                                    className="flex-1 py-3 bg-indigo-600 text-white rounded-xl font-black text-sm shadow-lg shadow-indigo-200 hover:bg-indigo-700 transition-all flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
                                                 >
                                                     <FileInput size={16} />
                                                     원본 확인 후 자살시도자 대장 등록

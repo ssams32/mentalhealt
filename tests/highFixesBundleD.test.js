@@ -472,7 +472,7 @@ describe('Bundle D: H-23 canonical department reverse mappings, org settings syn
         }
     });
 
-    it('ensures deploy packaging scripts copy server/ and exclude .env and app/data/*.json', () => {
+    it('ensures deploy packaging scripts copy server/ and shared/ and exclude .env and app/data/*.json', () => {
         const scriptsDir = path.resolve(process.cwd(), 'scripts');
         const files = [
             'make_deploy_package.sh',
@@ -485,11 +485,15 @@ describe('Bundle D: H-23 canonical department reverse mappings, org settings syn
         for (const name of files) {
             const content = fs.readFileSync(path.join(scriptsDir, name), 'utf8');
             assert.match(content, /server/, `${name} must include server/ directory`);
+            assert.match(content, /shared/, `${name} must include shared/ directory`);
             assert.ok(!/cp\s+["']?\.env["']?\s/.test(content), `${name} must not copy .env`);
             assert.ok(!/\.env\.production/.test(content), `${name} must not copy .env.production`);
             assert.ok(!/Get-ChildItem\s+["']app\\data["']/.test(content), `${name} must not copy app/data JSON files`);
             assert.ok(!/sampleBudgetHierarchy\.json.*app\/data/.test(content), `${name} must not copy local app/data files`);
         }
+
+        const prepareContent = fs.readFileSync(path.join(scriptsDir, 'prepare_nas_release.ps1'), 'utf8');
+        assert.match(prepareContent, /COPY\s+shared\s+\.\/shared/, 'prepare_nas_release.ps1 inline Dockerfile must COPY shared');
     });
 });
 

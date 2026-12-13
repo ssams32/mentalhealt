@@ -10,6 +10,18 @@ const TEAM_FIELDS = ['assignedTeam', 'assignedTeamBy', 'assignedTeamAt'];
 
 const without = (item, fields) => Object.fromEntries(Object.entries(item).filter(([key]) => !fields.includes(key)));
 
+function isSuicidePendingItem(current) {
+    return current?.isSuicideCandidate === true
+        || current?.intakeTarget === 'suicide_attempter'
+        || current?.mail?.suicideCandidate === true;
+}
+
+function isCompletedPendingItem(current) {
+    return current?.status === 'completed'
+        || Boolean(current?.registeredAt)
+        || Boolean(current?.registeredSuicideUid);
+}
+
 /**
  * Assignment of new (pending) referrals: someone allowed by the admin setting picks the team,
  * then that team's manager picks the staff member who will review and register it.
@@ -154,12 +166,14 @@ export function createIntakeAssignment({
                 return { persist: false, nextList: list, result: { status: 404, body: { error: '신규 의뢰를 찾을 수 없습니다.' } } };
             }
             const current = list[index];
-            // 직접 접수는 자살시도자 건 전용이다. 일반 의뢰 건은 팀 배정 절차를 거쳐야 한다.
-            const isSuicideItem = current.isSuicideCandidate === true
-                || current.intakeTarget === 'suicide_attempter'
-                || current.mail?.suicideCandidate === true;
-            if (!isSuicideItem) {
+            if (!isSuicidePendingItem(current)) {
                 return { persist: false, nextList: list, result: { status: 403, body: { error: '자살시도자 건만 직접 접수할 수 있습니다.' } } };
+            }
+            if (current.dismissedAt) {
+                return { persist: false, nextList: list, result: { status: 409, body: { error: '제외된 건은 먼저 복원한 뒤 접수해 주세요.' } } };
+            }
+            if (isCompletedPendingItem(current)) {
+                return { persist: false, nextList: list, result: { status: 409, body: { error: '이미 대장에 등록 완료된 건입니다.' } } };
             }
             const existingStaffId = typeof current.assignedStaffId === 'string' ? current.assignedStaffId.trim() : '';
             const existingStaffName = typeof current.assignedStaffName === 'string' ? current.assignedStaffName.trim() : '';
@@ -183,6 +197,101 @@ export function createIntakeAssignment({
         });
 
         if (outcome.status !== 200) return res.status(outcome.status).json(outcome.body);
+        res.json({ item: outcome.item });
+    });
+
+    router.post('/pending/:id/unclaim', requireAuth, async (req, res) => {
+        const actor = users().find(u => u && u.id === req.auth?.id) || req.auth;
+        const allowedTeams = staffAssignTeams(actor, getTeams());
+        const canManageAll = actor?.role === 'admin' || canAssignTeam(actor, settings());
+
+        const outcome = await mutatePendingReferrals({ getData, persistData }, (list) => {
+            const index = list.findIndex(item => item && item.id === req.params.id);
+            if (index === -1) {
+                return { persist: false, nextList: list, result: { status: 404, body: { error: '신규 의뢰를 찾을 수 없습니다.' } } };
+            }
+            const current = list[index];
+            if (!isSuicidePendingItem(current)) {
+                return { persist: false, nextList: list, result: { status: 403, body: { error: '자살시도자 건만 접수를 해제할 수 있습니다.' } } };
+            }
+            if (current.dismissedAt || isCompletedPendingItem(current)) {
+                return { persist: false, nextList: list, result: { status: 409, body: { error: '이미 처리되었거나 제외된 건입니다.' } } };
+            }
+            const currentOwnerId = typeof current.assignedStaffId === 'string' ? current.assignedStaffId.trim() : '';
+            const isOwner = Boolean(currentOwnerId && String(actor?.id || '') === currentOwnerId);
+            const isTeamManager = Boolean(current.assignedTeam && allowedTeams.includes(current.assignedTeam));
+            if (!isOwner && !canManageAll && !isTeamManager) {
+                return { persist: false, nextList: list, result: { status: 403, body: { error: '본인이 접수한 건이거나 관리자만 접수를 해제할 수 있습니다.' } } };
+            }
+            const updated = without(current, [...TEAM_FIELDS, ...STAFF_FIELDS]);
+            const nextList = list.map((entry, i) => (i === index ? updated : entry));
+            return { persist: true, nextList, result: { status: 200, item: updated } };
+        });
+
+        if (outcome.status !== 200) return res.status(outcome.status).json(outcome.body);
+        res.json({ item: outcome.item });
+    });
+
+    router.post('/pending/:id/reassign', requireAuth, async (req, res) => {
+        const actor = users().find(u => u && u.id === req.auth?.id) || req.auth;
+        const scope = normalizeSuicideAccessScope(getSuicideAccessScope());
+        const allowedTeams = staffAssignTeams(actor, getTeams());
+        const canManageAll = actor?.role === 'admin' || canAssignTeam(actor, settings());
+        const rawUserId = req.body?.userId;
+        const nextUserId = rawUserId === null || rawUserId === undefined || String(rawUserId).trim() === ''
+            ? null
+            : String(rawUserId).trim();
+        const targetStaff = nextUserId === null ? null : users().find(u => u && String(u.id) === nextUserId);
+        if (nextUserId !== null && (!targetStaff || !isActive(targetStaff) || !canBeSuicideAssignee(targetStaff, scope))) {
+            return res.status(400).json({ error: '자살시도자 담당 자격이 있는 재직 직원만 지정할 수 있습니다.' });
+        }
+
+        const at = new Date().toISOString();
+        const outcome = await mutatePendingReferrals({ getData, persistData }, (list) => {
+            const index = list.findIndex(item => item && item.id === req.params.id);
+            if (index === -1) {
+                return { persist: false, nextList: list, result: { status: 404, body: { error: '신규 의뢰를 찾을 수 없습니다.' } } };
+            }
+            const current = list[index];
+            if (!isSuicidePendingItem(current)) {
+                return { persist: false, nextList: list, result: { status: 403, body: { error: '자살시도자 건만 재배정할 수 있습니다.' } } };
+            }
+            if (current.dismissedAt || isCompletedPendingItem(current)) {
+                return { persist: false, nextList: list, result: { status: 409, body: { error: '이미 처리되었거나 제외된 건입니다.' } } };
+            }
+            const isTeamManager = Boolean(
+                (current.assignedTeam && allowedTeams.includes(current.assignedTeam))
+                || (targetStaff?.team && allowedTeams.includes(targetStaff.team)),
+            );
+            if (!canManageAll && !isTeamManager) {
+                return { persist: false, nextList: list, result: { status: 403, body: { error: '접수 담당자를 재배정할 권한이 없습니다.' } } };
+            }
+            const base = without(current, [...TEAM_FIELDS, ...STAFF_FIELDS]);
+            const targetTeam = typeof targetStaff?.team === 'string' ? targetStaff.team.trim() : '';
+            const updated = targetStaff
+                ? {
+                    ...base,
+                    ...(targetTeam ? { assignedTeam: targetTeam, assignedTeamBy: actor.id, assignedTeamAt: at } : {}),
+                    assignedStaffId: targetStaff.id,
+                    assignedStaffName: targetStaff.name,
+                    assignedStaffBy: actor.id,
+                    assignedStaffAt: at,
+                }
+                : base;
+            const nextList = list.map((entry, i) => (i === index ? updated : entry));
+            return { persist: true, nextList, result: { status: 200, item: updated } };
+        });
+
+        if (outcome.status !== 200) return res.status(outcome.status).json(outcome.body);
+        if (targetStaff) {
+            await notify([targetStaff], actor.id, {
+                type: 'REFERRAL_STAFF_ASSIGNED',
+                relatedEntityId: outcome.item.id,
+                safeTitle: '자살시도자 검토함 담당 배정',
+                safeMessage: '자살시도자 검토함 메일 1건의 담당자로 지정되었습니다.',
+                deduplicationKey: `intake-sa-reassign:${outcome.item.id}:${at}`,
+            });
+        }
         res.json({ item: outcome.item });
     });
 

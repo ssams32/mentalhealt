@@ -2,8 +2,10 @@ import { ImapFlow } from 'imapflow';
 
 const FIRST_RUN_LOOKBACK_DAYS = 7;
 const NETWORK_ERRORS = new Set(['ENOTFOUND', 'ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']);
+export const DEFAULT_IMAP_CONNECT_TIMEOUT_MS = 30 * 1000;
+export const DEFAULT_IMAP_SOCKET_TIMEOUT_MS = 60 * 1000;
+export const DEFAULT_IMAP_OPERATION_TIMEOUT_MS = 2 * 60 * 1000;
 
-/** Maps an IMAP or token error to a code shown to admins; never includes server text. */
 export function describeMailError(err) {
     if (err?.authenticationFailed) return 'AUTH_FAILED';
     if (err?.code === 'TOKEN_FAILED') return 'TOKEN_FAILED';
@@ -12,20 +14,50 @@ export function describeMailError(err) {
     return 'MAIL_ERROR';
 }
 
-/**
- * Reads raw mail from one folder (Gmail label or Outlook folder) over IMAP. `getAuth` returns
- * imapflow auth ({ user, pass } or { user, accessToken }). The cursor { mailbox, uidValidity, lastUid }
- * keeps each cycle to mail it has not returned before; on the first run, after a folder change or
- * when the server resets UIDs, it starts from the last FIRST_RUN_LOOKBACK_DAYS days.
- */
-export function createImapMailSource({ id, host, port, mailbox, getAuth }) {
+export function createImapMailSource({
+    id,
+    host,
+    port,
+    mailbox,
+    getAuth,
+    connectTimeoutMs = DEFAULT_IMAP_CONNECT_TIMEOUT_MS,
+    socketTimeoutMs = DEFAULT_IMAP_SOCKET_TIMEOUT_MS,
+    operationTimeoutMs = DEFAULT_IMAP_OPERATION_TIMEOUT_MS,
+    ClientClass = ImapFlow,
+}) {
     async function withClient(work) {
-        const client = new ImapFlow({ host, port, secure: true, auth: await getAuth(), logger: false });
-        await client.connect();
+        let client = null;
+        let timer = null;
+        const timeoutPromise = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                if (client) {
+                    try { client.close(); } catch {}
+                }
+                reject(Object.assign(new Error(`IMAP operation timed out after ${operationTimeoutMs}ms`), { code: 'ETIMEDOUT' }));
+            }, operationTimeoutMs);
+        });
+        const task = (async () => {
+            const auth = await getAuth();
+            client = new ClientClass({
+                host,
+                port,
+                secure: true,
+                auth,
+                logger: false,
+                greetingTimeout: connectTimeoutMs,
+                socketTimeout: socketTimeoutMs,
+            });
+            await client.connect();
+            try {
+                return await work(client);
+            } finally {
+                await client.logout().catch(() => client.close());
+            }
+        })();
         try {
-            return await work(client);
+            return await Promise.race([task, timeoutPromise]);
         } finally {
-            await client.logout().catch(() => client.close());
+            clearTimeout(timer);
         }
     }
 

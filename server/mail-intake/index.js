@@ -12,6 +12,17 @@ import { parseDocument } from './documentParser.js';
 const FIRST_RUN_DELAY_MS = 60 * 1000;
 const MAX_FOLDER_LENGTH = 100;
 export const REFRESH_COOLDOWN_MS = 2 * 60 * 1000;
+export const DEFAULT_CYCLE_TIMEOUT_MS = 10 * 60 * 1000;
+
+function withCycleTimeout(promise, ms) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+            reject(Object.assign(new Error(`mail cycle timed out after ${ms}ms`), { code: 'ETIMEDOUT' }));
+        }, ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 function defaultSourceFactory(getCredentials, fetchImpl) {
     let outlookTokens = null;
@@ -65,6 +76,8 @@ export function createMailIntake({
     createSource,
     parse = parseDocument,
     now = Date.now,
+    cycleTimeoutMs = DEFAULT_CYCLE_TIMEOUT_MS,
+    sourceTimeoutMs,
 }) {
     const mailDir = path.join(dataDir, 'mail-intake');
     const credentialsStore = createCredentialsStore({ dir: mailDir, env });
@@ -106,7 +119,15 @@ export function createMailIntake({
         if (running) return running;
         const startedAt = new Date().toISOString();
         const sources = activeIds().map(id => sourceFor(id, settingsOf(id).folder));
-        running = runMailCycle({ sources, store, parse, queue, logger })
+        const cycleTask = runMailCycle({
+            sources,
+            store,
+            parse,
+            queue,
+            logger,
+            ...(sourceTimeoutMs !== undefined ? { sourceTimeoutMs } : {}),
+        });
+        running = withCycleTimeout(cycleTask, cycleTimeoutMs)
             .then(summary => {
                 lastFinishedAtMs = now();
                 lastRun = { startedAt, finishedAt: new Date().toISOString(), providers: sources.map(s => s.id), summary };

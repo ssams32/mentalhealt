@@ -31,6 +31,15 @@ if (Test-Path ".\server") {
     $failed += "server (Source Missing)"
 }
 
+if (Test-Path ".\shared") {
+    Copy-Item -Path ".\shared" -Destination "$dest\shared" -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path "$dest\shared")) {
+        $failed += "shared"
+    }
+} else {
+    $failed += "shared (Source Missing)"
+}
+
 $files = @("server.js", "package.json", "package-lock.json", ".dockerignore", ".env.example")
 foreach ($file in $files) {
     if (Test-Path ".\$file") {

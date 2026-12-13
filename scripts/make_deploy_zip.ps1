@@ -24,6 +24,10 @@ if (Test-Path "server") {
     Copy-Item -Path "server" -Destination "$deployPath\server" -Recurse
 }
 
+if (Test-Path "shared") {
+    Copy-Item -Path "shared" -Destination "$deployPath\shared" -Recurse
+}
+
 $serverFiles = @(
     "server.js",
     "package.json",

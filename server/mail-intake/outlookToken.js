@@ -1,26 +1,53 @@
 const RENEW_BEFORE_EXPIRY_MS = 5 * 60 * 1000;
+export const DEFAULT_OUTLOOK_TOKEN_TIMEOUT_MS = 15 * 1000;
 
-/**
- * App-only (client credentials) access token for IMAP on Microsoft 365. The tenant admin grants
- * the app IMAP.AccessAsApp and mailbox access once; no user login or stored refresh token is needed.
- * Errors carry code TOKEN_FAILED and never the client secret.
- */
-export function createOutlookTokenProvider({ tenantId, clientId, clientSecret, fetch = globalThis.fetch, now = Date.now }) {
+export function createOutlookTokenProvider({
+    tenantId,
+    clientId,
+    clientSecret,
+    fetch = globalThis.fetch,
+    now = Date.now,
+    timeoutMs = DEFAULT_OUTLOOK_TOKEN_TIMEOUT_MS,
+}) {
     let cached = null;
     return {
         async getToken() {
             if (cached && now() < cached.renewAt) return cached.token;
-            const res = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: new URLSearchParams({
-                    client_id: clientId,
-                    client_secret: clientSecret,
-                    scope: 'https://outlook.office365.com/.default',
-                    grant_type: 'client_credentials',
-                }).toString(),
+            const controller = new AbortController();
+            let timer;
+            const timeoutPromise = new Promise((_, reject) => {
+                timer = setTimeout(() => {
+                    controller.abort();
+                    reject(Object.assign(new Error(`Microsoft token request timed out after ${timeoutMs}ms`), { code: 'TOKEN_FAILED' }));
+                }, timeoutMs);
             });
-            const body = await res.json().catch(() => ({}));
+            let res;
+            let body;
+            try {
+                res = await Promise.race([
+                    fetch(`https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: new URLSearchParams({
+                            client_id: clientId,
+                            client_secret: clientSecret,
+                            scope: 'https://outlook.office365.com/.default',
+                            grant_type: 'client_credentials',
+                        }).toString(),
+                        signal: controller.signal,
+                    }),
+                    timeoutPromise,
+                ]);
+                body = await Promise.race([res.json().catch(() => ({})), timeoutPromise]);
+            } catch (err) {
+                if (err?.code === 'TOKEN_FAILED') throw err;
+                if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+                    throw Object.assign(new Error(`Microsoft token request timed out after ${timeoutMs}ms`), { code: 'TOKEN_FAILED' });
+                }
+                throw Object.assign(new Error('Microsoft token request failed'), { code: err?.code || 'TOKEN_FAILED' });
+            } finally {
+                clearTimeout(timer);
+            }
             if (!res.ok || !body.access_token) {
                 throw Object.assign(new Error(`Microsoft token request failed (${res.status} ${body.error || ''})`.trim()), { code: 'TOKEN_FAILED' });
             }

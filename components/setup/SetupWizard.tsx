@@ -61,6 +61,9 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
     const [adminPw, setAdminPw] = useState('');
     const [adminPw2, setAdminPw2] = useState('');
     const [adminName, setAdminName] = useState('시스템관리자');
+    const [requiresBootstrapLogin, setRequiresBootstrapLogin] = useState(false);
+    const [bootstrapLoginId, setBootstrapLoginId] = useState('admin');
+    const [bootstrapLoginPw, setBootstrapLoginPw] = useState('');
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
     // 🏢 전국 읍면동 자동 입력 (3단계): 시도→시군구 선택 시 읍면동 칩 표시
@@ -110,22 +113,36 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
             setError('비밀번호가 일치하지 않습니다.');
             return;
         }
+        if (requiresBootstrapLogin && (!bootstrapLoginId.trim() || !bootstrapLoginPw)) {
+            setError('설치 시 안내된 임시 초기 관리자 아이디와 비밀번호를 먼저 입력해 주세요.');
+            return;
+        }
+        const setupPayload = {
+            orgName: orgName.trim(),
+            orgShortName: orgShortName.trim() || orgName.trim(),
+            region: region.trim(),
+            teams: teams.map(t => ({ name: t.name.trim(), code: t.code.trim().toUpperCase() })),
+            subTeams: subTeamsText.split(',').map(s => s.trim()).filter(Boolean),
+            subTeamParent: subTeamParent || '',
+            regions: regionsText.split('\n').map(s => s.trim()).filter(Boolean),
+            referralPaths: pathsText.split('\n').map(s => s.trim()).filter(Boolean),
+            admin: { username: adminId.trim(), password: adminPw, name: adminName.trim() || '시스템관리자' },
+        };
         setLoading(true);
         try {
-            await apiClient.completeSetup({
-                orgName: orgName.trim(),
-                orgShortName: orgShortName.trim() || orgName.trim(),
-                region: region.trim(),
-                teams: teams.map(t => ({ name: t.name.trim(), code: t.code.trim().toUpperCase() })),
-                subTeams: subTeamsText.split(',').map(s => s.trim()).filter(Boolean),
-                subTeamParent: subTeamParent || '',
-                regions: regionsText.split('\n').map(s => s.trim()).filter(Boolean),
-                referralPaths: pathsText.split('\n').map(s => s.trim()).filter(Boolean),
-                admin: { username: adminId.trim(), password: adminPw, name: adminName.trim() || '시스템관리자' },
-            });
+            if (requiresBootstrapLogin) {
+                await apiClient.login(bootstrapLoginId.trim(), bootstrapLoginPw);
+            }
+            await apiClient.completeSetup(setupPayload);
             onComplete();
         } catch (e: any) {
-            setError(e.message || '초기 설정 중 오류가 발생했습니다.');
+            const msg = String(e?.message || '');
+            if (e?.status === 403 && (e?.code === 'SETUP_ADMIN_AUTH_REQUIRED' || msg.includes('이미 계정이 존재합니다'))) {
+                setRequiresBootstrapLogin(true);
+                setError('초기 관리자 계정이 이미 생성되어 있습니다. 설치 창에 표시된 임시 초기 비밀번호를 입력한 뒤 다시 [설정 완료]를 눌러 주세요.');
+            } else {
+                setError(msg || '초기 설정 중 오류가 발생했습니다.');
+            }
         } finally {
             setLoading(false);
         }
@@ -266,6 +283,21 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                             </div>
                             <div><label className={labelCls}>이름</label>
                                 <input className={inputCls} value={adminName} onChange={e => setAdminName(e.target.value)} /></div>
+                            {requiresBootstrapLogin && (
+                                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-3">
+                                    <p className="text-xs font-bold text-amber-800">임시 관리자 인증 확인 (설치 창에 표시된 초기 비밀번호 입력)</p>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label className={labelCls}>임시 관리자 아이디 *</label>
+                                            <input className={inputCls} value={bootstrapLoginId} onChange={e => setBootstrapLoginId(e.target.value)} />
+                                        </div>
+                                        <div>
+                                            <label className={labelCls}>임시 초기 비밀번호 *</label>
+                                            <input type="password" className={inputCls} value={bootstrapLoginPw} onChange={e => setBootstrapLoginPw(e.target.value)} />
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     )}
 

@@ -3,7 +3,7 @@ import { UserCheck } from 'lucide-react';
 import { IntakeAssignmentInfo, User } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import * as orgConfig from '../../services/orgConfig';
-import { canBeSuicideAssignee, normalizeSuicideAccessScope, SuicideAccessScope } from '../../shared/suicideAccess';
+import { canBeSuicideAssignee, filterSuicideAssigneeUsers, normalizeSuicideAccessScope, SuicideAccessScope } from '../../shared/suicideAccess';
 
 interface AssignablePending {
     id: string;
@@ -143,5 +143,127 @@ export const SuicideClaimButton: React.FC<SuicideClaimButtonProps> = ({
             <UserCheck size={14} />
             <span>{claiming ? '접수 중...' : '내가 접수하기'}</span>
         </button>
+    );
+};
+
+interface SuicideClaimManageControlsProps {
+    item: AssignablePending;
+    currentUser: User;
+    users: User[];
+    assignment?: IntakeAssignmentInfo | null;
+    suicideAccessScope?: SuicideAccessScope;
+    onUpdated?: (item: AssignablePending) => void;
+    onConflict?: () => void | Promise<void>;
+    showToast?: (message: string) => void;
+}
+
+export function canUserManageSuicideClaim(
+    item: AssignablePending,
+    currentUser: User,
+    assignment?: IntakeAssignmentInfo | null,
+): boolean {
+    if (!currentUser) return false;
+    if (currentUser.role === 'admin') return true;
+    if (assignment?.me?.canAssignTeam) return true;
+    if (item.assignedTeam && assignment?.me?.staffAssignTeams?.includes(item.assignedTeam)) return true;
+    return false;
+}
+
+export const SuicideClaimManageControls: React.FC<SuicideClaimManageControlsProps> = ({
+    item,
+    currentUser,
+    users,
+    assignment,
+    suicideAccessScope,
+    onUpdated,
+    onConflict,
+    showToast,
+}) => {
+    const [saving, setSaving] = useState(false);
+    const ownerId = typeof item.assignedStaffId === 'string' ? item.assignedStaffId.trim() : '';
+    const hasOwner = Boolean(ownerId || (typeof item.assignedStaffName === 'string' && item.assignedStaffName.trim()));
+    const isMine = Boolean(ownerId && ownerId === currentUser.id);
+    const canManage = canUserManageSuicideClaim(item, currentUser, assignment);
+    if (!hasOwner && !canManage) return null;
+    if (hasOwner && !isMine && !canManage) return null;
+
+    const effectiveScope = normalizeSuicideAccessScope(
+        suicideAccessScope ?? (typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig()?.suicideAccessScope : undefined),
+    );
+    const eligibleStaff = filterSuicideAssigneeUsers(users || [], effectiveScope);
+
+    const handleUnclaim = async () => {
+        if (saving) return;
+        setSaving(true);
+        try {
+            const res = await apiClient.unclaimPendingSuicide(item.id);
+            onUpdated?.(res.item);
+            showToast?.('접수 선점을 해제했습니다.');
+        } catch (err: any) {
+            showToast?.(err?.message || '접수 해제에 실패했습니다.');
+            await onConflict?.();
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleReassign = async (nextUserId: string) => {
+        if (saving) return;
+        setSaving(true);
+        try {
+            const res = await apiClient.reassignPendingSuicide(item.id, nextUserId || null);
+            onUpdated?.(res.item);
+            showToast?.(nextUserId ? '접수 담당자를 변경했습니다.' : '접수 선점을 해제했습니다.');
+        } catch (err: any) {
+            showToast?.(err?.message || '담당자 변경에 실패했습니다.');
+            await onConflict?.();
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <div
+            data-testid="suicide-claim-manage-controls"
+            className="p-3 bg-white border border-indigo-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+            <div className="flex items-center gap-2 font-bold text-slate-700">
+                <UserCheck size={14} className="text-indigo-600" />
+                <span>
+                    {hasOwner
+                        ? `현재 접수: ${item.assignedStaffName || '지정됨'}${item.assignedTeam ? ` (${item.assignedTeam})` : ''}`
+                        : '현재 접수자 없음'}
+                </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+                {canManage && eligibleStaff.length > 0 && (
+                    <select
+                        aria-label="접수 담당자 재배정"
+                        disabled={saving}
+                        value={ownerId}
+                        onChange={(e) => handleReassign(e.target.value)}
+                        className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
+                    >
+                        <option value="">미지정</option>
+                        {eligibleStaff.map((staff) => (
+                            <option key={staff.id} value={staff.id}>
+                                {staff.name}{staff.team ? ` (${staff.team})` : ''}
+                            </option>
+                        ))}
+                    </select>
+                )}
+                {hasOwner && (isMine || canManage) && (
+                    <button
+                        type="button"
+                        data-testid="suicide-unclaim-button"
+                        disabled={saving}
+                        onClick={handleUnclaim}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-bold text-slate-700 disabled:opacity-50"
+                    >
+                        접수 해제
+                    </button>
+                )}
+            </div>
+        </div>
     );
 };

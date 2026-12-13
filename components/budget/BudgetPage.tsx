@@ -320,15 +320,21 @@ const BudgetGroupNameInput = ({ initialValue, onSave, placeholder = '미지정' 
         setLocalValue(initialValue || '');
     }, [initialValue]);
 
+    const commitIfChanged = (nextVal: string) => {
+        if (nextVal !== (initialValue || '')) {
+            onSave(nextVal);
+        }
+    };
+
     const handleBlur = () => {
         if (!isComposing.current) {
-            onSave(localValue);
+            commitIfChanged(localValue);
         }
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === 'Enter' && !isComposing.current) {
-            onSave(localValue);
+            commitIfChanged(localValue);
             (e.target as HTMLInputElement).blur();
         }
     };
@@ -1842,7 +1848,11 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const [hiddenItems, setHiddenItems] = useState<string[]>([]);
     const [itemSelectionModal, setItemSelectionModal] = useState<{ isOpen: boolean; department: string } | null>(null);
     const [customEmojis, setCustomEmojis] = useState<Record<string, string>>({});
+    const customEmojisRef = useRef(customEmojis);
+    useEffect(() => { customEmojisRef.current = customEmojis; }, [customEmojis]);
     const [customGroupNames, setCustomGroupNames] = useState<Record<string, string>>({});
+    const customGroupNamesRef = useRef(customGroupNames);
+    useEffect(() => { customGroupNamesRef.current = customGroupNames; }, [customGroupNames]);
     const [emojiModal, setEmojiModal] = useState<{ isOpen: boolean; item: string; currentEmoji: string } | null>(null);
     const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set());
     const [transactionModalOpen, setTransactionModalOpen] = useState(false);
@@ -1856,6 +1866,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const [editAmountText, setEditAmountText] = useState('');
 
     const [hierarchyData, setHierarchyData] = useState<BudgetItem[]>([]);
+    const hierarchyDataRef = useRef<BudgetItem[]>(hierarchyData);
+    useEffect(() => { hierarchyDataRef.current = hierarchyData; }, [hierarchyData]);
     const [itemMappings, setItemMappings] = useState<BudgetItemMappings>(EMPTY_BUDGET_ITEM_MAPPINGS);
     const itemMappingsRef = useRef<BudgetItemMappings>(EMPTY_BUDGET_ITEM_MAPPINGS);
     useEffect(() => { itemMappingsRef.current = itemMappings; }, [itemMappings]);
@@ -1876,8 +1888,73 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             setActiveTab('status');
         }
     }, [isResolution, activeTab]);
-    const [undoStack, setUndoStack] = useState<{ action: string; data: BudgetItem[]; timestamp: number }[]>([]);
-    const [redoStack, setRedoStack] = useState<{ action: string; data: BudgetItem[]; timestamp: number }[]>([]);
+    type HierarchyEditSnapshot = {
+        action: string;
+        data: BudgetItem[];
+        plans: Record<string, BudgetPlan>;
+        customGroupNames: Record<string, string>;
+        customEmojis: Record<string, string>;
+        timestamp: number;
+    };
+    const [undoStack, setUndoStack] = useState<HierarchyEditSnapshot[]>([]);
+    const [redoStack, setRedoStack] = useState<HierarchyEditSnapshot[]>([]);
+    const hierarchyEditBaselineRef = useRef<{
+        data: BudgetItem[];
+        plans: Record<string, BudgetPlan>;
+        customGroupNames: Record<string, string>;
+        customEmojis: Record<string, string>;
+    } | null>(null);
+
+    const captureCurrentEditSnapshot = (action: string): HierarchyEditSnapshot => ({
+        action,
+        data: JSON.parse(JSON.stringify(hierarchyDataRef.current)),
+        plans: JSON.parse(JSON.stringify(budgetPlansRef.current)),
+        customGroupNames: JSON.parse(JSON.stringify(customGroupNamesRef.current)),
+        customEmojis: JSON.parse(JSON.stringify(customEmojisRef.current)),
+        timestamp: Date.now(),
+    });
+
+    const restoreEditSnapshot = (snap: {
+        data: BudgetItem[];
+        plans: Record<string, BudgetPlan>;
+        customGroupNames: Record<string, string>;
+        customEmojis: Record<string, string>;
+    }) => {
+        const nextHierarchy = JSON.parse(JSON.stringify(snap.data));
+        const nextPlans = JSON.parse(JSON.stringify(snap.plans));
+        const nextGroupNames = JSON.parse(JSON.stringify(snap.customGroupNames));
+        const nextEmojis = JSON.parse(JSON.stringify(snap.customEmojis));
+        hierarchyDataRef.current = nextHierarchy;
+        setHierarchyData(nextHierarchy);
+        budgetPlansRef.current = nextPlans;
+        setBudgetPlans(nextPlans);
+        customGroupNamesRef.current = nextGroupNames;
+        setCustomGroupNames(nextGroupNames);
+        customEmojisRef.current = nextEmojis;
+        setCustomEmojis(nextEmojis);
+    };
+
+    const enterHierarchyEditMode = () => {
+        hierarchyEditBaselineRef.current = {
+            data: JSON.parse(JSON.stringify(hierarchyDataRef.current)),
+            plans: JSON.parse(JSON.stringify(budgetPlansRef.current)),
+            customGroupNames: JSON.parse(JSON.stringify(customGroupNamesRef.current)),
+            customEmojis: JSON.parse(JSON.stringify(customEmojisRef.current)),
+        };
+        setUndoStack([]);
+        setRedoStack([]);
+        setIsHierarchyEditMode(true);
+    };
+
+    const handleCancelHierarchyEdit = () => {
+        if (hierarchyEditBaselineRef.current) {
+            restoreEditSnapshot(hierarchyEditBaselineRef.current);
+            hierarchyEditBaselineRef.current = null;
+        }
+        setUndoStack([]);
+        setRedoStack([]);
+        setIsHierarchyEditMode(false);
+    };
 
     // Global Cursor Management
     useEffect(() => {
@@ -2154,6 +2231,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     }, [selectedYear]);
 
     const handleYearChange = (year: number) => {
+        if (isHierarchyEditMode) {
+            handleCancelHierarchyEdit();
+        }
         setSelectedYear(year);
         safeLocalStorage.setItem('budget_selected_year', encodeStoredYear(year));
     };
@@ -2240,9 +2320,12 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 hiddenBaseKeys,
             });
             if (changed) {
-                safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(tree));
-                if (selectedYear === LEGACY_PLAN_YEAR) {
-                    safeLocalStorage.setItem('budget_hierarchy_backup', JSON.stringify(tree));
+                hierarchyDataRef.current = tree;
+                if (persistToServer || !isHierarchyEditMode) {
+                    safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(tree));
+                    if (selectedYear === LEGACY_PLAN_YEAR) {
+                        safeLocalStorage.setItem('budget_hierarchy_backup', JSON.stringify(tree));
+                    }
                 }
                 if (persistToServer && apiClient.isAvailable() && treeReadyYear === selectedYear) {
                     apiClient.saveBudgetHierarchy(tree, selectedYear).catch(err => {
@@ -2253,9 +2336,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             }
             return prev;
         });
-    }, [configuredTeams, selectedYear, treeReadyYear]);
+    }, [configuredTeams, selectedYear, treeReadyYear, isHierarchyEditMode]);
 
     useEffect(() => {
+        if (isHierarchyEditMode) return;
         if (isLoadingPlans || isLoadingHierarchy) return;
         if (apiClient.isAvailable() && treeReadyYear !== selectedYear) return;
 
@@ -2278,18 +2362,29 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         });
 
         syncHierarchyWithPlans(Object.fromEntries(yearPlansEntries), new Set(), true);
-    }, [budgetPlans, selectedYear, isLoadingPlans, isLoadingHierarchy, treeReadyYear, syncHierarchyWithPlans]);
+    }, [isHierarchyEditMode, budgetPlans, selectedYear, isLoadingPlans, isLoadingHierarchy, treeReadyYear, syncHierarchyWithPlans]);
 
     const handleSaveHierarchy = async () => {
         setIsSaving(true);
         try {
+            const committedHierarchy = hierarchyDataRef.current;
+            const committedPlans = budgetPlansRef.current;
+            const committedGroupNames = customGroupNamesRef.current;
+            const committedEmojis = customEmojisRef.current;
+            const baselinePlans = hierarchyEditBaselineRef.current?.plans;
+            const plansChanged = baselinePlans !== undefined
+                && JSON.stringify(committedPlans) !== JSON.stringify(baselinePlans);
+
             if (apiClient.isAvailable()) {
-                const retrySave = async (fn: () => Promise<any>, name: string, retries = 3) => {
+                const retrySave = async (fn: () => Promise<any>, retries = 3) => {
                     let attempt = 0;
                     while (attempt < retries) {
                         try {
                             return await fn();
-                        } catch (e) {
+                        } catch (e: any) {
+                            if (e?.status >= 400 && e?.status < 500 && e?.status !== 408) {
+                                throw e;
+                            }
                             attempt++;
                             if (attempt >= retries) throw e;
                             await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
@@ -2300,23 +2395,43 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 if (treeReadyYear !== selectedYear) {
                     throw new Error(`${selectedYear}년 예산 구조를 아직 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.`);
                 }
-                await retrySave(() => apiClient.saveBudgetHierarchy(hierarchyData, selectedYear), 'Hierarchy');
+                if (plansChanged) {
+                    await retrySave(() => apiClient.saveBudgetPlans(committedPlans));
+                }
+                await retrySave(() => apiClient.saveBudgetHierarchy(committedHierarchy, selectedYear));
                 await retrySave(() => apiClient.saveBudgetMetadata({
                     uploadDate: uploadDate?.split(' (')[0] || new Date().toLocaleString('ko-KR'),
                     uploader: currentUser.name,
-                    recordCount: countTotalBudgetRecords(transactions, budgetPlansRef.current, unloadedTransactionCount),
-                    customEmojis: JSON.stringify(customEmojis),
-                    customGroupNames: JSON.stringify(customGroupNames)
-                }), 'Metadata');
-                
-                // 로컬 백업
-                if (selectedYear === LEGACY_PLAN_YEAR) safeLocalStorage.setItem('budget_hierarchy_backup', JSON.stringify(hierarchyData));
-                showToast('예산 구조가 성공적으로 저장되었습니다.');
+                    recordCount: countTotalBudgetRecords(transactions, committedPlans, unloadedTransactionCount),
+                    customEmojis: JSON.stringify(committedEmojis),
+                    customGroupNames: JSON.stringify(committedGroupNames)
+                }));
             }
+
+            safeLocalStorage.setItem('budget_plans', JSON.stringify(committedPlans));
+            safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(committedHierarchy));
+            if (selectedYear === LEGACY_PLAN_YEAR) {
+                safeLocalStorage.setItem('budget_hierarchy_backup', JSON.stringify(committedHierarchy));
+            }
+            hierarchyEditBaselineRef.current = null;
+            setUndoStack([]);
+            setRedoStack([]);
             setIsHierarchyEditMode(false);
+            showToast('예산 구조가 성공적으로 저장되었습니다.');
         } catch (e: any) {
-            console.error('Failed to save hierarchy after retries', e);
-            showToast(`저장 실패: ${e.message || '서버 연결 상태를 확인해주세요.'}`);
+            if (e?.status === 409 && apiClient.isAvailable()) {
+                const latestPlans = await apiClient.getBudgetPlans().catch(() => null);
+                if (latestPlans) {
+                    const { map: normalized } = migrateBudgetPlansMap<BudgetPlan>(latestPlans);
+                    budgetPlansRef.current = normalized;
+                    setBudgetPlans(normalized);
+                    safeLocalStorage.setItem('budget_plans', JSON.stringify(normalized));
+                }
+                showToast('다른 직원이 먼저 예산을 수정했습니다. 최신 데이터를 불러왔으니 확인 후 다시 저장해 주세요.');
+            } else {
+                console.error('Failed to save hierarchy after retries', e);
+                showToast(`저장 실패: ${e.message || '서버 연결 상태를 확인해주세요.'}`);
+            }
         } finally {
             setIsSaving(false);
         }
@@ -2440,18 +2555,23 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     };
 
     const handleEmojiSave = (newItem: string, newEmoji: string) => {
-        const newEmojis = { ...customEmojis, [newItem]: newEmoji };
+        if (isHierarchyEditMode) {
+            const snap = captureCurrentEditSnapshot('Update Emoji');
+            setUndoStack(prev => [snap, ...prev].slice(0, 20));
+            setRedoStack([]);
+        }
+        const newEmojis = { ...customEmojisRef.current, [newItem]: newEmoji };
+        customEmojisRef.current = newEmojis;
         setCustomEmojis(newEmojis);
         setEmojiModal(null);
 
-        // Save to server
-        if (apiClient.isAvailable()) {
+        if (!isHierarchyEditMode && apiClient.isAvailable()) {
             apiClient.saveBudgetMetadata({
                 uploadDate: uploadDate?.split(' (')[0] || new Date().toLocaleString('ko-KR'),
                 uploader: currentUser.name,
                 recordCount: countTotalBudgetRecords(transactions, budgetPlansRef.current, unloadedTransactionCount),
                 customEmojis: JSON.stringify(newEmojis),
-                customGroupNames: JSON.stringify(customGroupNames)
+                customGroupNames: JSON.stringify(customGroupNamesRef.current)
             }).catch(err => console.error('Failed to save emoji metadata', err));
         }
     };
@@ -2550,36 +2670,36 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
     const handleAddHierarchyGroup = () => {
         const deptName = filter.department?.[0] || '공통';
-        setHierarchyData(prev => {
-            const next = JSON.parse(JSON.stringify(prev));
-            let root = next.find((r: any) => normalizeDepartmentName(r.name, configuredTeams) === normalizeDepartmentName(deptName, configuredTeams));
-            
-            if (!root) {
-                root = {
-                    id: `root-${Date.now()}`,
-                    name: deptName,
-                    type: 'root',
-                    amount: 0,
-                    children: []
-                };
-                next.push(root);
-            }
+        const snap = captureCurrentEditSnapshot('Add Group');
+        const next = JSON.parse(JSON.stringify(hierarchyDataRef.current));
+        let root = next.find((r: any) => normalizeDepartmentName(r.name, configuredTeams) === normalizeDepartmentName(deptName, configuredTeams));
 
-            const newGroup: BudgetItem = {
-                id: `hang-${Date.now()}`,
-                name: '새 그룹 항목',
+        if (!root) {
+            root = {
+                id: `root-${Date.now()}`,
+                name: deptName,
+                type: 'root',
                 amount: 0,
-                type: 'hang',
                 children: []
             };
+            next.push(root);
+        }
 
-            if (!root.children) root.children = [];
-            root.children.push(newGroup);
+        const newGroup: BudgetItem = {
+            id: `hang-${Date.now()}`,
+            name: '새 그룹 항목',
+            amount: 0,
+            type: 'hang',
+            children: []
+        };
 
-            setUndoStack(prevStack => [{ action: 'Add Group', data: prev, timestamp: Date.now() }, ...prevStack].slice(0, 20));
-            setRedoStack([]);
-            return next;
-        });
+        if (!root.children) root.children = [];
+        root.children.push(newGroup);
+
+        hierarchyDataRef.current = next;
+        setHierarchyData(next);
+        setUndoStack(prevStack => [snap, ...prevStack].slice(0, 20));
+        setRedoStack([]);
     };
 
     const handleAddHierarchyRow = (parentId: string, type: 'hang' | 'mok' | 'semok' | 'detail') => {
@@ -2587,43 +2707,43 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             showToast('예산 항목은 최대 3단계(부서 > 항/어미 > 새끼)까지만 추가할 수 있습니다.');
             return;
         }
-        setHierarchyData(prev => {
-            const next = JSON.parse(JSON.stringify(prev));
-            const newItem: BudgetItem = {
-                id: `${type}-${Date.now()}`,
-                name: type === 'hang' ? '새 항' : type === 'mok' ? '새 목' : '새 세목',
-                amount: 0,
-                type,
-                children: []
-            };
+        const snap = captureCurrentEditSnapshot('Add Row');
+        const next = JSON.parse(JSON.stringify(hierarchyDataRef.current));
+        const newItem: BudgetItem = {
+            id: `${type}-${Date.now()}`,
+            name: type === 'hang' ? '새 항' : type === 'mok' ? '새 목' : '새 세목',
+            amount: 0,
+            type,
+            children: []
+        };
 
-            const addToParent = (items: BudgetItem[]): boolean => {
-                for (let i = 0; i < items.length; i++) {
-                    if (items[i].id === parentId) {
-                        if (items[i].type === 'semok' || items[i].type === 'detail') return false;
-                        if (!items[i].children) items[i].children = [];
-                        items[i].children!.push(newItem);
-                        return true;
-                    }
-                    if (items[i].children && addToParent(items[i].children!)) return true;
+        const addToParent = (items: BudgetItem[]): boolean => {
+            for (let i = 0; i < items.length; i++) {
+                if (items[i].id === parentId) {
+                    if (items[i].type === 'semok' || items[i].type === 'detail') return false;
+                    if (!items[i].children) items[i].children = [];
+                    items[i].children!.push(newItem);
+                    return true;
                 }
-                return false;
-            };
-
-            let added = false;
-            if (parentId === 'root') {
-                newItem.type = 'root';
-                next.push(newItem);
-                added = true;
-            } else {
-                added = addToParent(next);
+                if (items[i].children && addToParent(items[i].children!)) return true;
             }
-            if (!added) return prev;
+            return false;
+        };
 
-            setUndoStack(prevStack => [{ action: 'Add Row', data: prev, timestamp: Date.now() }, ...prevStack].slice(0, 20));
-            setRedoStack([]);
-            return next;
-        });
+        let added = false;
+        if (parentId === 'root') {
+            newItem.type = 'root';
+            next.push(newItem);
+            added = true;
+        } else {
+            added = addToParent(next);
+        }
+        if (!added) return;
+
+        hierarchyDataRef.current = next;
+        setHierarchyData(next);
+        setUndoStack(prevStack => [snap, ...prevStack].slice(0, 20));
+        setRedoStack([]);
     };
 
     const findHierarchyNode = (items: BudgetItem[], targetId: string): BudgetItem | null => {
@@ -2641,26 +2761,40 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         if (id.startsWith('loose-')) {
             if (field === 'name') {
                 const deptId = id.replace('loose-', '');
-                setCustomGroupNames(prev => ({ ...prev, [deptId]: value }));
-                
-                if (apiClient.isAvailable()) {
+                if (customGroupNamesRef.current[deptId] === value) return;
+                if (isHierarchyEditMode) {
+                    const snap = captureCurrentEditSnapshot('Rename Loose Group');
+                    setUndoStack(prev => [snap, ...prev].slice(0, 20));
+                    setRedoStack([]);
+                }
+                const nextGroupNames = { ...customGroupNamesRef.current, [deptId]: value };
+                customGroupNamesRef.current = nextGroupNames;
+                setCustomGroupNames(nextGroupNames);
+
+                if (!isHierarchyEditMode && apiClient.isAvailable()) {
                     apiClient.saveBudgetMetadata({
                         uploadDate: uploadDate?.split(' (')[0] || new Date().toLocaleString('ko-KR'),
                         uploader: currentUser.name,
                         recordCount: countTotalBudgetRecords(transactions, budgetPlansRef.current, unloadedTransactionCount),
-                        customEmojis: JSON.stringify(customEmojis),
-                        customGroupNames: JSON.stringify({ ...customGroupNames, [deptId]: value })
+                        customEmojis: JSON.stringify(customEmojisRef.current),
+                        customGroupNames: JSON.stringify(nextGroupNames)
                     }).catch(err => console.error('Failed to save custom group name', err));
                 }
             }
             return;
         }
 
+        const currentTree = hierarchyDataRef.current;
+        const targetNode = findHierarchyNode(currentTree, id);
+        if (!targetNode) return;
+
         if (field === 'name') {
             const newName = String(value || '').trim();
-            const targetNode = findHierarchyNode(hierarchyData, id);
-            const deptRoot = findDepartmentOfNode(hierarchyData, id);
-            if (targetNode && deptRoot && newName && newName !== targetNode.name) {
+            if (!newName || newName === targetNode.name) return;
+
+            const snap = captureCurrentEditSnapshot('Rename Item');
+            const deptRoot = findDepartmentOfNode(currentTree, id);
+            if (deptRoot) {
                 const isRootRename = targetNode.type === 'root';
                 const isItemRename = targetNode.type !== 'root' && targetNode.type !== 'hang';
                 if (isRootRename || isItemRename) {
@@ -2682,70 +2816,96 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         }
                     );
                     if (migration.changed) {
-                        setBudgetPlans(migration.plans);
                         budgetPlansRef.current = migration.plans;
-                        safeLocalStorage.setItem('budget_plans', JSON.stringify(migration.plans));
-                        if (apiClient.isAvailable()) {
-                            apiClient.saveBudgetPlans(migration.plans).catch(err => console.error('Failed to migrate renamed budget plans', err));
+                        setBudgetPlans(migration.plans);
+                        if (!isHierarchyEditMode) {
+                            safeLocalStorage.setItem('budget_plans', JSON.stringify(migration.plans));
+                            if (apiClient.isAvailable()) {
+                                apiClient.saveBudgetPlans(migration.plans).catch(err => console.error('Failed to migrate renamed budget plans', err));
+                            }
                         }
                     }
                 }
             }
-        }
 
-        setHierarchyData(prev => {
-            const next = JSON.parse(JSON.stringify(prev));
-            const updateInItems = (items: BudgetItem[]): boolean => {
+            const next = JSON.parse(JSON.stringify(currentTree));
+            const updateNameInItems = (items: BudgetItem[]): boolean => {
                 for (let i = 0; i < items.length; i++) {
                     if (items[i].id === id) {
-                        (items[i] as any)[field] = value;
-                        if (field === 'name') {
-                            items[i].originalName = value;
-                        }
+                        items[i].name = newName;
+                        items[i].originalName = newName;
                         return true;
                     }
-                    if (items[i].children && updateInItems(items[i].children!)) return true;
+                    if (items[i].children && updateNameInItems(items[i].children!)) return true;
                 }
                 return false;
             };
-            updateInItems(next);
-            return next;
-        });
+            updateNameInItems(next);
+            hierarchyDataRef.current = next;
+            setHierarchyData(next);
+            setUndoStack(prevStack => [snap, ...prevStack].slice(0, 20));
+            setRedoStack([]);
+            return;
+        }
+
+        if ((targetNode as any)[field] === value) return;
+        const snap = isHierarchyEditMode ? captureCurrentEditSnapshot(`Update ${String(field)}`) : null;
+        const next = JSON.parse(JSON.stringify(currentTree));
+        const updateInItems = (items: BudgetItem[]): boolean => {
+            for (let i = 0; i < items.length; i++) {
+                if (items[i].id === id) {
+                    (items[i] as any)[field] = value;
+                    return true;
+                }
+                if (items[i].children && updateInItems(items[i].children!)) return true;
+            }
+            return false;
+        };
+        updateInItems(next);
+        hierarchyDataRef.current = next;
+        setHierarchyData(next);
+        if (snap) {
+            setUndoStack(prevStack => [snap, ...prevStack].slice(0, 20));
+            setRedoStack([]);
+        }
     };
 
     const handleDeleteHierarchyItem = (id: string) => {
         if (!window.confirm('정말 삭제하시겠습니까? 관련 하위 항목도 모두 삭제됩니다.')) return;
-        setHierarchyData(prev => {
-            const next = JSON.parse(JSON.stringify(prev));
-            const deleteFromItems = (items: BudgetItem[]): boolean => {
-                for (let i = 0; i < items.length; i++) {
-                    if (items[i].id === id) {
-                        items.splice(i, 1);
-                        return true;
-                    }
-                    if (items[i].children && deleteFromItems(items[i].children!)) return true;
+        const snap = captureCurrentEditSnapshot('Delete Item');
+        const next = JSON.parse(JSON.stringify(hierarchyDataRef.current));
+        const deleteFromItems = (items: BudgetItem[]): boolean => {
+            for (let i = 0; i < items.length; i++) {
+                if (items[i].id === id) {
+                    items.splice(i, 1);
+                    return true;
                 }
-                return false;
-            };
-            deleteFromItems(next);
-            setUndoStack(prevStack => [{ action: 'Delete Item', data: prev, timestamp: Date.now() }, ...prevStack].slice(0, 20));
-            return next;
-        });
+                if (items[i].children && deleteFromItems(items[i].children!)) return true;
+            }
+            return false;
+        };
+        if (!deleteFromItems(next)) return;
+        hierarchyDataRef.current = next;
+        setHierarchyData(next);
+        setUndoStack(prevStack => [snap, ...prevStack].slice(0, 20));
+        setRedoStack([]);
     };
 
     const handleUndo = () => {
         if (undoStack.length === 0) return;
         const [last, ...rest] = undoStack;
-        setRedoStack(prev => [{ action: last.action, data: hierarchyData, timestamp: Date.now() }, ...prev]);
-        setHierarchyData(last.data);
+        const currentSnap = captureCurrentEditSnapshot(last.action);
+        setRedoStack(prev => [currentSnap, ...prev]);
+        restoreEditSnapshot(last);
         setUndoStack(rest);
     };
 
     const handleRedo = () => {
         if (redoStack.length === 0) return;
         const [last, ...rest] = redoStack;
-        setUndoStack(prev => [{ action: last.action, data: hierarchyData, timestamp: Date.now() }, ...prev]);
-        setHierarchyData(last.data);
+        const currentSnap = captureCurrentEditSnapshot(last.action);
+        setUndoStack(prev => [currentSnap, ...prev]);
+        restoreEditSnapshot(last);
         setRedoStack(rest);
     };
     const handleHierarchyDragStart = (e: React.DragEvent, id: string) => {
@@ -2790,12 +2950,14 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         const sourceId = e.dataTransfer.getData('text/plain');
         if (!sourceId || sourceId === targetId) return;
 
-        const oldDeptRoot = findDepartmentOfNode(hierarchyData, sourceId);
-        const movedSubtreeBefore = findHierarchyNode(hierarchyData, sourceId);
-        const result = moveNode(hierarchyData, sourceId, targetId, position);
+        const currentTree = hierarchyDataRef.current;
+        const oldDeptRoot = findDepartmentOfNode(currentTree, sourceId);
+        const movedSubtreeBefore = findHierarchyNode(currentTree, sourceId);
+        const result = moveNode(currentTree, sourceId, targetId, position);
         showToast(result.message);
         if (!result.ok) return;
 
+        const snap = captureCurrentEditSnapshot('Move Item');
         const newDeptRoot = findDepartmentOfNode(result.tree, sourceId);
         if (
             oldDeptRoot &&
@@ -2828,31 +2990,63 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 }
             }
             if (anyPlanChanged) {
-                setBudgetPlans(workingPlans);
                 budgetPlansRef.current = workingPlans;
-                safeLocalStorage.setItem('budget_plans', JSON.stringify(workingPlans));
-                if (apiClient.isAvailable()) {
-                    apiClient.saveBudgetPlans(workingPlans).catch(err => console.error('Failed to migrate moved budget plans', err));
-                }
+                setBudgetPlans(workingPlans);
             }
         }
 
+        hierarchyDataRef.current = result.tree;
         setHierarchyData(result.tree);
-        setUndoStack(ps => [{ action: 'Move Item', data: hierarchyData, timestamp: Date.now() }, ...ps].slice(0, 20));
-        safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(result.tree));
-
-        if (apiClient.isAvailable() && treeReadyYear !== selectedYear) {
-            showToast(`${selectedYear}년 예산 구조를 아직 불러오지 못해 이동을 저장하지 못했습니다. 새로고침해 주세요.`);
-        } else if (apiClient.isAvailable()) {
-            apiClient.saveBudgetHierarchy(result.tree, selectedYear).catch(err => {
-                console.error('Sync failed:', err);
-                showToast('서버 저장 중 오류가 발생했습니다.');
-            });
-        }
+        setUndoStack(ps => [snap, ...ps].slice(0, 20));
+        setRedoStack([]);
     };
 
     const handleAmountCommit = (row: { id: string, dept: string, originalName: string, hasPlan: boolean }, amount: number) => {
         const isLegacyYear = selectedYear === LEGACY_PLAN_YEAR;
+        if (isHierarchyEditMode) {
+            const snap = captureCurrentEditSnapshot('Edit Amount');
+            if (isLegacyYear) {
+                const nextTree = JSON.parse(JSON.stringify(hierarchyDataRef.current));
+                const updateAmt = (items: BudgetItem[]): boolean => {
+                    for (let i = 0; i < items.length; i++) {
+                        if (items[i].id === row.id) {
+                            items[i].amount = amount;
+                            return true;
+                        }
+                        if (items[i].children && updateAmt(items[i].children!)) return true;
+                    }
+                    return false;
+                };
+                updateAmt(nextTree);
+                hierarchyDataRef.current = nextTree;
+                setHierarchyData(nextTree);
+            }
+            if (row.hasPlan || !isLegacyYear) {
+                const key = resolvePlanKey(budgetPlansRef.current, selectedYear, row.dept, row.originalName);
+                const currentPlan = budgetPlansRef.current[key] || {
+                    department: row.dept,
+                    budgetItem: row.originalName,
+                    categoryGroup: '미지정',
+                    source: '',
+                    category1: '',
+                    projectName: '',
+                    category2: row.originalName,
+                    budgetAmount: 0,
+                    manualEntries: [],
+                    order: 0,
+                    year: selectedYear,
+                };
+                const nextPlans = {
+                    ...budgetPlansRef.current,
+                    [key]: { ...currentPlan, year: selectedYear, budgetAmount: amount },
+                };
+                budgetPlansRef.current = nextPlans;
+                setBudgetPlans(nextPlans);
+            }
+            setUndoStack(ps => [snap, ...ps].slice(0, 20));
+            setRedoStack([]);
+            return;
+        }
         if (isLegacyYear) handleUpdateHierarchyItem(row.id, 'amount', amount);
         if (row.hasPlan || !isLegacyYear) {
             saveBudgetPlan(selectedYear, row.dept, row.originalName, 'budgetAmount', amount).catch(() => {});
@@ -4193,7 +4387,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                         <div className={`w-2 h-2 rounded-full ${isHierarchyEditMode ? 'bg-green-500 animate-pulse' : 'bg-gray-300'}`} />
                                         <span className="text-xs font-bold text-gray-600">계층 편집 모드</span>
                                         <button
-                                            onClick={() => setIsHierarchyEditMode(!isHierarchyEditMode)}
+                                            data-testid="toggle-hierarchy-edit-mode"
+                                            onClick={() => (isHierarchyEditMode ? handleCancelHierarchyEdit() : enterHierarchyEditMode())}
                                             className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none ${isHierarchyEditMode ? 'bg-black' : 'bg-gray-200'}`}
                                         >
                                             <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${isHierarchyEditMode ? 'translate-x-5' : 'translate-x-0.5'}`} />
@@ -4212,13 +4407,23 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                             <HButton variant="primary" onClick={handleSaveHierarchy} className="ml-2">
                                                 <Save size={14} /> 저장
                                             </HButton>
+                                            <HButton variant="secondary" onClick={handleCancelHierarchyEdit}>
+                                                취소
+                                            </HButton>
                                             <div className="h-6 w-[1px] bg-gray-200 mx-1" />
                                             <HButton 
                                                 variant="ghost" 
-                                                onClick={() => setItemSelectionModal({ 
-                                                    isOpen: true, 
-                                                    department: filter.department?.[0] || '공통' 
-                                                })} 
+                                                onClick={() => {
+                                                    if (isHierarchyEditMode) {
+                                                        const snap = captureCurrentEditSnapshot('Select Budget Items');
+                                                        setUndoStack(prev => [snap, ...prev].slice(0, 20));
+                                                        setRedoStack([]);
+                                                    }
+                                                    setItemSelectionModal({ 
+                                                        isOpen: true, 
+                                                        department: filter.department?.[0] || '공통' 
+                                                    });
+                                                }} 
                                                 title={docLabels.importFromHistoryTitle}
                                             >
                                                 <Settings size={14} />
@@ -5196,17 +5401,21 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 syncHierarchyWithPlans(
                                     Object.fromEntries(yearPlansEntries),
                                     new Set(normalizedHidden),
-                                    true
+                                    !isHierarchyEditMode
                                 );
 
-                                safeLocalStorage.setItem('budget_plans', JSON.stringify(normalizedPlans));
                                 safeLocalStorage.setItem('budget_hidden_items', JSON.stringify(normalizedHidden));
-                                if (apiClient.isAvailable()) {
-                                    apiClient.saveBudgetPlans(normalizedPlans).then(() => {
-                                        if (notifySaved) showToast('저장되었습니다.');
-                                    }).catch(console.error);
+                                if (!isHierarchyEditMode) {
+                                    safeLocalStorage.setItem('budget_plans', JSON.stringify(normalizedPlans));
+                                    if (apiClient.isAvailable()) {
+                                        apiClient.saveBudgetPlans(normalizedPlans).then(() => {
+                                            if (notifySaved) showToast('저장되었습니다.');
+                                        }).catch(console.error);
+                                    } else if (notifySaved) {
+                                        showToast('저장되었습니다 (로컬).');
+                                    }
                                 } else if (notifySaved) {
-                                    showToast('저장되었습니다 (로컬).');
+                                    showToast('편집 중인 과목 목록에 반영되었습니다. [저장]을 누르면 확정됩니다.');
                                 }
                                 setItemSelectionModal(null);
                             };
@@ -5316,7 +5525,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                     }
 
                                                                     budgetPlansRef.current = nextPlans;
-                                                                    safeLocalStorage.setItem('budget_plans', JSON.stringify(nextPlans));
+                                                                    if (!isHierarchyEditMode) {
+                                                                        safeLocalStorage.setItem('budget_plans', JSON.stringify(nextPlans));
+                                                                    }
                                                                     return nextPlans;
                                                                 });
 

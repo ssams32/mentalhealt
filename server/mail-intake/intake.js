@@ -1,16 +1,30 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { simpleParser } from 'mailparser';
 import { mailKeyFor } from './mailStore.js';
 import { findPasswordCandidates } from './passwordCandidates.js';
 import { describeMailError } from './mailSource.js';
+import { maskSensitiveMailText, maskSensitiveEmlBuffer } from './emlMasker.js';
 
 export const MAX_ATTEMPTS = 3;
 const DEFAULT_PARSE_TIMEOUT_MS = 2 * 60 * 1000;
+export const DEFAULT_SOURCE_FETCH_TIMEOUT_MS = 2 * 60 * 1000;
 const MAX_ANALYSED_BYTES = 25 * 1024 * 1024;
 const ORIGINAL = 'message.eml';
 
 const sha256 = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
+
+export function resolveValidIsoDate(...candidates) {
+    for (const candidate of candidates) {
+        if (candidate === null || candidate === undefined || candidate === '') continue;
+        const d = candidate instanceof Date ? candidate : new Date(candidate);
+        if (!Number.isNaN(d.getTime())) {
+            return d.toISOString();
+        }
+    }
+    return new Date().toISOString();
+}
 
 function storedNameFor(index, fileName) {
     const ext = path.extname(fileName || '').toLowerCase();
@@ -35,7 +49,17 @@ function withTimeout(startTask, ms) {
     return Promise.race([startTask(controller.signal), timeout]).finally(() => clearTimeout(timer));
 }
 
-async function saveNewMail(raw, store, provider) {
+function withSourceTimeout(promise, ms) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+            reject(Object.assign(new Error(`source fetch timeout after ${ms}ms`), { code: 'ETIMEDOUT' }));
+        }, ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function saveNewMail(raw, store, provider, fallbackReceivedAt) {
     const mail = await simpleParser(raw);
     const messageId = mail.messageId?.replace(/^<|>$/g, '') || `sha256:${sha256(raw)}`;
     const mailKey = mailKeyFor(messageId);
@@ -45,7 +69,7 @@ async function saveNewMail(raw, store, provider) {
         mailKey,
         messageId,
         provider,
-        receivedAt: (mail.date ?? new Date()).toISOString(),
+        receivedAt: resolveValidIsoDate(mail.date, fallbackReceivedAt, new Date()),
         from: mail.from?.text ?? '',
         subject: mail.subject ?? '',
         status: 'new',
@@ -135,6 +159,27 @@ async function analyse(record, { store, parse, parseTimeoutMs }) {
     return { attachments, bodyFile: 'body.txt', status: needsReview ? 'needs_review' : 'parsed' };
 }
 
+function sanitizeStoredMailFiles(store, mailKey) {
+    try {
+        const emlPath = store.filePath(mailKey, ORIGINAL);
+        if (fs.existsSync(emlPath)) {
+            const rawEml = fs.readFileSync(emlPath);
+            const maskedEml = maskSensitiveEmlBuffer(rawEml);
+            if (!maskedEml.equals(rawEml)) {
+                store.writeFile(mailKey, ORIGINAL, maskedEml);
+            }
+        }
+        const bodyPath = store.filePath(mailKey, 'body.txt');
+        if (fs.existsSync(bodyPath)) {
+            const rawBody = fs.readFileSync(bodyPath, 'utf8');
+            const maskedBody = maskSensitiveMailText(rawBody);
+            if (maskedBody !== rawBody) {
+                store.writeFile(mailKey, 'body.txt', maskedBody);
+            }
+        }
+    } catch {}
+}
+
 async function queueAfterLastFailure(record, { queue, store, logger }) {
     try {
         const queued = await queue.enqueue(record);
@@ -145,24 +190,55 @@ async function queueAfterLastFailure(record, { queue, store, logger }) {
         await store.upsert({ ...record, pendingId: queued.pendingId });
     } catch {
         logger.error(`[mail-intake] mail ${record.mailKey} could not be queued for review`);
+    } finally {
+        sanitizeStoredMailFiles(store, record.mailKey);
     }
 }
 
-/**
- * One intake cycle: save mail each source (one per mail account) has not given before, then analyse every mail that is new
- * or failed fewer than MAX_ATTEMPTS times and hand it to the review queue. Failed mail is retried
- * from the saved original, so the mailbox is never read twice for it; after the last attempt it is
- * queued anyway so staff see it. An account that cannot be read is reported in `sourceErrors`
- * without stopping the others. Logs carry only counts, codes and hashed mail keys.
- */
-export async function runMailCycle({ sources, store, parse, queue, logger = console, parseTimeoutMs = DEFAULT_PARSE_TIMEOUT_MS }) {
+export async function runMailCycle({
+    sources,
+    store,
+    parse,
+    queue,
+    logger = console,
+    parseTimeoutMs = DEFAULT_PARSE_TIMEOUT_MS,
+    sourceTimeoutMs = DEFAULT_SOURCE_FETCH_TIMEOUT_MS,
+}) {
     const summary = { fetched: 0, processed: 0, skipped: 0, failed: 0, sourceErrors: {} };
     for (const source of sources) {
         try {
-            const { messages, cursor } = await source.fetchNew(store.cursor(source.id));
+            const { messages, cursor } = await withSourceTimeout(source.fetchNew(store.cursor(source.id)), sourceTimeoutMs);
             summary.fetched += messages.length;
-            for (const { raw } of messages) {
-                if (!(await saveNewMail(raw, store, source.id))) summary.skipped += 1;
+            for (const msg of messages) {
+                try {
+                    if (!(await saveNewMail(msg?.raw, store, source.id, msg?.receivedAt))) summary.skipped += 1;
+                } catch {
+                    const fallbackBuf = Buffer.isBuffer(msg?.raw) ? msg.raw : Buffer.from(String(msg?.raw ?? ''));
+                    const fallbackId = `sha256:${sha256(fallbackBuf)}`;
+                    const fallbackKey = mailKeyFor(fallbackId);
+                    if (!store.find(fallbackKey)) {
+                        store.writeFile(fallbackKey, ORIGINAL, fallbackBuf);
+                        const poisonRecord = {
+                            mailKey: fallbackKey,
+                            messageId: fallbackId,
+                            provider: source.id,
+                            receivedAt: resolveValidIsoDate(msg?.receivedAt, new Date()),
+                            from: '',
+                            subject: '',
+                            status: 'failed',
+                            attempts: MAX_ATTEMPTS,
+                            error: 'MAIL_PARSE_FAILED',
+                            attachments: [],
+                            createdAt: new Date().toISOString(),
+                        };
+                        await store.upsert(poisonRecord);
+                        await queueAfterLastFailure(poisonRecord, { queue, store, logger });
+                        summary.failed += 1;
+                        logger.warn(`[mail-intake] ${source.id} isolated unreadable raw mail ${fallbackKey}`);
+                    } else {
+                        summary.skipped += 1;
+                    }
+                }
             }
             await store.saveCursor(source.id, cursor);
         } catch (err) {
@@ -178,6 +254,7 @@ export async function runMailCycle({ sources, store, parse, queue, logger = cons
         try {
             const analysed = { ...record, ...(await analyse(record, { store, parse, parseTimeoutMs })), attempts, error: null, updatedAt };
             const queued = await queue.enqueue(analysed);
+            sanitizeStoredMailFiles(store, record.mailKey);
             if (queued?.notReferral) {
                 await store.upsert({ ...analysed, status: 'not_referral', pendingId: null });
             } else {

@@ -19,14 +19,18 @@ fi
 mkdir -p "$TARGET_DIR"
 
 cd "$PROJECT_ROOT"
-echo "🛠️ 최신 프론트엔드 코드 빌드 중 (npm run build:local)..."
-npm run build:local
+if [ "${SKIP_BUILD:-0}" != "1" ]; then
+    echo "🛠️ 최신 프론트엔드 코드 빌드 중 (npm run build:local)..."
+    npm run build:local
+fi
 
 mkdir -p "$TARGET_DIR/dist"
 mkdir -p "$TARGET_DIR/app/data"
 mkdir -p "$TARGET_DIR/attachments"
 
-if [ -d "dist-local" ]; then
+if [ -n "${DIST_SOURCE_DIR:-}" ] && [ -d "$DIST_SOURCE_DIR" ]; then
+    cp -R "$DIST_SOURCE_DIR"/* "$TARGET_DIR/dist/"
+elif [ -d "dist-local" ]; then
     cp -R dist-local/* "$TARGET_DIR/dist/"
 elif [ -d "dist" ]; then
     cp -R dist/* "$TARGET_DIR/dist/"
@@ -36,6 +40,7 @@ else
 fi
 
 cp -R server "$TARGET_DIR/server"
+cp -R shared "$TARGET_DIR/shared"
 cp server.js "$TARGET_DIR/server.js"
 cp package.json "$TARGET_DIR/package.json"
 cp package-lock.json "$TARGET_DIR/package-lock.json"
