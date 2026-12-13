@@ -213,7 +213,7 @@ describe('createReferralQueue', () => {
         assert.equal(data.tables.PendingReferrals[0].mail.files[0].locked, true);
     });
 
-    it('queues a noreply mail with a locked attachment — unreadable attachment beats the noreply skip', async () => {
+    it('queues a noreply mail with a locked attachment when an explicit referral signal is present', async () => {
         store.writeFile('nr_locked01', 'message.eml', 'RAW NR LOCKED');
         store.writeFile('nr_locked01', 'body.txt', '첨부파일 확인 부탁드립니다.');
         store.writeFile('nr_locked01', 'attachment-1.pdf', 'LOCKED PDF');

@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.6';
+export const APP_VERSION = '3.4.7';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-14',
+        changes: [
+            '구글 같은 자동 발송 행정 메일이 의뢰 검토함에 섞여 들어오던 문제를 고쳤습니다. 의뢰 신호가 없는 자동 발송 메일은 첨부를 못 읽어도 가져오지 않고, 이미 쌓인 행정 메일은 서버 시작 때 자동으로 정리합니다. 병원 팩스 의뢰와 암호 잠긴 공문, 손글씨 스캔 의뢰서는 그대로 보입니다.',
+        ],
+    },
+    {
+        version: '3.4.6',
         date: '2026-12-13',
         changes: [
             '코드 전체 검수에서 나온 치명적 결함 6건을 고쳤습니다. 자살시도자 담당 범위 설정이 서버와 홈 검토함·메뉴까지 실제로 적용되고, MHIS 채우기와 설문 결과지 조회에 권한·경로 검사를 걸었습니다.',

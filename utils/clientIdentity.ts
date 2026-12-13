@@ -247,31 +247,92 @@ export function findSuspectedDuplicateMatches<T extends ClientLike>(
     return existingRecords.filter(record => getSuspectedDuplicateGroupKey(record) === targetKey);
 }
 
+const NO_REPLY_MAIL_TOKEN_RE = /(?:^|[^a-z])(?:no[-_.]?reply|do[-_.]?not[-_.]?reply)(?:$|[^a-z])/i;
+const MAIL_REFERRAL_SIGNAL_RE = /의뢰|협진|연계|팩스|fax/i;
+const DOCUMENT_ATTACHMENT_FORMAT_RE = /^(?:hwpx?|pdf|png|jpe?g|gif|webp|bmp|tiff?)$/i;
+const DOCUMENT_ATTACHMENT_EXT_RE = /\.(?:hwpx?|pdf|png|jpe?g|gif|webp|bmp|tiff?)(?:$|[?#])/i;
+const DOCUMENT_ATTACHMENT_MIME_RE =
+    /^(?:application\/(?:pdf|x-hwp|haansofthwp|vnd\.hancom\.hwp|vnd\.hancom\.hwpx|hwp\+zip|x-hwpx)|image\/(?:jpe?g|png|gif|webp|bmp|x-?tiff?))$/i;
+
+export function isNoReplyMailSender(from: unknown): boolean {
+    if (typeof from !== 'string' || from.length === 0) return false;
+    const addresses = from.match(/[^\s<>,"'();:]+@[^\s<>,"'();:]+/g);
+    if (!addresses) return false;
+    return addresses.some((address) => {
+        const [local, domain = ''] = address.split('@');
+        return NO_REPLY_MAIL_TOKEN_RE.test(local) || NO_REPLY_MAIL_TOKEN_RE.test(domain);
+    });
+}
+
 export function shouldDisplayUnnamedMailReferral(incoming: any): boolean {
     if (!incoming || typeof incoming !== 'object') return false;
     if (incoming.source !== 'mail') return false;
     if (incoming.dismissedAt || incoming.status === 'completed' || incoming.registeredAt || incoming.registeredReferralId) {
         return false;
     }
+    if (incoming.restoredAt || incoming.restoredBy) {
+        return true;
+    }
 
     const mailFiles: any[] = Array.isArray(incoming.mail?.files) ? incoming.mail.files : [];
     const attachments: any[] = Array.isArray(incoming.attachments) ? incoming.attachments : [];
+
+    const hasPhoneOrBirthDate =
+        String(incoming.phone ?? '').trim().length > 0 ||
+        String(incoming.birthDate ?? '').trim().length > 0;
+
+    const subject = String(incoming.mail?.subject ?? incoming.subject ?? '');
+    const hasReferralSignal =
+        MAIL_REFERRAL_SIGNAL_RE.test(subject) ||
+        mailFiles.some((f) => MAIL_REFERRAL_SIGNAL_RE.test(String(f?.name ?? f?.fileName ?? ''))) ||
+        attachments.some((a) => MAIL_REFERRAL_SIGNAL_RE.test(String(a?.name ?? a?.fileName ?? '')));
+
+    if (isNoReplyMailSender(incoming.mail?.from ?? incoming.from) && !hasReferralSignal && !hasPhoneOrBirthDate) {
+        return false;
+    }
 
     const hasLockedAttachment =
         incoming.locked === true ||
         mailFiles.some((f) => f?.locked === true) ||
         attachments.some((a) => a?.locked === true);
 
-    const requiresManualReview =
+    const attachmentTypeByName = new Map<string, string>();
+    for (const att of attachments) {
+        const attName = String(att?.name ?? att?.fileName ?? '').trim();
+        const attType = String(att?.type ?? att?.contentType ?? '').trim();
+        if (attName && attType && !attachmentTypeByName.has(attName)) {
+            attachmentTypeByName.set(attName, attType);
+        }
+    }
+
+    const isDocumentEntry = (entry: any): boolean => {
+        if (!entry || typeof entry !== 'object') return false;
+        const format = String(entry.format ?? '').trim();
+        const name = String(entry.name ?? entry.fileName ?? '').trim();
+        const url = String(entry.url ?? '').trim();
+        const mime = String(entry.type ?? entry.contentType ?? (name ? attachmentTypeByName.get(name) ?? '' : '')).trim();
+        return (
+            DOCUMENT_ATTACHMENT_FORMAT_RE.test(format) ||
+            DOCUMENT_ATTACHMENT_EXT_RE.test(name) ||
+            DOCUMENT_ATTACHMENT_EXT_RE.test(url) ||
+            DOCUMENT_ATTACHMENT_MIME_RE.test(mime)
+        );
+    };
+
+    const isManualReviewEntry = (entry: any): boolean =>
+        Boolean(entry && typeof entry === 'object') &&
+        (entry.needsManualReview === true || entry.analysed === false || Boolean(entry.error));
+
+    const hasDocumentAttachment = mailFiles.some(isDocumentEntry) || attachments.some(isDocumentEntry);
+    const hasTopLevelManualReview =
         incoming.needsManualReview === true ||
         incoming.mail?.needsManualReview === true ||
-        incoming.mail?.failed === true ||
-        mailFiles.some((f) => f?.needsManualReview === true || f?.analysed === false || Boolean(f?.error)) ||
-        attachments.some((a) => a?.needsManualReview === true);
+        incoming.mail?.failed === true;
 
-    const hasPhoneOrBirthDate =
-        String(incoming.phone ?? '').trim().length > 0 ||
-        String(incoming.birthDate ?? '').trim().length > 0;
+    const requiresDocumentManualReview =
+        mailFiles.some((f) => isDocumentEntry(f) && isManualReviewEntry(f)) ||
+        attachments.some((a) => isDocumentEntry(a) && isManualReviewEntry(a)) ||
+        (hasTopLevelManualReview && hasDocumentAttachment);
 
-    return hasLockedAttachment || requiresManualReview || hasPhoneOrBirthDate;
+    return hasLockedAttachment || requiresDocumentManualReview || hasPhoneOrBirthDate;
 }

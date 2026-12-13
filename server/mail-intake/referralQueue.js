@@ -30,18 +30,20 @@ export function isNoReplySender(from) {
     });
 }
 
-export function hasReferralContent(fields) {
-    return PERSON_FIELDS.some((key) => {
-        const value = fields?.[key];
-        return typeof value === 'string' ? value.trim().length > 0 : value !== undefined && value !== null;
-    });
+function hasNonEmptyValue(value) {
+    return typeof value === 'string' ? value.trim().length > 0 : value !== undefined && value !== null;
 }
 
-function hasExplicitReferralSignal(record, fields) {
-    if (fields?.name || fields?.birthDate || fields?.reason || fields?.agency) return true;
-    if (REFERRAL_SIGNAL_PATTERN.test(String(record?.subject || ''))) return true;
-    if ((record?.attachments || []).some(att => REFERRAL_SIGNAL_PATTERN.test(String(att?.fileName || '')))) return true;
-    return false;
+export function hasReferralContent(fields) {
+    return PERSON_FIELDS.some((key) => hasNonEmptyValue(fields?.[key]));
+}
+
+const EXPLICIT_SIGNAL_FIELDS = ['name', 'birthDate', 'reason', 'agency'];
+
+function hasExplicitReferralSignal({ subject = '', fileNames = [], fields = null } = {}) {
+    if (EXPLICIT_SIGNAL_FIELDS.some((key) => hasNonEmptyValue(fields?.[key]))) return true;
+    if (REFERRAL_SIGNAL_PATTERN.test(String(subject || ''))) return true;
+    return fileNames.some((fileName) => REFERRAL_SIGNAL_PATTERN.test(String(fileName || '')));
 }
 
 function hasUnreadableAttachment(attachments = []) {
@@ -106,11 +108,12 @@ export function createReferralQueue({ getData, persistData, attachmentsDir, stor
         const suicideMatch = matchSuicideKeywords({ subject: record.subject, documents });
         const isSuicideCandidate = suicideMatch.matched;
         const { fields, evidence, needsCheck } = extractReferral({ documents, receivedAt: record.receivedAt });
-        if (record.status !== 'failed' && !hasUnreadableAttachment(record.attachments) && !isSuicideCandidate) {
-            if (!hasReferralContent(fields)) {
+        if (!isSuicideCandidate) {
+            const fileNames = (record.attachments || []).map((att) => att?.fileName);
+            if (isNoReplySender(record.from) && !hasExplicitReferralSignal({ subject: record.subject, fileNames, fields })) {
                 return { pendingId: null, created: false, notReferral: true };
             }
-            if (isNoReplySender(record.from) && !hasExplicitReferralSignal(record, fields)) {
+            if (record.status !== 'failed' && !hasUnreadableAttachment(record.attachments) && !hasReferralContent(fields)) {
                 return { pendingId: null, created: false, notReferral: true };
             }
         }
@@ -169,11 +172,25 @@ export function createReferralQueue({ getData, persistData, attachmentsDir, stor
             let cleaned = 0;
             const nextList = list.map((item) => {
                 if (!item || item.source !== 'mail' || item.dismissedAt) return item;
+                if (item.status === 'completed' || item.registeredAt || item.registeredReferralId) return item;
                 if (item.restoredAt || item.restoredBy) return item;
-                if (item.isSuicideCandidate || item.intakeTarget === 'suicide_attempter') return item;
+                if (item.isSuicideCandidate || item.intakeTarget === 'suicide_attempter' || item.mail?.suicideCandidate) return item;
                 if (hasReferralContent(item)) return item;
-                if (item.mail?.failed) return item;
-                if (hasUnreadableAttachment(item.mail?.files || [])) return item;
+                const fileNames = [
+                    ...(item.mail?.files || []).map((f) => f?.name ?? f?.fileName),
+                    ...(item.attachments || []).map((a) => a?.name ?? a?.fileName),
+                ];
+                const isNoReplyWithoutSignal =
+                    isNoReplySender(item.mail?.from ?? item.from) &&
+                    !hasExplicitReferralSignal({
+                        subject: item.mail?.subject ?? item.subject,
+                        fileNames,
+                        fields: item,
+                    });
+                if (!isNoReplyWithoutSignal) {
+                    if (item.mail?.failed) return item;
+                    if (hasUnreadableAttachment(item.mail?.files || [])) return item;
+                }
                 cleaned += 1;
                 return { ...item, dismissedAt: now, dismissedBy: '자동 정리' };
             });
