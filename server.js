@@ -64,6 +64,7 @@ import {
 import { createExternalApiEngine, startExternalApiEngine } from './server/external-api/index.js';
 import { createMailIntake } from './server/mail-intake/index.js';
 import { previewHangulDocument } from './server/mail-intake/documentParser.js';
+import { createBoundedPreviewCache } from './server/mail-intake/previewCache.js';
 import { notifyCriEscalations } from './server/referrals/criEscalation.js';
 import { createIntakeAssignment } from './server/intake-assignment/index.js';
 import { createCaseMeetingReports } from './server/reports/caseMeetingReports.js';
@@ -91,12 +92,18 @@ import { createAssetRouter, createPhotoStore } from './server/assets/index.js';
 import { createSoftwareRouter } from './server/software/softwareRouter.js';
 import { createMhisRouter } from './server/mhis/mhisRouter.js';
 import { inTeam } from './server/referrals/teamFilter.js';
+import {
+    authorizeReferralRead,
+    isOnlineSurveyRecord,
+    isUnregisteredSurveyDraft,
+    resolveStaffIdForAssignee,
+} from './server/referrals/referralAccess.js';
 import { mutatePendingReferrals } from './server/referrals/pendingReferralsMutex.js';
 import { setBranchTeamSource, setOrgSettingsSource } from './server/permissions/canonicalDepartment.js';
 import { TEAM_NAME_FIELDS, renameTeamsIn, teamRenamesOf, renameSettingsFields, renameIntakeAssignmentSettings } from './server/settings/teamRename.js';
 import { withReportGroups, reportGroupsError } from './server/settings/reportGroups.js';
 import { validateNotificationEmail } from './shared/notificationEmail.js';
-import { INVALID_SUICIDE_ASSIGNEE_MESSAGE, isEligibleSuicideAssigneeName } from './shared/suicideAccess.js';
+import { INVALID_SUICIDE_ASSIGNEE_MESSAGE, canViewSuicideOverview, isEligibleSuicideAssigneeName } from './shared/suicideAccess.js';
 import { syncWatchtowerNotifyEnvFile } from './server/settings/watchtowerNotify.js';
 
 
@@ -404,13 +411,13 @@ const createBackup = async (filename, { force = false } = {}) => {
     }
 };
 
-// Queue state for serializing file writes safely
 const fileLocks = {};
+const writeGenerations = {};
 
 const persistData = async (filename, data) => {
     const incomingSnapshot = structuredClone(data);
-    const hasCommitted = Object.prototype.hasOwnProperty.call(committedSnapshots, filename);
-    const rollbackSnapshot = hasCommitted ? structuredClone(committedSnapshots[filename]) : undefined;
+    const generation = (writeGenerations[filename] || 0) + 1;
+    writeGenerations[filename] = generation;
     memoryCache[filename] = data;
 
     if (!fileLocks[filename]) {
@@ -454,7 +461,9 @@ const persistData = async (filename, data) => {
                 JSON.parse(written);
                 await fs.promises.rename(tempPath, filePath);
                 committedSnapshots[filename] = structuredClone(incomingSnapshot);
-                memoryCache[filename] = structuredClone(incomingSnapshot);
+                if (writeGenerations[filename] === generation) {
+                    memoryCache[filename] = structuredClone(incomingSnapshot);
+                }
                 return true;
             } catch (e) {
                 lastErr = e;
@@ -467,11 +476,15 @@ const persistData = async (filename, data) => {
                 }
             }
         }
-        if (hasCommitted) {
-            restoreValueInPlace(data, structuredClone(rollbackSnapshot));
-            memoryCache[filename] = structuredClone(rollbackSnapshot);
-        } else {
-            delete memoryCache[filename];
+        if (writeGenerations[filename] === generation) {
+            const hasCommitted = Object.prototype.hasOwnProperty.call(committedSnapshots, filename);
+            if (hasCommitted) {
+                const rollbackSnapshot = structuredClone(committedSnapshots[filename]);
+                restoreValueInPlace(data, rollbackSnapshot);
+                memoryCache[filename] = structuredClone(committedSnapshots[filename]);
+            } else {
+                delete memoryCache[filename];
+            }
         }
         throw lastErr || new Error(`Failed to persist ${filename} after ${retries} attempts`);
     };
@@ -1126,7 +1139,15 @@ app.use('/api/backup', createBackupRouter({ backupService, requireAdmin }));
 const assetRouter = createAssetRouter({ requireAuth, requireAdmin, getData, persistData, photoStore: createPhotoStore(path.join(ATTACHMENTS_DIR, 'asset-photos')) });
 app.use('/api/assets-v2', assetRouter);
 app.use('/api/software', createSoftwareRouter({ requireAuth, getData, persistData }));
-app.use('/api/mhis', createMhisRouter({ requireAuth, requireAdmin, getData, persistData }));
+app.use('/api/mhis', createMhisRouter({
+    requireAuth,
+    requireAdmin,
+    getData,
+    persistData,
+    getBranchTeam: () => getOrgSettings().subTeamParent,
+    getSurveySubmissions: () => surveyRepository.getSurveySubmissions(),
+    auditLogger: referralAuditLogger,
+}));
 backupService.startAutoBackupTimer();
 
 // Start autonomous background survey synchronization (60s initial delay, 5m cycle)
@@ -1903,15 +1924,6 @@ app.delete('/api/users/:id', requireAuth, async (req, res) => {
     res.json({ success: true });
 });
 
-const isOnlineSurveyRecord = (r) => {
-    if (!r) return false;
-    const src = String(r.source || r.sourceType || '').toUpperCase();
-    return src === 'ONLINE_SURVEY' || Boolean(r.sourceSubmissionId) || Boolean(r.sourceSurveyId);
-};
-
-const isUnregisteredSurveyDraft = (r) => isOnlineSurveyRecord(r)
-    && !r.linkedSurveyId && r.referralStatus !== 'REGISTERED' && r.registrationStatus !== '등록';
-
 app.get('/api/referrals', requireAuth, (req, res) => {
     try {
         let referrals = getData('Referrals', []);
@@ -2017,25 +2029,23 @@ app.get('/api/referrals/:id', requireAuth, (req, res) => {
         if (!target) {
             return res.status(404).json({ success: false, error: 'Referral not found' });
         }
-        if (isUnregisteredSurveyDraft(target)) {
-            const userRole = String(req.auth?.role || req.auth?.userRole || 'user').toLowerCase();
-            if (userRole !== 'admin') {
-                const currentUserId = String(req.auth?.id || req.auth?.userId || '');
-                const hasSurveyPerm = hasOnlineSurveyAccess(req.auth);
-                const linkedSub = surveyRepository.getSurveySubmissions().find(s =>
-                    s && (s.submissionId === target.sourceSubmissionId || s.internalSurveyId === target.sourceSurveyId)
-                );
-                const assigneeId = linkedSub?.assignedUserId || target.assignedStaffId || target.assignedUserId || '';
-                const isAssigned = Boolean(currentUserId && assigneeId && String(assigneeId) === currentUserId);
-                if (!hasSurveyPerm || !isAssigned) {
-                    return res.status(403).json({
-                        error: {
-                            code: 'FORBIDDEN',
-                            message: '미등록 온라인 설문 초안은 설문 권한을 가진 배정 담당자만 조회할 수 있습니다.'
-                        }
-                    });
-                }
-            }
+        const users = getData('Users', []);
+        const actor = users.find(u => u && u.id === req.auth?.id) || req.auth;
+        const access = authorizeReferralRead({
+            actor,
+            referral: target,
+            users,
+            submissions: surveyRepository.getSurveySubmissions(),
+            branchTeam: getOrgSettings().subTeamParent,
+            enforceTeamScope: false,
+        });
+        if (!access.allowed) {
+            return res.status(access.status || 403).json({
+                error: {
+                    code: 'FORBIDDEN',
+                    message: access.message,
+                },
+            });
         }
         res.json(target);
     } catch (err) {
@@ -2118,21 +2128,6 @@ export function scheduleNextRetentionPurge(surveyRepo, auditLogFn) {
 // Schedule automatic 30-day retention purge (Daily at 03:30 Asia/Seoul)
 // Initialized after surveyRepository, surveyAuditLogger, and scheduler declarations are fully evaluated
 scheduleNextRetentionPurge(surveyRepository, surveyAuditLogger);
-
-const resolveStaffIdForAssignee = (assigneeName, users, preferredTeam = '') => {
-    const trimmed = typeof assigneeName === 'string' ? assigneeName.trim() : '';
-    if (!trimmed || !Array.isArray(users)) return null;
-    const candidates = users.filter(u => u && typeof u.name === 'string' && u.name.trim() === trimmed);
-    if (candidates.length === 0) return null;
-    const activeCandidates = candidates.filter(u => (u.status || 'active') === 'active');
-    const pool = activeCandidates.length > 0 ? activeCandidates : candidates;
-    const teamTrimmed = typeof preferredTeam === 'string' ? preferredTeam.trim() : '';
-    if (teamTrimmed) {
-        const teamMatched = pool.find(u => typeof u.team === 'string' && u.team.trim() === teamTrimmed);
-        if (teamMatched?.id) return String(teamMatched.id);
-    }
-    return pool[0]?.id ? String(pool[0].id) : null;
-};
 
 const recentUploadedAttachments = new Map();
 const RECENT_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
@@ -2293,30 +2288,23 @@ function validateAttachmentPath(folder, file) {
 }
 
 const pdfPageCountCache = new Map();
-const hangulPreviewCache = new Map();
 const MAX_HANGUL_PREVIEW_CACHE_ENTRIES = 64;
+const MAX_HANGUL_PREVIEW_CACHE_BYTES = 32 * 1024 * 1024;
+const hangulPreviewCache = createBoundedPreviewCache({
+    maxEntries: MAX_HANGUL_PREVIEW_CACHE_ENTRIES,
+    maxTotalBytes: MAX_HANGUL_PREVIEW_CACHE_BYTES,
+});
 let liteParseModulePromise = null;
 
 async function readHangulPreviewCached(resolvedPath) {
     const stat = await fs.promises.stat(resolvedPath);
     const cacheKey = `${resolvedPath}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
-    if (hangulPreviewCache.has(cacheKey)) {
-        const cachedValue = hangulPreviewCache.get(cacheKey);
-        hangulPreviewCache.delete(cacheKey);
-        hangulPreviewCache.set(cacheKey, cachedValue);
+    const cachedValue = hangulPreviewCache.get(cacheKey);
+    if (cachedValue !== undefined) {
         return { preview: cachedValue, cached: true };
     }
-    const pathPrefix = `${resolvedPath}:`;
-    for (const existingKey of [...hangulPreviewCache.keys()]) {
-        if (existingKey.startsWith(pathPrefix)) {
-            hangulPreviewCache.delete(existingKey);
-        }
-    }
+    hangulPreviewCache.invalidatePrefix(`${resolvedPath}:`);
     const preview = await previewHangulDocument(resolvedPath);
-    if (hangulPreviewCache.size >= MAX_HANGUL_PREVIEW_CACHE_ENTRIES) {
-        const oldestKey = hangulPreviewCache.keys().next().value;
-        if (oldestKey !== undefined) hangulPreviewCache.delete(oldestKey);
-    }
     hangulPreviewCache.set(cacheKey, preview);
     return { preview, cached: false };
 }
@@ -2395,24 +2383,28 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
         } else if (isRawMailOriginal) {
             denialReason = 'MAIL_RAW_ORIGINAL_ADMIN_ONLY';
         } else if (isMailBodyFile) {
-            const targetRecord = connectedReferral || connectedPendingReferral;
-            const explicitAssignedId = String(
-                targetRecord?.assignedStaffId ||
-                targetRecord?.assignedUserId ||
-                targetRecord?.assigneeId ||
-                ''
-            ).trim();
-            const targetTeam = typeof targetRecord?.team === 'string' ? targetRecord.team.trim() : '';
-            const resolvedAssignedId = explicitAssignedId || (
-                resolveStaffIdForAssignee(targetRecord?.assignee, getData('Users', []), targetTeam) || ''
-            );
-            const actorTeam = typeof req.auth?.team === 'string' ? req.auth.team.trim() : '';
-            const isAssignedStaff = Boolean(currentUserId && resolvedAssignedId && resolvedAssignedId === currentUserId);
-            const isAssignedTeamManager = userRole === 'manager' && Boolean(targetTeam && actorTeam && targetTeam === actorTeam);
-            if (isAssignedStaff || isAssignedTeamManager) {
-                isAuthorized = true;
+            if (connectedPendingReferral && isSuicideMailCandidateItem(connectedPendingReferral) && !canAccessSuicideScope(req)) {
+                denialReason = 'SUICIDE_SCOPE_DENIED';
             } else {
-                denialReason = 'MAIL_BODY_ACCESS_RESTRICTED';
+                const targetRecord = connectedReferral || connectedPendingReferral;
+                const explicitAssignedId = String(
+                    targetRecord?.assignedStaffId ||
+                    targetRecord?.assignedUserId ||
+                    targetRecord?.assigneeId ||
+                    ''
+                ).trim();
+                const targetTeam = typeof targetRecord?.team === 'string' ? targetRecord.team.trim() : '';
+                const resolvedAssignedId = explicitAssignedId || (
+                    resolveStaffIdForAssignee(targetRecord?.assignee, getData('Users', []), targetTeam) || ''
+                );
+                const actorTeam = typeof req.auth?.team === 'string' ? req.auth.team.trim() : '';
+                const isAssignedStaff = Boolean(currentUserId && resolvedAssignedId && resolvedAssignedId === currentUserId);
+                const isAssignedTeamManager = userRole === 'manager' && Boolean(targetTeam && actorTeam && targetTeam === actorTeam);
+                if (isAssignedStaff || isAssignedTeamManager) {
+                    isAuthorized = true;
+                } else {
+                    denialReason = 'MAIL_BODY_ACCESS_RESTRICTED';
+                }
             }
         } else if (connectedSurvey || isUnregisteredSurveyDraft(connectedReferral)) {
             const hasSurveyPerm = hasOnlineSurveyAccess(req.auth);
@@ -2429,6 +2421,20 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
                 denialReason = 'SURVEY_ATTACHMENT_PERMISSION_DENIED';
             } else {
                 denialReason = 'SURVEY_ATTACHMENT_NOT_ASSIGNED';
+            }
+        } else if (
+            !connectedReferral &&
+            !connectedUnregistered &&
+            (connectedSuicideAttempter || (connectedPendingReferral && isSuicideMailCandidateItem(connectedPendingReferral)))
+        ) {
+            const actor = resolveActorUser(req);
+            if (
+                canAccessSuicideScope(req) ||
+                (connectedSuicideAttempter && isLegacyAssignedToSuicideRecord(connectedSuicideAttempter, actor))
+            ) {
+                isAuthorized = true;
+            } else {
+                denialReason = 'SUICIDE_SCOPE_DENIED';
             }
         } else if (connectedReferral || connectedPendingReferral || connectedUnregistered || connectedSuicideAttempter) {
             isAuthorized = true;
@@ -2455,7 +2461,13 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
             return res.status(403).json({ error: { code: 'FORBIDDEN', message: '해당 첨부파일에 접근할 권한이 없습니다.' } });
         }
 
-        if (!fs.existsSync(resolvedPath)) {
+        let resolvedStat = null;
+        try {
+            resolvedStat = fs.existsSync(resolvedPath) ? fs.statSync(resolvedPath) : null;
+        } catch {
+            resolvedStat = null;
+        }
+        if (!resolvedStat || !resolvedStat.isFile()) {
             return res.status(404).json({ error: { code: 'NOT_FOUND', message: '첨부파일을 찾을 수 없습니다.' } });
         }
 
@@ -2521,11 +2533,30 @@ app.get('/attachments/:folder/:file', requireAuth, async (req, res) => {
             : (ext === '.webp' ? 'image/webp'
             : (ext === '.bmp' ? 'image/bmp' : 'application/octet-stream')))));
 
-        res.setHeader('Content-Type', mimeType);
-        res.setHeader('Content-Disposition', `${isDownload ? 'attachment' : 'inline'}; filename="${encodeURIComponent(safeFile)}"`);
-        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        fs.createReadStream(resolvedPath).pipe(res);
+        const stream = fs.createReadStream(resolvedPath);
+        stream.on('error', (streamErr) => {
+            if (!res.headersSent) {
+                res.status(500).json({ error: { code: 'ATTACHMENT_ERROR', message: streamErr.message } });
+            } else {
+                res.destroy();
+            }
+        });
+        res.on('close', () => {
+            if (!stream.destroyed) {
+                stream.destroy();
+            }
+        });
+        stream.once('open', () => {
+            if (res.writableEnded || res.destroyed) {
+                stream.destroy();
+                return;
+            }
+            res.setHeader('Content-Type', mimeType);
+            res.setHeader('Content-Disposition', `${isDownload ? 'attachment' : 'inline'}; filename="${encodeURIComponent(safeFile)}"`);
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            stream.pipe(res);
+        });
     } catch (err) {
         res.status(500).json({ error: { code: 'ATTACHMENT_ERROR', message: err.message } });
     }
@@ -3261,9 +3292,67 @@ const handleReferralDelete = async (req, res) => {
 app.delete('/api/referrals/:refNo', requireAuth, requireAdmin, trashLock, handleReferralDelete);
 app.delete('/api/referrals', requireAuth, requireAdmin, trashLock, handleReferralDelete);
 
-// SUICIDE ATTEMPTERS
+const resolveActorUser = (req) => {
+    const authId = String(req.auth?.id || req.auth?.userId || '').trim();
+    const matched = authId ? getData('Users', []).find(u => u && u.id === authId) : null;
+    return matched || req.auth || null;
+};
+
+const canAccessSuicideScope = (req) => {
+    return canViewSuicideOverview(resolveActorUser(req), getOrgSettings().suicideAccessScope);
+};
+
+const isLegacyAssignedToSuicideRecord = (record, actor) => {
+    if (!record || !actor) return false;
+    const actorId = String(actor.id || actor.userId || '').trim();
+    if (actorId && record.assignedStaffId && String(record.assignedStaffId).trim() === actorId) {
+        return true;
+    }
+    const actorName = typeof actor.name === 'string' ? actor.name.trim() : '';
+    const recordAssignee = typeof record.assignee === 'string' ? record.assignee.trim() : '';
+    if (!actorName || !recordAssignee || actorName !== recordAssignee) {
+        return false;
+    }
+    if (record.team && actor.team && String(record.team).trim() !== String(actor.team).trim()) {
+        const resolvedId = resolveStaffIdForAssignee(recordAssignee, getData('Users', []), record.team);
+        if (resolvedId && actorId && String(resolvedId) !== actorId) {
+            return false;
+        }
+    }
+    return true;
+};
+
 app.get('/api/suicideattempters', requireAuth, (req, res) => {
+    if (!canAccessSuicideScope(req)) {
+        return res.status(403).json({
+            success: false,
+            code: 'SUICIDE_ACCESS_DENIED',
+            error: '자살시도자 대장에 접근할 권한이 없습니다.',
+        });
+    }
     res.json(getData('SuicideAttempters', []));
+});
+
+app.get('/api/suicideattempters/my-open-work-queue', requireAuth, (req, res) => {
+    const actor = resolveActorUser(req);
+    if (!actor || actor.status === 'suspended' || actor.isSuspended === true || actor.isDeleted === true) {
+        return res.status(403).json({ success: false, error: '비활성화된 계정입니다.' });
+    }
+    const items = getData('SuicideAttempters', [])
+        .filter(sa => sa && sa.processingStatus === '처리중' && isLegacyAssignedToSuicideRecord(sa, actor))
+        .map(sa => ({
+            uid: sa.uid,
+            sn: sa.sn || '',
+            name: sa.name || '',
+            assignee: sa.assignee || '',
+            team: sa.team || '',
+            receiptDate: sa.receiptDate || '',
+            processingStatus: sa.processingStatus,
+            nextContactDate: sa.nextContactDate || '',
+            notes: Array.isArray(sa.notes) ? sa.notes.map(n => ({ createdAt: n?.createdAt || '' })) : [],
+            attachments: [],
+        }));
+    res.json(items);
 });
 
 const isAllowedSuicideAssigneeInput = (assigneeValue, users, preservedAssignee = '') => {
@@ -3285,6 +3374,13 @@ const isAllowedSuicideAssigneeInput = (assigneeValue, users, preservedAssignee =
 };
 
 app.post('/api/suicideattempters', requireAuth, async (req, res) => {
+    if (!canAccessSuicideScope(req)) {
+        return res.status(403).json({
+            success: false,
+            code: 'SUICIDE_ACCESS_DENIED',
+            error: '자살시도자 대장에 등록할 권한이 없습니다.',
+        });
+    }
     const { pendingReferralId, ...rawBody } = req.body || {};
     const sa = { ...rawBody };
     if (
@@ -4024,6 +4120,13 @@ const isSuicideCandidateAlreadyRegistered = (suicideAttempters, pending) => {
 };
 
 app.get('/api/pending-referrals/suicide-candidates', requireAuth, (req, res) => {
+    if (!canAccessSuicideScope(req)) {
+        return res.status(403).json({
+            success: false,
+            code: 'SUICIDE_ACCESS_DENIED',
+            error: '자살시도자 메일 검토함에 접근할 권한이 없습니다.',
+        });
+    }
     const suicideAttempters = getData('SuicideAttempters', []);
     const candidates = getData('PendingReferrals', []).filter(p =>
         p &&
@@ -4349,11 +4452,27 @@ app.post('/api/referrals/bulk-delete', requireAuth, requireAdmin, trashLock, asy
 const applySuicideAttempterMutation = async (req, res, next, targetUid, changes) => {
     try {
         if (!targetUid || !changes || typeof changes !== 'object' || Array.isArray(changes)) {
+            if (!canAccessSuicideScope(req)) {
+                return res.status(403).json({
+                    success: false,
+                    code: 'SUICIDE_ACCESS_DENIED',
+                    error: '자살시도자 대장을 수정할 권한이 없습니다.',
+                });
+            }
             return res.status(400).json({ success: false, error: "uid가 있는 자살시도자 기록이 필요합니다." });
         }
         const records = [...getData('SuicideAttempters', [])];
         const index = records.findIndex(r => r && r.uid === targetUid);
         const current = index !== -1 ? records[index] : null;
+        if (!canAccessSuicideScope(req)) {
+            if (!current || !isLegacyAssignedToSuicideRecord(current, resolveActorUser(req))) {
+                return res.status(403).json({
+                    success: false,
+                    code: 'SUICIDE_ACCESS_DENIED',
+                    error: '자살시도자 대장을 수정할 권한이 없습니다.',
+                });
+            }
+        }
         if (
             Object.prototype.hasOwnProperty.call(changes, 'assignee') &&
             !isAllowedSuicideAssigneeInput(changes.assignee, getData('Users', []), current?.assignee)
@@ -5152,15 +5271,18 @@ app.delete('/api/pending-referrals/:id', requireAuth, async (req, res) => {
     const { id } = req.params;
     const referrals = getData('Referrals', []);
     const suicideAttempters = getData('SuicideAttempters', []);
-    await mutatePendingReferrals({ getData, persistData }, (list) => {
+    const outcome = await mutatePendingReferrals({ getData, persistData }, (list) => {
         const idx = list.findIndex(p => p && p.id === id);
-        if (idx === -1) return { persist: false, nextList: list, result: false };
+        if (idx === -1) return { persist: false, nextList: list, result: { ok: true } };
         const current = list[idx];
+        if (isSuicideMailCandidateItem(current) && !canAccessSuicideScope(req)) {
+            return { persist: false, nextList: list, result: { forbidden: true } };
+        }
         const alreadyRegistered = isSuicideMailCandidateItem(current)
             ? isSuicideCandidateAlreadyRegistered(suicideAttempters, current)
             : isPendingAlreadyRegistered(referrals, current);
         if (alreadyRegistered) {
-            return { persist: false, nextList: list, result: false };
+            return { persist: false, nextList: list, result: { ok: true } };
         }
         const updated = {
             ...current,
@@ -5168,8 +5290,15 @@ app.delete('/api/pending-referrals/:id', requireAuth, async (req, res) => {
             dismissedBy: req.auth?.id || null,
         };
         const nextList = list.map((entry, i) => (i === idx ? updated : entry));
-        return { persist: true, nextList, result: true };
+        return { persist: true, nextList, result: { ok: true } };
     });
+    if (outcome?.forbidden) {
+        return res.status(403).json({
+            success: false,
+            code: 'SUICIDE_ACCESS_DENIED',
+            error: '자살시도자 메일 검토함에 접근할 권한이 없습니다.',
+        });
+    }
 
     const scrapedIdsArray = getData('ScrapedExternalIds', []);
     const scrapedIds = new Set(scrapedIdsArray);
@@ -5191,14 +5320,24 @@ app.post('/api/pending-referrals/:id/restore', requireAuth, async (req, res) => 
     const outcome = await mutatePendingReferrals({ getData, persistData }, (list) => {
         const idx = list.findIndex(p => p && p.id === req.params.id);
         if (idx === -1) return { persist: false, nextList: list, result: null };
+        if (isSuicideMailCandidateItem(list[idx]) && !canAccessSuicideScope(req)) {
+            return { persist: false, nextList: list, result: { forbidden: true } };
+        }
         const restored = { ...list[idx] };
         delete restored.dismissedAt;
         delete restored.dismissedBy;
         const nextList = list.map((entry, i) => (i === idx ? restored : entry));
-        return { persist: true, nextList, result: restored };
+        return { persist: true, nextList, result: { item: restored } };
     });
     if (!outcome) return res.status(404).json({ success: false, error: '제외 목록에서 찾을 수 없습니다.' });
-    res.json({ success: true, item: outcome });
+    if (outcome.forbidden) {
+        return res.status(403).json({
+            success: false,
+            code: 'SUICIDE_ACCESS_DENIED',
+            error: '자살시도자 메일 검토함에 접근할 권한이 없습니다.',
+        });
+    }
+    res.json({ success: true, item: outcome.item });
 });
 
 app.get('/api/logs', requireAdmin, (req, res) => {
@@ -5311,9 +5450,25 @@ app.post('/api/upload', requireAuth, async (req, res) => {
         });
     }
 
-    // [P0-D7] 객체 검증: referralId가 지정된 경우 실존 레코드와 매칭되어야 한다.
-    // 신규 작성 중인 레코드의 임시 폴더 키('new-sa', 'C-<timestamp>')는 FE 정상 흐름이므로 허용.
-    // (folderType allowlist는 ReferralEditor가 clientId/'C-<ts>'를 folderType으로 보내므로 적용하지 않음)
+    const ridForAuth = referralId ? String(referralId) : '';
+    const matchedSaForUpload = ridForAuth
+        ? getData('SuicideAttempters', []).find(a => a && (String(a.uid) === ridForAuth || String(a.id) === ridForAuth))
+        : null;
+    const existsInNonSaLedgers = Boolean(ridForAuth) && (
+        getData('Referrals', []).some(r => r && (String(r.referralId) === ridForAuth || String(r.refNo) === ridForAuth || String(r.clientId) === ridForAuth)) ||
+        getData('UnregisteredCandidates', []).some(u => u && (String(u.referralId) === ridForAuth || String(u.refNo) === ridForAuth || String(u.clientId) === ridForAuth))
+    );
+    if ((folderType === 'suicideAttempter' || (matchedSaForUpload && !existsInNonSaLedgers)) && !canAccessSuicideScope(req)) {
+        if (!matchedSaForUpload || !isLegacyAssignedToSuicideRecord(matchedSaForUpload, resolveActorUser(req))) {
+            return res.status(403).json({
+                success: false,
+                status: 'error',
+                code: 'SUICIDE_ACCESS_DENIED',
+                message: '자살시도자 첨부파일을 업로드할 권한이 없습니다.'
+            });
+        }
+    }
+
     if (referralId) {
         const rid = String(referralId);
         const referrals = getData('Referrals', []);
@@ -5457,39 +5612,49 @@ app.delete('/api/deleteFile/:folder/:fileId', requireAuth, async (req, res) => {
                     isAuthorized = true;
                 }
             } else if (connectedSuicideAttempter) {
-                const usersSnapshot = getData('Users', []);
-                const saAssigneeId = connectedSuicideAttempter.assignedStaffId ||
-                    resolveStaffIdForAssignee(connectedSuicideAttempter.assignee, usersSnapshot, connectedSuicideAttempter.team);
-                const isSameAssigneeName = Boolean(
-                    connectedSuicideAttempter.assignee &&
-                    req.auth?.name &&
-                    String(connectedSuicideAttempter.assignee).trim() === String(req.auth.name).trim()
-                );
-                const isManagerInTeam = Boolean(
-                    userRole === 'manager' &&
-                    req.auth?.team &&
-                    (!connectedSuicideAttempter.team || connectedSuicideAttempter.team === req.auth.team)
-                );
-                const isUnassignedSa = !connectedSuicideAttempter.assignee && !connectedSuicideAttempter.assignedStaffId;
-                if (
-                    (saAssigneeId && String(saAssigneeId) === currentUserId) ||
-                    isSameAssigneeName ||
-                    isManagerInTeam ||
-                    isUnassignedSa ||
-                    (recentUpload && recentUpload.uploaderId === currentUserId)
-                ) {
-                    isAuthorized = true;
+                if (!canAccessSuicideScope(req)) {
+                    if (isLegacyAssignedToSuicideRecord(connectedSuicideAttempter, resolveActorUser(req))) {
+                        isAuthorized = true;
+                    }
+                } else {
+                    const usersSnapshot = getData('Users', []);
+                    const saAssigneeId = connectedSuicideAttempter.assignedStaffId ||
+                        resolveStaffIdForAssignee(connectedSuicideAttempter.assignee, usersSnapshot, connectedSuicideAttempter.team);
+                    const isSameAssigneeName = Boolean(
+                        connectedSuicideAttempter.assignee &&
+                        req.auth?.name &&
+                        String(connectedSuicideAttempter.assignee).trim() === String(req.auth.name).trim()
+                    );
+                    const isManagerInTeam = Boolean(
+                        userRole === 'manager' &&
+                        req.auth?.team &&
+                        (!connectedSuicideAttempter.team || connectedSuicideAttempter.team === req.auth.team)
+                    );
+                    const isUnassignedSa = !connectedSuicideAttempter.assignee && !connectedSuicideAttempter.assignedStaffId;
+                    if (
+                        (saAssigneeId && String(saAssigneeId) === currentUserId) ||
+                        isSameAssigneeName ||
+                        isManagerInTeam ||
+                        isUnassignedSa ||
+                        (recentUpload && recentUpload.uploaderId === currentUserId)
+                    ) {
+                        isAuthorized = true;
+                    }
                 }
             } else if (connectedUnregistered || connectedPendingReferral) {
-                const ownerRecord = connectedUnregistered || connectedPendingReferral;
-                const resolvedOwnerId = ownerRecord.assignedStaffId ||
-                    resolveStaffIdForAssignee(ownerRecord.assignee || ownerRecord.assignedStaffName, getData('Users', []), ownerRecord.team || ownerRecord.assignedTeam);
-                if (
-                    (resolvedOwnerId && String(resolvedOwnerId) === currentUserId) ||
-                    (!ownerRecord.assignee && !ownerRecord.assignedStaffId && !ownerRecord.assignedStaffName) ||
-                    (recentUpload && recentUpload.uploaderId === currentUserId)
-                ) {
-                    isAuthorized = true;
+                if (!connectedUnregistered && connectedPendingReferral && isSuicideMailCandidateItem(connectedPendingReferral) && !canAccessSuicideScope(req)) {
+                    isAuthorized = false;
+                } else {
+                    const ownerRecord = connectedUnregistered || connectedPendingReferral;
+                    const resolvedOwnerId = ownerRecord.assignedStaffId ||
+                        resolveStaffIdForAssignee(ownerRecord.assignee || ownerRecord.assignedStaffName, getData('Users', []), ownerRecord.team || ownerRecord.assignedTeam);
+                    if (
+                        (resolvedOwnerId && String(resolvedOwnerId) === currentUserId) ||
+                        (!ownerRecord.assignee && !ownerRecord.assignedStaffId && !ownerRecord.assignedStaffName) ||
+                        (recentUpload && recentUpload.uploaderId === currentUserId)
+                    ) {
+                        isAuthorized = true;
+                    }
                 }
             } else if (recentUpload) {
                 isAuthorized = recentUpload.uploaderId === currentUserId;

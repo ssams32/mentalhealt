@@ -2122,6 +2122,7 @@ export function createSurveyImportRouter(deps = {}) {
             ) || sub?.attachment || null;
 
             const targetDir = deps.attachmentsDir || referralService?.attachmentsDir || process.env.ATTACHMENTS_DIR;
+            const baseDir = targetDir ? pathMod.default.resolve(targetDir) : null;
             let filePath = null;
 
             const foldersToSearch = [];
@@ -2129,40 +2130,150 @@ export function createSurveyImportRouter(deps = {}) {
             if (sub?.internalSurveyId) foldersToSearch.push(sub.internalSurveyId);
             if (sub?.submissionId) foldersToSearch.push(sub.submissionId);
 
-            if (targetDir && attachment) {
-                for (const f of foldersToSearch) {
-                    const safeFolder = f.replace(/[^a-z0-9가-힣_\-]/gi, '_').substring(0, 100);
-                    const candidate1 = pathMod.default.join(targetDir, safeFolder, attachment.id || 'survey-report.pdf');
-                    if (fsMod.default.existsSync(candidate1)) {
-                        filePath = candidate1;
-                        break;
-                    }
-                }
-                if (!filePath && attachment.id) {
-                    const candidate2 = pathMod.default.join(targetDir, attachment.id);
-                    if (fsMod.default.existsSync(candidate2)) {
-                        filePath = candidate2;
-                    }
-                }
-            }
+            const safeFolders = [
+                ...new Set(
+                    foldersToSearch
+                        .map((f) => String(f || '').replace(/[^a-z0-9가-힣_\-]/gi, '_').substring(0, 100))
+                        .filter(Boolean),
+                ),
+            ];
+            const allowedFolderDirs = baseDir ? safeFolders.map((sf) => pathMod.default.resolve(baseDir, sf)) : [];
 
-            // Fallback: search safeFolder for pdf
-            if (!filePath && targetDir) {
-                for (const f of foldersToSearch) {
-                    const safeFolder = f.replace(/[^a-z0-9가-힣_\-]/gi, '_').substring(0, 100);
-                    const folderPath = pathMod.default.join(targetDir, safeFolder);
-                    if (fsMod.default.existsSync(folderPath)) {
-                        const files = fsMod.default.readdirSync(folderPath);
-                        const pdfFile = files.find(file => file.endsWith('.pdf'));
-                        if (pdfFile) {
-                            filePath = pathMod.default.join(folderPath, pdfFile);
+            const denyInvalidReportPath = (reasonCode = 'PATH_TRAVERSAL_ATTEMPT') => {
+                const currentUserId = String(req.auth?.id || req.auth?.userId || 'unknown');
+                if (typeof auditLogger === 'function') {
+                    auditLogger({
+                        actorUserId: currentUserId,
+                        targetUserId: sub?.submissionId || id,
+                        action: 'ONLINE_SURVEY_PDF_ACCESS_DENIED',
+                        result: 'DENIED',
+                        reasonCode,
+                    });
+                }
+                return res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: '허용되지 않은 리포트 파일 경로입니다.' },
+                });
+            };
+
+            const verifyCandidateFile = (candidatePath, folderDir) => {
+                if (!baseDir || !folderDir) return { ok: false, reason: 'NO_BASE' };
+                const resolved = pathMod.default.resolve(candidatePath);
+                if (!resolved.startsWith(folderDir + pathMod.default.sep)) {
+                    return { ok: false, invalid: true, reason: 'PATH_TRAVERSAL_ATTEMPT' };
+                }
+                if (!fsMod.default.existsSync(resolved)) {
+                    return { ok: false, missing: true };
+                }
+                let realFile;
+                let realFolder;
+                let realBase;
+                try {
+                    realFile = fsMod.default.realpathSync(resolved);
+                    realFolder = fsMod.default.realpathSync(folderDir);
+                    realBase = fsMod.default.existsSync(baseDir) ? fsMod.default.realpathSync(baseDir) : baseDir;
+                } catch {
+                    return { ok: false, invalid: true, reason: 'SYMLINK_RESOLVE_FAILED' };
+                }
+                if (
+                    !realFile.startsWith(realFolder + pathMod.default.sep) ||
+                    !realFile.startsWith(realBase + pathMod.default.sep)
+                ) {
+                    return { ok: false, invalid: true, reason: 'SYMLINK_ESCAPE_ATTEMPT' };
+                }
+                let stat;
+                try {
+                    stat = fsMod.default.statSync(realFile);
+                } catch {
+                    return { ok: false, missing: true };
+                }
+                if (!stat.isFile()) {
+                    return { ok: false, invalid: true, reason: 'NOT_REGULAR_FILE' };
+                }
+                return { ok: true, filePath: realFile };
+            };
+
+            const rawAttachmentId = attachment && attachment.id !== undefined && attachment.id !== null
+                ? String(attachment.id).trim()
+                : '';
+
+            if (rawAttachmentId) {
+                if (
+                    rawAttachmentId === '.' ||
+                    rawAttachmentId === '..' ||
+                    rawAttachmentId.includes('..') ||
+                    rawAttachmentId.includes('\\') ||
+                    rawAttachmentId.includes('\0') ||
+                    pathMod.default.isAbsolute(rawAttachmentId)
+                ) {
+                    return denyInvalidReportPath('PATH_TRAVERSAL_ATTEMPT');
+                }
+                if (rawAttachmentId.includes('/')) {
+                    const parts = rawAttachmentId.split('/');
+                    if (
+                        parts.length !== 2 ||
+                        !safeFolders.includes(parts[0]) ||
+                        !parts[1] ||
+                        parts[1] === '.' ||
+                        parts[1] === '..'
+                    ) {
+                        return denyInvalidReportPath('PATH_TRAVERSAL_ATTEMPT');
+                    }
+                    const folderDir = pathMod.default.resolve(baseDir, parts[0]);
+                    const checked = verifyCandidateFile(pathMod.default.resolve(folderDir, parts[1]), folderDir);
+                    if (checked.invalid) {
+                        return denyInvalidReportPath(checked.reason);
+                    }
+                    if (checked.ok) {
+                        filePath = checked.filePath;
+                    }
+                } else if (baseDir) {
+                    for (const folderDir of allowedFolderDirs) {
+                        const checked = verifyCandidateFile(pathMod.default.resolve(folderDir, rawAttachmentId), folderDir);
+                        if (checked.invalid) {
+                            return denyInvalidReportPath(checked.reason);
+                        }
+                        if (checked.ok) {
+                            filePath = checked.filePath;
                             break;
                         }
                     }
                 }
+            } else if (baseDir && attachment) {
+                for (const folderDir of allowedFolderDirs) {
+                    const checked = verifyCandidateFile(pathMod.default.resolve(folderDir, 'survey-report.pdf'), folderDir);
+                    if (checked.invalid) {
+                        return denyInvalidReportPath(checked.reason);
+                    }
+                    if (checked.ok) {
+                        filePath = checked.filePath;
+                        break;
+                    }
+                }
             }
 
-            if (!filePath || !fsMod.default.existsSync(filePath)) {
+            if (!filePath && baseDir) {
+                for (const folderDir of allowedFolderDirs) {
+                    let folderStat = null;
+                    try {
+                        folderStat = fsMod.default.existsSync(folderDir) ? fsMod.default.statSync(folderDir) : null;
+                    } catch {
+                        folderStat = null;
+                    }
+                    if (!folderStat || !folderStat.isDirectory()) continue;
+                    const files = fsMod.default.readdirSync(folderDir);
+                    for (const entry of files) {
+                        if (!entry.endsWith('.pdf')) continue;
+                        const checked = verifyCandidateFile(pathMod.default.resolve(folderDir, entry), folderDir);
+                        if (checked.ok) {
+                            filePath = checked.filePath;
+                            break;
+                        }
+                    }
+                    if (filePath) break;
+                }
+            }
+
+            if (!filePath) {
                 return res.status(404).json({
                     error: {
                         code: 'REPORT_NOT_FOUND',
@@ -2171,7 +2282,6 @@ export function createSurveyImportRouter(deps = {}) {
                 });
             }
 
-            // Audit record for report view
             const actorId = req.auth.userId || req.auth.id || req.auth.username || 'admin';
             if (typeof auditLogger === 'function') {
                 auditLogger({
@@ -2190,12 +2300,31 @@ export function createSurveyImportRouter(deps = {}) {
                 });
             }
 
-            res.setHeader('Content-Type', 'application/pdf');
-            res.setHeader('Content-Disposition', 'inline; filename="' + encodeURIComponent(attachment?.name || 'survey-report.pdf') + '"');
-            res.setHeader('Cache-Control', 'no-store');
-            res.setHeader('X-Content-Type-Options', 'nosniff');
-
-            fsMod.default.createReadStream(filePath).pipe(res);
+            const stream = fsMod.default.createReadStream(filePath);
+            stream.on('error', (streamErr) => {
+                console.error('❌ GET /api/surveys/:id/report stream error:', streamErr.message);
+                if (!res.headersSent) {
+                    res.status(500).json({ error: { code: 'REPORT_STREAM_FAILED', message: '리포트 파일을 읽는 중 오류가 발생했습니다.' } });
+                } else {
+                    res.destroy();
+                }
+            });
+            res.on('close', () => {
+                if (!stream.destroyed) {
+                    stream.destroy();
+                }
+            });
+            stream.once('open', () => {
+                if (res.writableEnded || res.destroyed) {
+                    stream.destroy();
+                    return;
+                }
+                res.setHeader('Content-Type', 'application/pdf');
+                res.setHeader('Content-Disposition', 'inline; filename="' + encodeURIComponent(attachment?.name || 'survey-report.pdf') + '"');
+                res.setHeader('Cache-Control', 'no-store');
+                res.setHeader('X-Content-Type-Options', 'nosniff');
+                stream.pipe(res);
+            });
         } catch (err) {
             console.error('❌ GET /api/surveys/:id/report error:', err.message);
             res.status(500).json({ error: { code: 'REPORT_STREAM_FAILED', message: err.message } });

@@ -1,6 +1,7 @@
 import zlib from 'node:zlib';
 import CFB from 'cfb';
-import { unzipSync, strFromU8 } from 'fflate';
+import { strFromU8 } from 'fflate';
+import { unzipWithByteLimits } from './safeZip.js';
 
 const HWP_SIGNATURE = 'HWP Document File';
 const FLAG_COMPRESSED = 1;
@@ -1193,34 +1194,23 @@ function convertHwpxParagraphContainer(containerNode, ctx, isTopLevel) {
 
 export function previewHwpx(buffer, options = {}) {
     const limits = resolvePreviewLimits(options);
-    let unzippedBytes = 0;
-    const files = unzipSync(new Uint8Array(buffer), {
+    const isBinImageName = (name) => /^(?:Contents\/)?BinData\/[^/]+\.(?:png|jpe?g|gif|webp|bmp)$/i.test(name);
+    const files = unzipWithByteLimits(buffer, {
         filter(file) {
             const isMeta =
                 file.name === 'META-INF/manifest.xml' ||
                 file.name === 'Contents/header.xml' ||
                 file.name === 'Contents/content.hpf';
             const isSection = /^Contents\/section\d+\.xml$/.test(file.name);
-            const isBinImage = /^(?:Contents\/)?BinData\/[^/]+\.(?:png|jpe?g|gif|webp|bmp)$/i.test(file.name);
-            if (!isMeta && !isSection && !isBinImage) return false;
-
-            const expectedBytes = file.compression === 0 ? file.size : file.originalSize;
-            const entryLimit = isBinImage ? limits.maxImageBytes : limits.maxSectionBytes;
-            if (expectedBytes > entryLimit || unzippedBytes + expectedBytes > limits.maxTotalBytes) {
-                throw new RangeError('OUTPUT_LIMIT_EXCEEDED');
-            }
-            unzippedBytes += expectedBytes;
-            return true;
+            const isBinImage = isBinImageName(file.name);
+            return isMeta || isSection || isBinImage;
         },
+        getEntryLimit(name) {
+            return isBinImageName(name) ? limits.maxImageBytes : limits.maxSectionBytes;
+        },
+        maxTotalBytes: limits.maxTotalBytes,
+        limitErrorMessage: 'OUTPUT_LIMIT_EXCEEDED',
     });
-
-    let actualTotal = 0;
-    for (const u8 of Object.values(files)) {
-        actualTotal += u8.byteLength;
-        if (actualTotal > limits.maxTotalBytes) {
-            throw new RangeError('OUTPUT_LIMIT_EXCEEDED');
-        }
-    }
 
     const manifest = files['META-INF/manifest.xml'] ? strFromU8(files['META-INF/manifest.xml']) : '';
     if (/encryption-data/.test(manifest)) {

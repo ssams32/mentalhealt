@@ -3,7 +3,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { readHwp, readHwpx } from './hwpReader.js';
 import { previewHwp, previewHwpx } from './hwpPreview.js';
 
-try {
+function executeJob(payload) {
     const {
         mode = 'text',
         filePath,
@@ -12,27 +12,46 @@ try {
         maxOutputLength,
         maxTotalOutputLength,
         maxImageBytes,
-    } = workerData;
+    } = payload;
     const buffer = fs.readFileSync(filePath);
     if (mode === 'preview') {
-        const preview = (format === 'hwp' ? previewHwp : previewHwpx)(buffer, {
+        return (format === 'hwp' ? previewHwp : previewHwpx)(buffer, {
             maxOutputLength,
             maxTotalOutputLength,
             maxImageBytes,
         });
-        parentPort.postMessage({ ok: true, doc: preview });
-    } else {
-        const doc = (format === 'hwp' ? readHwp : readHwpx)(buffer, {
-            passwords,
-            maxOutputLength,
-            maxTotalOutputLength,
-        });
-        parentPort.postMessage({ ok: true, doc });
     }
-} catch (err) {
-    parentPort.postMessage({
-        ok: false,
-        code: err?.code || null,
-        error: err?.message || String(err),
+    return (format === 'hwp' ? readHwp : readHwpx)(buffer, {
+        passwords,
+        maxOutputLength,
+        maxTotalOutputLength,
     });
+}
+
+if (workerData && workerData.pooled) {
+    parentPort.on('message', (job) => {
+        const jobId = job?.jobId;
+        try {
+            const doc = executeJob(job?.payload || {});
+            parentPort.postMessage({ jobId, ok: true, doc });
+        } catch (err) {
+            parentPort.postMessage({
+                jobId,
+                ok: false,
+                code: err?.code || null,
+                error: err?.message || String(err),
+            });
+        }
+    });
+} else if (workerData) {
+    try {
+        const doc = executeJob(workerData);
+        parentPort.postMessage({ ok: true, doc });
+    } catch (err) {
+        parentPort.postMessage({
+            ok: false,
+            code: err?.code || null,
+            error: err?.message || String(err),
+        });
+    }
 }

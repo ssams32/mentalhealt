@@ -15,7 +15,7 @@ import WorkQueuePanel from './WorkQueuePanel';
 import KeyStatsPanel from './KeyStatsPanel';
 import ReleaseNotesCard from './ReleaseNotesCard';
 import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from '../../utils/homeReferralVisibility';
-import { collapseSuspectedDuplicates, deduplicateReferrals, normalizeDate } from '../../utils/clientIdentity';
+import { collapseSuspectedDuplicates, deduplicateReferrals, normalizeDate, shouldDisplayUnnamedMailReferral } from '../../utils/clientIdentity';
 import { todayKST } from '../../utils/date';
 import { isWebsiteReferralItem } from '../../shared/referralDomain';
 import { canViewSuicideOverview, normalizeSuicideAccessScope } from '../../shared/suicideAccess';
@@ -216,11 +216,12 @@ const HomePage: React.FC<HomePageProps> = ({
                         try {
                             const [raw, rawSuicide] = await Promise.all([
                                 apiClient.getPendingReferrals(),
-                                apiClient.getPendingSuicideMailCandidates().catch(() => []),
+                                showSuicideOverview ? apiClient.getPendingSuicideMailCandidates().catch(() => []) : Promise.resolve([]),
                             ]);
                             const uniqueMap = new Map();
                             (Array.isArray(raw) ? raw : []).forEach((item: any) => {
                                 if (!isWebsiteReferralItem(item, { rejectSpam: true })) return;
+                                if (!String(item?.name || '').trim() && !shouldDisplayUnnamedMailReferral(item)) return;
                                 const key = item.id || item.externalIdx || `${item.name}_${item.phone || ''}`;
                                 if (!uniqueMap.has(key)) uniqueMap.set(key, item);
                             });
@@ -235,7 +236,7 @@ const HomePage: React.FC<HomePageProps> = ({
                     showToast={showToast}
                 />
 
-                {onDismissSuicideCandidate && onRegisterSuicideCandidate && (
+                {showSuicideOverview && onDismissSuicideCandidate && onRegisterSuicideCandidate && (
                     <SuicideMailReviewInbox
                         candidates={suicideMailCandidates}
                         mailIntakeEnabled={mailIntakeEnabled}
@@ -265,7 +266,9 @@ const HomePage: React.FC<HomePageProps> = ({
                     users={users}
                     suicideAccessScope={suicideAccessScope}
                     onOpenReferral={(refNo) => onImportReferral({ targetReferralId: refNo, source: 'registered' })}
-                    onOpenSuicideAttempters={() => onNavigate('suicideAttempters')}
+                    onOpenSuicideAttempters={() => {
+                        if (showSuicideOverview) onNavigate('suicideAttempters');
+                    }}
                 />
             )}
 

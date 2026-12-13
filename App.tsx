@@ -25,7 +25,7 @@ import { lazyPage } from './utils/lazyPage';
 import { qrTokenFromSearch } from './utils/assetLabels';
 import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from './utils/homeReferralVisibility';
 import { isWebsiteReferralItem, normalizeReferralPath, toKstDateString } from './shared/referralDomain';
-import { canBeSuicideAssignee, isEligibleSuicideAssigneeName, shouldMaskDestroyedSuicideRecord } from './shared/suicideAccess';
+import { canBeSuicideAssignee, canViewSuicideOverview, isEligibleSuicideAssigneeName, shouldMaskDestroyedSuicideRecord } from './shared/suicideAccess';
 import { buildReferralCompositeIndex, normalizeAge } from './utils/clientIdentity';
 
 const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
@@ -176,43 +176,11 @@ function App() {
     // Load data from Google Sheets on mount
     const [isOfflineFallback, setIsOfflineFallback] = useState(false);
 
-    // 보호 데이터 로딩 (인증 확인된 경우에만 실행)
-    const loadProtectedData = useCallback(() => {
-        // 1. Critical Data: Users
-        console.log("Stage 1: Loading users...");
-        apiClient.getUsers().then(loadedUsers => {
-            if (loadedUsers && Array.isArray(loadedUsers) && loadedUsers.length > 0) {
-                console.log(`Loaded ${loadedUsers.length} users.`);
-                setUsers(loadedUsers);
-            } else {
-                console.warn("No users found on server or invalid response.");
-                setIsOfflineFallback(true);
-            }
-        }).catch(e => {
-            console.warn('Users fetch failed', e);
-        });
-
-        // 2. High Priority: Referrals (화면 즉시 표시를 위해 최우선 비동기 로드)
-        console.log("Stage 2: Fetching referrals with top priority...");
-        apiClient.getReferrals().then(loadedReferrals => {
-            if (Array.isArray(loadedReferrals)) {
-                const referralsToSet = loadedReferrals.length > 0 ? loadedReferrals : initialReferrals;
-                setReferrals(referralsToSet);
-                setIsOfflineFallback(false);
-                console.log(`[App] Server referrals (${referralsToSet.length} items) successfully synced.`);
-            } else if (loadedReferrals === null) {
-                setIsOfflineFallback(true);
-            }
-        }).catch(e => {
-            console.error("Referrals fetch failed", e);
-            setIsOfflineFallback(true);
-        }).finally(() => {
-            setIsReferralsLoading(false);
-        });
-
-        // 3. Background Data: SAs, Unregistered (독립적 병렬 로드 - 서로 블로킹 없음)
-
-        apiClient.getSuicideAttempters().then(loadedSAs => {
+    const loadSuicideAttempterDataForUser = useCallback((targetUser: User | null) => {
+        if (!targetUser) return;
+        const allowed = canViewSuicideOverview(targetUser, getSuicideAccessScope());
+        const loader = allowed ? apiClient.getSuicideAttempters() : apiClient.getMyOpenSuicideWorkQueue();
+        loader.then(loadedSAs => {
             if (Array.isArray(loadedSAs)) {
                 const parseUid = (uid: string) => {
                     if (!uid) return { year: 0, num: 0 };
@@ -232,13 +200,40 @@ function App() {
                 setSuicideAttempterReferrals(sortedSAs.length > 0 ? sortedSAs : initialSuicideAttempterReferrals);
             }
         }).catch(e => console.error("SAs fetch failed", e));
+    }, []);
+
+    const loadProtectedData = useCallback((actorOverride?: User | null) => {
+        apiClient.getUsers().then(loadedUsers => {
+            if (loadedUsers && Array.isArray(loadedUsers) && loadedUsers.length > 0) {
+                setUsers(loadedUsers);
+            } else {
+                setIsOfflineFallback(true);
+            }
+        }).catch(e => {
+            console.warn('Users fetch failed', e);
+        });
+
+        apiClient.getReferrals().then(loadedReferrals => {
+            if (Array.isArray(loadedReferrals)) {
+                const referralsToSet = loadedReferrals.length > 0 ? loadedReferrals : initialReferrals;
+                setReferrals(referralsToSet);
+                setIsOfflineFallback(false);
+            } else if (loadedReferrals === null) {
+                setIsOfflineFallback(true);
+            }
+        }).catch(e => {
+            console.error("Referrals fetch failed", e);
+            setIsOfflineFallback(true);
+        }).finally(() => {
+            setIsReferralsLoading(false);
+        });
+
+        loadSuicideAttempterDataForUser(actorOverride ?? currentUser);
 
         apiClient.getUnregistered().then(loadedUnregistered => {
             if (Array.isArray(loadedUnregistered)) setUnregisteredCandidates(loadedUnregistered);
         }).catch(e => console.error("Unregistered fetch failed", e));
-
-        console.log("Stage 3: Background data pipelines initialized.");
-    }, []);
+    }, [currentUser, loadSuicideAttempterDataForUser]);
 
     useEffect(() => {
         console.log("Frontend Version: 2.2.5 (Performance Optimized)");
@@ -284,8 +279,9 @@ function App() {
                         return;
                     }
 
-                    setIsLoadingData(false); // Unblock UI!
-                    loadProtectedData();
+                    await initOrgConfig().catch(() => null);
+                    setIsLoadingData(false);
+                    loadProtectedData(verifiedUser);
                 } else {
                     setIsLoadingData(false);
                     setIsReferralsLoading(false);
@@ -308,16 +304,20 @@ function App() {
         };
     }, [loadProtectedData]); // Run once on mount
 
+    const suicideAccessScope = getSuicideAccessScope();
+    const canAccessSuicide = canViewSuicideOverview(currentUser, suicideAccessScope);
+
     const fetchPendingLists = useCallback(async () => {
         try {
+            const allowSuicideCandidates = canViewSuicideOverview(currentUser, getSuicideAccessScope());
             const [rawData, rawSuicideCandidates, mailStatus] = await Promise.all([
                 apiClient.getPendingReferrals(),
-                apiClient.getPendingSuicideMailCandidates().catch(() => []),
+                allowSuicideCandidates ? apiClient.getPendingSuicideMailCandidates().catch(() => []) : Promise.resolve([]),
                 apiClient.getMailIntakeEnabled().catch(() => null),
             ]);
             setMailIntakeEnabled(resolveMailIntakeEnabled(mailStatus));
 
-            if (Array.isArray(rawSuicideCandidates)) {
+            if (allowSuicideCandidates && Array.isArray(rawSuicideCandidates)) {
                 const candidateMap = new Map<string, any>();
                 rawSuicideCandidates.forEach((item, index) => {
                     const key = item?.id || item?.externalIdx || `sa_mail_${index}`;
@@ -357,7 +357,16 @@ function App() {
         } catch (err) {
             console.error("[App] Failed to periodic fetch pending website referrals", err);
         }
-    }, []);
+    }, [currentUser]);
+
+    const prevSuicideScopeRef = useRef(suicideAccessScope);
+    useEffect(() => {
+        if (prevSuicideScopeRef.current === suicideAccessScope) return;
+        prevSuicideScopeRef.current = suicideAccessScope;
+        if (!currentUser) return;
+        loadSuicideAttempterDataForUser(currentUser);
+        fetchPendingLists();
+    }, [suicideAccessScope, currentUser, loadSuicideAttempterDataForUser, fetchPendingLists]);
 
     useEffect(() => {
         if (!currentUser) return;
@@ -457,11 +466,12 @@ function App() {
     );
 
     const visibleSuicideMailCandidates = useMemo(
-        () => (mailIntakeEnabled ? suicideMailCandidates : []),
-        [suicideMailCandidates, mailIntakeEnabled],
+        () => (mailIntakeEnabled && canAccessSuicide ? suicideMailCandidates : []),
+        [suicideMailCandidates, mailIntakeEnabled, canAccessSuicide],
     );
 
     useEffect(() => {
+        if (!canAccessSuicide) return;
         const itemId = (item: any) => String(item.id || item.externalIdx || '');
         const currentIds = visibleSuicideMailCandidates.map(itemId).filter(Boolean);
         let seenIds: string[] = [];
@@ -471,7 +481,7 @@ function App() {
             setToastMessage(`자살시도자 의심 메일 ${newItems.length}건이 대장 검토함에 접수되었습니다.`);
         }
         safeSessionStorage.setItem('seenSuicideMailCandidateIds', JSON.stringify(currentIds));
-    }, [visibleSuicideMailCandidates]);
+    }, [visibleSuicideMailCandidates, canAccessSuicide]);
 
     // Notification effect when new website referrals arrive
     useEffect(() => {
@@ -573,7 +583,7 @@ function App() {
 
         if (apiClient.isAvailable()) {
             setIsReferralsLoading(true);
-            loadProtectedData();
+            loadProtectedData(user);
         }
     };
 
@@ -1071,6 +1081,23 @@ function App() {
                     showToast={showToast}
                 />;
             case 'suicideAttempters':
+                if (!canAccessSuicide) {
+                    return (
+                        <div className="flex flex-col items-center justify-center h-full p-12 text-center bg-slate-50">
+                            <div className="w-16 h-16 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mb-4 text-2xl font-bold">
+                                403
+                            </div>
+                            <h2 className="text-xl font-bold text-slate-800 mb-2">접근 권한 제한</h2>
+                            <p className="text-slate-500 text-sm mb-6">자살시도자 대장은 자살예방팀과 관리자만 접근할 수 있습니다.</p>
+                            <button
+                                onClick={() => setActivePage('home')}
+                                className="px-5 py-2.5 bg-slate-800 text-white rounded-xl text-sm font-bold hover:bg-slate-700"
+                            >
+                                홈으로 돌아가기
+                            </button>
+                        </div>
+                    );
+                }
                 return <SuicideAttemptersPage
                     allReferrals={suicideAttempterReferrals}
                     setAllReferrals={setSuicideAttempterReferrals}

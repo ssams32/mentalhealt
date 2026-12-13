@@ -52,6 +52,23 @@ interface BackupRunStatusInfo {
   error: string | null;
 }
 
+export function buildJsonExportPayload({
+  isSA,
+  referrals,
+  suicideAttempterReferrals,
+  anonymizeDestroyed,
+}: {
+  isSA: boolean;
+  referrals: Referral[];
+  suicideAttempterReferrals: SuicideAttempterReferral[];
+  anonymizeDestroyed: boolean;
+}): Referral[] | SuicideAttempterReferral[] {
+  if (!isSA) return referrals;
+  return suicideAttempterReferrals.map((row) =>
+    maskDestroyedSuicideRecordForExport(row, anonymizeDestroyed),
+  );
+}
+
 const DataManagementPage: React.FC<DataManagementPageProps> = ({
   referrals,
   suicideAttempterReferrals,
@@ -368,7 +385,13 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
 
   const handleDownloadJson = async (isSA: boolean) => {
     if (!isAdmin) return;
-    const dataToExport = isSA ? suicideAttempterReferrals : referrals;
+    const anonymizeDestroyed = getAnonymizeDestroyedSuicide();
+    const dataToExport = buildJsonExportPayload({
+      isSA,
+      referrals,
+      suicideAttempterReferrals,
+      anonymizeDestroyed,
+    });
     const fileName = isSA ? "suicide_attempters.json" : "referrals.json";
     const data = new Blob([JSON.stringify(dataToExport, null, 2)], {
       type: "application/json",

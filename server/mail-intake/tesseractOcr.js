@@ -8,6 +8,9 @@ export const DEFAULT_TESSDATA_DIR = fileURLToPath(new URL('./tessdata', import.m
 const KOR_LANG = 'kor';
 const KOR_DATA_FILE = 'kor.traineddata';
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+export const MAX_PNG_DIMENSION = 10_000;
+export const MAX_PNG_PIXELS = 25_000_000;
+export const MAX_PNG_INFLATE_BYTES = 100 * 1024 * 1024;
 const DARK_PIXEL_LIMIT = 185;
 const MAX_RULE_THICKNESS_PX = 6;
 const HORIZONTAL_RULE_WIDTH_RATIO = 0.12;
@@ -53,7 +56,14 @@ function paethPredictor(a, b, c) {
     return pb <= pc ? b : c;
 }
 
-export function decodePngToGray(png) {
+export function decodePngToGray(
+    png,
+    {
+        maxDimension = MAX_PNG_DIMENSION,
+        maxPixels = MAX_PNG_PIXELS,
+        maxInflateBytes = MAX_PNG_INFLATE_BYTES,
+    } = {},
+) {
     if (!Buffer.isBuffer(png) || png.length < 33 || !png.subarray(0, 8).equals(PNG_SIGNATURE)) {
         return null;
     }
@@ -64,6 +74,7 @@ export function decodePngToGray(png) {
     let colorType = 0;
     let interlace = 0;
     let sawIend = false;
+    let totalIdatBytes = 0;
     const idats = [];
 
     while (offset + 12 <= png.length) {
@@ -78,7 +89,14 @@ export function decodePngToGray(png) {
             bitDepth = data[8];
             colorType = data[9];
             interlace = data[12];
+            if (width <= 0 || height <= 0 || width > maxDimension || height > maxDimension || width * height > maxPixels) {
+                throw new RangeError('PNG_DIMENSION_LIMIT_EXCEEDED');
+            }
         } else if (type === 'IDAT') {
+            totalIdatBytes += data.length;
+            if (totalIdatBytes > maxInflateBytes) {
+                throw new RangeError('PNG_DECOMPRESS_LIMIT_EXCEEDED');
+            }
             idats.push(data);
         } else if (type === 'IEND') {
             sawIend = true;
@@ -93,9 +111,26 @@ export function decodePngToGray(png) {
         return null;
     }
 
-    const raw = zlib.inflateSync(Buffer.concat(idats));
     const stride = width * channels;
-    if (raw.length < height * (stride + 1)) return null;
+    const expectedRawBytes = height * (stride + 1);
+    if (expectedRawBytes > maxInflateBytes) {
+        throw new RangeError('PNG_DECOMPRESS_LIMIT_EXCEEDED');
+    }
+    const inflateLimit = Math.min(maxInflateBytes, expectedRawBytes + 1024);
+    let raw;
+    try {
+        raw = zlib.inflateSync(Buffer.concat(idats), { maxOutputLength: inflateLimit });
+    } catch (err) {
+        if (
+            err?.code === 'ERR_BUFFER_TOO_LARGE' ||
+            err instanceof RangeError ||
+            /maxOutputLength|Cannot create a Buffer larger/i.test(err?.message || '')
+        ) {
+            throw new RangeError('PNG_DECOMPRESS_LIMIT_EXCEEDED');
+        }
+        return null;
+    }
+    if (raw.length < expectedRawBytes) return null;
 
     const gray = new Uint8Array(width * height);
     let prev = new Uint8Array(stride);

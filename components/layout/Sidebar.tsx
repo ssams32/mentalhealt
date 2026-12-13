@@ -2,7 +2,8 @@
 import React from 'react';
 import { User, Page } from '../../types';
 import { PAGES_CONFIG, VOICE_CALLS_VISIBLE } from '../../constants';
-import { getOrgShortName } from '../../services/orgConfig';
+import * as orgConfig from '../../services/orgConfig';
+import { canViewSuicideOverview, normalizeSuicideAccessScope } from '../../shared/suicideAccess';
 import { APP_VERSION } from '../../utils/releaseNotes';
 import {
     Users,
@@ -79,12 +80,12 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
                         <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-3">
                                 <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center shadow-lg text-white font-black text-lg shrink-0">
-                                    {(getOrgShortName().trim() || '센터').slice(0, 2)}
+                                    {(orgConfig.getOrgShortName().trim() || '센터').slice(0, 2)}
                                 </div>
                                 {!isCollapsed && (
                                     <div className="animate-entrance">
                                         <h2 className="text-lg font-black text-slate-900 tracking-tight leading-none">
-                                            {getOrgShortName().trim() ? <>{getOrgShortName().trim()}<br /></> : null}
+                                            {orgConfig.getOrgShortName().trim() ? <>{orgConfig.getOrgShortName().trim()}<br /></> : null}
                                             <span className="text-[var(--brand-primary)]">의뢰관리</span>
                                         </h2>
                                     </div>
@@ -100,7 +101,13 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
                     <nav className="flex-1 px-3 space-y-1 overflow-y-auto custom-scrollbar">
                         {(['home', 'referrals', 'suicideAttempters', 'caseAnalysis', 'voiceCalls', 'surveyManagement', 'data', 'reports', 'budget', 'assets', 'accounts'] as Page[]).filter(p => {
                             if (p === 'accounts') return currentUser.role !== 'admin';
-                            if (p === 'caseAnalysis') return true; // 모든 실무 직원이 사례분석시스템 메뉴 접근 가능
+                            if (p === 'suicideAttempters') {
+                                const scope = normalizeSuicideAccessScope(
+                                    typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig()?.suicideAccessScope : undefined,
+                                );
+                                return canViewSuicideOverview(currentUser, scope);
+                            }
+                            if (p === 'caseAnalysis') return true;
                             if (p === 'voiceCalls') {
                                 if (!VOICE_CALLS_VISIBLE) return false;
                                 return hasActiveVoiceAiAccess(currentUser);
@@ -242,7 +249,15 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
             {/* Mobile Bottom Navigation (Glassmorphism) */}
             <div className="md:hidden fixed bottom-4 left-4 right-4 bg-white/90 backdrop-blur-lg border border-white/50 shadow-2xl rounded-2xl z-50 px-2 py-1">
                 <nav className="flex items-center justify-around h-16">
-                    {(['home', 'referrals', 'suicideAttempters', 'reports', 'budget', 'assets'] as Page[]).map((page) => {
+                    {(['home', 'referrals', 'suicideAttempters', 'reports', 'budget', 'assets'] as Page[]).filter(page => {
+                        if (page === 'suicideAttempters') {
+                            const scope = normalizeSuicideAccessScope(
+                                typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig()?.suicideAccessScope : undefined,
+                            );
+                            return canViewSuicideOverview(currentUser, scope);
+                        }
+                        return true;
+                    }).map((page) => {
                         const config = PAGES_CONFIG[page];
                         const isActive = activePage === page;
                         const IconComponent = PAGE_ICONS[page];

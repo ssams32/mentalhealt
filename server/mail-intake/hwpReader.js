@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import CFB from 'cfb';
-import { unzipSync, strFromU8 } from 'fflate';
+import { strFromU8 } from 'fflate';
+import { unzipWithByteLimits } from './safeZip.js';
 
 const HWP_SIGNATURE = 'HWP Document File';
 const FLAG_COMPRESSED = 1;
@@ -15,6 +16,8 @@ const EIGHT_UNIT_CONTROLS = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 
 
 export const DEFAULT_MAX_SECTION_OUTPUT_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_MAX_TOTAL_OUTPUT_BYTES = 64 * 1024 * 1024;
+export const MAX_HWPX_PBKDF2_ITERATIONS = 100_000;
+const MAX_HWPX_PBKDF2_KEY_SIZE = 64;
 const HWP_PREFIX_PROBE_BYTES = 512;
 const HWP_PREFIX_CHUNK_BYTES = 1024;
 const HWP_PREFIX_MAX_INFLATE_BYTES = 4096;
@@ -319,12 +322,23 @@ function parseHwpxEncryptionEntries(manifest) {
         const iv = xmlAttr(algTag, 'initialisation-vector');
         const salt = xmlAttr(keyTag, 'salt');
         if (!/aes256-cbc/i.test(algName) || !iv || !salt) continue;
-        const iterations = Number(xmlAttr(keyTag, 'iteration-count')) || 1024;
-        const keySize = Number(xmlAttr(keyTag, 'key-size')) || 32;
+        const rawIterations = xmlAttr(keyTag, 'iteration-count');
+        const iterations = rawIterations === null || rawIterations === '' ? 1024 : Number(rawIterations);
+        if (!Number.isInteger(iterations) || iterations < 1 || iterations > MAX_HWPX_PBKDF2_ITERATIONS) {
+            throw new RangeError('HWPX_PBKDF2_LIMIT_EXCEEDED');
+        }
+        const rawKeySize = xmlAttr(keyTag, 'key-size');
+        const keySize = rawKeySize === null || rawKeySize === '' ? 32 : Number(rawKeySize);
+        if (!Number.isInteger(keySize) || keySize < 16 || keySize > MAX_HWPX_PBKDF2_KEY_SIZE) {
+            throw new RangeError('HWPX_PBKDF2_LIMIT_EXCEEDED');
+        }
+        const ivBuf = Buffer.from(iv, 'base64');
+        const saltBuf = Buffer.from(salt, 'base64');
+        if (ivBuf.length !== 16 || saltBuf.length === 0 || saltBuf.length > 256) continue;
         entries.set(fullPath, {
             checksum,
-            iv: Buffer.from(iv, 'base64'),
-            salt: Buffer.from(salt, 'base64'),
+            iv: ivBuf,
+            salt: saltBuf,
             iterations,
             keySize,
         });
@@ -410,18 +424,15 @@ function tryDecryptHwpxSections(files, sectionNames, encryptedEntries, passwords
 export function readHwpx(buffer, options = {}) {
     const { passwords = [] } = options;
     const limits = resolveOutputLimits(options);
-    let unzippedBytes = 0;
-    const files = unzipSync(new Uint8Array(buffer), {
+    const files = unzipWithByteLimits(buffer, {
         filter(file) {
-            const isNeeded = file.name === 'META-INF/manifest.xml' || /^Contents\/section\d+\.xml$/.test(file.name);
-            if (!isNeeded) return false;
-            const expectedBytes = file.compression === 0 ? file.size : file.originalSize;
-            if (expectedBytes > limits.maxSectionBytes || unzippedBytes + expectedBytes > limits.maxTotalBytes) {
-                throw new RangeError('HWPX output exceeds maxOutputLength');
-            }
-            unzippedBytes += expectedBytes;
-            return true;
+            return file.name === 'META-INF/manifest.xml' || /^Contents\/section\d+\.xml$/.test(file.name);
         },
+        getEntryLimit() {
+            return limits.maxSectionBytes;
+        },
+        maxTotalBytes: limits.maxTotalBytes,
+        limitErrorMessage: 'HWPX output exceeds maxOutputLength',
     });
     const manifest = files['META-INF/manifest.xml'] ? strFromU8(files['META-INF/manifest.xml']) : '';
     const sectionNames = Object.keys(files)

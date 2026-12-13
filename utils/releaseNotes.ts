@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.5';
+export const APP_VERSION = '3.4.6';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,15 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-13',
+        changes: [
+            '코드 전체 검수에서 나온 치명적 결함 6건을 고쳤습니다. 자살시도자 담당 범위 설정이 서버와 홈 검토함·메뉴까지 실제로 적용되고, MHIS 채우기와 설문 결과지 조회에 권한·경로 검사를 걸었습니다.',
+            '두 직원이 같은 자료를 동시에 저장할 때 한쪽 기록이 사라질 수 있던 저장 순서 문제를 고쳤습니다. 저장된 데이터 형식은 그대로입니다.',
+            '이름을 못 읽었어도 암호 잠긴 첨부나 수기 확인이 필요한 의뢰 메일은 검토함에 다시 보이게 했고, 악성 첨부파일로 서버가 멈추지 않도록 크기 제한을 걸었습니다.',
+        ],
+    },
+    {
+        version: '3.4.5',
         date: '2026-12-12',
         changes: [
             '메일 검토 화면을 왼쪽 원본 문서 크게 보기와 오른쪽 접수 입력으로 나눴습니다. PDF·그림파일을 누르면 왼쪽에 크게 보이고, 여러 장 PDF는 이전 장·다음 장 단추로 넘길 수 있습니다. 손글씨처럼 글자가 안 읽힌 칸은 왼쪽 원본을 보면서 오른쪽에 직접 입력해 등록할 수 있습니다.',

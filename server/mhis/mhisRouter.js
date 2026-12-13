@@ -2,6 +2,7 @@ import { createAsyncRouter } from '../http/asyncRouter.js';
 import crypto from 'crypto';
 import { mhisHelperBatch } from './mhisHelperFile.js';
 import { resolveVerifiedServerOrigin } from '../config/helperOrigin.js';
+import { authorizeReferralRead } from '../referrals/referralAccess.js';
 
 const TEMPLATES_FILE = 'Mhis_Templates';
 const STARTING_TEMPLATES = [{ id: 'intake', name: '접수상담' }, { id: 'session', name: '개별상담' }];
@@ -63,11 +64,34 @@ function stepsFrom(raw) {
  * MHIS fill orders and the jobs that carry one referral's values to the helper on a staff member's computer.
  * Prepared values live in memory only and reach only the helper that its owner downloaded; nothing is saved in MHIS.
  */
-export function createMhisRouter({ requireAuth, requireAdmin, getData, persistData, now = Date.now }) {
+export function createMhisRouter({
+    requireAuth,
+    requireAdmin,
+    getData,
+    persistData,
+    getBranchTeam,
+    getSurveySubmissions,
+    auditLogger,
+    now = Date.now,
+}) {
     const router = createAsyncRouter();
     const codes = new Map();
     const sessions = new Map();
     const jobs = new Map();
+
+    const recordAudit = async (entry) => {
+        if (typeof auditLogger !== 'function') return;
+        try {
+            await auditLogger(entry);
+        } catch {}
+    };
+
+    const resolveActor = (req) => {
+        const authId = text(req.auth?.id || req.auth?.userId);
+        const users = getData('Users', []);
+        const matched = authId && Array.isArray(users) ? users.find((u) => u && text(u.id) === authId) : null;
+        return { actor: matched || req.auth || null, users: Array.isArray(users) ? users : [] };
+    };
 
     const templates = () => {
         const saved = getData(TEMPLATES_FILE, []);
@@ -94,13 +118,20 @@ export function createMhisRouter({ requireAuth, requireAdmin, getData, persistDa
         return res.type('text/plain').send(token);
     });
 
-    router.get('/helper/job', (req, res) => {
+    router.get('/helper/job', async (req, res) => {
         forgetExpired();
         const session = sessions.get(text(req.get('X-Helper-Session')));
         if (!session) return res.status(401).type('text/plain').send('도우미 사용 시간이 끝났습니다. 다시 내려받아 주세요.');
         const job = jobs.get(session.userId);
         if (!job) return res.type('text/plain').send('NONE');
         jobs.delete(session.userId);
+        await recordAudit({
+            actorUserId: session.userId,
+            targetId: job.targetId || '-',
+            action: 'MHIS_HELPER_JOB_DELIVERED',
+            result: 'SUCCESS',
+            reasonCode: job.templateId || null,
+        });
         const lines = ['JOB', b64(job.title), ...job.steps.map((step) => [step.action, b64(step.label), b64(step.value)].join('\t'))];
         return res.type('text/plain').send(lines.join('\n'));
     });
@@ -155,7 +186,7 @@ export function createMhisRouter({ requireAuth, requireAdmin, getData, persistDa
         }
     });
 
-    router.post('/jobs', (req, res) => {
+    router.post('/jobs', async (req, res) => {
         forgetExpired();
         const body = req.body || {};
         const template = templates().find((t) => t.id === text(body.templateId));
@@ -164,12 +195,54 @@ export function createMhisRouter({ requireAuth, requireAdmin, getData, persistDa
         const id = text(body.referralId);
         const referral = getData('Referrals', []).find((r) => r && id && (r.referralId === id || r.refNo === id));
         if (!referral) return res.status(404).json({ success: false, error: '의뢰를 찾을 수 없습니다.' });
+
+        const { actor, users } = resolveActor(req);
+        const actorUserId = text(actor?.id || actor?.userId || req.auth?.id) || 'unknown';
+        const targetId = text(referral.referralId || referral.refNo || id) || '-';
+        const submissions = typeof getSurveySubmissions === 'function' ? getSurveySubmissions() : getData('SurveySubmissions', []);
+        const branchTeam = typeof getBranchTeam === 'function' ? getBranchTeam() : text(getData('Settings', {})?.subTeamParent);
+        const access = authorizeReferralRead({
+            actor,
+            referral,
+            users,
+            submissions,
+            branchTeam,
+            enforceTeamScope: true,
+        });
+        if (!access.allowed) {
+            await recordAudit({
+                actorUserId,
+                targetId,
+                action: 'MHIS_JOB_CREATE_DENIED',
+                result: 'DENIED',
+                reasonCode: access.reasonCode,
+            });
+            return res.status(access.status || 403).json({
+                success: false,
+                code: 'FORBIDDEN',
+                error: access.message,
+            });
+        }
+
         const steps = template.steps.map((step) => {
             const raw = step.action !== 'fill' ? '' : step.source === FIXED ? step.fixedValue : valueOf(referral, step.source);
             return { label: step.label, action: step.action, value: step.format === 'digits' ? raw.replace(/\D/g, '') : raw };
         });
-        const job = { title: `${template.name} · ${text(referral.name)}`, steps, expiresAt: now() + JOB_MINUTES * 60 * 1000 };
-        jobs.set(req.auth.id, job);
+        const job = {
+            title: `${template.name} · ${text(referral.name)}`,
+            steps,
+            targetId,
+            templateId: template.id,
+            expiresAt: now() + JOB_MINUTES * 60 * 1000,
+        };
+        jobs.set(actorUserId, job);
+        await recordAudit({
+            actorUserId,
+            targetId,
+            action: 'MHIS_JOB_CREATED',
+            result: 'SUCCESS',
+            reasonCode: template.id,
+        });
         const missing = steps.filter((step) => step.action === 'fill' && !step.value).map((step) => step.label);
         return res.json({ success: true, data: { title: job.title, steps, missing } });
     });

@@ -2,7 +2,7 @@ import { User, Log, Referral, SuicideAttempterReferral, Note, ActivityLog, Activ
     ExternalApiConfig, ExternalApiStatus, ExternalApiHistoryItem, ExternalApiTestResult, ExternalApiSyncJob, MailIntakeStatus, MailProviderId, MailProviderStatus,
     IntakeAssignmentInfo, IntakeAssignmentSettings, CaseMeetingOverview, CaseMeetingReportInput
 } from '../types';
-import { classifyIncomingReferral, ReferralCompositeIndex, ReferralMatchKind } from '../utils/clientIdentity';
+import { classifyIncomingReferral, ReferralCompositeIndex, ReferralMatchKind, shouldDisplayUnnamedMailReferral } from '../utils/clientIdentity';
 
 import {
     IspAchievementYearlyResponse,
@@ -408,8 +408,8 @@ class ApiClient {
         return this.request(`/activity?${params}`);
     }
 
-    // Suicide Attempters
     async getSuicideAttempters(): Promise<SuicideAttempterReferral[]> { return this.request<SuicideAttempterReferral[]>('/suicideattempters'); }
+    async getMyOpenSuicideWorkQueue(): Promise<SuicideAttempterReferral[]> { return this.request<SuicideAttempterReferral[]>('/suicideattempters/my-open-work-queue'); }
     async createSuicideAttempter(sa: SuicideAttempterReferral): Promise<{ success: boolean; record: SuicideAttempterReferral }> { return this.request('/suicideattempters', { method: 'POST', body: JSON.stringify(sa) }); }
     async updateSuicideAttempter(sa: SuicideAttempterReferral): Promise<{ success: boolean; record: SuicideAttempterReferral }> { return this.request('/suicideattempters', { method: 'PUT', body: JSON.stringify(sa) }); }
     async patchSuicideAttempter(uid: string, patch: Partial<SuicideAttempterReferral>): Promise<{ success: boolean; record: SuicideAttempterReferral }> {
@@ -467,6 +467,9 @@ class ApiClient {
                 return { updated: false, alert: false };
             }
             if (!String(incoming.name || '').trim()) {
+                if (shouldDisplayUnnamedMailReferral(incoming)) {
+                    return { updated: false, alert: true };
+                }
                 console.warn('[Sync] 필수 데이터(이름)가 누락되어 비교를 건너뜁니다.');
                 return { updated: false, alert: false };
             }

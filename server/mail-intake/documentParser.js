@@ -10,7 +10,14 @@ import {
 
 const DEFAULT_MAX_PAGES = 30;
 const MAX_HANGUL_PREVIEW_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_IMAGE_FILE_BYTES = 25 * 1024 * 1024;
 const DEFAULT_HANGUL_PREVIEW_TIMEOUT_MS = 10_000;
+export const MAX_CONCURRENT_HANGUL_WORKERS = 2;
+export const HANGUL_WORKER_RESOURCE_LIMITS = Object.freeze({
+    maxOldGenerationSizeMb: 192,
+    maxYoungGenerationSizeMb: 48,
+    stackSizeMb: 4,
+});
 const OCR_MODEL = 'ocria-nano';
 const TESSERACT_BACKEND = 'tesseract';
 const OCR_DPI = 200;
@@ -127,14 +134,19 @@ async function parsePdf(filePath, { maxPages, ocrSetting, passwords, tessdataDir
         return { pages, pageCount: opened.result.totalPages, usedOcr: false, passwordSource: opened.passwordSource };
     }
 
-    const screenshots = await renderFilePageToPng(filePath, {
-        password: opened.passwordValue,
-        pageNumbers: sparsePages.map(page => page.pageNum),
-    });
     const ocrByPage = new Map();
-    for (const shot of screenshots) {
-        const text = await recognizePngWithTesseract(shot.imageBuffer, { tessdataDir, signal });
-        if (text !== null) ocrByPage.set(shot.pageNum, text);
+    for (const sparsePage of sparsePages) {
+        if (signal?.aborted) throw new Error('parse aborted');
+        let shots = await renderFilePageToPng(filePath, {
+            password: opened.passwordValue,
+            pageNumbers: [sparsePage.pageNum],
+        });
+        let pageBuffer = shots?.[0]?.imageBuffer ?? null;
+        shots = null;
+        if (!pageBuffer) continue;
+        const text = await recognizePngWithTesseract(pageBuffer, { tessdataDir, signal });
+        pageBuffer = null;
+        if (text !== null) ocrByPage.set(sparsePage.pageNum, text);
     }
     pages = pages.map(page => (
         ocrByPage.has(page.pageNum)
@@ -158,6 +170,11 @@ async function parseImage(filePath, format, { maxPages, ocrSetting, tessdataDir,
         return { pages: [{ pageNum: 1, markdown: '' }], pageCount: 1, usedOcr: false };
     }
 
+    const stat = fs.statSync(filePath);
+    if (stat.size > MAX_IMAGE_FILE_BYTES) {
+        throw new RangeError('IMAGE_FILE_TOO_LARGE');
+    }
+
     let pngBuffer = null;
     if (format === 'png') {
         const raw = fs.readFileSync(filePath);
@@ -166,6 +183,7 @@ async function parseImage(filePath, format, { maxPages, ocrSetting, tessdataDir,
     if (!pngBuffer) {
         const shots = await renderFilePageToPng(filePath, { pageNumbers: [1] });
         if (!shots[0]?.imageBuffer) throw new Error('IMAGE_RENDER_FAILED');
+        decodePngToGray(shots[0].imageBuffer);
         pngBuffer = shots[0].imageBuffer;
     }
 
@@ -180,61 +198,212 @@ async function parseImage(filePath, format, { maxPages, ocrSetting, tessdataDir,
     };
 }
 
-function runHangulWorker(workerPayload, { timeoutMs, signal } = {}) {
-    return new Promise((resolve, reject) => {
-        if (signal?.aborted) {
-            reject(new Error('parse aborted'));
-            return;
-        }
-        const worker = new Worker(new URL('./hangulWorker.js', import.meta.url), {
-            workerData: workerPayload,
-        });
-        let settled = false;
-        let timer = null;
+let activeHangulWorkers = 0;
+let peakActiveHangulWorkers = 0;
+let nextHangulJobId = 0;
+const MAX_JOBS_PER_POOLED_WORKER = 32;
+const idleHangulWorkers = [];
+const hangulWorkerWaitQueue = [];
 
+export function getHangulWorkerStats() {
+    return {
+        active: activeHangulWorkers,
+        idle: idleHangulWorkers.length,
+        queued: hangulWorkerWaitQueue.length,
+        peakActive: peakActiveHangulWorkers,
+    };
+}
+
+function takeOrCreatePooledHangulWorker() {
+    while (idleHangulWorkers.length > 0) {
+        const candidate = idleHangulWorkers.pop();
+        if (candidate && !candidate.dead) {
+            return candidate;
+        }
+    }
+    const worker = new Worker(new URL('./hangulWorker.js', import.meta.url), {
+        workerData: { pooled: true },
+        resourceLimits: { ...HANGUL_WORKER_RESOURCE_LIMITS },
+    });
+    const handle = { worker, jobsRun: 0, dead: false };
+    worker.once('exit', () => {
+        handle.dead = true;
+    });
+    worker.unref();
+    return handle;
+}
+
+function recycleOrReturnHangulWorker(handle) {
+    if (!handle || handle.dead) return;
+    handle.jobsRun += 1;
+    if (handle.jobsRun >= MAX_JOBS_PER_POOLED_WORKER || idleHangulWorkers.length >= MAX_CONCURRENT_HANGUL_WORKERS) {
+        handle.dead = true;
+        handle.worker.terminate().catch(() => {});
+        return;
+    }
+    handle.worker.unref();
+    idleHangulWorkers.push(handle);
+}
+
+function discardHangulWorker(handle) {
+    if (!handle) return;
+    handle.dead = true;
+    handle.worker.terminate().catch(() => {});
+}
+
+function acquireHangulWorkerSlot({ timeoutMs, signal } = {}) {
+    if (signal?.aborted) {
+        return Promise.reject(new Error('parse aborted'));
+    }
+    if (activeHangulWorkers < MAX_CONCURRENT_HANGUL_WORKERS) {
+        activeHangulWorkers += 1;
+        if (activeHangulWorkers > peakActiveHangulWorkers) {
+            peakActiveHangulWorkers = activeHangulWorkers;
+        }
+        return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+        let timer = null;
+        const entry = {
+            grant() {
+                cleanup();
+                resolve();
+            },
+        };
+        const removeFromQueue = () => {
+            const idx = hangulWorkerWaitQueue.indexOf(entry);
+            if (idx !== -1) hangulWorkerWaitQueue.splice(idx, 1);
+        };
+        const onAbort = () => {
+            removeFromQueue();
+            cleanup();
+            reject(new Error('parse aborted'));
+        };
         const cleanup = () => {
             if (timer) clearTimeout(timer);
             if (signal) signal.removeEventListener('abort', onAbort);
         };
+        if (signal) {
+            signal.addEventListener('abort', onAbort, { once: true });
+        }
+        if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+            timer = setTimeout(() => {
+                removeFromQueue();
+                cleanup();
+                reject(new Error(`parse timeout after ${timeoutMs}ms`));
+            }, timeoutMs);
+        }
+        hangulWorkerWaitQueue.push(entry);
+    });
+}
 
-        const finish = (fn, val) => {
+function releaseHangulWorkerSlot() {
+    const next = hangulWorkerWaitQueue.shift();
+    if (next) {
+        next.grant();
+        return;
+    }
+    activeHangulWorkers = Math.max(0, activeHangulWorkers - 1);
+}
+
+async function runHangulWorker(workerPayload, { timeoutMs, signal } = {}) {
+    const deadlineMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? performance.now() + timeoutMs : null;
+    await acquireHangulWorkerSlot({ timeoutMs, signal });
+
+    return new Promise((resolve, reject) => {
+        let slotReleased = false;
+        const freeSlotOnce = () => {
+            if (slotReleased) return;
+            slotReleased = true;
+            releaseHangulWorkerSlot();
+        };
+
+        if (signal?.aborted) {
+            freeSlotOnce();
+            reject(new Error('parse aborted'));
+            return;
+        }
+        const remainingTimeoutMs = deadlineMs === null ? null : Math.max(1, Math.round(deadlineMs - performance.now()));
+        if (deadlineMs !== null && remainingTimeoutMs <= 0) {
+            freeSlotOnce();
+            reject(new Error(`parse timeout after ${timeoutMs}ms`));
+            return;
+        }
+
+        let handle;
+        try {
+            handle = takeOrCreatePooledHangulWorker();
+        } catch (spawnErr) {
+            freeSlotOnce();
+            reject(spawnErr);
+            return;
+        }
+
+        const { worker } = handle;
+        const jobId = (nextHangulJobId += 1);
+        worker.ref();
+
+        let settled = false;
+        let timer = null;
+
+        const onMessage = (msg) => {
+            if (!msg || msg.jobId !== jobId) return;
+            if (msg.ok) {
+                finish(resolve, msg.doc, true);
+            } else {
+                finish(reject, new Error(msg.error || 'Hangul worker failed'), true);
+            }
+        };
+
+        const onError = (err) => {
+            finish(reject, err, false);
+        };
+
+        const onExit = (code) => {
+            if (!settled) {
+                finish(reject, new Error(`Hangul worker exited with code ${code}`), false);
+            }
+        };
+
+        const cleanup = () => {
+            if (timer) clearTimeout(timer);
+            if (signal) signal.removeEventListener('abort', onAbort);
+            worker.off('message', onMessage);
+            worker.off('error', onError);
+            worker.off('exit', onExit);
+        };
+
+        const finish = (fn, val, reusable) => {
             if (settled) return;
             settled = true;
             cleanup();
+            if (reusable) {
+                recycleOrReturnHangulWorker(handle);
+            } else {
+                discardHangulWorker(handle);
+            }
+            freeSlotOnce();
             fn(val);
         };
 
         const onAbort = () => {
-            worker.terminate().catch(() => {});
-            finish(reject, new Error('parse aborted'));
+            finish(reject, new Error('parse aborted'), false);
         };
 
         if (signal) {
             signal.addEventListener('abort', onAbort, { once: true });
         }
 
-        if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        if (remainingTimeoutMs !== null) {
             timer = setTimeout(() => {
-                worker.terminate().catch(() => {});
-                finish(reject, new Error(`parse timeout after ${timeoutMs}ms`));
-            }, timeoutMs);
+                finish(reject, new Error(`parse timeout after ${timeoutMs}ms`), false);
+            }, remainingTimeoutMs);
         }
 
-        worker.once('message', (msg) => {
-            if (msg && msg.ok) {
-                finish(resolve, msg.doc);
-            } else {
-                finish(reject, new Error(msg?.error || 'Hangul worker failed'));
-            }
-        });
-        worker.once('error', (err) => {
-            finish(reject, err);
-        });
-        worker.once('exit', (code) => {
-            if (!settled && code !== 0) {
-                finish(reject, new Error(`Hangul worker exited with code ${code}`));
-            }
-        });
+        worker.on('message', onMessage);
+        worker.once('error', onError);
+        worker.once('exit', onExit);
+        worker.postMessage({ jobId, payload: workerPayload });
     });
 }
 

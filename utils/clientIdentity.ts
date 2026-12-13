@@ -246,3 +246,32 @@ export function findSuspectedDuplicateMatches<T extends ClientLike>(
     if (!targetKey || !Array.isArray(existingRecords)) return [];
     return existingRecords.filter(record => getSuspectedDuplicateGroupKey(record) === targetKey);
 }
+
+export function shouldDisplayUnnamedMailReferral(incoming: any): boolean {
+    if (!incoming || typeof incoming !== 'object') return false;
+    if (incoming.source !== 'mail') return false;
+    if (incoming.dismissedAt || incoming.status === 'completed' || incoming.registeredAt || incoming.registeredReferralId) {
+        return false;
+    }
+
+    const mailFiles: any[] = Array.isArray(incoming.mail?.files) ? incoming.mail.files : [];
+    const attachments: any[] = Array.isArray(incoming.attachments) ? incoming.attachments : [];
+
+    const hasLockedAttachment =
+        incoming.locked === true ||
+        mailFiles.some((f) => f?.locked === true) ||
+        attachments.some((a) => a?.locked === true);
+
+    const requiresManualReview =
+        incoming.needsManualReview === true ||
+        incoming.mail?.needsManualReview === true ||
+        incoming.mail?.failed === true ||
+        mailFiles.some((f) => f?.needsManualReview === true || f?.analysed === false || Boolean(f?.error)) ||
+        attachments.some((a) => a?.needsManualReview === true);
+
+    const hasPhoneOrBirthDate =
+        String(incoming.phone ?? '').trim().length > 0 ||
+        String(incoming.birthDate ?? '').trim().length > 0;
+
+    return hasLockedAttachment || requiresManualReview || hasPhoneOrBirthDate;
+}
