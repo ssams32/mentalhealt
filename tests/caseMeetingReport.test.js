@@ -8,7 +8,8 @@ const graph = transpileGraph(CASE_MEETING_DOCUMENT_FILES, { 'types.mjs': 'export
 const {
     programOf, maskName, buildCaseMeetingReport, caseManagementTotals, parseRegistrationSheet,
     caseGroupOf, parseMemberSheet, addContact, addAssigneeContact, buildCaseManagementAuto,
-    UNASSIGNED_TEAM, resolveTeamForAssignee, buildTeamCaseManagementSummary,
+    UNASSIGNED_TEAM, resolveTeamForAssignee, registrantProgramForTeam, resolveRegistrantProgram,
+    buildTeamCaseManagementSummary,
     emptyCaseManagementNumbers, emergencyCandidatesOf, selectedEmergencyKeys,
 } = await graph.importModule('utils/caseMeetingReport.mjs');
 const { default: CaseMeetingDocument } = await graph.importModule('components/reports/CaseMeetingDocument.mjs');
@@ -623,6 +624,109 @@ describe('buildTeamCaseManagementSummary', () => {
         assert.ok(html.includes('담당자 소속팀 기준'));
         for (const team of [...customTeams, UNASSIGNED_TEAM, '합계']) {
             assert.ok(html.includes(team), `expected rendered summary to include ${team}`);
+        }
+    });
+});
+
+describe('registrant program auto-fill by assignee team', () => {
+    it('maps each team family to the expected registrant program label', () => {
+        assert.equal(registrantProgramForTeam('회복팀'), '회복지원사업');
+        assert.equal(registrantProgramForTeam('회복지원팀'), '회복지원사업');
+        assert.equal(registrantProgramForTeam('자살예방센터'), '자살예방팀');
+        assert.equal(registrantProgramForTeam('자살예방팀'), '자살예방팀');
+        assert.equal(registrantProgramForTeam('자살팀'), '자살예방팀');
+        assert.equal(registrantProgramForTeam('증진팀'), '청년정신건강');
+        assert.equal(registrantProgramForTeam('정신건강증진팀'), '청년정신건강');
+        assert.equal(registrantProgramForTeam('아동청소년'), '아동청소년');
+        assert.equal(registrantProgramForTeam('아동청소년팀'), '아동청소년');
+        assert.equal(registrantProgramForTeam('아청팀'), '아동청소년');
+        assert.equal(registrantProgramForTeam(UNASSIGNED_TEAM), '');
+        assert.equal(registrantProgramForTeam('남부분소'), '');
+        assert.equal(registrantProgramForTeam(''), '');
+    });
+
+    it('auto-fills empty registrant programs from assignee team, keeps existing values, and matches preview/print markup', () => {
+        const staffLookup = {
+            teams: ['회복팀', '자살예방센터', '증진팀', '아동청소년팀', '남부분소'],
+            users: [
+                { name: '김○○', team: '회복팀', status: 'active' },
+                { name: '이○○', team: '자살예방센터', status: 'active' },
+                { name: '박○○', team: '증진팀', status: 'active' },
+                { name: '최○○', team: '아동청소년팀', status: 'active' },
+            ],
+            extraStaff: [
+                { name: '정○○', team: '회복팀' },
+            ],
+            subTeamParent: '남부분소',
+            subTeams: ['회복', '청년'],
+        };
+
+        assert.equal(resolveRegistrantProgram('기존사업', '김○○', staffLookup), '기존사업');
+        assert.equal(resolveRegistrantProgram('   ', '김○○', staffLookup), '회복지원사업');
+        assert.equal(resolveRegistrantProgram('', '미등록담당', staffLookup), '');
+
+        const registrations = [
+            { assignee: '김○○', name: '강0호', gender: '남성', program: '', birthDate: '1988-03-10', registeredDate: '2026-11-02', diagnosis: '예시진단A' },
+            { assignee: '이○○', name: '윤0아', gender: '여성', program: '  ', birthDate: '1994-05-12', registeredDate: '2026-11-04', diagnosis: '예시진단B' },
+            { assignee: '박○○', name: '조0민', gender: '남성', program: '', birthDate: '1999-07-20', registeredDate: '2026-11-06', diagnosis: '예시진단C' },
+            { assignee: '최○○', name: '한0서', gender: '여성', program: '', birthDate: '2012-01-15', registeredDate: '2026-11-08', diagnosis: '예시진단D' },
+            { assignee: '정○○', name: '임0수', gender: '남성', program: '', birthDate: '1985-09-01', registeredDate: '2026-11-10', diagnosis: '예시진단E' },
+            { assignee: '김○○', name: '서0진', gender: '여성', program: '기존입력사업', birthDate: '1990-11-03', registeredDate: '2026-11-12', diagnosis: '예시진단F' },
+            { assignee: '외부담당', name: '오0석', gender: '남성', program: '', birthDate: '1992-04-04', registeredDate: '2026-11-14', diagnosis: '예시진단G' },
+        ];
+
+        const computed = buildCaseMeetingReport({
+            referrals: [],
+            suicideAttempters: [],
+            registrations,
+            excelEmergencies: [],
+            month: '2026-11',
+            grouping: ICHEON,
+            staffLookup,
+        });
+
+        assert.deepEqual(
+            computed.registrants.map(r => [r.assignee, r.program]),
+            [
+                ['김○○', '회복지원사업'],
+                ['이○○', '자살예방팀'],
+                ['박○○', '청년정신건강'],
+                ['최○○', '아동청소년'],
+                ['정○○', '회복지원사업'],
+                ['김○○', '기존입력사업'],
+                ['외부담당', ''],
+            ],
+        );
+
+        const baseProps = {
+            centerName: '가상센터',
+            computed,
+            input: {
+                overview: { regularMeetings: '', advisoryMeetings: '', place: '', attendees: '', method: '' },
+                caseManagement: {
+                    adult: emptyCaseManagementNumbers(),
+                    youth: emptyCaseManagementNumbers(),
+                    suicide: emptyCaseManagementNumbers(),
+                },
+                emergencyRefNos: [],
+                emergencyExcluded: [],
+                emergencyNotes: {},
+            },
+            photos: [],
+            onInput: () => {},
+            onPhoto: () => {},
+        };
+
+        const previewHtml = renderToStaticMarkup(React.createElement(CaseMeetingDocument, { ...baseProps, editable: true }));
+        const printHtml = renderToStaticMarkup(React.createElement(CaseMeetingDocument, { ...baseProps, editable: false }));
+
+        for (const html of [previewHtml, printHtml]) {
+            assert.ok(html.includes('1.11월 등록자 현황'));
+            assert.ok(html.includes('>회복지원사업<'));
+            assert.ok(html.includes('>자살예방팀<'));
+            assert.ok(html.includes('>청년정신건강<'));
+            assert.ok(html.includes('>아동청소년<'));
+            assert.ok(html.includes('>기존입력사업<'));
         }
     });
 });

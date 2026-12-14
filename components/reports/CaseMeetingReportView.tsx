@@ -105,8 +105,10 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
         Promise.all([analysisPromise, usersPromise, settingsPromise]).then(([analysisOutcome, usersRes, settingsRes]) => {
             if (!active) return;
             if (usersRes === null || settingsRes === null) setStaffLoadFailed(true);
-            const resolvedUsers = usersRes === null ? [] : (Array.isArray(usersRes) ? usersRes : ((usersRes as any)?.users || []));
-            setStaffUsers(toStaffTeamMembers(resolvedUsers));
+            if (usersRes !== null) {
+                const resolvedUsers = Array.isArray(usersRes) ? usersRes : ((usersRes as any)?.users || []);
+                setStaffUsers(toStaffTeamMembers(resolvedUsers));
+            }
             if (settingsRes && typeof settingsRes === 'object') {
                 const extra = Array.isArray(settingsRes.caseAnalysisExtraStaff) ? settingsRes.caseAnalysisExtraStaff : [];
                 setExtraStaff(extra
@@ -176,6 +178,17 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
         [referrals],
     );
 
+    const staffLookup = useMemo(
+        () => ({
+            teams: liveOrgTeams ?? orgConfig.teams.map(t => t.name),
+            users: staffUsers,
+            extraStaff,
+            subTeamParent: orgConfig.subTeamParent,
+            subTeams: orgConfig.subTeams,
+        }),
+        [liveOrgTeams, orgConfig, staffUsers, extraStaff],
+    );
+
     const computed = useMemo(
         () => buildCaseMeetingReport({
             referrals: collapsedReferrals,
@@ -184,8 +197,9 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
             excelEmergencies: analysis?.source?.emergencies || [],
             month,
             grouping: orgConfig,
+            staffLookup,
         }),
-        [collapsedReferrals, suicideAttempters, analysis, month, orgConfig],
+        [collapsedReferrals, suicideAttempters, analysis, month, orgConfig, staffLookup],
     );
     const teamSummary = useMemo(
         () => buildTeamCaseManagementSummary({
@@ -193,13 +207,9 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
             registrations: analysis?.registrations || [],
             counselorPerformance: analysis?.counselorPerformance || [],
             month,
-            teams: liveOrgTeams ?? orgConfig.teams.map(t => t.name),
-            users: staffUsers,
-            extraStaff,
-            subTeamParent: orgConfig.subTeamParent,
-            subTeams: orgConfig.subTeams,
+            ...staffLookup,
         }),
-        [analysis, month, liveOrgTeams, orgConfig, staffUsers, extraStaff],
+        [analysis, month, staffLookup],
     );
     const monthlyCharts = useMemo(
         () => buildMonthlyReferralCharts({ referrals: collapsedReferrals, month }),

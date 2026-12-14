@@ -33,6 +33,14 @@ export interface StaffTeamMember {
     status?: string;
 }
 
+export interface StaffTeamLookup {
+    teams: readonly string[];
+    users?: readonly StaffTeamMember[];
+    extraStaff?: readonly StaffTeamMember[];
+    subTeamParent?: string;
+    subTeams?: readonly string[];
+}
+
 export interface TeamCaseManagementRow {
     team: string;
     isUnassigned?: boolean;
@@ -276,13 +284,14 @@ function monthCells<T>(reportMonthIndex: number, valueOf: (monthIndex: number) =
  * the emergency records kept from the analysed Excel files.
  * Yearly tables run from January to the report month; later months are null (left blank).
  */
-export function buildCaseMeetingReport({ referrals, suicideAttempters, registrations, excelEmergencies, month, grouping }: {
+export function buildCaseMeetingReport({ referrals, suicideAttempters, registrations, excelEmergencies, month, grouping, staffLookup }: {
     referrals: Referral[];
     suicideAttempters: SuicideAttempterReferral[];
     registrations: RegistrationEntry[];
     excelEmergencies: ExcelEmergency[];
     month: string;
     grouping: ReportGrouping;
+    staffLookup?: StaffTeamLookup;
 }): CaseMeetingReport {
     const year = month.slice(0, 4);
     const reportMonthIndex = Number(month.slice(5, 7)) - 1;
@@ -298,7 +307,7 @@ export function buildCaseMeetingReport({ referrals, suicideAttempters, registrat
             assignee: entry.assignee,
             name: entry.name,
             gender: entry.gender,
-            program: entry.program,
+            program: resolveRegistrantProgram(entry.program, entry.assignee, staffLookup),
             age: ageOn(entry.birthDate, entry.registeredDate),
             registeredDate: entry.registeredDate,
             diagnosis: entry.diagnosis,
@@ -362,13 +371,7 @@ export function resolveTeamForAssignee(
         extraStaff = [],
         subTeamParent = '',
         subTeams = [],
-    }: {
-        teams: readonly string[];
-        users?: readonly StaffTeamMember[];
-        extraStaff?: readonly StaffTeamMember[];
-        subTeamParent?: string;
-        subTeams?: readonly string[];
-    },
+    }: StaffTeamLookup,
 ): string {
     const trimmed = String(assignee ?? '').trim();
     if (!trimmed) return UNASSIGNED_TEAM;
@@ -407,6 +410,27 @@ export function resolveTeamForAssignee(
     }
 
     return UNASSIGNED_TEAM;
+}
+
+export function registrantProgramForTeam(team: string | null | undefined): string {
+    const compact = String(team ?? '').replace(/\s+/g, '');
+    if (!compact || compact === UNASSIGNED_TEAM.replace(/\s+/g, '')) return '';
+    if (compact.includes('자살')) return '자살예방팀';
+    if (/아동|청소년|아청/.test(compact)) return '아동청소년';
+    if (compact.includes('회복')) return '회복지원사업';
+    if (compact.includes('증진')) return '청년정신건강';
+    return '';
+}
+
+export function resolveRegistrantProgram(
+    program: string | null | undefined,
+    assignee: string | null | undefined,
+    staffLookup?: StaffTeamLookup,
+): string {
+    const existing = String(program ?? '').trim();
+    if (existing) return existing;
+    if (!staffLookup) return '';
+    return registrantProgramForTeam(resolveTeamForAssignee(assignee, staffLookup));
 }
 
 function sessionTypeToContactMethod(type: string): ContactMethod | null {
