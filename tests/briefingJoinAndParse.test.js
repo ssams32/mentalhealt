@@ -314,4 +314,126 @@ describe('briefingJoinAndParse regression suite', () => {
         assert.equal(merged.briefingComments['reg:202600000001'].length, 1);
         assert.equal(merged.briefingComments['reg:202600000001'][0].text, '가짜 수퍼비전 코멘트');
     });
+
+    it('(6) 풀브리핑 대상자 정렬: 최근 ISP가 위, 횟수 많은 옛 ISP는 아래, ISP 없음은 맨 뒤, 동률은 안정 정렬', () => {
+        const ispPlans = [
+            {
+                registrationNo: '202400000101',
+                normalizedRegistrationNo: '202400000101',
+                memberName: '박○○',
+                normalizedName: '박○○',
+                managementCategory: '집중관리',
+                establishedDate: '2024-03-01',
+                registrant: '윤○○',
+            },
+            {
+                registrationNo: '202400000101',
+                normalizedRegistrationNo: '202400000101',
+                memberName: '박○○',
+                normalizedName: '박○○',
+                managementCategory: '집중관리',
+                establishedDate: '2024-09-01',
+                registrant: '윤○○',
+            },
+            {
+                registrationNo: '202400000101',
+                normalizedRegistrationNo: '202400000101',
+                memberName: '박○○',
+                normalizedName: '박○○',
+                managementCategory: '집중관리',
+                establishedDate: '2025-04-01',
+                registrant: '윤○○',
+            },
+            {
+                registrationNo: '202400000101',
+                normalizedRegistrationNo: '202400000101',
+                memberName: '박○○',
+                normalizedName: '박○○',
+                managementCategory: '집중관리',
+                establishedDate: '2026-04-10',
+                registrant: '윤○○',
+            },
+            {
+                registrationNo: '202600000102',
+                normalizedRegistrationNo: '202600000102',
+                memberName: '정○○',
+                normalizedName: '정○○',
+                managementCategory: '유지관리',
+                establishedDate: '2026-10-15',
+                registrant: '윤○○',
+            },
+            {
+                registrationNo: '202600000103',
+                normalizedRegistrationNo: '202600000103',
+                memberName: '강○○',
+                normalizedName: '강○○',
+                managementCategory: '집중관리',
+                establishedDate: '2026-10-15',
+                registrant: '윤○○',
+            },
+            {
+                registrationNo: '202600000104',
+                normalizedRegistrationNo: '202600000104',
+                memberName: '김○○',
+                normalizedName: '김○○',
+                managementCategory: '유지관리',
+                establishedDate: '2026-12-05',
+                registrant: '윤○○',
+            },
+        ];
+
+        const briefingMembers = [
+            {
+                registrationNo: '202600000104',
+                normalizedRegistrationNo: '202600000104',
+                memberName: '김○○',
+                normalizedName: '김○○',
+                mainCounselor: '윤○○',
+                department: '회복팀',
+                sessions: [
+                    { date: '2026-12-06', category: 'individual', type: 'inOffice', counselor: '윤○○', emergency: false, absent: false, topic: '면담' },
+                ],
+            },
+            {
+                registrationNo: '202600000105',
+                normalizedRegistrationNo: '202600000105',
+                memberName: '최○○',
+                normalizedName: '최○○',
+                mainCounselor: '윤○○',
+                department: '회복팀',
+                sessions: [
+                    { date: '2026-12-10', category: 'individual', type: 'phone', counselor: '윤○○', emergency: false, absent: false, topic: '전화' },
+                ],
+            },
+            {
+                registrationNo: '202600000106',
+                normalizedRegistrationNo: '202600000106',
+                memberName: '한○○',
+                normalizedName: '한○○',
+                mainCounselor: '윤○○',
+                department: '회복팀',
+                sessions: [
+                    { date: '2026-12-11', category: 'individual', type: 'phone', counselor: '윤○○', emergency: false, absent: false, topic: '전화' },
+                ],
+            },
+        ];
+
+        const joined = joinBriefingData({
+            ispPlans,
+            briefingMembers,
+            counselorMap: { '윤○○': '회복팀' },
+            dateRange: { start: '2026-01-01', end: '2026-12-31' },
+            today: new Date(2026, 11, 15),
+        });
+
+        assert.deepEqual(
+            joined.map(m => m.memberName),
+            ['김○○', '정○○', '강○○', '박○○', '최○○', '한○○']
+        );
+        assert.equal(joined[0].establishedDate, '2026-12-05');
+        assert.equal(joined[3].planHistory.length, 4);
+        assert.equal(joined[3].establishedDate, '2026-04-10');
+        assert.equal(joined[4].establishedDate, '');
+        assert.equal(joined[5].establishedDate, '');
+    });
 });

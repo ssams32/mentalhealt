@@ -408,9 +408,10 @@ const groupIspPlansByIdentity = (ispPlans: IspPlan[]): IspIdentityGroup[] => {
     const groups: IspIdentityGroup[] = [];
     grouped.forEach(plans => {
         const sorted = [...plans].sort((a, b) => {
-            const da = a.establishedDate ? new Date(a.establishedDate).getTime() : 0;
-            const db = b.establishedDate ? new Date(b.establishedDate).getTime() : 0;
-            return db - da;
+            const keyA = parseExcelDateKey(a.establishedDate) || '';
+            const keyB = parseExcelDateKey(b.establishedDate) || '';
+            if (keyA === keyB) return 0;
+            return keyB > keyA ? 1 : -1;
         });
         const latest = sorted[0];
         const normName = normalizePersonName(latest.memberName || latest.normalizedName);
@@ -806,24 +807,26 @@ export const joinBriefingData = (params: {
         });
     });
 
-    // 기본 정렬: 주의 순 (개입없음 → 부족 → 재수립 도래 → 적정)
-    const priorityWeight = (item: JoinedBriefingItem): number => {
-        if (item.suitability === '개입없음') return 1;
-        if (item.suitability === '부족') return 2;
-        if (item.isExpiring) return 3;
-        if (item.suitability === '적정') return 4;
-        return 5;
-    };
-
     return result.sort((a, b) => {
-        const wA = priorityWeight(a);
-        const wB = priorityWeight(b);
-        if (wA !== wB) return wA - wB;
-        // 2순위: 재수립 만기 임박순
-        if (a.daysUntilReview !== b.daysUntilReview) return a.daysUntilReview - b.daysUntilReview;
-        // 3순위: 이름순
-        return a.normalizedName.localeCompare(b.normalizedName, 'ko');
+        const dateA = getLatestIspDateKey(a);
+        const dateB = getLatestIspDateKey(b);
+        if (dateA === dateB) return 0;
+        if (!dateA) return 1;
+        if (!dateB) return -1;
+        return dateB > dateA ? 1 : -1;
     });
+};
+
+export const getLatestIspDateKey = (
+    item: Pick<JoinedBriefingItem, 'establishedDate' | 'planHistory'>
+): string => {
+    const directKey = parseExcelDateKey(item.establishedDate);
+    if (directKey) return directKey;
+    for (const plan of item.planHistory || []) {
+        const planKey = parseExcelDateKey(plan.establishedDate);
+        if (planKey) return planKey;
+    }
+    return '';
 };
 
 /**

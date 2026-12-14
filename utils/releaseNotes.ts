@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.7';
+export const APP_VERSION = '3.4.8';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-15',
+        changes: [
+            '사례분석 풀 브리핑에서 직원별로 검색하면 대상자가 최근 ISP 수립일 순으로 나옵니다. ISP를 많이 수립한 사람이 아니라 가장 최근에 수립한 사람이 위로 오고, ISP 기록이 없는 대상자는 뒤로 갑니다.',
+        ],
+    },
+    {
+        version: '3.4.7',
         date: '2026-12-14',
         changes: [
             '구글 같은 자동 발송 행정 메일이 의뢰 검토함에 섞여 들어오던 문제를 고쳤습니다. 의뢰 신호가 없는 자동 발송 메일은 첨부를 못 읽어도 가져오지 않고, 이미 쌓인 행정 메일은 서버 시작 때 자동으로 정리합니다. 병원 팩스 의뢰와 암호 잠긴 공문, 손글씨 스캔 의뢰서는 그대로 보입니다.',
