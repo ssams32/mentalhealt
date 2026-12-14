@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "${REPO_ROOT}"
+
+TSC_CMD=(npx tsc --noEmit -p tsconfig.json)
+if [[ -x "${REPO_ROOT}/node_modules/.bin/tsc" ]]; then
+  TSC_CMD=("${REPO_ROOT}/node_modules/.bin/tsc" --noEmit -p tsconfig.json)
+fi
+
+echo "[pre-push 1/2] TypeScript 타입검사 실행 (tsc --noEmit -p tsconfig.json)"
+if ! "${TSC_CMD[@]}"; then
+  echo "[pre-push] 차단(1/2): TypeScript 타입검사에 오류가 있어 푸시를 중단합니다." >&2
+  echo "  해결 방법: 타입 오류를 수정하고 'npx tsc --noEmit -p tsconfig.json' 종료 코드가 0인지 확인한 뒤 다시 시도하세요." >&2
+  exit 1
+fi
+
+echo "[pre-push 2/2] 전체 단위·회귀 테스트 실행 (node --test tests/*.test.js)"
+if ! env -u NODE_TEST_CONTEXT node --test tests/*.test.js; then
+  echo "[pre-push] 차단(2/2): 테스트가 실패하여 푸시를 중단합니다 (main 푸시 시 NAS 실서버 자동 배포)." >&2
+  echo "  해결 방법: 실패한 테스트를 수정하고 'node --test tests/*.test.js' 종료 코드가 0인지 확인한 뒤 다시 시도하세요 (승인권자 긴급 우회 규정은 harness/README.md 참조)." >&2
+  exit 1
+fi
+
+echo "[pre-push] 통과: 타입검사 및 전체 테스트 검증 완료."
