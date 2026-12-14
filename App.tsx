@@ -26,7 +26,16 @@ import { qrTokenFromSearch } from './utils/assetLabels';
 import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from './utils/homeReferralVisibility';
 import { isWebsiteReferralItem, normalizeReferralPath, toKstDateString } from './shared/referralDomain';
 import { canBeSuicideAssignee, canViewSuicideOverview, isEligibleSuicideAssigneeName, shouldMaskDestroyedSuicideRecord } from './shared/suicideAccess';
-import { buildReferralCompositeIndex, normalizeAge } from './utils/clientIdentity';
+import {
+    buildReferralCompositeIndex,
+    getReferralLookupId,
+    isSameReferralIdentity,
+    isSummaryReferral,
+    mergeFullReferralIntoList,
+    normalizeAge,
+    normalizeFullReferral,
+    prepareReferralForUpdate,
+} from './utils/clientIdentity';
 
 const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
 const DataManagementPage = lazyPage(() => import('./components/data/DataManagementPage'));
@@ -173,14 +182,16 @@ function App() {
         };
     }, [currentUser]);
 
-    // Load data from Google Sheets on mount
     const [isOfflineFallback, setIsOfflineFallback] = useState(false);
+    const currentUserRef = useRef(currentUser);
+    useEffect(() => { currentUserRef.current = currentUser; }, [currentUser]);
+    const protectedLoadInFlightRef = useRef<string | null>(null);
 
-    const loadSuicideAttempterDataForUser = useCallback((targetUser: User | null) => {
-        if (!targetUser) return;
+    const loadSuicideAttempterDataForUser = useCallback((targetUser: User | null): Promise<void> => {
+        if (!targetUser) return Promise.resolve();
         const allowed = canViewSuicideOverview(targetUser, getSuicideAccessScope());
         const loader = allowed ? apiClient.getSuicideAttempters() : apiClient.getMyOpenSuicideWorkQueue();
-        loader.then(loadedSAs => {
+        return loader.then(loadedSAs => {
             if (Array.isArray(loadedSAs)) {
                 const parseUid = (uid: string) => {
                     if (!uid) return { year: 0, num: 0 };
@@ -203,7 +214,14 @@ function App() {
     }, []);
 
     const loadProtectedData = useCallback((actorOverride?: User | null) => {
-        apiClient.getUsers().then(loadedUsers => {
+        const effectiveActor = actorOverride ?? currentUserRef.current;
+        const actorKey = String(effectiveActor?.id || effectiveActor?.username || 'anonymous');
+        if (protectedLoadInFlightRef.current === actorKey) {
+            return;
+        }
+        protectedLoadInFlightRef.current = actorKey;
+
+        const usersTask = apiClient.getUsers().then(loadedUsers => {
             if (loadedUsers && Array.isArray(loadedUsers) && loadedUsers.length > 0) {
                 setUsers(loadedUsers);
             } else {
@@ -213,7 +231,7 @@ function App() {
             console.warn('Users fetch failed', e);
         });
 
-        apiClient.getReferrals().then(loadedReferrals => {
+        const referralsTask = apiClient.getReferrals({ view: 'summary' }).then(loadedReferrals => {
             if (Array.isArray(loadedReferrals)) {
                 const referralsToSet = loadedReferrals.length > 0 ? loadedReferrals : initialReferrals;
                 setReferrals(referralsToSet);
@@ -228,17 +246,32 @@ function App() {
             setIsReferralsLoading(false);
         });
 
-        loadSuicideAttempterDataForUser(actorOverride ?? currentUser);
+        const suicideTask = loadSuicideAttempterDataForUser(effectiveActor);
 
-        apiClient.getUnregistered().then(loadedUnregistered => {
+        const unregisteredTask = apiClient.getUnregistered().then(loadedUnregistered => {
             if (Array.isArray(loadedUnregistered)) setUnregisteredCandidates(loadedUnregistered);
         }).catch(e => console.error("Unregistered fetch failed", e));
-    }, [currentUser, loadSuicideAttempterDataForUser]);
+
+        Promise.allSettled([usersTask, referralsTask, suicideTask, unregisteredTask]).finally(() => {
+            if (protectedLoadInFlightRef.current === actorKey) {
+                protectedLoadInFlightRef.current = null;
+            }
+        });
+    }, [loadSuicideAttempterDataForUser]);
+
+    const ensureAllFullReferrals = useCallback(async (): Promise<Referral[]> => {
+        if (!referralsRef.current.some(isSummaryReferral)) {
+            return referralsRef.current;
+        }
+        const loadedFull = (await apiClient.getReferrals()).map(normalizeFullReferral);
+        referralsRef.current = loadedFull;
+        setReferrals(loadedFull);
+        return loadedFull;
+    }, []);
 
     useEffect(() => {
         console.log("Frontend Version: 2.2.5 (Performance Optimized)");
 
-        // Emergency Escape Hatch: If loading takes > 15 seconds, reveal cached UI and mark offline
         const escapeHatch = setTimeout(() => {
             setIsLoadingData(prev => {
                 if (prev) {
@@ -253,26 +286,23 @@ function App() {
         const loadData = async () => {
             try {
                 if (apiClient.isAvailable()) {
-                    // [FIX 3 (c)] 먼저 getMe로 세션을 확인하고, 성공한 경우에만 보호 데이터 로딩 진행
                     let verifiedUser: User | null = null;
                     try {
                         const meRes = await apiClient.getMe();
                         if (meRes && meRes.success && meRes.user) {
                             console.log('[Auth] Active session verified for user:', meRes.user.name);
                             verifiedUser = meRes.user;
-                            setCurrentUser(meRes.user);
+                            setCurrentUser(prev => (prev && JSON.stringify(prev) === JSON.stringify(meRes.user) ? prev : meRes.user));
                             safeSessionStorage.setItem('currentUser', JSON.stringify(meRes.user));
                         } else {
                             safeSessionStorage.removeItem('currentUser');
                             setCurrentUser(null);
                         }
                     } catch (authErr) {
-                        // Unauthenticated or expired session -> clear client cache
                         safeSessionStorage.removeItem('currentUser');
                         setCurrentUser(null);
                     }
 
-                    // 세션이 없으면 보호 API를 하나도 호출하지 않고 로그인 화면에 머문다
                     if (!verifiedUser) {
                         setIsLoadingData(false);
                         setIsReferralsLoading(false);
@@ -302,7 +332,7 @@ function App() {
         return () => {
             clearTimeout(escapeHatch);
         };
-    }, [loadProtectedData]); // Run once on mount
+    }, [loadProtectedData]);
 
     const suicideAccessScope = getSuicideAccessScope();
     const canAccessSuicide = canViewSuicideOverview(currentUser, suicideAccessScope);
@@ -520,6 +550,7 @@ function App() {
     const clearClientSessionData = useCallback(() => {
         clearBrowserStoredClientData();
         autoRefreshedUserRef.current = null;
+        protectedLoadInFlightRef.current = null;
         setReferrals([]);
         setUnregisteredCandidates([]);
         setSuicideAttempterReferrals([]);
@@ -679,26 +710,33 @@ function App() {
         try {
             const updateRes = await apiClient.updateReferral(updatedReferral).catch(async (error: any) => {
                 if (error?.code !== 'VERSION_CONFLICT') throw error;
-                const id = updatedReferral.referralId || updatedReferral.refNo;
-                const base = referralsRef.current.find(r => (r.referralId && r.referralId === updatedReferral.referralId) || r.refNo === updatedReferral.refNo);
+                const id = getReferralLookupId(updatedReferral);
+                const rawBase = referralsRef.current.find(r => isSameReferralIdentity(r, updatedReferral));
                 const latest = await apiClient.getReferral(id);
-                const { merged, conflicts } = base ? mergeReferralEdits(base, updatedReferral, latest) : { merged: undefined, conflicts: ['전체'] };
+                const effectiveBase = rawBase && isSummaryReferral(rawBase)
+                    ? { ...latest, ...prepareReferralForUpdate(rawBase), notes: latest.notes, attachments: latest.attachments, officialDoc: latest.officialDoc } as Referral
+                    : rawBase;
+                const effectiveMine = isSummaryReferral(updatedReferral)
+                    ? { ...latest, ...prepareReferralForUpdate(updatedReferral), notes: latest.notes, attachments: latest.attachments, officialDoc: latest.officialDoc } as Referral
+                    : updatedReferral;
+                const { merged, conflicts } = effectiveBase ? mergeReferralEdits(effectiveBase, effectiveMine, latest) : { merged: undefined, conflicts: ['전체'] };
                 if (!merged) {
-                    setReferrals(prev => prev.map(r => (r.referralId && r.referralId === latest.referralId) || r.refNo === latest.refNo ? latest : r));
+                    setReferrals(prev => mergeFullReferralIntoList(prev, latest));
                     const conflictError: any = new Error(`다른 직원이 같은 항목(${conflicts.join(', ')})을 먼저 수정했습니다. 최신 내용으로 불러왔으니 확인 후 다시 입력해 주세요.`);
                     conflictError.code = 'VERSION_CONFLICT_UNRESOLVED';
                     throw conflictError;
                 }
                 return apiClient.updateReferral(merged);
             });
-            const saved = updateRes.data || updatedReferral;
+            const saved = updateRes.data ? normalizeFullReferral(updateRes.data) : updatedReferral;
             if (!options?.silent) showToast('의뢰가 수정되었습니다.');
 
-            setReferrals(prev => prev.map(r => {
-                const matchById = saved.referralId && r.referralId && r.referralId === saved.referralId;
-                const matchByRefNo = r.refNo === saved.refNo;
-                return (matchById || matchByRefNo) ? saved : r;
-            }));
+            setReferrals(prev => {
+                if (!isSummaryReferral(saved)) {
+                    return mergeFullReferralIntoList(prev, saved);
+                }
+                return prev.map(r => isSameReferralIdentity(r, saved) ? saved : r);
+            });
             return saved;
         } catch (error: any) {
             console.error('Update error:', error);
@@ -1142,6 +1180,7 @@ function App() {
                     suicideAttempterReferrals={suicideAttempterReferrals}
                     activePage={activePage}
                     currentUser={currentUser}
+                    onEnsureFullReferrals={ensureAllFullReferrals}
                 />;
             case 'reports':
                 return <ReportsPage
@@ -1150,6 +1189,7 @@ function App() {
                     sortedTeamTabs={sortedTeamTabs}
                     users={users}
                     currentUser={currentUser}
+                    onEnsureFullReferrals={ensureAllFullReferrals}
                 />;
 
             case 'budget':

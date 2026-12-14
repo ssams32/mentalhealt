@@ -2028,25 +2028,78 @@ app.get('/api/referrals', requireAuth, (req, res) => {
             return (b.refNo || '').localeCompare(a.refNo || '');
         });
 
-        // Lightweight summary view for dashboard listing to optimize payload size
         if (view === 'summary') {
+            const kstOffsetMs = 9 * 60 * 60 * 1000;
+            const koreanTsPattern = /(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.\s*(오전|오후)\s*(\d{1,2}):(\d{2}):(\d{2})/;
+            const parseNoteTimeMs = (raw) => {
+                const text = String(raw ?? '').trim();
+                if (!text) return NaN;
+                const km = text.match(koreanTsPattern);
+                if (km) {
+                    const [, y, mo, d, mer, h, mi, s] = km;
+                    const h24 = (Number(h) % 12) + (mer === '오후' ? 12 : 0);
+                    return new Date(Number(y), Number(mo) - 1, Number(d), h24, Number(mi), Number(s)).getTime();
+                }
+                return new Date(text).getTime();
+            };
+            const toNoteDateKey = (raw) => {
+                const text = String(raw ?? '').trim();
+                if (/T\d{2}:\d{2}/.test(text)) {
+                    const time = new Date(text).getTime();
+                    if (!Number.isNaN(time)) return new Date(time + kstOffsetMs).toISOString().slice(0, 10);
+                }
+                const m = text.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+                return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
+            };
+            const summarizeAttachmentMeta = (a) => {
+                if (!a || typeof a !== 'object') return a;
+                const meta = {
+                    id: a.id,
+                    name: a.name,
+                    size: a.size,
+                    type: a.type,
+                    uploadedAt: a.uploadedAt,
+                };
+                if (a.url) meta.url = a.url;
+                if (a.fileHash) meta.fileHash = a.fileHash;
+                return meta;
+            };
             const summaryData = referrals.map(r => {
-                const { notes, attachments, ...rest } = r;
+                const { notes, attachments, officialDoc, ...rest } = r;
                 const safeNotes = Array.isArray(notes) ? notes : [];
                 const safeAttachments = Array.isArray(attachments) ? attachments : [];
+                let latestByTime = null;
+                let latestTimeMs = -Infinity;
+                let latestByDateKey = null;
+                let maxDateKey = '';
+                for (const note of safeNotes) {
+                    if (!note || typeof note !== 'object') continue;
+                    const rawTs = note.createdAt ?? note.date ?? '';
+                    const tMs = parseNoteTimeMs(rawTs);
+                    if (!Number.isNaN(tMs) && tMs > latestTimeMs) {
+                        latestTimeMs = tMs;
+                        latestByTime = note;
+                    }
+                    const dKey = toNoteDateKey(rawTs);
+                    if (dKey && dKey >= maxDateKey) {
+                        maxDateKey = dKey;
+                        latestByDateKey = note;
+                    }
+                }
+                const fallbackFirstNote = safeNotes[0] || null;
+                const resolvedLatestNote = r.latestNote || (latestByTime ? latestByTime.content : (fallbackFirstNote ? fallbackFirstNote.content : ''));
+                const resolvedLatestNoteDate = safeNotes.length > 0
+                    ? ((latestByDateKey ? (latestByDateKey.createdAt || latestByDateKey.date) : '') || (fallbackFirstNote ? (fallbackFirstNote.createdAt || fallbackFirstNote.date) : '') || r.latestNoteDate || '')
+                    : (Array.isArray(notes) ? '' : (r.latestNoteDate || ''));
                 return {
                     ...rest,
+                    _isSummary: true,
                     noteCount: safeNotes.length,
-                    latestNote: r.latestNote || (safeNotes[0] ? safeNotes[0].content : ''),
-                    latestNoteDate: r.latestNoteDate || (safeNotes[0] ? (safeNotes[0].createdAt || safeNotes[0].date) : ''),
+                    latestNote: resolvedLatestNote || '',
+                    latestNoteDate: resolvedLatestNoteDate || '',
                     attachmentCount: safeAttachments.length,
-                    attachments: safeAttachments.map(a => ({
-                        id: a.id,
-                        name: a.name,
-                        size: a.size,
-                        type: a.type,
-                        uploadedAt: a.uploadedAt
-                    }))
+                    attachments: safeAttachments.map(summarizeAttachmentMeta),
+                    ...(officialDoc ? { officialDoc: summarizeAttachmentMeta(officialDoc) } : {}),
                 };
             });
             return res.json(summaryData);
@@ -2884,8 +2937,9 @@ app.post('/api/referrals', requireAuth, async (req, res) => {
                 const resolvedAssignedStaffId = req.body.assignedStaffId
                     ? String(req.body.assignedStaffId)
                     : (resolvedByAssignee || (linkedSubmission?.assignedUserId ? String(linkedSubmission.assignedUserId) : (req.body.assignedUserId || req.body.assigneeId || null)));
+                const { _isSummary: _ignoredSummary, noteCount: _ignoredNoteCount, attachmentCount: _ignoredAttachmentCount, ...cleanCreateBody } = req.body;
                 const created = {
-                    ...req.body,
+                    ...cleanCreateBody,
                     source: claimsOnlineSurvey && !linkedSubmission ? undefined : req.body.source,
                     sourceType: claimsOnlineSurvey && !linkedSubmission ? undefined : req.body.sourceType,
                     lastModifiedBy: req.auth?.id || req.auth?.userId || null,
@@ -3181,12 +3235,54 @@ const handleReferralUpdate = async (req, res) => {
 
         const nextVersion = (currentRecord.version || 1) + 1;
 
-        // F3: Merge ONLY allowed fields from allowlist
+        const isSummaryPayload = referral._isSummary === true
+            || (typeof referral.noteCount === 'number' && !Array.isArray(referral.notes))
+            || (typeof referral.noteCount === 'number' && referral.noteCount > 0 && Array.isArray(referral.notes) && referral.notes.length === 0 && !referral.allowEmptyNotes);
+        const summaryProtectedFields = new Set(['notes', 'latestNote', 'latestNoteDate', 'attachments', 'officialDoc']);
+
         const updatedReferral = { ...currentRecord };
         for (const [key, val] of Object.entries(referral)) {
-            if (REFERRAL_ALLOWLIST.has(key)) {
-                updatedReferral[key] = val;
+            if (val === undefined) continue;
+            if (!REFERRAL_ALLOWLIST.has(key)) continue;
+            if (isSummaryPayload && summaryProtectedFields.has(key)) continue;
+            updatedReferral[key] = val;
+        }
+
+        const preserveStoredAttachmentProps = (incomingAtt, existingAtt) => {
+            if (!incomingAtt || typeof incomingAtt !== 'object' || !existingAtt || typeof existingAtt !== 'object') {
+                return incomingAtt;
             }
+            const mergedAtt = { ...incomingAtt };
+            if (mergedAtt.url === undefined && existingAtt.url !== undefined) mergedAtt.url = existingAtt.url;
+            if (mergedAtt.fileHash === undefined && existingAtt.fileHash !== undefined) mergedAtt.fileHash = existingAtt.fileHash;
+            if (mergedAtt.notes === undefined && existingAtt.notes !== undefined) mergedAtt.notes = existingAtt.notes;
+            if (mergedAtt.content === undefined && existingAtt.content !== undefined && !isStoredOnDisk(mergedAtt)) {
+                mergedAtt.content = existingAtt.content;
+            }
+            return mergedAtt;
+        };
+
+        if (!isSummaryPayload && Array.isArray(updatedReferral.attachments) && Array.isArray(currentRecord.attachments)) {
+            const existingById = new Map(
+                currentRecord.attachments
+                    .filter(a => a && typeof a === 'object' && a.id)
+                    .map(a => [a.id, a])
+            );
+            updatedReferral.attachments = updatedReferral.attachments.map(att =>
+                (att && att.id && existingById.has(att.id))
+                    ? preserveStoredAttachmentProps(att, existingById.get(att.id))
+                    : att
+            );
+        }
+
+        if (
+            !isSummaryPayload
+            && updatedReferral.officialDoc
+            && currentRecord.officialDoc
+            && updatedReferral.officialDoc.id
+            && updatedReferral.officialDoc.id === currentRecord.officialDoc.id
+        ) {
+            updatedReferral.officialDoc = preserveStoredAttachmentProps(updatedReferral.officialDoc, currentRecord.officialDoc);
         }
 
         const usersSnapshot = getData('Users', []);

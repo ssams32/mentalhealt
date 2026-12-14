@@ -1,4 +1,15 @@
-import { collapseSuspectedDuplicates, deduplicateReferrals, findSuspectedDuplicateMatches, getReferralKey, isPlaceholderRefNo } from '../../utils/clientIdentity';
+import {
+    collapseSuspectedDuplicates,
+    deduplicateReferrals,
+    findSuspectedDuplicateMatches,
+    getReferralKey,
+    getReferralLookupId,
+    isPlaceholderRefNo,
+    isSummaryReferral,
+    mergeFullReferralIntoList,
+    mergeFullReferralsIntoList,
+    normalizeFullReferral,
+} from '../../utils/clientIdentity';
 import { confirmLeaveWithUnsavedChanges } from '../../utils/unsavedChanges';
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { Referral, User, Team, Attachment } from '../../types';
@@ -151,9 +162,11 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
         }
     }, [initialFormData, onInitialFormConsumed]);
 
-    // --- State: File Preview ---
     const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
     const [isProcessing, setIsProcessing] = useState(false);
+    const [detailLoadError, setDetailLoadError] = useState<string | null>(null);
+    const [detailReloadTick, setDetailReloadTick] = useState(0);
+    const [isHydratingPrint, setIsHydratingPrint] = useState(false);
 
     // --- State: Trash Can ---
     const [isTrashOpen, setIsTrashOpen] = useState(false);
@@ -236,6 +249,39 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
         if (!selectedReferralKey) return null;
         return activeDataset.find(r => getReferralKey(r) === selectedReferralKey) || null;
     }, [activeDataset, selectedReferralKey]);
+
+    const hydrateReferrals = useCallback(async (targets: Referral[]): Promise<Referral[]> => {
+        const summaries = targets.filter(r => isSummaryReferral(r) && Boolean(getReferralLookupId(r)));
+        if (summaries.length === 0) return targets;
+        const loaded = await Promise.all(
+            summaries.map(r => apiClient.getReferral(getReferralLookupId(r)))
+        );
+        setAllReferrals(prev => mergeFullReferralsIntoList(prev, loaded));
+        setUnregisteredCandidates(prev => mergeFullReferralsIntoList(prev, loaded));
+        return mergeFullReferralsIntoList(targets, loaded);
+    }, [setAllReferrals, setUnregisteredCandidates]);
+
+    useEffect(() => {
+        if (!activeReferral || !isSummaryReferral(activeReferral) || viewMode === 'trash') {
+            setDetailLoadError(null);
+            return;
+        }
+        const lookupId = getReferralLookupId(activeReferral);
+        if (!lookupId) return;
+        let active = true;
+        setDetailLoadError(null);
+        apiClient.getReferral(lookupId)
+            .then(full => {
+                if (!active) return;
+                setAllReferrals(prev => mergeFullReferralIntoList(prev, full));
+                setUnregisteredCandidates(prev => mergeFullReferralIntoList(prev, full));
+            })
+            .catch((err: any) => {
+                if (!active) return;
+                setDetailLoadError(err?.message || '상세 정보를 불러오지 못했습니다.');
+            });
+        return () => { active = false; };
+    }, [activeReferral, viewMode, detailReloadTick, setAllReferrals, setUnregisteredCandidates]);
 
     const siblingDuplicateReferrals = useMemo(() => {
         if (viewMode !== 'standard' || !activeReferral) return [];
@@ -431,19 +477,25 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
         if (!window.confirm(`'${candidate.name}'의 미등록 관리 상태를 해제하시겠습니까?`)) return;
 
         try {
-            const updatedReferral = { ...(findOriginalReferral(candidate) || candidate), isUnregistered: false };
+            const baseCandidate = findOriginalReferral(candidate) || candidate;
+            const updatedReferral = { ...baseCandidate, isUnregistered: false };
+            let savedRecord: Referral = updatedReferral;
             try {
                 const submissionData = { ...updatedReferral };
                 if (!submissionData.assignee && (submissionData as any).counselor) {
                     submissionData.assignee = (submissionData as any).counselor;
                 }
 
-                await apiClient.updateReferral(submissionData);
+                const updateRes = await apiClient.updateReferral(submissionData);
+                if (updateRes?.data) {
+                    savedRecord = normalizeFullReferral(updateRes.data);
+                }
             } catch (updateErr: any) {
                 const errorMsg = String(updateErr.message || updateErr);
                 if (errorMsg.includes('404') || errorMsg.includes('not found')) {
                     console.warn("Master record missing, recreating during restore...");
-                    await onAddNewReferral(updatedReferral as any);
+                    const recreated = await onAddNewReferral(normalizeFullReferral(updatedReferral) as any);
+                    if (recreated) savedRecord = normalizeFullReferral(recreated);
                 } else {
                     throw updateErr;
                 }
@@ -455,9 +507,9 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
             setAllReferrals(prev => {
                 const exists = prev.some(r => getReferralKey(r) === candidateKey);
                 if (exists) {
-                    return prev.map(r => getReferralKey(r) === candidateKey ? updatedReferral : r);
+                    return prev.map(r => getReferralKey(r) === candidateKey ? savedRecord : r);
                 }
-                return [updatedReferral, ...prev];
+                return [savedRecord, ...prev];
             });
             setUnregisteredCandidates(prev => prev.filter(c => getReferralKey(c) !== candidateKey));
 
@@ -490,25 +542,43 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
         setIncludeCounselingRecords(false);
     }, []);
 
-    const handlePrintSelected = useCallback(() => {
-        if (selectedReferrals.length === 0) return;
+    useEffect(() => {
+        if (!isPrintModalOpen || !includeCounselingRecords) return;
+        if (!selectedReferrals.some(isSummaryReferral)) return;
+        hydrateReferrals(selectedReferrals).catch(() => {});
+    }, [isPrintModalOpen, includeCounselingRecords, selectedReferrals, hydrateReferrals]);
+
+    const handlePrintSelected = useCallback(async () => {
+        if (selectedReferrals.length === 0 || isHydratingPrint) return;
+        if (includeCounselingRecords && selectedReferrals.some(isSummaryReferral)) {
+            setIsHydratingPrint(true);
+            try {
+                await hydrateReferrals(selectedReferrals);
+            } catch (err: any) {
+                showToast(err?.message || '출력할 상담기록을 불러오지 못했습니다.');
+                setIsHydratingPrint(false);
+                return;
+            }
+            setIsHydratingPrint(false);
+        }
         setIsPrintModalOpen(false);
-        requestAnimationFrame(() => {
-            window.print();
-        });
-    }, [selectedReferrals]);
+        setTimeout(() => {
+            requestAnimationFrame(() => {
+                window.print();
+            });
+        }, 0);
+    }, [selectedReferrals, isHydratingPrint, includeCounselingRecords, hydrateReferrals, showToast]);
 
     const handleExportReplyForm = async (referrals: Referral[], exportScope: string = '선택') => {
         if (referrals.length === 0) return;
         try {
-            // Updated 2025 Template Headers (14 Columns)
+            const needsHydration = referrals.some(r => isSummaryReferral(r) && !r.latestNote && (r.noteCount ?? 0) > 0);
+            const exportReferrals = needsHydration ? await hydrateReferrals(referrals) : referrals;
             const headers = [
                 '연번', '이름', '성별', '생년월일(나이)', '주소', '연락처', '의뢰일', '의뢰기관', '의뢰자', '상담 및 개입내용', '조치결과', '지역', '담당자', '회신 여부'
             ];
 
-            // [Track B] 상담메모(notes) 전체 히스토리와 첨부파일(attachments) 본문은 기본 제외
-            // 회신서에는 최신 1건 요약 메모만 포함하며, 모든 셀에 Formula Injection 방어 적용
-            const rows = referrals.map((r, index) => {
+            const rows = exportReferrals.map((r, index) => {
                 let noteContent = r.latestNote || '-';
                 if (noteContent === '-' && r.notes && r.notes.length > 0) {
                     const sortedNotes = [...r.notes].sort((a, b) =>
@@ -929,34 +999,57 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
             </div>
 
             {activeReferral ? (
-                <ReferralEditor
-                    key={getReferralKey(activeReferral)}
-                    referralData={activeReferral}
-                    currentUser={currentUser}
-                    users={users}
-                    isEditing={true}
-                    hideCancelButton={true}
-                    mode="workspace"
-                    onSubmit={async (data, originalRefNo, saveOptions) => {
-                        try {
-                            const payload = originalRefNo ? { ...data, originalRefNo } : data;
-                            const result = await onUpdateReferral(payload, originalRefNo, { silent: !!saveOptions?.autoSave });
-                            return result;
-                        } catch (e) {
-                            console.error('ReferralEditor onSubmit error:', e);
-                            throw e;
-                        }
-                    }}
-                    onDelete={(id) => handleDeleteReferral(id, activeReferral)}
-                    showToast={showToast}
-                    onPreviewRequest={(file) => setPreviewFile(file)}
-                    siblingReferrals={siblingDuplicateReferrals}
-                    onSelectReferral={(target) => {
-                        if (confirmLeaveWithUnsavedChanges()) {
-                            setSelectedReferralKey(getReferralKey(target));
-                        }
-                    }}
-                />
+                isSummaryReferral(activeReferral) && viewMode !== 'trash' ? (
+                    <div className="flex-1 flex flex-col items-center justify-center bg-white rounded-2xl border border-slate-200/70 p-8 text-center gap-3">
+                        {detailLoadError ? (
+                            <>
+                                <AlertCircle size={32} className="text-rose-500" />
+                                <p className="text-sm font-bold text-slate-700">{detailLoadError}</p>
+                                <button
+                                    type="button"
+                                    onClick={() => setDetailReloadTick(t => t + 1)}
+                                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors"
+                                >
+                                    다시 불러오기
+                                </button>
+                            </>
+                        ) : (
+                            <>
+                                <div className="w-8 h-8 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+                                <span className="text-xs font-bold text-slate-500">상세 상담기록을 불러오는 중입니다...</span>
+                            </>
+                        )}
+                    </div>
+                ) : (
+                    <ReferralEditor
+                        key={getReferralKey(activeReferral)}
+                        referralData={activeReferral}
+                        currentUser={currentUser}
+                        users={users}
+                        isEditing={true}
+                        hideCancelButton={true}
+                        mode="workspace"
+                        onSubmit={async (data, originalRefNo, saveOptions) => {
+                            try {
+                                const payload = originalRefNo ? { ...data, originalRefNo } : data;
+                                const result = await onUpdateReferral(payload, originalRefNo, { silent: !!saveOptions?.autoSave });
+                                return result;
+                            } catch (e) {
+                                console.error('ReferralEditor onSubmit error:', e);
+                                throw e;
+                            }
+                        }}
+                        onDelete={(id) => handleDeleteReferral(id, activeReferral)}
+                        showToast={showToast}
+                        onPreviewRequest={(file) => setPreviewFile(file)}
+                        siblingReferrals={siblingDuplicateReferrals}
+                        onSelectReferral={(target) => {
+                            if (confirmLeaveWithUnsavedChanges()) {
+                                setSelectedReferralKey(getReferralKey(target));
+                            }
+                        }}
+                    />
+                )
             ) : (
                 <div className="flex-1 flex flex-col items-center justify-center text-slate-300">
                     <div className="w-24 h-24 bg-slate-100 rounded-3xl flex items-center justify-center mb-6 shadow-inner rotate-3 transform transition-all hover:rotate-6">
@@ -1004,8 +1097,7 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                 />
             )}
 
-            {/* Legacy Edit Modal (Keep for compatibility if strictly needed, mostly unused given editor is inline) */}
-            {isEditModalOpen && activeReferral && (
+            {isEditModalOpen && activeReferral && !isSummaryReferral(activeReferral) && (
                 <ReferralFormModal
                     isEditing={true}
                     isOpen={isEditModalOpen}
@@ -1079,10 +1171,11 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                             <button
                                 type="button"
                                 onClick={handlePrintSelected}
-                                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs shadow-md transition-all active:scale-95 flex items-center gap-1.5"
+                                disabled={isHydratingPrint}
+                                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl font-bold text-xs shadow-md transition-all active:scale-95 flex items-center gap-1.5"
                             >
                                 <Printer size={12} />
-                                <span>출력하기</span>
+                                <span>{isHydratingPrint ? '기록 불러오는 중...' : '출력하기'}</span>
                             </button>
                         </div>
                     </div>

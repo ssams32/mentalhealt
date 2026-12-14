@@ -42,8 +42,11 @@ function toDateKey(value: unknown): string {
 
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS);
 
-function lastRecordDate(notes: { createdAt: string }[] | undefined): string {
-    return (notes || []).map(note => toDateKey(note.createdAt)).filter(Boolean).sort().pop() || '';
+function lastRecordDate(record: { notes?: { createdAt: string }[]; latestNoteDate?: string }): string {
+    if (Array.isArray(record.notes)) {
+        return record.notes.map(note => toDateKey(note.createdAt)).filter(Boolean).sort().pop() || '';
+    }
+    return toDateKey(record.latestNoteDate);
 }
 
 const criRank = (level?: string) => {
@@ -98,13 +101,13 @@ export function buildWorkQueue({ referrals, suicideAttempters, today, users, ass
     const neglected: WorkQueueItem[] = [];
     const unanswered: WorkQueueItem[] = [];
 
-    const classifyOpenCase = (base: Omit<WorkQueueItem, 'date' | 'days'>, record: { nextContactDate?: string; notes?: { createdAt: string }[] }, receivedOn: string, neglectDays: number) => {
+    const classifyOpenCase = (base: Omit<WorkQueueItem, 'date' | 'days'>, record: { nextContactDate?: string; notes?: { createdAt: string }[]; latestNoteDate?: string }, receivedOn: string, neglectDays: number) => {
         const nextContact = toDateKey(record.nextContactDate);
         if (nextContact) {
             if (nextContact <= today) followUps.push({ ...base, date: nextContact, days: daysBetween(nextContact, today) });
             return;
         }
-        const lastRecord = lastRecordDate(record.notes);
+        const lastRecord = lastRecordDate(record);
         const since = lastRecord || receivedOn;
         if (since && daysBetween(since, today) >= neglectDays) {
             neglected.push({ ...base, date: since, days: daysBetween(since, today), noRecord: !lastRecord });

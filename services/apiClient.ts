@@ -2,7 +2,14 @@ import { User, Log, Referral, SuicideAttempterReferral, Note, ActivityLog, Activ
     ExternalApiConfig, ExternalApiStatus, ExternalApiHistoryItem, ExternalApiTestResult, ExternalApiSyncJob, MailIntakeStatus, MailProviderId, MailProviderStatus,
     IntakeAssignmentInfo, IntakeAssignmentSettings, CaseMeetingOverview, CaseMeetingReportInput
 } from '../types';
-import { classifyIncomingReferral, ReferralCompositeIndex, ReferralMatchKind, shouldDisplayUnnamedMailReferral } from '../utils/clientIdentity';
+import {
+    classifyIncomingReferral,
+    normalizeFullReferral,
+    prepareReferralForUpdate,
+    ReferralCompositeIndex,
+    ReferralMatchKind,
+    shouldDisplayUnnamedMailReferral,
+} from '../utils/clientIdentity';
 
 import {
     IspAchievementYearlyResponse,
@@ -36,10 +43,11 @@ export function resetSessionExpiredGuard() {
  * 408 타임아웃 방지를 위한 지수 백오프 재시도 로직과 중앙집중형 에러 핸들링을 포함합니다.
  */
 class ApiClient {
-    private baseUrl = import.meta.env.VITE_API_BASE_URL || '/api';
+    private baseUrl = (import.meta as any)?.env?.VITE_API_BASE_URL || '/api';
     private loadingListeners: ((isLoading: boolean) => void)[] = [];
     private activeRequests = 0;
     private resourceVersions: Record<string, number> = {};
+    private inflightGetRequests = new Map<string, Promise<any>>();
 
     private resolveVersionedStoreKey(url: string): string | null {
         const cleanPath = url.split('?')[0];
@@ -89,44 +97,79 @@ class ApiClient {
         return headers;
     }
 
-    /**
-     * 중앙집중형 요청 처리 함수
-     * @param timeoutMs fetch 타임아웃 (기본 30000ms). 장시간 폴링 대상이 아닌
-     *                  요청에서만 상향 조정할 것.
-     */
+    private isHeavyFullCollectionGet(url: string, method: string): boolean {
+        if (method !== 'GET') return false;
+        const [cleanPath, rawQuery = ''] = url.split('?');
+        if (cleanPath !== '/referrals') return false;
+        const params = new URLSearchParams(rawQuery);
+        return params.get('view') !== 'summary';
+    }
+
     private async request<T>(url: string, options: RequestInit = {}, retryCount = 0, timeoutMs: number = 30000): Promise<T> {
+        const method = (options.method || 'GET').toUpperCase();
+        const canDedupGet = method === 'GET' && !options.signal && retryCount === 0;
+        if (canDedupGet) {
+            const auth = this.getAuthHeaders();
+            const authKey = `${auth['x-user-id'] || ''}:${auth['x-user-role'] || ''}:${auth['x-user-team'] || ''}`;
+            const dedupKey = `${authKey}::${this.baseUrl}${url}`;
+            const existing = this.inflightGetRequests.get(dedupKey);
+            if (existing) {
+                return existing as Promise<T>;
+            }
+            const pending = this.executeRequest<T>(url, options, retryCount, timeoutMs);
+            this.inflightGetRequests.set(dedupKey, pending);
+            pending.finally(() => {
+                if (this.inflightGetRequests.get(dedupKey) === pending) {
+                    this.inflightGetRequests.delete(dedupKey);
+                }
+            }).catch(() => {});
+            return pending;
+        }
+        return this.executeRequest<T>(url, options, retryCount, timeoutMs);
+    }
+
+    private async executeRequest<T>(url: string, options: RequestInit = {}, retryCount = 0, timeoutMs: number = 30000): Promise<T> {
         if (this.activeRequests === 0) this.notifyLoading(true);
         this.activeRequests++;
 
         let response: Response | null = null;
         const fullUrl = `${this.baseUrl}${url}`;
+        const method = (options.method || 'GET').toUpperCase();
 
         try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), timeoutMs); // 기본 30s 타임아웃
+            const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+            const callerSignal = options.signal;
+            const onCallerAbort = () => controller.abort();
+            if (callerSignal) {
+                if (callerSignal.aborted) controller.abort();
+                else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+            }
 
-            response = await fetch(fullUrl, {
-                credentials: 'include',
-                ...options,
-                headers: {
-                    'Content-Type': 'application/json',
-                    ...this.getAuthHeaders(),
-                    ...options.headers,
-                },
-                signal: controller.signal
-            });
+            try {
+                response = await fetch(fullUrl, {
+                    credentials: 'include',
+                    ...options,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...this.getAuthHeaders(),
+                        ...options.headers,
+                    },
+                    signal: controller.signal
+                });
+            } finally {
+                clearTimeout(timeoutId);
+                if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
+            }
 
-            clearTimeout(timeoutId);
-
-            // 408 Request Timeout 처리:
-            // GET 요청이거나 Idempotency-Key 헤더가 명시된 경우에만 안전하게 재시도 (최대 3회)
-            const isIdempotent = !options.method || options.method === 'GET' || (options.headers && (options.headers as any)['Idempotency-Key']);
-            if (response.status === 408 && isIdempotent && retryCount < 3) {
-                console.warn(`[API] 408 Timeout detected on idempotent request. Retrying... (${retryCount + 1}/3)`);
+            const isIdempotent = method === 'GET' || Boolean(options.headers && (options.headers as any)['Idempotency-Key']);
+            const maxRetries = this.isHeavyFullCollectionGet(url, method) ? 0 : 3;
+            if (response.status === 408 && isIdempotent && retryCount < maxRetries) {
+                console.warn(`[API] 408 Timeout detected on idempotent request. Retrying... (${retryCount + 1}/${maxRetries})`);
                 this.activeRequests--;
                 const delay = Math.pow(2, retryCount) * 1000 + Math.floor(Math.random() * 200);
                 await this.wait(delay);
-                return this.request<T>(url, options, retryCount + 1, timeoutMs);
+                return this.executeRequest<T>(url, options, retryCount + 1, timeoutMs);
             }
 
             if (!response.ok) {
@@ -275,21 +318,27 @@ class ApiClient {
     }
 
     async getReferral(id: string): Promise<Referral> {
-        return this.request<Referral>(`/referrals/${encodeURIComponent(id)}`);
+        const record = await this.request<Referral>(`/referrals/${encodeURIComponent(id)}`);
+        return normalizeFullReferral(record);
     }
 
     async updateReferral(referral: Partial<Referral>, idempotencyKey?: string): Promise<{ success: boolean; data: Referral }> {
-        const targetId = referral.referralId || referral.refNo || referral.clientId;
+        const sanitizedPayload = prepareReferralForUpdate(referral);
+        const targetId = sanitizedPayload.referralId || sanitizedPayload.refNo || sanitizedPayload.clientId;
         const url = targetId ? `/referrals/${encodeURIComponent(targetId)}` : '/referrals';
         const headers: Record<string, string> = {};
         if (idempotencyKey) {
             headers['Idempotency-Key'] = idempotencyKey;
         }
-        return this.request<{ success: boolean; data: Referral }>(url, {
+        const res = await this.request<{ success: boolean; data: Referral }>(url, {
             method: 'PUT',
             headers,
-            body: JSON.stringify(referral)
+            body: JSON.stringify(sanitizedPayload)
         });
+        if (res && res.data) {
+            return { ...res, data: normalizeFullReferral(res.data) };
+        }
+        return res;
     }
 
     async deleteReferral(id: string): Promise<any> {

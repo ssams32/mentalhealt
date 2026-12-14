@@ -113,10 +113,11 @@ export const ReportBody: React.FC<{ report: PerformanceReport; centerName: strin
 interface PerformanceReportViewProps {
     referrals: Referral[];
     suicideAttempters: SuicideAttempterReferral[];
+    isLoadingDetails?: boolean;
     onClose: () => void;
 }
 
-const PerformanceReportView: React.FC<PerformanceReportViewProps> = ({ referrals, suicideAttempters, onClose }) => {
+const PerformanceReportView: React.FC<PerformanceReportViewProps> = ({ referrals, suicideAttempters, isLoadingDetails = false, onClose }) => {
     const [period, setPeriod] = useState(() => previousMonthRange(todayKST()));
     const centerName = getOrgName();
     const report = useMemo(() => buildPerformanceReport({ referrals, suicideAttempters, ...period }), [referrals, suicideAttempters, period]);
@@ -151,6 +152,7 @@ const PerformanceReportView: React.FC<PerformanceReportViewProps> = ({ referrals
                         <input type="date" aria-label="종료일" value={period.to} onChange={(e) => setPeriod(prev => ({ ...prev, to: e.target.value }))} className={fieldClass} />
                         <button onClick={() => setPeriod(previousMonthRange(todayKST()))} className={`${buttonClass} bg-slate-100 text-slate-600`}>지난달</button>
                         <button onClick={thisMonth} className={`${buttonClass} bg-slate-100 text-slate-600`}>이번 달</button>
+                        {isLoadingDetails && <span className="text-xs font-bold text-indigo-600">상담기록 집계 불러오는 중...</span>}
                         <div className="ml-auto flex gap-2">
                             <button onClick={() => window.print()} disabled={!validPeriod} className={`${buttonClass} bg-white border border-slate-200 text-slate-700`}><Printer size={16} />인쇄</button>
                             <button onClick={downloadExcel} disabled={!validPeriod} className={`${buttonClass} bg-indigo-600 text-white`}><FileDown size={16} />엑셀</button>

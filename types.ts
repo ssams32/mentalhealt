@@ -154,8 +154,11 @@ export interface Referral {
     team: Team;
     subTeam?: string;
     attachments: Attachment[];
-    officialDoc?: Attachment; // Added to store the official referral document
+    officialDoc?: Attachment;
     notes: ReferralNote[];
+    noteCount?: number;
+    attachmentCount?: number;
+    _isSummary?: boolean;
     latestNote?: string;
     latestNoteDate?: string;
     nextContactDate?: string;

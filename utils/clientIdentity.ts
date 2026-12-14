@@ -376,3 +376,87 @@ export function shouldDisplayUnnamedMailReferral(incoming: any): boolean {
 
     return hasLockedAttachment || requiresDocumentManualReview || hasPhoneOrBirthDate;
 }
+
+export interface SummaryAwareReferralLike {
+    referralId?: string;
+    refNo?: string;
+    clientId?: string;
+    notes?: any[];
+    attachments?: any[];
+    officialDoc?: any;
+    latestNote?: string;
+    latestNoteDate?: string;
+    noteCount?: number;
+    attachmentCount?: number;
+    _isSummary?: boolean;
+}
+
+export function isSummaryReferral(referral?: SummaryAwareReferralLike | null): boolean {
+    return Boolean(referral && referral._isSummary === true);
+}
+
+export function getReferralLookupId(referral?: SummaryAwareReferralLike | null): string {
+    if (!referral) return '';
+    if (referral.referralId && String(referral.referralId).trim()) return String(referral.referralId).trim();
+    if (!isPlaceholderRefNo(referral.refNo)) return String(referral.refNo).trim();
+    if (referral.clientId && String(referral.clientId).trim()) return String(referral.clientId).trim();
+    return '';
+}
+
+export function isSameReferralIdentity(a?: SummaryAwareReferralLike | null, b?: SummaryAwareReferralLike | null): boolean {
+    if (!a || !b) return false;
+    if (a.referralId && b.referralId) return a.referralId === b.referralId;
+    if (!isPlaceholderRefNo(a.refNo) && !isPlaceholderRefNo(b.refNo)) return a.refNo === b.refNo;
+    if (a.clientId && b.clientId) return a.clientId === b.clientId;
+    return false;
+}
+
+export function normalizeFullReferral<T extends SummaryAwareReferralLike>(referral: T): T {
+    const { _isSummary, noteCount, attachmentCount, ...rest } = referral as T & {
+        _isSummary?: boolean;
+        noteCount?: number;
+        attachmentCount?: number;
+    };
+    return {
+        ...rest,
+        notes: Array.isArray(rest.notes) ? rest.notes : [],
+        attachments: Array.isArray(rest.attachments) ? rest.attachments : [],
+    } as unknown as T;
+}
+
+export function mergeFullReferralIntoList<T extends SummaryAwareReferralLike>(list: T[], fullReferral: T): T[] {
+    const normalized = normalizeFullReferral(fullReferral);
+    let matched = false;
+    const next = list.map((item) => {
+        if (isSameReferralIdentity(item, normalized)) {
+            matched = true;
+            return normalized;
+        }
+        return item;
+    });
+    return matched ? next : list;
+}
+
+export function mergeFullReferralsIntoList<T extends SummaryAwareReferralLike>(list: T[], fullReferrals: T[]): T[] {
+    if (!Array.isArray(fullReferrals) || fullReferrals.length === 0) return list;
+    const normalizedList = fullReferrals.map(normalizeFullReferral);
+    return list.map((item) => {
+        const found = normalizedList.find((candidate) => isSameReferralIdentity(item, candidate));
+        return found || item;
+    });
+}
+
+export function prepareReferralForUpdate<T extends SummaryAwareReferralLike>(referral: T): Partial<T> {
+    if (!isSummaryReferral(referral)) {
+        return referral;
+    }
+    const { notes, attachments, officialDoc, latestNote, latestNoteDate, noteCount, attachmentCount, ...scalarFields } = referral as T & {
+        noteCount?: number;
+        attachmentCount?: number;
+    };
+    return {
+        ...scalarFields,
+        _isSummary: true,
+    } as unknown as Partial<T>;
+}
+
