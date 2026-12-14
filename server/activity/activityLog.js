@@ -45,6 +45,7 @@ const ROUTE_ACTIONS = [
     ['POST', /^\/api\/intake-assignment\/pending\/([^/]+)\/claim$/, '자살시도자 검토함', '직접 접수', (req, m) => safeDecodeURIComponent(m[1])],
     ['POST', /^\/api\/suicideattempters$/, '자살시도자', '등록', req => req.body?.name],
     ['PUT', /^\/api\/suicideattempters$/, '자살시도자', '수정', req => req.body?.name],
+    ['PATCH', /^\/api\/suicideattempters\/([^/]+)$/, '자살시도자', '수정', (req, m) => safeDecodeURIComponent(m[1])],
     ['DELETE', /^\/api\/suicideattempters\/([^/]+)$/, '자살시도자', '삭제', (req, m) => safeDecodeURIComponent(m[1])],
     ['POST', /^\/api\/suicideattempters\/bulk-delete$/, '자살시도자', '일괄 삭제', req => `${(req.body?.uids || []).length}건`],
     ['POST', /^\/api\/unregistered$/, '미등록 모니터링', '등록', req => req.body?.name],
@@ -123,6 +124,7 @@ const UNRECORDED_ROUTES = [
     /^\/api\/setup$/,
     /^\/api\/website-referrals\/mark-seen$/,
     /^\/api\/surveys\/admin\/purge-demo\/dry-run$/,
+    /^\/api\/suicide-share\//,
 ];
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -192,7 +194,7 @@ export function createActivityLog({ getData, persistData }) {
                 at,
                 kind: entry.kind || 'work',
                 userId: actorId || '',
-                user: userNameOf(actorId) || actorId || 'system',
+                user: entry.user || userNameOf(actorId) || actorId || 'system',
                 menu: entry.menu || '',
                 action: entry.action,
                 target: entry.target ? String(entry.target) : '',

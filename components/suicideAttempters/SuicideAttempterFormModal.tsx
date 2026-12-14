@@ -6,12 +6,14 @@ import * as orgConfig from '../../services/orgConfig';
 import DocumentAttachmentModal from '../common/document-modal/DocumentAttachmentModal';
 import { todayKST } from '../../utils/date';
 import {
+    deriveAgeFromBirthDate,
     filterSuicideAssigneeUsers,
     filterSuicideAssigneesByTeam,
     getEligibleSuicideTeams,
     isEligibleSuicideAssigneeName,
     normalizeAnonymizeDestroyedSuicide,
     normalizeSuicideAccessScope,
+    parseStrictBirthDateYMD,
     shouldMaskDestroyedSuicideRecord,
     SuicideAccessScope,
 } from '../../shared/suicideAccess';
@@ -39,26 +41,21 @@ export function nextSuicideAttempterUid(
 
 export function parseEightDigitBirthDate(
     rawValue: unknown,
-    currentYear = Number(todayKST().slice(0, 4)),
+    referenceDate: number | string = todayKST(),
 ): { valid: boolean; age?: number; formatted?: string } {
     const text = String(rawValue ?? '').trim();
     if (!text) return { valid: true };
-    const digits = text.replace(/[^0-9]/g, '');
-    if (digits.length !== 8) return { valid: false };
-    const year = parseInt(digits.slice(0, 4), 10);
-    const month = parseInt(digits.slice(4, 6), 10);
-    const day = parseInt(digits.slice(6, 8), 10);
-    if (year < 1900 || year > currentYear || month < 1 || month > 12) {
-        return { valid: false };
-    }
-    const maxDays = new Date(Date.UTC(year, month, 0)).getUTCDate();
-    if (day < 1 || day > maxDays) return { valid: false };
-    const age = currentYear - year;
-    if (age < 0 || age > 130) return { valid: false };
+    const strict = parseStrictBirthDateYMD(text) || (() => {
+        const digits = text.replace(/[^0-9]/g, '');
+        return digits.length === 8 && /^[\d\s./-]+$/.test(text) ? parseStrictBirthDateYMD(digits) : null;
+    })();
+    if (!strict) return { valid: false };
+    const age = deriveAgeFromBirthDate(strict.formatted, referenceDate);
+    if (age === null) return { valid: false };
     return {
         valid: true,
         age,
-        formatted: `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}`,
+        formatted: strict.formatted,
     };
 }
 
@@ -284,10 +281,13 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                 setFormData(prev => ({ ...prev, requestAgency: value }));
             }
         } else if (name === 'birthDate') {
-            const parsedBirth = parseEightDigitBirthDate(value);
-            const nextAge = value.trim() && parsedBirth.valid && parsedBirth.age !== undefined
-                ? parsedBirth.age
-                : formData.age;
+            const trimmed = value.trim();
+            const parsedBirth = parseEightDigitBirthDate(trimmed);
+            const nextAge = !trimmed
+                ? 0
+                : parsedBirth.valid && parsedBirth.age !== undefined
+                  ? parsedBirth.age
+                  : formData.age;
             setFormData(prev => ({ ...prev, [name]: value, age: nextAge }));
         } else if (name === 'team') {
             const nextTeamStaff = filterSuicideAssigneesByTeam(users, value, effectiveScope);
@@ -301,10 +301,12 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                 };
             });
         } else if (name === 'processingStatus') {
-            // [v5.0 Automation] Service Agreement -> Auto-set Path
-            let updates: any = { processingStatus: value };
+            const updates: Partial<SuicideAttempterReferral> = { processingStatus: value as SuicideAttempterReferral['processingStatus'] };
             if (value === '서비스동의') {
                 updates.interventionStatus = '자살위기지원서비스(등록_미등록)';
+            }
+            if (value !== '개인정보파기' && value !== '거부' && formData.disposalReason) {
+                updates.disposalReason = '';
             }
             setFormData(prev => ({ ...prev, ...updates }));
         } else {
@@ -347,11 +349,17 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
             }
         }
 
+        let normalizedBirthDate = formData.birthDate;
+        let normalizedAge = formData.age;
         if (!isMaskedNow && formData.birthDate && String(formData.birthDate).trim()) {
             const birthCheck = parseEightDigitBirthDate(formData.birthDate);
             if (!birthCheck.valid) {
-                setError('생년월일은 8자리 연월일(예: 1990-01-01 또는 19900101)로 입력해 주세요.');
+                setError('생년월일은 8자리 연월일(예: 19900101 또는 1990-01-01)로 유효한 날짜를 입력해 주세요.');
                 return;
+            }
+            normalizedBirthDate = birthCheck.formatted;
+            if (birthCheck.age !== undefined) {
+                normalizedAge = birthCheck.age;
             }
         }
 
@@ -370,7 +378,11 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
             }
         }
 
-        const finalFormData = { ...formData, uid: resolvedUid };
+        const finalFormData = {
+            ...formData,
+            uid: resolvedUid,
+            ...(!isMaskedNow ? { birthDate: normalizedBirthDate, age: normalizedAge } : {}),
+        };
         if (!isMaskedNow && currentNote.trim()) {
             const newNote: ReferralNote = {
                 id: `note_${Date.now()}`,
@@ -582,7 +594,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                 <span className={`${sectionTitleClass} bg-emerald-600 text-white border-emerald-800`}><HospitalIcon className="inline-block w-[1em] h-[1em] mr-2" /> 의뢰 및 담당자 정보</span>
                                 <div className="h-0.5 flex-1 bg-gradient-to-r from-emerald-100 to-transparent rounded-full"></div>
                             </div>
-                            <div className="col-span-12 md:col-span-4">
+                            <div className="col-span-12 md:col-span-3">
                                 <label className={labelClass}>의뢰기관명</label>
                                 <select name="requestAgencyDropdown"
                                     value={isRequestAgencyCustom ? 'direct_input' : (formData.requestAgency || '경찰')}
@@ -597,12 +609,22 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                 )}
                             </div>
 
-                            <div className="col-span-12 md:col-span-4">
-                                <label className={labelClass}>의뢰기관 담당자 (실명)</label>
-                                <input type="text" name="pic" value={formData.pic || ''} onChange={handleInputChange} className={inputClass} placeholder="예: 김경찰" />
+                            <div className="col-span-12 md:col-span-3">
+                                <label className={labelClass}>
+                                    의뢰자 정보 (담당자/연락처)
+                                    <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-800">
+                                        재단 보고 제외
+                                    </span>
+                                </label>
+                                <input type="text" name="requesterInfo" value={formData.requesterInfo || ''} onChange={handleInputChange} className={inputClass} placeholder="예: 김○○ 010-0000-0000" />
                             </div>
 
-                            <div className="col-span-12 md:col-span-4">
+                            <div className="col-span-12 md:col-span-3">
+                                <label className={labelClass}>PIC (고유번호)</label>
+                                <input type="text" name="pic" value={formData.pic || ''} onChange={handleInputChange} className={inputClass} placeholder="예: 26-10421" />
+                            </div>
+
+                            <div className="col-span-12 md:col-span-3">
                                 <label className={labelClass}>정보제공 대상</label>
                                 <select name="infoTarget" value={formData.infoTarget || ''} onChange={handleInputChange} className={inputClass}>
                                     <option value="">선택</option>
@@ -715,6 +737,17 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                     <option value="">선택</option>
                                     {DISPOSAL_REASON_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
                                 </select>
+                            </div>
+                            <div className="col-span-12">
+                                <label className={labelClass}>비고 (파기사유 기타 내용 등)</label>
+                                <input
+                                    type="text"
+                                    name="remarks"
+                                    value={formData.remarks || ''}
+                                    onChange={handleInputChange}
+                                    className={inputClass}
+                                    placeholder="예: 정신과 입원, 주소 오류 등"
+                                />
                             </div>
 
                             <div className="hidden">

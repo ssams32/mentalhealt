@@ -132,7 +132,7 @@ export const REFERRAL_EXCEL_HEADERS: Partial<Record<keyof Referral, string>> = {
 export const SA_EXCEL_HEADERS: Record<keyof Omit<SuicideAttempterReferral, 'details' | 'version' | 'updatedAt' | 'lastModifiedBy' | 'noteCount' | 'latestNote' | 'latestNoteAuthor' | 'latestNoteDate' | 'attachmentCount' | '_isSummary'>, string> = {
     uid: '의뢰번호', sn: '일련번호', name: '이름', receiptDate: '접수일자', gender: '성별',
     age: '나이', birthDate: '생년월일', region: '지역',
-    requestAgency: '의뢰기관', pic: '기관 담당자', infoTarget: '정보제공대상',
+    requestAgency: '의뢰기관', requesterInfo: '의뢰자 정보', remarks: '비고', pic: 'PIC', infoTarget: '정보제공대상',
     processingStatus: '처리구분', disposalReason: '미동의/미연계 사유',
     interventionStatus: '개입현황', registrationStatus: '등록여부',
     team: '담당팀', assignee: '담당자', notes: '최근 노트', attachments: '첨부파일 수',

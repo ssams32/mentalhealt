@@ -55,7 +55,9 @@ export function createCorsOptions() {
             'x-user-id',
             'x-user-role',
             'x-user-team',
-            'Idempotency-Key'
+            'Idempotency-Key',
+            'X-Expected-Version',
+            'x-suicide-share-session'
         ]
     };
 }

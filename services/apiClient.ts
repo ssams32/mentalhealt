@@ -250,7 +250,11 @@ class ApiClient {
 
             if (!response.ok) {
                 if (response.status === 401) {
-                    const isAuthBypassUrl = url === '/auth/login' || url === '/auth/logout' || url === '/auth/me';
+                    const isAuthBypassUrl =
+                        url === '/auth/login' ||
+                        url === '/auth/logout' ||
+                        url === '/auth/me' ||
+                        url.startsWith('/suicide-share/public/');
                     if (!isAuthBypassUrl) {
                         notifySessionExpired();
                     }
@@ -276,7 +280,10 @@ class ApiClient {
                 err.status = response.status;
                 err.code = structuredError?.code || errorBody?.code;
                 err.serverItem = structuredError?.serverItem || errorBody?.serverItem;
+                err.latestRecord = structuredError?.latestRecord || errorBody?.latestRecord;
                 err.currentVersion = structuredError?.currentVersion || errorBody?.currentVersion;
+                err.remainingAttempts = errorBody?.remainingAttempts;
+                err.retryAfterSeconds = errorBody?.retryAfterSeconds;
                 throw err;
             }
 
@@ -610,6 +617,112 @@ class ApiClient {
     }
     async deleteSuicideAttempter(id: string): Promise<any> { return this.request(`/suicideattempters/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
     async deleteSuicideAttemptersBulk(uids: string[]): Promise<any> { return this.request('/suicideattempters/bulk-delete', { method: 'POST', body: JSON.stringify({ uids }) }); }
+
+    async getSuicideShareAdmin(): Promise<{
+        success: boolean;
+        enabled: boolean;
+        hasPassword: boolean;
+        token: string | null;
+        expiresAt: string | null;
+        isExpired: boolean;
+        updatedAt: string | null;
+    }> {
+        return this.request('/suicide-share/admin');
+    }
+
+    async updateSuicideShareAdmin(payload: {
+        enabled?: boolean;
+        password?: string;
+        regenerateToken?: boolean;
+        expiresInDays?: number | null;
+    }): Promise<{
+        success: boolean;
+        enabled: boolean;
+        hasPassword: boolean;
+        token: string | null;
+        expiresAt: string | null;
+        isExpired: boolean;
+        updatedAt: string | null;
+    }> {
+        return this.request('/suicide-share/admin', {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+        });
+    }
+
+    async getSuicideSharePublicStatus(token: string): Promise<{
+        success: boolean;
+        active: boolean;
+        orgName: string;
+        orgShortName: string;
+    }> {
+        return this.request(`/suicide-share/public/${encodeURIComponent(token)}/status`);
+    }
+
+    async verifySuicideSharePassword(token: string, password: string): Promise<{
+        success: boolean;
+        shareSessionToken: string;
+        expiresInMs: number;
+    }> {
+        return this.request(`/suicide-share/public/${encodeURIComponent(token)}/verify`, {
+            method: 'POST',
+            body: JSON.stringify({ password }),
+        });
+    }
+
+    async getSuicideShareBootstrap(token: string, shareSessionToken: string): Promise<{
+        success: boolean;
+        orgName: string;
+        orgShortName: string;
+        suicideAccessScope: 'suicide_team' | 'all_staff';
+        anonymizeDestroyedSuicide: boolean;
+        regions: string[];
+        eligibleUsers: Array<{ name: string; team: string }>;
+        records: SuicideAttempterReferral[];
+    }> {
+        return this.request(`/suicide-share/public/${encodeURIComponent(token)}/bootstrap`, {
+            headers: { 'x-suicide-share-session': shareSessionToken },
+        });
+    }
+
+    async getSuicideShareRecord(token: string, shareSessionToken: string, uid: string): Promise<{
+        success: boolean;
+        record: SuicideAttempterReferral;
+    }> {
+        return this.request(
+            `/suicide-share/public/${encodeURIComponent(token)}/records/${encodeURIComponent(uid)}`,
+            { headers: { 'x-suicide-share-session': shareSessionToken } },
+        );
+    }
+
+    async createSuicideShareRecord(
+        token: string,
+        shareSessionToken: string,
+        record: Partial<SuicideAttempterReferral>,
+    ): Promise<{ success: boolean; record: SuicideAttempterReferral }> {
+        return this.request(`/suicide-share/public/${encodeURIComponent(token)}/records`, {
+            method: 'POST',
+            headers: { 'x-suicide-share-session': shareSessionToken },
+            body: JSON.stringify(record),
+        });
+    }
+
+    async patchSuicideShareRecord(
+        token: string,
+        shareSessionToken: string,
+        uid: string,
+        patch: Partial<SuicideAttempterReferral>,
+    ): Promise<{ success: boolean; record: SuicideAttempterReferral }> {
+        const sanitized = prepareSuicideReferralForUpdate(patch);
+        return this.request(
+            `/suicide-share/public/${encodeURIComponent(token)}/records/${encodeURIComponent(uid)}`,
+            {
+                method: 'PATCH',
+                headers: { 'x-suicide-share-session': shareSessionToken },
+                body: JSON.stringify(sanitized),
+            },
+        );
+    }
 
     async getAnalysisCurrent(options?: { view?: 'full' | 'case-meeting'; timeoutMs?: number; signal?: AbortSignal }): Promise<any> {
         const query = options?.view === 'case-meeting' ? '?view=case-meeting' : '';

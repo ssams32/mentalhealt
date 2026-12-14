@@ -1,3 +1,5 @@
+import type { Referral } from '../types';
+
 export const SUICIDE_PREVENTION_TEAM_KEYWORD: '자살예방';
 export const SUICIDE_PREVENTION_TEAM: '자살예방팀';
 export const INVALID_SUICIDE_ASSIGNEE_MESSAGE: string;
@@ -55,3 +57,25 @@ export function maskDestroyedSuicideRecordForExport<T extends { processingStatus
     record: T,
     anonymizeEnabled?: boolean | unknown,
 ): T;
+
+export function suicideShareTokenFromSearch(search: string | null | undefined): string | null;
+
+export function getTodayKstDateString(now?: Date): string;
+export function parseStrictBirthDateYMD(rawValue: unknown): {
+    year: number;
+    month: number;
+    day: number;
+    formatted: string;
+} | null;
+export function deriveAgeFromBirthDate(birthDateText: unknown, referenceDate?: string | number | Date): number | null;
+export function fromExcelGenderInput(input: unknown): string;
+export function buildReferralTransferPrefillFromSuicide(
+    sa: Record<string, any> | null | undefined,
+    options?: {
+        anonymizeDestroyed?: boolean;
+        today?: string;
+        authorName?: string;
+        defaultTeam?: string;
+        noteId?: string;
+    },
+): Partial<Omit<Referral, 'refNo' | 'clientId'>> | null;

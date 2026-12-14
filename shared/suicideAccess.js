@@ -7,7 +7,6 @@ export function normalizeSuicideAccessScope(value) {
     return value === 'all_staff' ? 'all_staff' : 'suicide_team';
 }
 
-// 기본값은 끄기다. 관리자가 기관설정에서 켠 경우에만 익명 처리한다 (2026-12-11 jun 결정).
 export function normalizeAnonymizeDestroyedSuicide(value) {
     return value === true;
 }
@@ -165,4 +164,170 @@ export function maskDestroyedSuicideRecordForExport(record, anonymizeEnabled = f
         address: '',
         notes: [],
     };
+}
+
+export function suicideShareTokenFromSearch(search) {
+    try {
+        const params = new URLSearchParams(String(search || ''));
+        const token = (params.get('suicideShare') || '').trim();
+        return token || null;
+    } catch {
+        return null;
+    }
+}
+
+const kstTodayFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+});
+
+export function getTodayKstDateString(now = new Date()) {
+    const safeDate = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+    return kstTodayFormatter.format(safeDate);
+}
+
+export function parseStrictBirthDateYMD(rawValue) {
+    const text = String(rawValue ?? '').trim();
+    if (!text) return null;
+
+    let y = 0;
+    let m = 0;
+    let d = 0;
+    const dashed = text.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$/);
+    if (dashed) {
+        y = Number(dashed[1]);
+        m = Number(dashed[2]);
+        d = Number(dashed[3]);
+    } else if (/^\d{8}$/.test(text)) {
+        y = Number(text.slice(0, 4));
+        m = Number(text.slice(4, 6));
+        d = Number(text.slice(6, 8));
+    } else {
+        return null;
+    }
+
+    if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1) {
+        return null;
+    }
+    const maxDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    if (d > maxDay) {
+        return null;
+    }
+    return {
+        year: y,
+        month: m,
+        day: d,
+        formatted: `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+    };
+}
+
+export function deriveAgeFromBirthDate(birthDateText, referenceDate = getTodayKstDateString()) {
+    const birth = parseStrictBirthDateYMD(birthDateText);
+    if (!birth) return null;
+    const refInput =
+        referenceDate instanceof Date
+            ? getTodayKstDateString(referenceDate)
+            : typeof referenceDate === 'number' && Number.isFinite(referenceDate)
+              ? `${Math.trunc(referenceDate)}-12-31`
+              : String(referenceDate || getTodayKstDateString());
+    const ref = parseStrictBirthDateYMD(refInput);
+    if (!ref) return null;
+    let age = ref.year - birth.year;
+    if (ref.month < birth.month || (ref.month === birth.month && ref.day < birth.day)) {
+        age -= 1;
+    }
+    return age >= 0 && age <= 130 ? age : null;
+}
+
+export function fromExcelGenderInput(input) {
+    const v = String(input ?? '').trim();
+    if (!v) return '';
+    if (v === '남' || v === '남성') return '남성';
+    if (v === '여' || v === '여성') return '여성';
+    if (v === '미상' || v === '기타') return '기타';
+    return v;
+}
+
+export function buildReferralTransferPrefillFromSuicide(
+    sa,
+    {
+        anonymizeDestroyed = false,
+        today = getTodayKstDateString(),
+        authorName = '시스템',
+        defaultTeam = '',
+        noteId = `trans_${Date.now()}`,
+    } = {},
+) {
+    if (!sa || typeof sa !== 'object') return null;
+    if (shouldMaskDestroyedSuicideRecord(sa, anonymizeDestroyed)) {
+        return null;
+    }
+
+    const mappedGender = fromExcelGenderInput(sa.gender);
+    const normalizedGender =
+        mappedGender === '남성' || mappedGender === '여성' || mappedGender === '기타' ? mappedGender : '기타';
+    const manAge = deriveAgeFromBirthDate(sa.birthDate, today);
+    const fallbackLegacyAge =
+        !String(sa.birthDate || '').trim() && Number.isFinite(Number(sa.age)) && Number(sa.age) > 0
+            ? Math.trunc(Number(sa.age))
+            : undefined;
+    const resolvedAge = manAge !== null ? manAge : fallbackLegacyAge;
+
+    const requesterInfoText = String(sa.requesterInfo || '').trim();
+    const remarksText = String(sa.remarks || '').trim();
+    const metaParts = [
+        `접수일: ${sa.receiptDate || '미상'}`,
+        `의뢰기관: ${sa.requestAgency || '미상'}`,
+        requesterInfoText ? `의뢰자 정보: ${requesterInfoText}` : '',
+        sa.sn || sa.uid ? `고유번호: ${sa.sn || sa.uid}` : '',
+        sa.pic ? `PIC: ${sa.pic}` : '',
+        sa.birthDate ? `생년월일: ${sa.birthDate}` : '',
+        sa.address ? `주소: ${sa.address}` : '',
+        remarksText ? `비고: ${remarksText}` : '',
+    ].filter(Boolean);
+
+    let combinedNoteContent = `[자살시도자 이력 이전]\n${metaParts.join(' | ')}`;
+    const notesList = Array.isArray(sa.notes) ? sa.notes : [];
+    const lastNote = notesList.length > 0 ? notesList[notesList.length - 1] : null;
+    const latestMemoText =
+        (lastNote && typeof lastNote.content === 'string' && lastNote.content.trim()) ||
+        (typeof sa.latestNote === 'string' && sa.latestNote.trim()) ||
+        '';
+    if (latestMemoText) {
+        combinedNoteContent += `\n\n[상담이력 (최종본)]\n${latestMemoText}`;
+    }
+
+    const prefill = {
+        name: String(sa.name || ''),
+        birthDate: String(sa.birthDate || ''),
+        phone: String(sa.phoneNumber || ''),
+        address: String(sa.address || ''),
+        gender: normalizedGender,
+        requestDate: today,
+        requestAgency: String(sa.requestAgency || ''),
+        ...(requesterInfoText ? { requestorName: requesterInfoText, requesterName: requesterInfoText } : {}),
+        region: String(sa.assignee !== undefined ? sa.region || '' : ''),
+        assignee: String(sa.assignee || ''),
+        team: defaultTeam,
+        closureStatus: '미종결',
+        criLevel: 'c',
+        referralPath: '직접의뢰',
+        reply: false,
+        attachments: [],
+        notes: [
+            {
+                id: noteId,
+                content: combinedNoteContent,
+                author: authorName || '시스템',
+                createdAt: today,
+            },
+        ],
+    };
+    prefill.region = String(sa.region || '');
+    if (resolvedAge !== undefined) {
+        prefill.age = resolvedAge;
+    }
+    return prefill;
 }

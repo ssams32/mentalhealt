@@ -267,6 +267,8 @@ export interface SuicideAttempterReferral {
     uid: string;
     sn?: string;
     requestAgency: string;
+    requesterInfo?: string;
+    remarks?: string;
     pic: string;
     name: string;
     receiptDate: string;

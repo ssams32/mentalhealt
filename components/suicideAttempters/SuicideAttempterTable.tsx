@@ -295,7 +295,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                 )}
                                 <div className="flex items-center gap-2 text-[11px] text-slate-400 font-medium">
                                     <Building2 size={10} className="text-slate-300" />
-                                    <span className="truncate max-w-[160px]">{item.requestAgency || '기관미상'} | {item.pic || '요청자미상'}</span>
+                                    <span className="truncate max-w-[160px]">{item.requestAgency || '기관미상'} | {item.pic ? `PIC ${item.pic}` : 'PIC 미기입'}</span>
                                 </div>
                                 <div className="flex items-center gap-2 mt-1">
                                     <div className="text-[10px] text-indigo-600 font-bold flex items-center gap-1 bg-indigo-50 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">

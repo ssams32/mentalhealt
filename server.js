@@ -104,6 +104,7 @@ import { TEAM_NAME_FIELDS, renameTeamsIn, teamRenamesOf, renameSettingsFields, r
 import { withReportGroups, reportGroupsError } from './server/settings/reportGroups.js';
 import { validateNotificationEmail } from './shared/notificationEmail.js';
 import { INVALID_SUICIDE_ASSIGNEE_MESSAGE, canViewSuicideOverview, isEligibleSuicideAssigneeName } from './shared/suicideAccess.js';
+import { createSuicideShareRouter } from './server/suicide-share/suicideShareRouter.js';
 import { syncWatchtowerNotifyEnvFile } from './server/settings/watchtowerNotify.js';
 
 
@@ -3830,6 +3831,19 @@ app.post('/api/suicideattempters', requireAuth, suicideRegistrationLock, async (
     }
     res.json({ success: true, record: sa });
 });
+
+app.use(
+    '/api/suicide-share',
+    createSuicideShareRouter({
+        getData,
+        persistData,
+        getOrgSettings,
+        requireAuth,
+        canAccessSuicideScope,
+        suicideRegistrationLock,
+        activityLog,
+    }),
+);
 
 const ispAchievementCache = new Map();
 const analysisHttpResponseCache = new Map();

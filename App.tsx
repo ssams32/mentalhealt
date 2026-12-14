@@ -25,7 +25,14 @@ import { lazyPage } from './utils/lazyPage';
 import { qrTokenFromSearch } from './utils/assetLabels';
 import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from './utils/homeReferralVisibility';
 import { isWebsiteReferralItem, normalizeReferralPath, toKstDateString } from './shared/referralDomain';
-import { canBeSuicideAssignee, canViewSuicideOverview, isEligibleSuicideAssigneeName, shouldMaskDestroyedSuicideRecord } from './shared/suicideAccess';
+import {
+    buildReferralTransferPrefillFromSuicide,
+    canBeSuicideAssignee,
+    canViewSuicideOverview,
+    isEligibleSuicideAssigneeName,
+    shouldMaskDestroyedSuicideRecord,
+    suicideShareTokenFromSearch,
+} from './shared/suicideAccess';
 import {
     buildReferralCompositeIndex,
     getReferralLookupId,
@@ -49,6 +56,7 @@ const CallAutomationPage = lazyPage(() => import('./components/calls/CallAutomat
 const SurveyManagementPage = lazyPage(() => import('./components/survey/SurveyManagementPage').then(m => ({ default: m.SurveyManagementPage })));
 const AssetListPage = lazyPage(() => import('./components/assets/AssetListPage'));
 const AssetScanPage = lazyPage(() => import('./components/assets/AssetScanPage'));
+const SuicideSharePage = lazyPage(() => import('./components/suicideAttempters/SuicideSharePage'));
 
 const PW_RECOMMEND_KEY = 'pwChangeRecommended';
 
@@ -96,7 +104,11 @@ const hasOnlineSurveyAccess = (user: User | null): boolean =>
     ));
 
 function App() {
+    const [suicideShareToken] = useState(() => suicideShareTokenFromSearch(window.location.search));
     const [currentUser, setCurrentUser] = useState<User | null>(() => {
+        if (suicideShareTokenFromSearch(window.location.search)) {
+            return null;
+        }
         try {
             const savedUser = safeSessionStorage.getItem('currentUser');
             return savedUser ? JSON.parse(savedUser) : null;
@@ -119,6 +131,7 @@ function App() {
 
     const [activePage, setActivePage] = useState<Page>('home');
     const [scannedQrToken, setScannedQrToken] = useState(() => qrTokenFromSearch(window.location.search));
+    const [isSuicideExcelFullscreen, setIsSuicideExcelFullscreen] = useState(false);
     const [selectedTeam, setSelectedTeam] = useState<Team | 'all'>('all');
 
     const [toastMessage, setToastMessage] = useState('');
@@ -137,6 +150,14 @@ function App() {
     const [, setOrgConfigVersion] = useState(0);
     useEffect(() => subscribeOrgConfig(() => setOrgConfigVersion(v => v + 1)), []);
     useEffect(() => {
+        if (suicideShareToken) {
+            setNeedsSetup(false);
+            setOrgReady(true);
+            try {
+                document.title = '자살시도자 의뢰대장 · 팀즈 공유';
+            } catch {}
+            return;
+        }
         let cancelled = false;
         initOrgConfig().then((cfg) => {
             if (!cancelled) {
@@ -151,7 +172,13 @@ function App() {
             if (!cancelled) { setNeedsSetup(false); setOrgReady(true); }
         });
         return () => { cancelled = true; };
-    }, []);
+    }, [suicideShareToken]);
+
+    useEffect(() => {
+        if (activePage !== 'suicideAttempters' && isSuicideExcelFullscreen) {
+            setIsSuicideExcelFullscreen(false);
+        }
+    }, [activePage, isSuicideExcelFullscreen]);
     const referralsRef = useRef(referrals);
     useEffect(() => { referralsRef.current = referrals; }, [referrals]);
     const suicideAttemptersRef = useRef(suicideAttempterReferrals);
@@ -378,6 +405,11 @@ function App() {
     }, []);
 
     useEffect(() => {
+        if (suicideShareToken) {
+            setIsLoadingData(false);
+            setIsReferralsLoading(false);
+            return;
+        }
         console.log("Frontend Version: 2.2.5 (Performance Optimized)");
 
         const escapeHatch = setTimeout(() => {
@@ -890,6 +922,7 @@ function App() {
                 phoneNumber: String(newReferral.phoneNumber || ''),
                 region: String(newReferral.region || ''),
                 requestAgency: String(newReferral.requestAgency || ''),
+                requesterInfo: String(newReferral.requesterInfo || ''),
                 pic: String(newReferral.pic || ''),
                 notes: newReferral.notes || [],
                 attachments: (newReferral.attachments || []).map(att => {
@@ -1026,7 +1059,10 @@ function App() {
             receiptDate,
             privacyAcquisitionDate: receiptDate,
             requestAgency: agency,
-            pic: cleanStr(item.requesterName || item.requestorName),
+            requesterInfo: [cleanStr(item.requesterName || item.requestorName), cleanStr(item.requesterPhone || item.agencyPhone)]
+                .filter(Boolean)
+                .join(' '),
+            pic: cleanStr(item.pic),
             assignee: resolvedAssignee,
             region: cleanStr(item.region) || getRegions()[0],
             processingStatus: '처리중',
@@ -1059,50 +1095,22 @@ function App() {
     }, [showToast]);
 
     const handleTransferToReferral = useCallback((sa: SuicideAttempterReferral) => {
-        if (shouldMaskDestroyedSuicideRecord(sa, getAnonymizeDestroyedSuicide())) {
+        const anonymizeDestroyed = getAnonymizeDestroyedSuicide();
+        if (shouldMaskDestroyedSuicideRecord(sa, anonymizeDestroyed)) {
             showToast('개인정보가 파기된 건은 의뢰대장으로 이동할 수 없습니다.');
             return;
         }
-        console.log("[App] Multi-Step Transfer: Initiating for", sa.name);
         const today = todayKST();
-
-        // 마지막 노트(최신 상담이력)만 이전: 모든 중간 편집본 제외
-        let combinedNoteContent = `[자살시도자 이력 이전]\n접수일: ${sa.receiptDate || '미상'} | 의뢰기관: ${sa.requestAgency || '미상'} | 담당자: ${sa.pic || '미상'}`;
-        if (sa.notes && sa.notes.length > 0) {
-            // 마지막 노트만 사용 (중복·중간 편집본 제외)
-            const lastNote = sa.notes[sa.notes.length - 1];
-            if (lastNote.content?.trim()) {
-                combinedNoteContent += `\n\n[상담이력 (최종본)]\n${lastNote.content.trim()}`;
-            }
-        }
-
-
-        const transferData: Partial<Omit<Referral, 'refNo' | 'clientId'>> = {
-            name: sa.name,
-            phone: sa.phoneNumber || '',
-            gender: (sa.gender === '남성' || sa.gender === '여성' || sa.gender === '기타') ? sa.gender : '기타',
-            age: sa.age || 0,
-            requestDate: today,
-            requestAgency: sa.requestAgency || '',
-            region: sa.region || '',
-            assignee: sa.assignee || '',
-            team: (currentUser?.team || getTeams()[0] || '') as Team,
-            closureStatus: '미종결',
-            criLevel: 'c',
-            referralPath: '직접의뢰',
-            reply: false,
-            attachments: [],
-            // 모든 이전 이력을 단 하나의 노트로 요약
-            notes: [{
-                id: `trans_${Date.now()}`,
-                content: combinedNoteContent,
-                author: currentUser?.name || '시스템',
-                createdAt: today
-            }]
-        };
+        const transferData = buildReferralTransferPrefillFromSuicide(sa, {
+            anonymizeDestroyed,
+            today,
+            authorName: currentUser?.name || '시스템',
+            defaultTeam: (currentUser?.team || getTeams()[0] || '') as Team,
+        });
+        if (!transferData) return;
         setPendingTransfer(transferData);
         setActivePage('referrals');
-        showToast(`${sa.name}님의 정보를 의뢰대장으로 이동합니다.`);
+        showToast(`${sa.name || sa.sn || sa.uid}님의 정보를 의뢰대장 등록 창으로 불러왔습니다.`);
     }, [currentUser, showToast]);
 
     const handleUpdateSAReferral = useCallback(async (updatedReferral: SuicideAttempterReferral): Promise<SuicideAttempterReferral> => {
@@ -1149,6 +1157,16 @@ function App() {
             throw error;
         }
     }, [showToast]);
+
+    if (suicideShareToken) {
+        return (
+            <ErrorBoundary>
+                <Suspense fallback={<div className="p-10 text-sm font-bold text-slate-500">공유 대장을 불러오는 중...</div>}>
+                    <SuicideSharePage token={suicideShareToken} />
+                </Suspense>
+            </ErrorBoundary>
+        );
+    }
 
     if (isLoadingData) {
         return (
@@ -1276,6 +1294,8 @@ function App() {
                     onRefreshSuicideCandidates={fetchPendingLists}
                     initialFormData={pendingSuicideTransfer}
                     onInitialFormConsumed={handleInitialSuicideFormConsumed}
+                    isExcelFullscreen={isSuicideExcelFullscreen}
+                    onExcelFullscreenChange={setIsSuicideExcelFullscreen}
                 />;
             case 'caseAnalysis':
                 return <CaseAnalysisSystem currentUser={currentUser} />;
@@ -1433,25 +1453,29 @@ function App() {
         }
     };
 
+    const hideChromeForSuicideFullscreen = activePage === 'suicideAttempters' && isSuicideExcelFullscreen;
+
     return (
         <ErrorBoundary>
             <div className="flex h-screen supports-[height:100dvh]:h-[100dvh] bg-[#F2F2F7] text-slate-800 font-sans overflow-hidden">
                 <InactivityTimer onLogout={handleAutoLogout} />
-                <Sidebar
-                    currentUser={currentUser}
-                    activePage={activePage}
-                    setActivePage={(page: Page) => { if (confirmLeaveWithUnsavedChanges()) setActivePage(page); }}
-                    onNavigateToReferral={(targetReferralId) => {
-                        setPendingTransfer({ targetReferralId } as any);
-                        setActivePage('referrals');
-                    }}
-                    onLogout={handleLogout}
-                    pendingCount={visibleWebsiteReferralItems.length}
-                    voicePendingCount={voicePendingCount}
-                    surveyPendingCount={surveyPendingCount}
-                />
+                {!hideChromeForSuicideFullscreen && (
+                    <Sidebar
+                        currentUser={currentUser}
+                        activePage={activePage}
+                        setActivePage={(page: Page) => { if (confirmLeaveWithUnsavedChanges()) setActivePage(page); }}
+                        onNavigateToReferral={(targetReferralId) => {
+                            setPendingTransfer({ targetReferralId } as any);
+                            setActivePage('referrals');
+                        }}
+                        onLogout={handleLogout}
+                        pendingCount={visibleWebsiteReferralItems.length}
+                        voicePendingCount={voicePendingCount}
+                        surveyPendingCount={surveyPendingCount}
+                    />
+                )}
                 <main className="flex-1 flex flex-col min-w-0 min-h-0 relative overflow-hidden text-left">
-                    {isOfflineFallback && (
+                    {!hideChromeForSuicideFullscreen && isOfflineFallback && (
                         <div className="bg-amber-500 text-white px-4 py-2 text-xs font-bold flex items-center justify-between shadow-md z-40">
                             <span className="flex items-center gap-2">
                                 <span>⚠️</span>
@@ -1473,7 +1497,7 @@ function App() {
                             </button>
                         </div>
                     )}
-                    {passwordChangeRecommended && (
+                    {!hideChromeForSuicideFullscreen && passwordChangeRecommended && (
                         <div className="bg-indigo-600 text-white px-4 py-2 text-xs font-bold flex flex-wrap items-center justify-between gap-2 shadow-md z-40">
                             <span className="flex items-center gap-2">
                                 <span>🔒</span>
