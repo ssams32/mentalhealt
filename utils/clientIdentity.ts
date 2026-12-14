@@ -460,3 +460,52 @@ export function prepareReferralForUpdate<T extends SummaryAwareReferralLike>(ref
     } as unknown as Partial<T>;
 }
 
+export interface SummaryAwareSuicideReferralLike {
+    uid: string;
+    notes?: any[];
+    attachments?: any[];
+    latestNote?: string;
+    latestNoteAuthor?: string;
+    latestNoteDate?: string;
+    noteCount?: number;
+    attachmentCount?: number;
+    _isSummary?: boolean;
+}
+
+export function isSummarySuicideReferral(record?: SummaryAwareSuicideReferralLike | null): boolean {
+    return Boolean(record && record._isSummary === true);
+}
+
+export function normalizeFullSuicideReferral<T extends SummaryAwareSuicideReferralLike>(record: T): T {
+    const { _isSummary, noteCount, attachmentCount, latestNote, latestNoteAuthor, latestNoteDate, ...rest } = record as T & SummaryAwareSuicideReferralLike;
+    return {
+        ...rest,
+        notes: Array.isArray(rest.notes) ? rest.notes : [],
+        attachments: Array.isArray(rest.attachments) ? rest.attachments : [],
+    } as unknown as T;
+}
+
+export function mergeFullSuicideReferralIntoList<T extends SummaryAwareSuicideReferralLike>(list: T[], fullRecord: T): T[] {
+    const normalized = normalizeFullSuicideReferral(fullRecord);
+    let matched = false;
+    const next = list.map((item) => {
+        if (item && normalized && item.uid === normalized.uid) {
+            matched = true;
+            return normalized;
+        }
+        return item;
+    });
+    return matched ? next : list;
+}
+
+export function prepareSuicideReferralForUpdate<T extends SummaryAwareSuicideReferralLike>(record: Partial<T>): Partial<T> {
+    if (!record || !isSummarySuicideReferral(record as SummaryAwareSuicideReferralLike)) {
+        return record;
+    }
+    const { notes, attachments, latestNote, latestNoteAuthor, latestNoteDate, noteCount, attachmentCount, ...scalarFields } = record as Partial<T> & SummaryAwareSuicideReferralLike;
+    return {
+        ...scalarFields,
+        _isSummary: true,
+    } as unknown as Partial<T>;
+}
+

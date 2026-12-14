@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
     Play,
     AlertCircle as AlertCircleIcon,
@@ -31,13 +31,20 @@ const ISPAnalysisTab: React.FC<ISPAnalysisTabProps> = ({ analysisResult, dateRan
     const [achievements, setAchievements] = useState<ISPAchievement[]>([]);
     const [selectedMonth, setSelectedMonth] = useState(() => todayKST().slice(0, 7));
     const [isAchievementLoading, setIsAchievementLoading] = useState(false);
+    const yearlyCacheRef = useRef<Map<string, any>>(new Map());
 
-    const loadAchievements = useCallback(async () => {
+    const loadAchievements = useCallback(async (forceRefresh = false) => {
         const [yearStr, monthStr] = (selectedMonth || '').split('-');
         const yearNum = Number(yearStr);
         const monthNum = Number(monthStr);
         if (!yearNum || !monthNum) {
             setAchievements([]);
+            return;
+        }
+        const cacheKey = `${yearNum}`;
+        if (!forceRefresh && yearlyCacheRef.current.has(cacheKey)) {
+            const cachedMembers = yearlyCacheRef.current.get(cacheKey);
+            setAchievements(buildMonthlyAchievementsFromYearly(cachedMembers, monthNum, analysisResult));
             return;
         }
         setIsAchievementLoading(true);
@@ -48,6 +55,7 @@ const ISPAnalysisTab: React.FC<ISPAnalysisTabProps> = ({ analysisResult, dateRan
             const members = Array.isArray((yearlyRes as any)?.members)
                 ? (yearlyRes as any).members
                 : Object.values(yearlyRes?.data || {});
+            yearlyCacheRef.current.set(cacheKey, members);
             setAchievements(buildMonthlyAchievementsFromYearly(members, monthNum, analysisResult));
         } catch (err) {
             console.error('Failed to load ISP achievements:', err);
@@ -58,7 +66,7 @@ const ISPAnalysisTab: React.FC<ISPAnalysisTabProps> = ({ analysisResult, dateRan
     }, [selectedMonth, analysisResult]);
 
     useEffect(() => {
-        loadAchievements();
+        loadAchievements(false);
     }, [loadAchievements]);
 
     const handleRunAnalysis = async () => {
@@ -204,7 +212,7 @@ const ISPAnalysisTab: React.FC<ISPAnalysisTabProps> = ({ analysisResult, dateRan
                             className="bg-transparent border-none text-[13px] font-bold text-slate-700 focus:ring-0 p-2 cursor-pointer"
                         />
                         <button
-                            onClick={loadAchievements}
+                            onClick={() => loadAchievements(true)}
                             className="p-2 bg-white rounded-lg shadow-sm hover:bg-indigo-50 text-indigo-600 transition-colors"
                         >
                             <Search size={18} />

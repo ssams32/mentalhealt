@@ -23,7 +23,7 @@ import { getEffectiveVoiceCapabilities, hasOnlineSurveyAccess, isPermissionFlagG
 import { createReferralMutationEngine, restoreCacheInPlace } from './server/referralMutationEngine.js';
 import { createActivityLog, referralChangeEntries } from './server/activity/activityLog.js';
 import { requireVoiceCapability, requireRole } from './server/permissions/permissionMiddleware.js';
-import { filterAnalysisForUser, mergeAnalysisComments } from './server/caseAnalysisFilter.js';
+import { filterAnalysisForUser, mergeAnalysisComments, validateIncomingCaseAnalysis } from './server/caseAnalysisFilter.js';
 
 // --- Track A7 & Voice Management: Authenticated Audio Streaming & Call Management ---
 import { VoiceCallRepository, createVoiceCallRouter } from './server/voice-calls/index.js';
@@ -164,7 +164,7 @@ app.use(compression({
 }));
 app.use(cors(createCorsOptions()));
 app.use('/api', verifyStateChangingOrigin);
-app.use(express.json({ limit: '50mb' }));
+app.use(express.json({ limit: '200mb' }));
 
 const SERVER_ERROR_MESSAGE = '서버에서 처리하지 못했습니다. 잠시 후 다시 시도하고, 계속되면 관리자에게 알려 주세요.';
 
@@ -209,6 +209,13 @@ app.use((req, res, next) => {
 
 // Error handling middleware for catch-all
 app.use((err, req, res, next) => {
+    if (err && (err.status === 413 || err.type === 'entity.too.large')) {
+        return res.status(413).json({
+            success: false,
+            code: 'PAYLOAD_TOO_LARGE',
+            error: '업로드 데이터가 허용 크기를 초과했습니다.'
+        });
+    }
     if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
         console.error('❌ [JSON PARSE ERROR]:', err.message);
         return res.status(400).json({
@@ -1962,6 +1969,165 @@ app.delete('/api/users/:id', requireAuth, async (req, res) => {
     res.json({ success: true });
 });
 
+const SUMMARY_KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+const SUMMARY_KOREAN_TS_RE = /(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.\s*(오전|오후)\s*(\d{1,2}):(\d{2}):(\d{2})/;
+
+function parseSummaryNoteTimeMs(raw) {
+    const text = String(raw ?? '').trim();
+    if (!text) return NaN;
+    const km = text.match(SUMMARY_KOREAN_TS_RE);
+    if (km) {
+        const [, y, mo, d, mer, h, mi, s] = km;
+        const h24 = (Number(h) % 12) + (mer === '오후' ? 12 : 0);
+        return new Date(Number(y), Number(mo) - 1, Number(d), h24, Number(mi), Number(s)).getTime();
+    }
+    return new Date(text).getTime();
+}
+
+function toSummaryNoteDateKey(raw) {
+    const text = String(raw ?? '').trim();
+    if (/T\d{2}:\d{2}/.test(text)) {
+        const time = new Date(text).getTime();
+        if (!Number.isNaN(time)) return new Date(time + SUMMARY_KST_OFFSET_MS).toISOString().slice(0, 10);
+    }
+    const m = text.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+    return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
+}
+
+function summarizeAttachmentMeta(a) {
+    if (!a || typeof a !== 'object') return a;
+    const meta = {
+        id: a.id,
+        name: a.name,
+        size: a.size,
+        type: a.type,
+        uploadedAt: a.uploadedAt,
+    };
+    if (a.url) meta.url = a.url;
+    if (a.fileHash) meta.fileHash = a.fileHash;
+    return meta;
+}
+
+function summarizeReferralRecord(r) {
+    const { notes, attachments, officialDoc, ...rest } = r;
+    const safeNotes = Array.isArray(notes) ? notes : [];
+    const safeAttachments = Array.isArray(attachments) ? attachments : [];
+    let latestByTime = null;
+    let latestTimeMs = -Infinity;
+    let latestByDateKey = null;
+    let maxDateKey = '';
+    for (const note of safeNotes) {
+        if (!note || typeof note !== 'object') continue;
+        const rawTs = note.createdAt ?? note.date ?? '';
+        const tMs = parseSummaryNoteTimeMs(rawTs);
+        if (!Number.isNaN(tMs) && tMs > latestTimeMs) {
+            latestTimeMs = tMs;
+            latestByTime = note;
+        }
+        const dKey = toSummaryNoteDateKey(rawTs);
+        if (dKey && dKey >= maxDateKey) {
+            maxDateKey = dKey;
+            latestByDateKey = note;
+        }
+    }
+    const fallbackFirstNote = safeNotes[0] || null;
+    const resolvedLatestNote = r.latestNote || (latestByTime ? latestByTime.content : (fallbackFirstNote ? fallbackFirstNote.content : ''));
+    const resolvedLatestNoteDate = safeNotes.length > 0
+        ? ((latestByDateKey ? (latestByDateKey.createdAt || latestByDateKey.date) : '') || (fallbackFirstNote ? (fallbackFirstNote.createdAt || fallbackFirstNote.date) : '') || r.latestNoteDate || '')
+        : (Array.isArray(notes) ? '' : (r.latestNoteDate || ''));
+    return {
+        ...rest,
+        _isSummary: true,
+        noteCount: safeNotes.length,
+        latestNote: resolvedLatestNote || '',
+        latestNoteDate: resolvedLatestNoteDate || '',
+        attachmentCount: safeAttachments.length,
+        attachments: safeAttachments.map(summarizeAttachmentMeta),
+        ...(officialDoc ? { officialDoc: summarizeAttachmentMeta(officialDoc) } : {}),
+    };
+}
+
+function summarizeSuicideAttempterRecord(sa) {
+    const { notes, attachments, ...rest } = sa;
+    const safeNotes = Array.isArray(notes) ? notes : [];
+    const safeAttachments = Array.isArray(attachments) ? attachments : [];
+    let latestByDateKey = null;
+    let maxDateKey = '';
+    for (const note of safeNotes) {
+        if (!note || typeof note !== 'object') continue;
+        const rawTs = note.createdAt ?? note.date ?? '';
+        const dKey = toSummaryNoteDateKey(rawTs);
+        if (dKey && dKey >= maxDateKey) {
+            maxDateKey = dKey;
+            latestByDateKey = note;
+        }
+    }
+    const lastNote = safeNotes.length > 0 ? safeNotes[safeNotes.length - 1] : null;
+    const resolvedLatestNoteDate = safeNotes.length > 0
+        ? ((latestByDateKey ? (latestByDateKey.createdAt || latestByDateKey.date) : '') || (lastNote ? (lastNote.createdAt || lastNote.date) : '') || '')
+        : '';
+    return {
+        ...rest,
+        _isSummary: true,
+        noteCount: safeNotes.length,
+        latestNote: lastNote?.content || '',
+        latestNoteAuthor: lastNote?.author || '',
+        latestNoteDate: resolvedLatestNoteDate || '',
+        attachmentCount: safeAttachments.length,
+        attachments: safeAttachments.map(summarizeAttachmentMeta),
+    };
+}
+
+function mergePreservingSummaryProtectedFields(current, changes, { stripLatestNoteFields = false } = {}) {
+    const isSummaryPayload = changes._isSummary === true
+        || (typeof changes.noteCount === 'number' && !Array.isArray(changes.notes))
+        || (typeof changes.noteCount === 'number' && changes.noteCount > 0 && Array.isArray(changes.notes) && changes.notes.length === 0 && !changes.allowEmptyNotes);
+    const transientKeys = new Set([
+        '_isSummary',
+        'noteCount',
+        'attachmentCount',
+        'latestNoteAuthor',
+        ...(stripLatestNoteFields ? ['latestNote', 'latestNoteDate'] : []),
+    ]);
+    const summaryProtected = new Set(['notes', 'attachments', 'officialDoc', 'latestNote', 'latestNoteDate']);
+
+    const merged = { ...current };
+    for (const [key, val] of Object.entries(changes)) {
+        if (val === undefined) continue;
+        if (transientKeys.has(key)) continue;
+        if (isSummaryPayload && summaryProtected.has(key)) continue;
+        merged[key] = val;
+    }
+
+    if (!isSummaryPayload && Array.isArray(merged.attachments) && Array.isArray(current.attachments)) {
+        const existingById = new Map(
+            current.attachments
+                .filter(a => a && typeof a === 'object' && a.id)
+                .map(a => [a.id, a])
+        );
+        merged.attachments = merged.attachments.map(att => {
+            if (!att || typeof att !== 'object' || !att.id) return att;
+            const prev = existingById.get(att.id);
+            if (!prev) return att;
+            const copy = { ...att };
+            if (copy.url === undefined && prev.url !== undefined) copy.url = prev.url;
+            if (copy.fileHash === undefined && prev.fileHash !== undefined) copy.fileHash = prev.fileHash;
+            if (copy.notes === undefined && prev.notes !== undefined) copy.notes = prev.notes;
+            if (copy.content === undefined && prev.content !== undefined && !copy.url) copy.content = prev.content;
+            if (copy.data === undefined && prev.data !== undefined && !copy.url) copy.data = prev.data;
+            return copy;
+        });
+    }
+
+    if (!isSummaryPayload && merged.officialDoc && typeof merged.officialDoc === 'object' && current.officialDoc && typeof current.officialDoc === 'object') {
+        if (merged.officialDoc.id === current.officialDoc.id && merged.officialDoc.content === undefined && current.officialDoc.content !== undefined && !merged.officialDoc.url) {
+            merged.officialDoc = { ...merged.officialDoc, content: current.officialDoc.content };
+        }
+    }
+
+    return merged;
+}
+
 app.get('/api/referrals', requireAuth, (req, res) => {
     try {
         let referrals = getData('Referrals', []);
@@ -2028,81 +2194,27 @@ app.get('/api/referrals', requireAuth, (req, res) => {
             return (b.refNo || '').localeCompare(a.refNo || '');
         });
 
+        if (view === 'notes-meta') {
+            const notesMeta = [];
+            for (const r of referrals) {
+                if (!r || !Array.isArray(r.notes) || r.notes.length === 0) continue;
+                notesMeta.push({
+                    ...(r.referralId ? { referralId: r.referralId } : {}),
+                    ...(r.refNo ? { refNo: r.refNo } : {}),
+                    ...(r.clientId ? { clientId: r.clientId } : {}),
+                    notes: r.notes
+                        .filter(n => n && typeof n === 'object')
+                        .map(n => ({
+                            createdAt: n.createdAt ?? n.date ?? '',
+                            author: n.author ?? '',
+                        })),
+                });
+            }
+            return res.json(notesMeta);
+        }
+
         if (view === 'summary') {
-            const kstOffsetMs = 9 * 60 * 60 * 1000;
-            const koreanTsPattern = /(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.\s*(오전|오후)\s*(\d{1,2}):(\d{2}):(\d{2})/;
-            const parseNoteTimeMs = (raw) => {
-                const text = String(raw ?? '').trim();
-                if (!text) return NaN;
-                const km = text.match(koreanTsPattern);
-                if (km) {
-                    const [, y, mo, d, mer, h, mi, s] = km;
-                    const h24 = (Number(h) % 12) + (mer === '오후' ? 12 : 0);
-                    return new Date(Number(y), Number(mo) - 1, Number(d), h24, Number(mi), Number(s)).getTime();
-                }
-                return new Date(text).getTime();
-            };
-            const toNoteDateKey = (raw) => {
-                const text = String(raw ?? '').trim();
-                if (/T\d{2}:\d{2}/.test(text)) {
-                    const time = new Date(text).getTime();
-                    if (!Number.isNaN(time)) return new Date(time + kstOffsetMs).toISOString().slice(0, 10);
-                }
-                const m = text.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
-                return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
-            };
-            const summarizeAttachmentMeta = (a) => {
-                if (!a || typeof a !== 'object') return a;
-                const meta = {
-                    id: a.id,
-                    name: a.name,
-                    size: a.size,
-                    type: a.type,
-                    uploadedAt: a.uploadedAt,
-                };
-                if (a.url) meta.url = a.url;
-                if (a.fileHash) meta.fileHash = a.fileHash;
-                return meta;
-            };
-            const summaryData = referrals.map(r => {
-                const { notes, attachments, officialDoc, ...rest } = r;
-                const safeNotes = Array.isArray(notes) ? notes : [];
-                const safeAttachments = Array.isArray(attachments) ? attachments : [];
-                let latestByTime = null;
-                let latestTimeMs = -Infinity;
-                let latestByDateKey = null;
-                let maxDateKey = '';
-                for (const note of safeNotes) {
-                    if (!note || typeof note !== 'object') continue;
-                    const rawTs = note.createdAt ?? note.date ?? '';
-                    const tMs = parseNoteTimeMs(rawTs);
-                    if (!Number.isNaN(tMs) && tMs > latestTimeMs) {
-                        latestTimeMs = tMs;
-                        latestByTime = note;
-                    }
-                    const dKey = toNoteDateKey(rawTs);
-                    if (dKey && dKey >= maxDateKey) {
-                        maxDateKey = dKey;
-                        latestByDateKey = note;
-                    }
-                }
-                const fallbackFirstNote = safeNotes[0] || null;
-                const resolvedLatestNote = r.latestNote || (latestByTime ? latestByTime.content : (fallbackFirstNote ? fallbackFirstNote.content : ''));
-                const resolvedLatestNoteDate = safeNotes.length > 0
-                    ? ((latestByDateKey ? (latestByDateKey.createdAt || latestByDateKey.date) : '') || (fallbackFirstNote ? (fallbackFirstNote.createdAt || fallbackFirstNote.date) : '') || r.latestNoteDate || '')
-                    : (Array.isArray(notes) ? '' : (r.latestNoteDate || ''));
-                return {
-                    ...rest,
-                    _isSummary: true,
-                    noteCount: safeNotes.length,
-                    latestNote: resolvedLatestNote || '',
-                    latestNoteDate: resolvedLatestNoteDate || '',
-                    attachmentCount: safeAttachments.length,
-                    attachments: safeAttachments.map(summarizeAttachmentMeta),
-                    ...(officialDoc ? { officialDoc: summarizeAttachmentMeta(officialDoc) } : {}),
-                };
-            });
-            return res.json(summaryData);
+            return res.json(referrals.map(summarizeReferralRecord));
         }
 
         res.json(referrals);
@@ -2116,7 +2228,8 @@ app.get('/api/referrals/:id', requireAuth, (req, res) => {
     try {
         const { id } = req.params;
         const referrals = getData('Referrals', []);
-        const target = referrals.find(r => r && (r.referralId === id || r.refNo === id || r.clientId === id || r.sourceSubmissionId === id));
+        const matchesId = (r) => r && (r.referralId === id || r.refNo === id || r.clientId === id || r.sourceSubmissionId === id);
+        const target = referrals.find(matchesId) || getData('UnregisteredCandidates', []).find(matchesId);
         if (!target) {
             return res.status(404).json({ success: false, error: 'Referral not found' });
         }
@@ -3517,7 +3630,11 @@ app.get('/api/suicideattempters', requireAuth, (req, res) => {
             error: '자살시도자 대장에 접근할 권한이 없습니다.',
         });
     }
-    res.json(getData('SuicideAttempters', []));
+    const records = getData('SuicideAttempters', []);
+    if (req.query.view === 'summary') {
+        return res.json(records.map(summarizeSuicideAttempterRecord));
+    }
+    res.json(records);
 });
 
 app.get('/api/suicideattempters/my-open-work-queue', requireAuth, (req, res) => {
@@ -3540,6 +3657,25 @@ app.get('/api/suicideattempters/my-open-work-queue', requireAuth, (req, res) => 
             attachments: [],
         }));
     res.json(items);
+});
+
+app.get('/api/suicideattempters/:uid', requireAuth, (req, res) => {
+    const { uid } = req.params;
+    const records = getData('SuicideAttempters', []);
+    const target = records.find(r => r && r.uid === uid);
+    if (!canAccessSuicideScope(req)) {
+        if (!target || !isLegacyAssignedToSuicideRecord(target, resolveActorUser(req))) {
+            return res.status(403).json({
+                success: false,
+                code: 'SUICIDE_ACCESS_DENIED',
+                error: '자살시도자 대장에 접근할 권한이 없습니다.',
+            });
+        }
+    }
+    if (!target) {
+        return res.status(404).json({ success: false, error: 'Record not found' });
+    }
+    res.json(target);
 });
 
 const isAllowedSuicideAssigneeInput = (assigneeValue, users, preservedAssignee = '') => {
@@ -3695,12 +3831,13 @@ app.post('/api/suicideattempters', requireAuth, suicideRegistrationLock, async (
     res.json({ success: true, record: sa });
 });
 
-// ISP ACHIEVEMENT CACHE
 const ispAchievementCache = new Map();
+const analysisHttpResponseCache = new Map();
 
 function clearIspAchievementCache() {
     console.log('[CACHE] Clearing ISP Achievement Cache');
     ispAchievementCache.clear();
+    analysisHttpResponseCache.clear();
 }
 
 
@@ -4191,27 +4328,334 @@ app.get('/api/analysis/isp-achievement-yearly', requireAuth, (req, res) => {
     res.json(response);
 });
 
-// CASE ANALYSIS STATE
+function projectCaseMeetingAnalysis(filtered) {
+    if (!filtered || typeof filtered !== 'object') return null;
+    const caseMeeting = filtered.caseMeeting || null;
+    const needsLegacyCounselorFallback = Boolean(
+        caseMeeting &&
+        caseMeeting.contactsByAssignee === undefined &&
+        caseMeeting.contacts &&
+        Object.keys(caseMeeting.contacts).length > 0
+    );
+    return {
+        registrations: Array.isArray(filtered.registrations) ? filtered.registrations : [],
+        caseMeeting,
+        counselorPerformance: needsLegacyCounselorFallback && Array.isArray(filtered.counselorPerformance)
+            ? filtered.counselorPerformance.map(c => ({
+                counselorName: c?.counselorName || '',
+                department: c?.department || '',
+                allSessions: Array.isArray(c?.allSessions)
+                    ? c.allSessions
+                        .filter(s => s && (s.category === 'individual' || s.category === 'resource'))
+                        .map(s => ({ date: s.date, type: s.type, category: s.category }))
+                    : [],
+            }))
+            : [],
+    };
+}
+
+function buildAnalysisAuthSignature(req) {
+    const { users, userTeam, settings, isUnrestricted, scopeKey } = resolveAnalysisUserContext(req);
+    if (isUnrestricted) return 'all';
+    const subSig = JSON.stringify({
+        parent: settings?.subTeamParent || '',
+        subTeams: settings?.subTeams || [],
+        teams: settings?.teams || [],
+        subTeamReports: settings?.subTeamReports || {},
+        extra: settings?.caseAnalysisExtraStaff || [],
+    });
+    const teamStaffSig = users
+        .filter(u => u && u.name && u.team)
+        .map(u => `${u.id || ''}:${u.name}:${u.team}`)
+        .join('|');
+    return `${scopeKey}::${userTeam}::${subSig}::${teamStaffSig}`;
+}
+
 app.get('/api/analysis/current', requireAuth, (req, res) => {
     try {
-        let data = getData('GlobalCaseAnalysis', null);
-        if (!data) return res.json({ success: true, data: null });
+        const rawData = getData('GlobalCaseAnalysis', null);
+        if (!rawData) return res.json({ success: true, data: null });
 
-        data = filterCaseAnalysisDataForReq(data, req);
+        const requestedView = req.query.view === 'case-meeting' ? 'case-meeting' : 'full';
+        const cacheKey = `${requestedView}::${buildAnalysisAuthSignature(req)}`;
+        const cached = analysisHttpResponseCache.get(cacheKey);
+        if (cached && cached.rawRef === rawData) {
+            return res.type('application/json').send(cached.jsonString);
+        }
 
-        res.json({ success: true, data });
+        const filtered = filterCaseAnalysisDataForReq(rawData, req);
+        const projected = requestedView === 'case-meeting'
+            ? projectCaseMeetingAnalysis(filtered)
+            : filtered;
+        const jsonString = JSON.stringify({ success: true, data: projected });
+        analysisHttpResponseCache.set(cacheKey, { rawRef: rawData, jsonString });
+        res.type('application/json').send(jsonString);
     } catch (err) {
         console.error('❌ GET /api/analysis/current error:', err);
         res.status(500).json({ success: false, error: err.message });
     }
 });
 
+const ANALYSIS_CHUNK_TTL_MS = 10 * 60 * 1000;
+const ANALYSIS_MAX_CHUNKS = 2000;
+const ANALYSIS_MAX_CHUNK_BYTES = 5 * 1024 * 1024;
+const ANALYSIS_MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+const ANALYSIS_MAX_ACTIVE_UPLOADS = 8;
+const analysisChunkUploads = new Map();
+
+function pruneExpiredAnalysisChunkUploads(now = Date.now()) {
+    for (const [key, session] of analysisChunkUploads.entries()) {
+        if (!session || now - session.updatedAt > ANALYSIS_CHUNK_TTL_MS) {
+            analysisChunkUploads.delete(key);
+        }
+    }
+}
+
+async function commitGlobalCaseAnalysis(incomingData) {
+    if (!fileLocks['GlobalCaseAnalysis']) {
+        fileLocks['GlobalCaseAnalysis'] = Promise.resolve();
+    }
+    const currentLock = fileLocks['GlobalCaseAnalysis'];
+    const writeOp = async () => {
+        const existing = getData('GlobalCaseAnalysis', null);
+        const validation = validateIncomingCaseAnalysis(incomingData, existing);
+        if (!validation.ok) {
+            const err = new Error(validation.message);
+            err.status = 400;
+            err.code = validation.code;
+            throw err;
+        }
+
+        const merged = mergeAnalysisComments(existing, incomingData);
+        try {
+            await createBackup('GlobalCaseAnalysis');
+        } catch (backupErr) {
+            console.error(`Pre-save backup failed for GlobalCaseAnalysis: ${backupErr}`);
+        }
+
+        const filePath = path.join(DATA_DIR, 'GlobalCaseAnalysis.json');
+        const dataToSave = JSON.stringify(merged);
+        const expectedBytes = Buffer.byteLength(dataToSave, 'utf8');
+        let lastErr = null;
+
+        for (let i = 0; i < 3; i++) {
+            const tempPath = `${filePath}.tmp.${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+            try {
+                const fh = await fs.promises.open(tempPath, 'w');
+                try {
+                    await fh.writeFile(dataToSave, 'utf8');
+                    await fh.sync();
+                } finally {
+                    await fh.close();
+                }
+                const stat = await fs.promises.stat(tempPath);
+                if (!stat || stat.size !== expectedBytes || stat.size <= 2) {
+                    throw new Error('Incomplete GlobalCaseAnalysis write detected');
+                }
+                await fs.promises.rename(tempPath, filePath);
+                const generation = (writeGenerations['GlobalCaseAnalysis'] || 0) + 1;
+                writeGenerations['GlobalCaseAnalysis'] = generation;
+                const committedCopy = JSON.parse(dataToSave);
+                committedSnapshots['GlobalCaseAnalysis'] = committedCopy;
+                memoryCache['GlobalCaseAnalysis'] = structuredClone(committedCopy);
+                clearIspAchievementCache();
+                return;
+            } catch (e) {
+                lastErr = e;
+                console.error(`Attempt ${i + 1} failed saving GlobalCaseAnalysis:`, e.message);
+                if (fs.existsSync(tempPath)) {
+                    try { await fs.promises.unlink(tempPath); } catch {}
+                }
+                if (i < 2) {
+                    await new Promise(r => setTimeout(r, Math.pow(2, i) * 100));
+                }
+            }
+        }
+
+        throw lastErr || new Error('Failed to persist GlobalCaseAnalysis after 3 attempts');
+    };
+
+    const nextLock = currentLock.then(writeOp, writeOp);
+    fileLocks['GlobalCaseAnalysis'] = nextLock.catch(() => {});
+    return nextLock;
+}
+
 app.post('/api/analysis/current', requireAuth, requireAnalysisEditor, async (req, res) => {
-    const existing = getData('GlobalCaseAnalysis', null);
-    const merged = mergeAnalysisComments(existing, req.body.data);
-    await persistData('GlobalCaseAnalysis', merged);
-    clearIspAchievementCache();
-    res.json({ success: true });
+    try {
+        pruneExpiredAnalysisChunkUploads();
+        const chunkUpload = req.body && typeof req.body === 'object' ? req.body.chunkUpload : undefined;
+
+        if (chunkUpload !== undefined) {
+            if (!chunkUpload || typeof chunkUpload !== 'object' || Array.isArray(chunkUpload)) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'INVALID_CHUNK_UPLOAD',
+                    error: '청크 업로드 요청 형식이 올바르지 않습니다.',
+                });
+            }
+
+            const uploadId = typeof chunkUpload.uploadId === 'string' ? chunkUpload.uploadId.trim() : '';
+            if (!uploadId || uploadId.length > 128) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'INVALID_UPLOAD_ID',
+                    error: '유효한 업로드 식별자(uploadId)가 필요합니다.',
+                });
+            }
+
+            const actorKey = String(req.auth?.id || req.auth?.username || 'unknown');
+            if (chunkUpload.abort === true) {
+                const targetSession = analysisChunkUploads.get(uploadId);
+                if (targetSession && targetSession.actorKey === actorKey) {
+                    analysisChunkUploads.delete(uploadId);
+                }
+                return res.json({ success: true, aborted: true });
+            }
+
+            const totalChunks = Number(chunkUpload.totalChunks);
+            const chunkIndex = Number(chunkUpload.chunkIndex);
+            const chunkText = chunkUpload.chunk;
+
+            if (
+                !Number.isInteger(totalChunks) ||
+                totalChunks < 1 ||
+                totalChunks > ANALYSIS_MAX_CHUNKS ||
+                !Number.isInteger(chunkIndex) ||
+                chunkIndex < 0 ||
+                chunkIndex >= totalChunks ||
+                typeof chunkText !== 'string' ||
+                chunkText.length === 0
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'INVALID_CHUNK_METADATA',
+                    error: '업로드 조각 번호 또는 내용이 올바르지 않습니다.',
+                });
+            }
+
+            const chunkBytes = Buffer.byteLength(chunkText, 'utf8');
+            if (chunkBytes > ANALYSIS_MAX_CHUNK_BYTES) {
+                return res.status(413).json({
+                    success: false,
+                    code: 'PAYLOAD_TOO_LARGE',
+                    error: '개별 업로드 조각 크기가 허용 한도를 초과했습니다.',
+                });
+            }
+
+            let session = analysisChunkUploads.get(uploadId);
+            if (session) {
+                if (session.actorKey !== actorKey) {
+                    return res.status(403).json({
+                        success: false,
+                        code: 'FORBIDDEN',
+                        error: '다른 사용자의 업로드 세션에 접근할 수 없습니다.',
+                    });
+                }
+                if (session.totalChunks !== totalChunks) {
+                    analysisChunkUploads.delete(uploadId);
+                    return res.status(400).json({
+                        success: false,
+                        code: 'CHUNK_TOTAL_MISMATCH',
+                        error: '업로드 조각 총개수가 일치하지 않아 업로드를 중단했습니다.',
+                    });
+                }
+            } else {
+                if (analysisChunkUploads.size >= ANALYSIS_MAX_ACTIVE_UPLOADS) {
+                    let oldestKey = null;
+                    let oldestTs = Infinity;
+                    for (const [k, s] of analysisChunkUploads.entries()) {
+                        if (s.updatedAt < oldestTs) {
+                            oldestTs = s.updatedAt;
+                            oldestKey = k;
+                        }
+                    }
+                    if (oldestKey !== null) {
+                        analysisChunkUploads.delete(oldestKey);
+                    }
+                }
+                session = {
+                    actorKey,
+                    totalChunks,
+                    chunks: new Array(totalChunks),
+                    receivedCount: 0,
+                    totalBytes: 0,
+                    updatedAt: Date.now(),
+                };
+                analysisChunkUploads.set(uploadId, session);
+            }
+
+            const prevChunk = session.chunks[chunkIndex];
+            const prevBytes = typeof prevChunk === 'string' ? Buffer.byteLength(prevChunk, 'utf8') : 0;
+            const nextTotalBytes = session.totalBytes - prevBytes + chunkBytes;
+            if (nextTotalBytes > ANALYSIS_MAX_TOTAL_BYTES) {
+                analysisChunkUploads.delete(uploadId);
+                return res.status(413).json({
+                    success: false,
+                    code: 'PAYLOAD_TOO_LARGE',
+                    error: '업로드 데이터가 허용 크기를 초과했습니다.',
+                });
+            }
+
+            if (prevChunk === undefined) {
+                session.receivedCount += 1;
+            }
+            session.chunks[chunkIndex] = chunkText;
+            session.totalBytes = nextTotalBytes;
+            session.updatedAt = Date.now();
+
+            if (chunkIndex < totalChunks - 1) {
+                return res.json({
+                    success: true,
+                    partial: true,
+                    chunkIndex,
+                    receivedChunks: session.receivedCount,
+                    totalChunks,
+                });
+            }
+
+            const hasMissingChunk =
+                session.receivedCount !== totalChunks ||
+                session.chunks.some(part => typeof part !== 'string' || part.length === 0);
+            if (hasMissingChunk) {
+                analysisChunkUploads.delete(uploadId);
+                return res.status(400).json({
+                    success: false,
+                    code: 'INCOMPLETE_ANALYSIS_UPLOAD',
+                    error: '일부 업로드 조각이 누락되어 기존 분석 결과를 유지했습니다.',
+                });
+            }
+
+            const assembledJson = session.chunks.join('');
+            analysisChunkUploads.delete(uploadId);
+
+            let parsedData;
+            try {
+                parsedData = JSON.parse(assembledJson);
+            } catch {
+                return res.status(400).json({
+                    success: false,
+                    code: 'INVALID_ANALYSIS_JSON',
+                    error: '업로드된 분석 데이터 JSON이 손상되어 기존 분석 결과를 유지했습니다.',
+                });
+            }
+
+            await commitGlobalCaseAnalysis(parsedData);
+            return res.json({ success: true });
+        }
+
+        await commitGlobalCaseAnalysis(req.body?.data);
+        return res.json({ success: true });
+    } catch (err) {
+        if (err && err.status === 400) {
+            return res.status(400).json({
+                success: false,
+                code: err.code || 'INVALID_ANALYSIS_PAYLOAD',
+                error: err.message,
+            });
+        }
+        console.error('❌ POST /api/analysis/current error:', err);
+        return res.status(500).json({ success: false, error: err.message });
+    }
 });
 
 // BRIEFING SUPERVISION COMMENTS API (설계서 §3.3, §4.5)
@@ -4242,6 +4686,7 @@ app.post('/api/analysis/briefing-comments', requireAuth, async (req, res) => {
 
         data.briefingComments[memberKey].push(comment);
         await persistData('GlobalCaseAnalysis', data);
+        analysisHttpResponseCache.clear();
         res.json({ success: true, comment, comments: data.briefingComments[memberKey] });
     } catch (err) {
         console.error('❌ POST /api/analysis/briefing-comments error:', err);
@@ -4277,6 +4722,7 @@ app.put('/api/analysis/briefing-comments', requireAuth, async (req, res) => {
         comment.updatedAt = new Date().toISOString();
 
         await persistData('GlobalCaseAnalysis', data);
+        analysisHttpResponseCache.clear();
         res.json({ success: true, comment, comments: data.briefingComments[memberKey] });
     } catch (err) {
         console.error('❌ PUT /api/analysis/briefing-comments error:', err);
@@ -4310,6 +4756,7 @@ app.delete('/api/analysis/briefing-comments', requireAuth, async (req, res) => {
 
         data.briefingComments[memberKey] = data.briefingComments[memberKey].filter(c => c.id !== commentId);
         await persistData('GlobalCaseAnalysis', data);
+        analysisHttpResponseCache.clear();
         res.json({ success: true, comments: data.briefingComments[memberKey] });
     } catch (err) {
         console.error('❌ DELETE /api/analysis/briefing-comments error:', err);
@@ -4750,9 +5197,9 @@ const applySuicideAttempterMutation = async (req, res, next, targetUid, changes)
             });
         }
         const nextVersion = (Number(current.version) || 1) + 1;
+        const mergedFields = mergePreservingSummaryProtectedFields(current, changes, { stripLatestNoteFields: true });
         const updated = {
-            ...current,
-            ...changes,
+            ...mergedFields,
             uid: current.uid,
             version: nextVersion,
             updatedAt: new Date().toISOString(),
@@ -4846,7 +5293,11 @@ app.post('/api/suicideattempters/bulk-delete', requireAdmin, trashLock, async (r
 });
 
 app.get('/api/unregistered', requireAuth, (req, res) => {
-    res.json(getData('UnregisteredCandidates', []));
+    const candidates = getData('UnregisteredCandidates', []);
+    if (req.query.view === 'summary') {
+        return res.json(candidates.map(summarizeReferralRecord));
+    }
+    res.json(candidates);
 });
 
 app.post('/api/unregistered', requireAuth, async (req, res) => {
@@ -4899,9 +5350,9 @@ const applyUnregisteredMutation = async (req, res, next, targetKey, changes) => 
                 currentVersion: current.version,
             });
         }
+        const mergedFields = mergePreservingSummaryProtectedFields(current, changes);
         const updated = {
-            ...current,
-            ...changes,
+            ...mergedFields,
             version: (Number(current.version) || 1) + 1,
             updatedAt: new Date().toISOString(),
         };
@@ -7144,10 +7595,13 @@ const shutdownGracefully = async (signal) => {
 process.on('SIGTERM', () => { shutdownGracefully('SIGTERM'); });
 process.on('SIGINT', () => { shutdownGracefully('SIGINT'); });
 
-app.listen(PORT, async () => {
+const httpServer = app.listen(PORT, async () => {
     console.log(`🚀 의뢰관리시스템 v${SERVER_VERSION} 서버 실행 중 (포트: ${PORT})`);
     await sanitizeReferralsOnStartup();
 });
+httpServer.requestTimeout = 300_000;
+httpServer.headersTimeout = 120_000;
+httpServer.keepAliveTimeout = 65_000;
 
 // API Catch-all 404 handler (prevents SPA HTML fallback for missing API endpoints)
 app.all('/api/*', (req, res) => {
@@ -7165,6 +7619,14 @@ app.get('*', (req, res) => {
 });
 
 app.use((err, req, res, next) => {
+    if (err && (err.status === 413 || err.type === 'entity.too.large')) {
+        if (res.headersSent) return next(err);
+        return res.status(413).json({
+            success: false,
+            code: 'PAYLOAD_TOO_LARGE',
+            error: '업로드 데이터가 허용 크기를 초과했습니다.'
+        });
+    }
     console.error('❌ [ROUTE ERROR]:', req.method, req.originalUrl, err && err.stack ? err.stack : err);
     if (res.headersSent) return next(err);
     res.status(500).json({ success: false, error: '서버 내부 오류가 발생했습니다.' });

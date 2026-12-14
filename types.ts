@@ -273,8 +273,13 @@ export interface SuicideAttempterReferral {
     gender: '남성' | '여성' | '기타' | string;
     birthDate: string;
     age: number;
-    // `details`를 `notes` 배열로 대체
     notes: ReferralNote[];
+    noteCount?: number;
+    latestNote?: string;
+    latestNoteAuthor?: string;
+    latestNoteDate?: string;
+    attachmentCount?: number;
+    _isSummary?: boolean;
     infoTarget: string;
     processingStatus: '서비스동의' | '거부' | '처리중' | '개인정보파기';
     disposalReason: '개인정보파기요청' | '기타' | '부재' | '서비스거부' | '연락처오류' | '';

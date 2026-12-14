@@ -16,6 +16,11 @@ import {
     normalizeSuicideAccessScope,
     shouldMaskDestroyedSuicideRecord,
 } from '../../shared/suicideAccess';
+import {
+    isSummarySuicideReferral,
+    mergeFullSuicideReferralIntoList,
+    normalizeFullSuicideReferral,
+} from '../../utils/clientIdentity';
 
 import _ from 'lodash';
 declare const google: any;
@@ -85,6 +90,34 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
     useEffect(() => {
         allReferralsRef.current = allReferrals;
     }, [allReferrals]);
+    const inFlightHydrationRef = useRef(new Map<string, Promise<SuicideAttempterReferral>>());
+
+    const ensureFullSuicideRecord = useCallback(async (uid: string): Promise<SuicideAttempterReferral | null> => {
+        const current = allReferralsRef.current.find(r => r.uid === uid);
+        if (!current) return null;
+        if (!isSummarySuicideReferral(current)) return current;
+        if (!apiClient.isAvailable() || typeof apiClient.getSuicideAttempter !== 'function') {
+            return current;
+        }
+        let pending = inFlightHydrationRef.current.get(uid);
+        if (!pending) {
+            pending = apiClient.getSuicideAttempter(uid).then(loaded => {
+                const full = normalizeFullSuicideReferral(loaded);
+                allReferralsRef.current = mergeFullSuicideReferralIntoList(allReferralsRef.current, full);
+                setAllReferrals(prev => mergeFullSuicideReferralIntoList(prev, full));
+                return full;
+            }).finally(() => {
+                inFlightHydrationRef.current.delete(uid);
+            });
+            inFlightHydrationRef.current.set(uid, pending);
+        }
+        try {
+            return await pending;
+        } catch (err: any) {
+            showToast(`상세 기록을 불러오지 못했습니다: ${err?.message || '네트워크 오류'}`);
+            return null;
+        }
+    }, [setAllReferrals, showToast]);
 
     const debouncedSetSearchTerm = useMemo(() => _.debounce((value: string) => setSearchTerm(value), 300), []);
 
@@ -202,20 +235,33 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
         onInitialFormConsumed?.();
     }, [initialFormData, onInitialFormConsumed]);
 
-    const handleEdit = useCallback((item: SuicideAttempterReferral) => {
-        setEditingReferral(item);
+    const handleEdit = useCallback(async (item: SuicideAttempterReferral) => {
+        const resolved = isSummarySuicideReferral(item) ? await ensureFullSuicideRecord(item.uid) : item;
+        if (!resolved) return;
+        setEditingReferral(resolved);
         setIsEditModalOpen(true);
-    }, []);
+    }, [ensureFullSuicideRecord]);
 
-    const handleOpenNotes = useCallback((item: SuicideAttempterReferral) => {
-        setSelectedReferralForNotes(item);
+    const handleOpenNotes = useCallback(async (item: SuicideAttempterReferral) => {
+        const resolved = isSummarySuicideReferral(item) ? await ensureFullSuicideRecord(item.uid) : item;
+        if (!resolved) return;
+        setSelectedReferralForNotes(resolved);
         setIsNotesModalOpen(true);
-    }, []);
+    }, [ensureFullSuicideRecord]);
 
-    const handleOpenAttachments = useCallback((item: SuicideAttempterReferral) => {
-        setSelectedReferralForAttachment(item);
+    const handleOpenAttachments = useCallback(async (item: SuicideAttempterReferral) => {
+        const resolved = isSummarySuicideReferral(item) ? await ensureFullSuicideRecord(item.uid) : item;
+        if (!resolved) return;
+        setSelectedReferralForAttachment(resolved);
         setIsAttachmentModalOpen(true);
-    }, []);
+    }, [ensureFullSuicideRecord]);
+
+    const handleTransferToReferralResolved = useCallback(async (item: SuicideAttempterReferral) => {
+        if (!onTransferToReferral) return;
+        const resolved = isSummarySuicideReferral(item) ? await ensureFullSuicideRecord(item.uid) : item;
+        if (!resolved) return;
+        onTransferToReferral(resolved);
+    }, [onTransferToReferral, ensureFullSuicideRecord]);
 
     const saveReferralChange = useCallback(async (uid: string, change: Partial<SuicideAttempterReferral>): Promise<SuicideAttempterReferral> => {
         const current = allReferralsRef.current.find(r => r.uid === uid) || allReferrals.find(r => r.uid === uid);
@@ -427,7 +473,8 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     users={users}
                     suicideAccessScope={suicideAccessScope}
                     anonymizeDestroyed={anonymizeDestroyed}
-                    onTransferToReferral={onTransferToReferral}
+                    onTransferToReferral={onTransferToReferral ? handleTransferToReferralResolved : undefined}
+                    onEnsureFullRecord={ensureFullSuicideRecord}
                 />
             </div>
 

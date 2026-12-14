@@ -14,6 +14,98 @@ const ALLOWED_META_KEYS = [
     'version',
 ];
 
+const REQUIRED_ANALYSIS_ARRAY_KEYS = [
+    'counselorPerformance',
+    'memberPerformance',
+    'ispExpiringMembers',
+    'ispPlans',
+    'briefingMembers',
+];
+
+export function validateIncomingCaseAnalysis(incomingData, existingData = null) {
+    if (!incomingData || typeof incomingData !== 'object' || Array.isArray(incomingData)) {
+        return {
+            ok: false,
+            code: 'INVALID_ANALYSIS_PAYLOAD',
+            message: '유효한 사례분석 데이터가 아닙니다.',
+        };
+    }
+
+    for (const key of REQUIRED_ANALYSIS_ARRAY_KEYS) {
+        if (!Array.isArray(incomingData[key])) {
+            return {
+                ok: false,
+                code: 'PARTIAL_ANALYSIS_PAYLOAD',
+                message: `필수 분석 항목(${key})이 누락되었거나 형식이 올바르지 않아 기존 분석 결과를 보호했습니다.`,
+            };
+        }
+    }
+
+    if (incomingData.registrations !== undefined && !Array.isArray(incomingData.registrations)) {
+        return {
+            ok: false,
+            code: 'PARTIAL_ANALYSIS_PAYLOAD',
+            message: '등퇴록 등록 목록 형식이 올바르지 않아 기존 분석 결과를 보호했습니다.',
+        };
+    }
+
+    if (incomingData.deregisteredRegNos !== undefined && !Array.isArray(incomingData.deregisteredRegNos)) {
+        return {
+            ok: false,
+            code: 'PARTIAL_ANALYSIS_PAYLOAD',
+            message: '퇴록 번호 목록 형식이 올바르지 않아 기존 분석 결과를 보호했습니다.',
+        };
+    }
+
+    if (
+        incomingData.caseMeeting !== undefined &&
+        incomingData.caseMeeting !== null &&
+        (typeof incomingData.caseMeeting !== 'object' || Array.isArray(incomingData.caseMeeting))
+    ) {
+        return {
+            ok: false,
+            code: 'PARTIAL_ANALYSIS_PAYLOAD',
+            message: '사례회의 집계 데이터 형식이 올바르지 않아 기존 분석 결과를 보호했습니다.',
+        };
+    }
+
+    const totalPrimaryCount =
+        incomingData.counselorPerformance.length +
+        incomingData.memberPerformance.length +
+        incomingData.ispPlans.length +
+        incomingData.briefingMembers.length;
+
+    if (totalPrimaryCount === 0) {
+        return {
+            ok: false,
+            code: 'EMPTY_ANALYSIS_PAYLOAD',
+            message: '분석된 상담 및 ISP 데이터가 비어 있어 기존 분석 결과를 덮어쓰지 않았습니다.',
+        };
+    }
+
+    const existingCounselorCount = Array.isArray(existingData?.counselorPerformance)
+        ? existingData.counselorPerformance.length
+        : 0;
+    if (existingCounselorCount > 0 && incomingData.counselorPerformance.length === 0) {
+        return {
+            ok: false,
+            code: 'PARTIAL_ANALYSIS_PAYLOAD',
+            message: '상담 실적 데이터가 비어 있는 부분 데이터로는 기존 분석 결과를 덮어쓸 수 없습니다.',
+        };
+    }
+
+    const existingIspCount = Array.isArray(existingData?.ispPlans) ? existingData.ispPlans.length : 0;
+    if (existingIspCount > 0 && incomingData.ispPlans.length === 0) {
+        return {
+            ok: false,
+            code: 'PARTIAL_ANALYSIS_PAYLOAD',
+            message: 'ISP 수립 데이터가 비어 있는 부분 데이터로는 기존 분석 결과를 덮어쓸 수 없습니다.',
+        };
+    }
+
+    return { ok: true };
+}
+
 export function mergeAnalysisComments(existingData, incomingData) {
     const existingComments = (existingData && typeof existingData.briefingComments === 'object' && existingData.briefingComments) || {};
     const incoming = incomingData && typeof incomingData === 'object' ? incomingData : {};

@@ -8,6 +8,7 @@ import {
 } from '../../constants';
 import * as orgConfig from '../../services/orgConfig';
 import { buildNextSuicideAttempterNotes, resolveNoteSyncStatus } from '../../utils/suicideAttempterNoteDraft';
+import { isSummarySuicideReferral } from '../../utils/clientIdentity';
 import {
     filterSuicideAssigneeUsers,
     normalizeAnonymizeDestroyedSuicide,
@@ -35,6 +36,7 @@ interface SuicideAttempterTableProps {
     suicideAccessScope?: SuicideAccessScope;
     anonymizeDestroyed?: boolean;
     onTransferToReferral?: (sa: SuicideAttempterReferral) => void;
+    onEnsureFullRecord?: (uid: string) => Promise<SuicideAttempterReferral | null>;
 }
 
 const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo(({
@@ -51,6 +53,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     suicideAccessScope,
     anonymizeDestroyed,
     onTransferToReferral,
+    onEnsureFullRecord,
 }) => {
     const rawOrgCfg = typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig() : undefined;
     const effectiveScope = normalizeSuicideAccessScope(suicideAccessScope ?? rawOrgCfg?.suicideAccessScope);
@@ -110,8 +113,16 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                 return;
             }
 
-            const targetItem = latestItemsByUidRef.current[uid];
+            let targetItem = latestItemsByUidRef.current[uid];
             if (!targetItem) return;
+            if (isSummarySuicideReferral(targetItem) && onEnsureFullRecord) {
+                const hydrated = await onEnsureFullRecord(uid);
+                if (hydrated) targetItem = hydrated;
+            }
+            if (isSummarySuicideReferral(targetItem)) {
+                setIsSavingNote(prev => ({ ...prev, [uid]: false }));
+                return;
+            }
 
             const draftNoteId = getOrCreateDraftNoteId(uid);
             const author = currentUser?.name || '상담원';
@@ -139,7 +150,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                 }, 600);
             }
         },
-        [onUpdateField, currentUser, getOrCreateDraftNoteId]
+        [onUpdateField, onEnsureFullRecord, currentUser, getOrCreateDraftNoteId]
     );
     const saveNoteRef = useRef(saveNote);
     saveNoteRef.current = saveNote;
@@ -157,7 +168,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
         return () => savers.forEach(saver => saver.flush());
     }, []);
 
-    const duplicateData = useMemo(() => {
+    const duplicates = useMemo(() => {
         const groups = new Map<string, SuicideAttempterReferral[]>();
         data.forEach(r => {
             if (shouldMaskDestroyedSuicideRecord(r, effectiveAnonymize)) return;
@@ -167,27 +178,14 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
         });
 
         const dupSet = new Set<string>();
-        const mergedNotesMap = new Map<string, (ReferralNote & { sourceUid: string, infoTarget?: string })[]>();
-
-        groups.forEach((group, key) => {
+        groups.forEach((group) => {
             if (group.length > 1) {
                 group.forEach(r => dupSet.add(r.uid));
             }
-
-            const allNotes: (ReferralNote & { sourceUid: string, infoTarget?: string })[] = [];
-            group.forEach(r => {
-                if (r.notes) {
-                    allNotes.push(...r.notes.map(n => ({ ...n, sourceUid: r.uid, infoTarget: r.infoTarget })));
-                }
-            });
-            allNotes.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-            mergedNotesMap.set(key, allNotes);
         });
 
-        return { dupSet, mergedNotesMap };
+        return dupSet;
     }, [data, effectiveAnonymize]);
-
-    const { dupSet: duplicates, mergedNotesMap } = duplicateData;
 
     const handleFieldChange = (uid: string, field: keyof SuicideAttempterReferral, value: any) => {
         if (onUpdateField) {
@@ -417,8 +415,15 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                     </div>
                                 ) : (() => {
                                     const activeDraftId = draftNoteIdsRef.current[item.uid];
+                                    const isSummaryItem = isSummarySuicideReferral(item);
                                     const savedHistory = (item.notes || []).filter(n => n && n.id !== activeDraftId);
                                     const latestSaved = savedHistory.length > 0 ? savedHistory[savedHistory.length - 1] : null;
+                                    const historyCount = isSummaryItem ? (item.noteCount ?? savedHistory.length) : savedHistory.length;
+                                    const latestPreview = latestSaved
+                                        ? { author: latestSaved.author, content: latestSaved.content }
+                                        : (isSummaryItem && item.latestNote
+                                            ? { author: item.latestNoteAuthor || '', content: item.latestNote }
+                                            : null);
                                     const draftText = newNotes[item.uid] ?? '';
                                     const syncStatus = resolveNoteSyncStatus({
                                         draftContent: draftText,
@@ -429,7 +434,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
 
                                     return (
                                         <>
-                                            {latestSaved && (
+                                            {latestPreview && historyCount > 0 && (
                                                 <button
                                                     type="button"
                                                     onClick={(e) => { e.stopPropagation(); onOpenNotes(item); }}
@@ -437,11 +442,11 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                                     title="기존 상담 메모 열람"
                                                 >
                                                     <span className="text-[11px] text-slate-600 truncate">
-                                                        <strong className="text-slate-700 mr-1">{latestSaved.author}</strong>
-                                                        {latestSaved.content}
+                                                        {latestPreview.author && <strong className="text-slate-700 mr-1">{latestPreview.author}</strong>}
+                                                        {latestPreview.content}
                                                     </span>
                                                     <span className="text-[9px] font-bold text-indigo-500 shrink-0">
-                                                        기록 {savedHistory.length}건
+                                                        기록 {historyCount}건
                                                     </span>
                                                 </button>
                                             )}

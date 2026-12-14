@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, RefreshCw, Save, X } from 'lucide-react';
 import { CaseMeetingOverview, CaseMeetingReportInput, CaseMeetingSource, CounselorPerformance, Referral, RegistrationEntry, SuicideAttempterReferral } from '../../types';
@@ -39,18 +39,42 @@ const previousMonth = () => {
 interface CaseMeetingReportViewProps {
     referrals: Referral[];
     suicideAttempters: SuicideAttempterReferral[];
+    users?: StaffTeamMember[];
     onClose: () => void;
 }
 
-const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals, suicideAttempters, onClose }) => {
+interface LoadedReportState {
+    month: string;
+    report: CaseMeetingReportInput | null;
+    carryOver: CaseMeetingOverview | null;
+}
+
+const toStaffTeamMembers = (list: any[]): StaffTeamMember[] =>
+    list
+        .filter((u: any) => u && typeof u.name === 'string' && u.name.trim())
+        .map((u: any) => ({ name: String(u.name).trim(), team: String(u.team ?? '').trim(), status: u.status }));
+
+const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
+    referrals,
+    suicideAttempters,
+    users: initialUsers,
+    onClose,
+}) => {
     const [month, setMonth] = useState(previousMonth);
     const [analysis, setAnalysis] = useState<AnalysisData | null>(null);
-    const [staffUsers, setStaffUsers] = useState<StaffTeamMember[]>([]);
+    const [analysisSettled, setAnalysisSettled] = useState(false);
+    const [analysisLoadError, setAnalysisLoadError] = useState<string | null>(null);
+    const [reloadTick, setReloadTick] = useState(0);
+    const [staffUsers, setStaffUsers] = useState<StaffTeamMember[]>(() =>
+        Array.isArray(initialUsers) && initialUsers.length > 0 ? toStaffTeamMembers(initialUsers) : []
+    );
     const [extraStaff, setExtraStaff] = useState<StaffTeamMember[]>([]);
     const [staffLoadFailed, setStaffLoadFailed] = useState(false);
     const [liveOrgTeams, setLiveOrgTeams] = useState<string[] | null>(null);
+    const [reportState, setReportState] = useState<LoadedReportState | null>(null);
     const [input, setInput] = useState<CaseMeetingReportInput | null>(null);
     const [savedJson, setSavedJson] = useState('');
+    const initializedKeyRef = useRef('');
     const [photos, setPhotos] = useState<Photo[]>(() => Array.from({ length: PHOTO_SLOTS }, () => ({ url: '', caption: '' })));
     const [message, setMessage] = useState('');
     const [saving, setSaving] = useState(false);
@@ -58,18 +82,31 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
     const centerName = getOrgName();
 
     useEffect(() => {
+        if (Array.isArray(initialUsers) && initialUsers.length > 0) {
+            setStaffUsers(toStaffTeamMembers(initialUsers));
+        }
+    }, [initialUsers]);
+
+    useEffect(() => {
         let active = true;
-        Promise.all([
-            apiClient.getAnalysisCurrent().catch(() => null),
-            apiClient.getUsers().catch(() => null),
-            apiClient.getSettings().catch(() => null),
-        ]).then(([analysisRes, usersRes, settingsRes]) => {
+        const hasInitialUsers = Array.isArray(initialUsers) && initialUsers.length > 0;
+        setAnalysisSettled(false);
+        setAnalysisLoadError(null);
+        setStaffLoadFailed(false);
+
+        const analysisPromise: Promise<{ res: any; error: string | null }> = apiClient.getAnalysisCurrent({ view: 'case-meeting' })
+            .then(res => ({ res, error: null }))
+            .catch((err: any) => ({ res: null, error: err?.message || '사례분석 데이터를 불러오지 못했습니다.' }));
+        const usersPromise = hasInitialUsers
+            ? Promise.resolve(initialUsers)
+            : apiClient.getUsers().catch(() => null);
+        const settingsPromise = apiClient.getSettings().catch(() => null);
+
+        Promise.all([analysisPromise, usersPromise, settingsPromise]).then(([analysisOutcome, usersRes, settingsRes]) => {
             if (!active) return;
             if (usersRes === null || settingsRes === null) setStaffLoadFailed(true);
-            const users = usersRes === null ? [] : (Array.isArray(usersRes) ? usersRes : ((usersRes as any)?.users || []));
-            setStaffUsers(users
-                .filter((u: any) => u && typeof u.name === 'string' && u.name.trim())
-                .map((u: any) => ({ name: String(u.name).trim(), team: String(u.team ?? '').trim(), status: u.status })));
+            const resolvedUsers = usersRes === null ? [] : (Array.isArray(usersRes) ? usersRes : ((usersRes as any)?.users || []));
+            setStaffUsers(toStaffTeamMembers(resolvedUsers));
             if (settingsRes && typeof settingsRes === 'object') {
                 const extra = Array.isArray(settingsRes.caseAnalysisExtraStaff) ? settingsRes.caseAnalysisExtraStaff : [];
                 setExtraStaff(extra
@@ -80,14 +117,21 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
                     if (names.length > 0) setLiveOrgTeams(names);
                 }
             }
-            setAnalysis({
-                registrations: analysisRes?.data?.registrations || [],
-                source: analysisRes?.data?.caseMeeting || null,
-                counselorPerformance: analysisRes?.data?.counselorPerformance || [],
-            });
+            if (analysisOutcome.error === null) {
+                setAnalysis({
+                    registrations: analysisOutcome.res?.data?.registrations || [],
+                    source: analysisOutcome.res?.data?.caseMeeting || null,
+                    counselorPerformance: analysisOutcome.res?.data?.counselorPerformance || [],
+                });
+                setAnalysisLoadError(null);
+            } else {
+                setAnalysis(null);
+                setAnalysisLoadError(analysisOutcome.error);
+            }
+            setAnalysisSettled(true);
         });
         return () => { active = false; };
-    }, []);
+    }, [reloadTick]);
 
     const auto = useMemo(
         () => (analysis ? buildCaseManagementAuto({ source: analysis.source, registrations: analysis.registrations, month }) : null),
@@ -95,21 +139,37 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
     );
 
     useEffect(() => {
-        if (!analysis) return undefined;
         let current = true;
+        initializedKeyRef.current = '';
+        setReportState(null);
         setInput(null);
         setMessage('');
         apiClient.getCaseMeetingReport(month)
             .then(({ report, carryOver }) => {
                 if (!current) return;
-                const fresh = emptyInput(carryOver);
-                const fromExcel = buildCaseManagementAuto({ source: analysis.source, registrations: analysis.registrations, month });
-                setInput(report ? { ...fresh, ...report } : { ...fresh, caseManagement: fromExcel?.numbers ?? fresh.caseManagement });
-                setSavedJson(report ? JSON.stringify({ ...fresh, ...report }) : '');
+                setReportState({ month, report: report ?? null, carryOver: carryOver ?? null });
             })
             .catch((err: any) => current && setMessage(err?.message || '보고서를 불러오지 못했습니다.'));
         return () => { current = false; };
-    }, [month, analysis]);
+    }, [month]);
+
+    useEffect(() => {
+        if (!reportState || reportState.month !== month) return;
+        if (!reportState.report && !analysisSettled) return;
+        const nextKey = `${month}:${reloadTick}`;
+        if (initializedKeyRef.current === nextKey) return;
+        if (input !== null && JSON.stringify(input) !== savedJson) return;
+        initializedKeyRef.current = nextKey;
+        const fresh = emptyInput(reportState.carryOver);
+        const fromExcel = analysis
+            ? buildCaseManagementAuto({ source: analysis.source, registrations: analysis.registrations, month })
+            : null;
+        const nextInput = reportState.report
+            ? { ...fresh, ...reportState.report }
+            : { ...fresh, caseManagement: fromExcel?.numbers ?? fresh.caseManagement };
+        setInput(nextInput);
+        setSavedJson(reportState.report ? JSON.stringify(nextInput) : '');
+    }, [month, reportState, analysis, analysisSettled, reloadTick, input, savedJson]);
 
     const collapsedReferrals = useMemo(
         () => collapseSuspectedDuplicates(deduplicateReferrals(referrals)),
@@ -210,9 +270,21 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({ referrals
                     <ul className="text-[11px] font-bold text-slate-500 bg-slate-50 rounded-xl p-3 mb-3 space-y-0.5" aria-label="자료 안내">
                         <li>· 노란 칸은 고칠 수 있습니다. "저장"을 누르면 이 달 보고서로 저장되고, 저장한 뒤에는 저장한 값이 그대로 열립니다.</li>
                         <li>· 1번은 등퇴록대장, 2번은 의뢰대장(의뢰일), 3번은 자살시도자 대장(접수일)에서 자동 집계됩니다. {computed.unclassifiedReferrals > 0 && <span className="text-amber-600">구분을 정할 수 없는 의뢰 {computed.unclassifiedReferrals}건은 2번 표에서 빠졌습니다(보고서 구분이 정해지지 않은 팀이거나 세부팀이 비어 있는 의뢰). 팀별 구분은 관리자 페이지 → 기관 설정에서 정합니다.</span>}</li>
+                        {analysisLoadError && (
+                            <li className="text-rose-600 flex flex-wrap items-center gap-2">
+                                <span>· 사례분석 데이터를 불러오지 못했습니다 ({analysisLoadError}).</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setReloadTick(t => t + 1)}
+                                    className="px-2 py-0.5 rounded-lg bg-rose-100 text-rose-700 hover:bg-rose-200 font-black"
+                                >
+                                    다시 시도
+                                </button>
+                            </li>
+                        )}
                         {auto
                             ? <li>· 4·5·6번은 사례분석시스템에 올린 엑셀에서 채웁니다. 집계 기간 {auto.period.from} ~ {auto.period.to}(해당 월 한 달). 건수는 개별상담·자원조정의 상담형태, 실인원과 등록·퇴록은 등퇴록대장 기준입니다. 치료비 지원은 직접 입력합니다.</li>
-                            : analysis && <li className="text-amber-600">· 4·5·6번을 채울 엑셀 자료가 없습니다. 사례분석시스템에서 엑셀을 다시 분석하면 자동으로 채워집니다.</li>}
+                            : (!analysisLoadError && analysis && <li className="text-amber-600">· 4·5·6번을 채울 엑셀 자료가 없습니다. 사례분석시스템에서 엑셀을 다시 분석하면 자동으로 채워집니다.</li>)}
                         {missingSources && missingSources.length > 0 && <li className="text-amber-600">· 등퇴록대장에서 읽지 못한 시트: {missingSources.join(', ')}. 해당 칸은 비어 있으니 직접 입력하세요.</li>}
                         {staffLoadFailed && <li className="text-amber-600">· 직원 목록이나 기관 설정을 불러오지 못해 팀별 요약이 팀 미지정으로 표시될 수 있습니다. 네트워크를 확인한 뒤 다시 열어 주세요.</li>}
                         <li>· 사진은 저장되지 않고 지금 인쇄할 때만 들어갑니다.</li>

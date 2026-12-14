@@ -9,7 +9,12 @@ import { maskDestroyedSuicideRecordForExport } from "../../shared/suicideAccess"
 import { sanitizeExcelRows, sanitizeWorksheetStrings, latestNoteContent } from "../../utils/excelSanitize";
 import { toKSTDateString } from "../../utils/date";
 import { apiClient } from "../../services/apiClient";
-import { isSummaryReferral, normalizeFullReferral } from "../../utils/clientIdentity";
+import {
+  isSummaryReferral,
+  isSummarySuicideReferral,
+  normalizeFullReferral,
+  normalizeFullSuicideReferral,
+} from "../../utils/clientIdentity";
 
 import * as XLSX from 'xlsx';
 
@@ -19,6 +24,7 @@ interface DataManagementPageProps {
   activePage: Page;
   currentUser?: User | null;
   onEnsureFullReferrals?: () => Promise<Referral[]>;
+  onEnsureFullSuicideAttempters?: () => Promise<SuicideAttempterReferral[]>;
 }
 
 interface BackupTargetInfo {
@@ -77,6 +83,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
   activePage,
   currentUser,
   onEnsureFullReferrals,
+  onEnsureFullSuicideAttempters,
 }) => {
   const isAdmin = currentUser?.role === "admin";
   // 저장 경로 정보는 서버(/api/health/storage) 응답값을 그대로 표시한다. 경로를 프론트에 하드코딩하지 않는다.
@@ -324,12 +331,23 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
     return (await apiClient.getReferrals()).map(normalizeFullReferral);
   };
 
+  const resolveFullSuicideAttemptersForExport = async (): Promise<SuicideAttempterReferral[]> => {
+    if (!suicideAttempterReferrals.some(isSummarySuicideReferral)) {
+      return suicideAttempterReferrals;
+    }
+    if (onEnsureFullSuicideAttempters) {
+      return onEnsureFullSuicideAttempters();
+    }
+    return (await apiClient.getSuicideAttempters()).map(normalizeFullSuicideReferral);
+  };
+
   const handleDownloadExcel = async (isSA: boolean) => {
     if (!isAdmin) return;
     const anonymizeDestroyed = getAnonymizeDestroyedSuicide();
     const resolvedReferrals = isSA ? referrals : await resolveFullReferralsForExport();
+    const resolvedSuicideAttempters = isSA ? await resolveFullSuicideAttemptersForExport() : suicideAttempterReferrals;
     const dataToExport = isSA
-      ? suicideAttempterReferrals.map((row) =>
+      ? resolvedSuicideAttempters.map((row) =>
           maskDestroyedSuicideRecordForExport(row, anonymizeDestroyed)
         )
       : resolvedReferrals;
@@ -343,13 +361,15 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
         let value = (row as any)[key];
 
         if (isSA) {
+          const saRow = row as SuicideAttempterReferral;
           if (key === "notes") {
-            value = latestNoteContent((row as SuicideAttempterReferral).notes || []);
+            value = Array.isArray(saRow.notes) && saRow.notes.length > 0
+              ? latestNoteContent(saRow.notes)
+              : (saRow.latestNote || "");
           } else if (key === "attachments") {
-            const saRow = row as SuicideAttempterReferral;
-            value = Array.isArray(saRow.attachments)
+            value = Array.isArray(saRow.attachments) && saRow.attachments.length > 0
               ? saRow.attachments.length
-              : 0;
+              : (saRow.attachmentCount ?? 0);
           }
         } else {
           const rRow = row as Referral;
@@ -403,10 +423,11 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
     if (!isAdmin) return;
     const anonymizeDestroyed = getAnonymizeDestroyedSuicide();
     const resolvedReferrals = isSA ? referrals : await resolveFullReferralsForExport();
+    const resolvedSuicideAttempters = isSA ? await resolveFullSuicideAttemptersForExport() : suicideAttempterReferrals;
     const dataToExport = buildJsonExportPayload({
       isSA,
       referrals: resolvedReferrals,
-      suicideAttempterReferrals,
+      suicideAttempterReferrals: resolvedSuicideAttempters,
       anonymizeDestroyed,
     });
     const fileName = isSA ? "suicide_attempters.json" : "referrals.json";

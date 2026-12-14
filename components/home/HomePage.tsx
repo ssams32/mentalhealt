@@ -33,6 +33,7 @@ interface HomePageProps {
     setWebsiteReferralItems?: React.Dispatch<React.SetStateAction<any[]>>;
     suicideMailCandidates?: any[];
     setSuicideMailCandidates?: React.Dispatch<React.SetStateAction<any[]>>;
+    mailIntakeEnabled?: boolean;
     onRegisterSuicideCandidate?: (candidate: any) => void;
     onDismissSuicideCandidate?: (id: string) => void;
     onRefreshPendingLists?: () => void | Promise<void>;
@@ -64,6 +65,7 @@ const HomePage: React.FC<HomePageProps> = ({
     setWebsiteReferralItems,
     suicideMailCandidates = [],
     setSuicideMailCandidates,
+    mailIntakeEnabled: mailIntakeEnabledProp,
     onRegisterSuicideCandidate,
     onDismissSuicideCandidate,
     onRefreshPendingLists,
@@ -79,11 +81,15 @@ const HomePage: React.FC<HomePageProps> = ({
     const showSuicideOverview = canViewSuicideOverview(currentUser, suicideAccessScope);
 
     const [assignment, setAssignment] = useState<IntakeAssignmentInfo | null>(null);
-    const [mailIntakeEnabled, setMailIntakeEnabled] = useState(true);
+    const [mailIntakeEnabled, setMailIntakeEnabled] = useState(mailIntakeEnabledProp ?? true);
     useEffect(() => {
         apiClient.getIntakeAssignment().then(setAssignment).catch(() => setAssignment(null));
     }, []);
     useEffect(() => {
+        if (typeof mailIntakeEnabledProp === 'boolean') {
+            setMailIntakeEnabled(mailIntakeEnabledProp);
+            return;
+        }
         let active = true;
         apiClient.getMailIntakeEnabled()
             .then(status => {
@@ -93,7 +99,7 @@ const HomePage: React.FC<HomePageProps> = ({
                 if (active) setMailIntakeEnabled(true);
             });
         return () => { active = false; };
-    }, []);
+    }, [mailIntakeEnabledProp]);
 
     const visibleWebsiteItems = useMemo(
         () => filterHomeWebsiteItems(activeWebsiteItems, mailIntakeEnabled),

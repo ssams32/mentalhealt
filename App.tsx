@@ -31,11 +31,14 @@ import {
     getReferralLookupId,
     isSameReferralIdentity,
     isSummaryReferral,
+    isSummarySuicideReferral,
     mergeFullReferralIntoList,
     normalizeAge,
     normalizeFullReferral,
+    normalizeFullSuicideReferral,
     prepareReferralForUpdate,
 } from './utils/clientIdentity';
+import { loadReferralsWithGuard } from './utils/referralLoadGuard';
 
 const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
 const DataManagementPage = lazyPage(() => import('./components/data/DataManagementPage'));
@@ -151,6 +154,8 @@ function App() {
     }, []);
     const referralsRef = useRef(referrals);
     useEffect(() => { referralsRef.current = referrals; }, [referrals]);
+    const suicideAttemptersRef = useRef(suicideAttempterReferrals);
+    useEffect(() => { suicideAttemptersRef.current = suicideAttempterReferrals; }, [suicideAttempterReferrals]);
     const referralCompositeIndex = useMemo(() => buildReferralCompositeIndex(referrals), [referrals]);
     const referralCompositeIndexRef = useRef(referralCompositeIndex);
     useEffect(() => { referralCompositeIndexRef.current = referralCompositeIndex; }, [referralCompositeIndex]);
@@ -186,11 +191,27 @@ function App() {
     const currentUserRef = useRef(currentUser);
     useEffect(() => { currentUserRef.current = currentUser; }, [currentUser]);
     const protectedLoadInFlightRef = useRef<string | null>(null);
+    const referralLoadGenerationRef = useRef(0);
+    const referralRecoveryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const fullReferralsLoadRef = useRef<Promise<Referral[]> | null>(null);
+    const fullSuicideLoadRef = useRef<Promise<SuicideAttempterReferral[]> | null>(null);
+
+    useEffect(() => {
+        return () => {
+            referralLoadGenerationRef.current += 1;
+            if (referralRecoveryTimerRef.current) {
+                clearTimeout(referralRecoveryTimerRef.current);
+                referralRecoveryTimerRef.current = null;
+            }
+        };
+    }, []);
 
     const loadSuicideAttempterDataForUser = useCallback((targetUser: User | null): Promise<void> => {
         if (!targetUser) return Promise.resolve();
         const allowed = canViewSuicideOverview(targetUser, getSuicideAccessScope());
-        const loader = allowed ? apiClient.getSuicideAttempters() : apiClient.getMyOpenSuicideWorkQueue();
+        const loader = allowed
+            ? apiClient.getSuicideAttempters({ view: 'summary' })
+            : apiClient.getMyOpenSuicideWorkQueue();
         return loader.then(loadedSAs => {
             if (Array.isArray(loadedSAs)) {
                 const parseUid = (uid: string) => {
@@ -231,24 +252,59 @@ function App() {
             console.warn('Users fetch failed', e);
         });
 
-        const referralsTask = apiClient.getReferrals({ view: 'summary' }).then(loadedReferrals => {
-            if (Array.isArray(loadedReferrals)) {
-                const referralsToSet = loadedReferrals.length > 0 ? loadedReferrals : initialReferrals;
-                setReferrals(referralsToSet);
-                setIsOfflineFallback(false);
-            } else if (loadedReferrals === null) {
-                setIsOfflineFallback(true);
+        const generation = ++referralLoadGenerationRef.current;
+        if (referralRecoveryTimerRef.current) {
+            clearTimeout(referralRecoveryTimerRef.current);
+            referralRecoveryTimerRef.current = null;
+        }
+
+        const recoveryDelaysMs = [5000, 10000, 20000];
+        const runGuardedSummaryReferralLoad = async (recoveryRound = 0): Promise<void> => {
+            const outcome = await loadReferralsWithGuard<Referral>({
+                fetchReferrals: () => apiClient.getReferrals({ view: 'summary' }),
+                getExistingReferrals: () => referralsRef.current,
+                isCancelled: () => referralLoadGenerationRef.current !== generation,
+                onError: (err) => console.error("Referrals fetch failed", err),
+            });
+            if (outcome.status === 'cancelled' || referralLoadGenerationRef.current !== generation) {
+                return;
             }
-        }).catch(e => {
-            console.error("Referrals fetch failed", e);
+            if (outcome.status === 'updated') {
+                referralsRef.current = outcome.referrals;
+                setReferrals(outcome.referrals);
+                setIsOfflineFallback(false);
+                return;
+            }
+            if (outcome.status === 'empty') {
+                referralsRef.current = initialReferrals;
+                setReferrals(initialReferrals);
+                setIsOfflineFallback(false);
+                return;
+            }
+            if (outcome.preservedExisting) {
+                setIsOfflineFallback(false);
+                return;
+            }
             setIsOfflineFallback(true);
-        }).finally(() => {
-            setIsReferralsLoading(false);
+            if (recoveryRound < recoveryDelaysMs.length && currentUserRef.current) {
+                referralRecoveryTimerRef.current = setTimeout(() => {
+                    referralRecoveryTimerRef.current = null;
+                    if (referralLoadGenerationRef.current === generation && currentUserRef.current) {
+                        runGuardedSummaryReferralLoad(recoveryRound + 1).catch(() => {});
+                    }
+                }, recoveryDelaysMs[recoveryRound]);
+            }
+        };
+
+        const referralsTask = runGuardedSummaryReferralLoad().finally(() => {
+            if (referralLoadGenerationRef.current === generation) {
+                setIsReferralsLoading(false);
+            }
         });
 
         const suicideTask = loadSuicideAttempterDataForUser(effectiveActor);
 
-        const unregisteredTask = apiClient.getUnregistered().then(loadedUnregistered => {
+        const unregisteredTask = apiClient.getUnregistered({ view: 'summary' }).then(loadedUnregistered => {
             if (Array.isArray(loadedUnregistered)) setUnregisteredCandidates(loadedUnregistered);
         }).catch(e => console.error("Unregistered fetch failed", e));
 
@@ -263,10 +319,62 @@ function App() {
         if (!referralsRef.current.some(isSummaryReferral)) {
             return referralsRef.current;
         }
-        const loadedFull = (await apiClient.getReferrals()).map(normalizeFullReferral);
-        referralsRef.current = loadedFull;
-        setReferrals(loadedFull);
-        return loadedFull;
+        if (fullReferralsLoadRef.current) {
+            return fullReferralsLoadRef.current;
+        }
+        const generation = referralLoadGenerationRef.current;
+        const task = (async () => {
+            const outcome = await loadReferralsWithGuard<Referral>({
+                fetchReferrals: () => apiClient.getReferrals(),
+                getExistingReferrals: () => referralsRef.current,
+                isCancelled: () => referralLoadGenerationRef.current !== generation,
+                onError: (err) => console.error("Full referrals fetch failed", err),
+            });
+            if (outcome.status === 'updated') {
+                const loadedFull = outcome.referrals.map(normalizeFullReferral);
+                referralsRef.current = loadedFull;
+                setReferrals(loadedFull);
+                return loadedFull;
+            }
+            return referralsRef.current;
+        })().finally(() => {
+            if (fullReferralsLoadRef.current === task) {
+                fullReferralsLoadRef.current = null;
+            }
+        });
+        fullReferralsLoadRef.current = task;
+        return task;
+    }, []);
+
+    const ensureAllFullSuicideAttempters = useCallback(async (): Promise<SuicideAttempterReferral[]> => {
+        if (!suicideAttemptersRef.current.some(isSummarySuicideReferral)) {
+            return suicideAttemptersRef.current;
+        }
+        if (fullSuicideLoadRef.current) {
+            return fullSuicideLoadRef.current;
+        }
+        const generation = referralLoadGenerationRef.current;
+        const task = (async () => {
+            const outcome = await loadReferralsWithGuard<SuicideAttempterReferral>({
+                fetchReferrals: () => apiClient.getSuicideAttempters(),
+                getExistingReferrals: () => suicideAttemptersRef.current,
+                isCancelled: () => referralLoadGenerationRef.current !== generation,
+                onError: (err) => console.error("Full suicide attempters fetch failed", err),
+            });
+            if (outcome.status === 'updated') {
+                const loadedFull = outcome.referrals.map(normalizeFullSuicideReferral);
+                suicideAttemptersRef.current = loadedFull;
+                setSuicideAttempterReferrals(loadedFull);
+                return loadedFull;
+            }
+            return suicideAttemptersRef.current;
+        })().finally(() => {
+            if (fullSuicideLoadRef.current === task) {
+                fullSuicideLoadRef.current = null;
+            }
+        });
+        fullSuicideLoadRef.current = task;
+        return task;
     }, []);
 
     useEffect(() => {
@@ -391,12 +499,16 @@ function App() {
 
     const prevSuicideScopeRef = useRef(suicideAccessScope);
     useEffect(() => {
+        if (!orgReady) {
+            prevSuicideScopeRef.current = suicideAccessScope;
+            return;
+        }
         if (prevSuicideScopeRef.current === suicideAccessScope) return;
         prevSuicideScopeRef.current = suicideAccessScope;
         if (!currentUser) return;
         loadSuicideAttempterDataForUser(currentUser);
         fetchPendingLists();
-    }, [suicideAccessScope, currentUser, loadSuicideAttempterDataForUser, fetchPendingLists]);
+    }, [orgReady, suicideAccessScope, currentUser, loadSuicideAttempterDataForUser, fetchPendingLists]);
 
     useEffect(() => {
         if (!currentUser) return;
@@ -422,7 +534,7 @@ function App() {
             setMailIntakeEnabled(enabled);
             if (!enabled) return;
             const refreshed = await apiClient.refreshMailIntake().catch(() => null);
-            if (!cancelled && refreshed) {
+            if (!cancelled && refreshed?.ran && (refreshed.processed ?? 0) > 0) {
                 await fetchPendingLists();
             }
         })();
@@ -551,6 +663,15 @@ function App() {
         clearBrowserStoredClientData();
         autoRefreshedUserRef.current = null;
         protectedLoadInFlightRef.current = null;
+        referralLoadGenerationRef.current += 1;
+        if (referralRecoveryTimerRef.current) {
+            clearTimeout(referralRecoveryTimerRef.current);
+            referralRecoveryTimerRef.current = null;
+        }
+        fullReferralsLoadRef.current = null;
+        fullSuicideLoadRef.current = null;
+        referralsRef.current = [];
+        suicideAttemptersRef.current = [];
         setReferrals([]);
         setUnregisteredCandidates([]);
         setSuicideAttempterReferrals([]);
@@ -1094,6 +1215,7 @@ function App() {
                     setWebsiteReferralItems={setWebsiteReferralItems}
                     suicideMailCandidates={visibleSuicideMailCandidates}
                     setSuicideMailCandidates={setSuicideMailCandidates}
+                    mailIntakeEnabled={mailIntakeEnabled}
                     onRegisterSuicideCandidate={handleRegisterSuicideCandidate}
                     onDismissSuicideCandidate={handleDismissSuicideCandidate}
                     onRefreshPendingLists={fetchPendingLists}
@@ -1181,6 +1303,7 @@ function App() {
                     activePage={activePage}
                     currentUser={currentUser}
                     onEnsureFullReferrals={ensureAllFullReferrals}
+                    onEnsureFullSuicideAttempters={ensureAllFullSuicideAttempters}
                 />;
             case 'reports':
                 return <ReportsPage
@@ -1190,6 +1313,7 @@ function App() {
                     users={users}
                     currentUser={currentUser}
                     onEnsureFullReferrals={ensureAllFullReferrals}
+                    onEnsureFullSuicideAttempters={ensureAllFullSuicideAttempters}
                 />;
 
             case 'budget':
@@ -1298,6 +1422,7 @@ function App() {
                     setWebsiteReferralItems={setWebsiteReferralItems}
                     suicideMailCandidates={visibleSuicideMailCandidates}
                     setSuicideMailCandidates={setSuicideMailCandidates}
+                    mailIntakeEnabled={mailIntakeEnabled}
                     onRegisterSuicideCandidate={handleRegisterSuicideCandidate}
                     onDismissSuicideCandidate={handleDismissSuicideCandidate}
                     onRefreshPendingLists={fetchPendingLists}
@@ -1333,7 +1458,15 @@ function App() {
                                 <span>[서버 연결 불가] 서버에서 데이터를 불러오지 못했습니다. 데이터 무결성을 위해 신규 저장/수정이 제한됩니다. 잠시 후 다시 연결해 주세요.</span>
                             </span>
                             <button
-                                onClick={() => window.location.reload()}
+                                onClick={() => {
+                                    if (currentUser) {
+                                        protectedLoadInFlightRef.current = null;
+                                        setIsReferralsLoading(true);
+                                        loadProtectedData(currentUser);
+                                    } else {
+                                        window.location.reload();
+                                    }
+                                }}
                                 className="bg-amber-600 hover:bg-amber-700 px-3 py-1 rounded-lg text-[11px] transition-colors"
                             >
                                 서버 재연결 시도

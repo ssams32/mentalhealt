@@ -4,7 +4,15 @@ import { Referral, SuicideAttempterReferral, Team, User } from '../../types';
 import { DIAGNOSIS_OPTIONS } from '../../constants';
 import { getOrgConfig, getOrgName, getSubTeamParent } from '../../services/orgConfig';
 import { branchWordOf, mentionsBranch } from '../../utils/branchName';
-import { collapseSuspectedDuplicates, deduplicateReferrals, isSummaryReferral, normalizeAge, normalizeFullReferral } from '../../utils/clientIdentity';
+import {
+    collapseSuspectedDuplicates,
+    deduplicateReferrals,
+    isSummaryReferral,
+    isSummarySuicideReferral,
+    normalizeAge,
+    normalizeFullReferral,
+    normalizeFullSuicideReferral,
+} from '../../utils/clientIdentity';
 import { todayKST } from '../../utils/date';
 import { buildReportsPrintSummary, resolveReportsBulkExport } from '../../utils/reportsExport';
 import {
@@ -21,7 +29,7 @@ import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { Printer, FileDown, LayoutDashboard, Calendar, Users, TrendingUp, AlertCircle, X, ClipboardList } from 'lucide-react';
 import { sanitizeExcelRows, sanitizeWorksheetStrings } from '../../utils/excelSanitize';
-import { apiClient } from '../../services/apiClient';
+import { apiClient, ReferralNoteMetaEntry } from '../../services/apiClient';
 import PerformanceReportView from './PerformanceReportView';
 import CaseMeetingReportView from './CaseMeetingReportView';
 import ReportsPrintSummary from './ReportsPrintSummary';
@@ -499,6 +507,7 @@ interface ReportsPageProps {
     users?: User[];
     currentUser?: User | null;
     onEnsureFullReferrals?: () => Promise<Referral[]>;
+    onEnsureFullSuicideAttempters?: () => Promise<SuicideAttempterReferral[]>;
 }
 
 type TabType = 'all' | 'team' | 'suicide' | 'nambu';
@@ -515,7 +524,15 @@ const AGE_LABEL_MAP: Record<string, string> = {
     'unknown': '미상'
 };
 
-export default function ReportsPage({ referrals, suicideAttempterReferrals, sortedTeamTabs, users, currentUser, onEnsureFullReferrals }: ReportsPageProps) {
+export default function ReportsPage({
+    referrals,
+    suicideAttempterReferrals,
+    sortedTeamTabs,
+    users,
+    currentUser,
+    onEnsureFullReferrals,
+    onEnsureFullSuicideAttempters,
+}: ReportsPageProps) {
     const isAdmin = currentUser?.role === 'admin';
     const downloadImage = async (elementId: string, fileName: string) => {
         const element = document.getElementById(elementId);
@@ -562,7 +579,7 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
     };
     const [activeTab, setActiveTab] = useState<TabType>('all');
     const [showPerformanceReport, setShowPerformanceReport] = useState(false);
-    const [hydratedPerformanceReferrals, setHydratedPerformanceReferrals] = useState<Referral[] | null>(null);
+    const [performanceNotesMeta, setPerformanceNotesMeta] = useState<ReferralNoteMetaEntry[] | null>(null);
     const [isLoadingPerformanceDetails, setIsLoadingPerformanceDetails] = useState(false);
     const [showCaseMeetingReport, setShowCaseMeetingReport] = useState(false);
     const [selectedTeam, setSelectedTeam] = useState<string>('전체');
@@ -581,34 +598,80 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         return () => window.clearTimeout(timer);
     }, [exportNotice]);
 
+    const collapsedReferrals = useMemo(
+        () => (!referrals || referrals.length === 0 ? [] : collapseSuspectedDuplicates(deduplicateReferrals(referrals))),
+        [referrals],
+    );
+
+    const hasSummaryReferrals = useMemo(
+        () => collapsedReferrals.some(isSummaryReferral),
+        [collapsedReferrals],
+    );
+
     useEffect(() => {
-        if (!showPerformanceReport) return;
-        if (!referrals.some(isSummaryReferral)) {
-            setHydratedPerformanceReferrals(null);
+        if (!showPerformanceReport) {
+            setPerformanceNotesMeta(null);
+            setIsLoadingPerformanceDetails(false);
+            return;
+        }
+        if (!hasSummaryReferrals) {
+            setPerformanceNotesMeta(null);
             setIsLoadingPerformanceDetails(false);
             return;
         }
         let active = true;
         setIsLoadingPerformanceDetails(true);
-        const loader = onEnsureFullReferrals
-            ? onEnsureFullReferrals()
-            : apiClient.getReferrals().then(list => list.map(normalizeFullReferral));
-        loader
-            .then(full => {
+        const metaLoader = typeof apiClient.getReferralNotesMeta === 'function'
+            ? apiClient.getReferralNotesMeta()
+            : (onEnsureFullReferrals
+                ? onEnsureFullReferrals()
+                : apiClient.getReferrals().then(list => list.map(normalizeFullReferral))
+            ).then(full => full.map(r => ({
+                referralId: r.referralId || '',
+                refNo: r.refNo || '',
+                clientId: r.clientId || '',
+                notes: (r.notes || []).map(n => ({ createdAt: n.createdAt || '', author: n.author || '' })),
+            })));
+        metaLoader
+            .then(meta => {
                 if (!active) return;
-                setHydratedPerformanceReferrals(collapseSuspectedDuplicates(deduplicateReferrals(full)));
+                setPerformanceNotesMeta(Array.isArray(meta) ? meta : []);
             })
             .catch(() => {})
             .finally(() => {
                 if (active) setIsLoadingPerformanceDetails(false);
             });
         return () => { active = false; };
-    }, [showPerformanceReport, referrals, onEnsureFullReferrals]);
+    }, [showPerformanceReport, hasSummaryReferrals]);
 
-    const collapsedReferrals = useMemo(
-        () => (!referrals || referrals.length === 0 ? [] : collapseSuspectedDuplicates(deduplicateReferrals(referrals))),
-        [referrals],
-    );
+    const hydratedPerformanceReferrals = useMemo(() => {
+        if (!performanceNotesMeta) return collapsedReferrals;
+        const byReferralId = new Map<string, ReferralNoteMetaEntry>();
+        const byRefNo = new Map<string, ReferralNoteMetaEntry>();
+        const byClientId = new Map<string, ReferralNoteMetaEntry>();
+        for (const entry of performanceNotesMeta) {
+            if (!entry) continue;
+            if (entry.referralId) byReferralId.set(entry.referralId, entry);
+            if (entry.refNo) byRefNo.set(entry.refNo, entry);
+            if (entry.clientId) byClientId.set(entry.clientId, entry);
+        }
+        return collapsedReferrals.map(r => {
+            if (!isSummaryReferral(r)) return r;
+            const matched = (r.referralId && byReferralId.get(r.referralId))
+                || (r.refNo && byRefNo.get(r.refNo))
+                || (r.clientId && byClientId.get(r.clientId));
+            if (!matched) return r;
+            return {
+                ...r,
+                notes: matched.notes.map((n, idx) => ({
+                    id: `meta_${idx}`,
+                    content: '',
+                    createdAt: n.createdAt,
+                    author: n.author,
+                })),
+            };
+        });
+    }, [collapsedReferrals, performanceNotesMeta]);
 
     const periodReferrals = useMemo(() => {
         if (collapsedReferrals.length === 0) return [];
@@ -1086,12 +1149,23 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                 return true;
             });
         }
+        let exportTargetSaReferrals = filteredSaReferrals;
+        if (activeTab === 'suicide' && filteredSaReferrals.some(isSummarySuicideReferral)) {
+            const fullSa = onEnsureFullSuicideAttempters
+                ? await onEnsureFullSuicideAttempters()
+                : (await apiClient.getSuicideAttempters()).map(normalizeFullSuicideReferral);
+            exportTargetSaReferrals = fullSa.filter(r => {
+                if (startDate && (r.receiptDate || '') < startDate) return false;
+                if (endDate && (r.receiptDate || '') > endDate) return false;
+                return true;
+            });
+        }
         const plan = resolveReportsBulkExport({
             activeTab,
             selectedTeam,
             branchTeam,
             filteredReferrals: exportTargetReferrals,
-            filteredSaReferrals,
+            filteredSaReferrals: exportTargetSaReferrals,
             anonymizeDestroyedSuicide: getOrgConfig()?.anonymizeDestroyedSuicide === true,
         });
         if (plan.kind === 'empty') {
@@ -1250,11 +1324,16 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             )}
 
             {showCaseMeetingReport && (
-                <CaseMeetingReportView referrals={collapsedReferrals} suicideAttempters={suicideAttempterReferrals} onClose={() => setShowCaseMeetingReport(false)} />
+                <CaseMeetingReportView
+                    referrals={collapsedReferrals}
+                    suicideAttempters={suicideAttempterReferrals}
+                    users={users}
+                    onClose={() => setShowCaseMeetingReport(false)}
+                />
             )}
             {showPerformanceReport && (
                 <PerformanceReportView
-                    referrals={hydratedPerformanceReferrals ?? collapsedReferrals}
+                    referrals={hydratedPerformanceReferrals}
                     suicideAttempters={suicideAttempterReferrals}
                     isLoadingDetails={isLoadingPerformanceDetails}
                     onClose={() => setShowPerformanceReport(false)}
