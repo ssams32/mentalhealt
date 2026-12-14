@@ -1,6 +1,11 @@
 import * as XLSXNamespace from 'xlsx-js-style';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { maskDestroyedSuicideRecordForExport } from './suicideAccess.js';
+import {
+    filterSuicideAssigneeUsers,
+    maskDestroyedSuicideRecordForExport,
+    migrateLegacySuicidePicFields,
+    normalizeSuicideAccessScope,
+} from './suicideAccess.js';
 import {
     SUICIDE_EXCEL_AGENCIES,
     SUICIDE_OFFICIAL_EXCEL_COLUMNS,
@@ -218,11 +223,13 @@ export function buildSuicideExcelBuffer({
     const sheetName = buildSuicideExcelSheetName(safeYear);
     const regionOptions = buildRegionOptionList(regions);
 
-    const yearFiltered = (Array.isArray(records) ? records : []).filter((r) => {
-        if (!r || typeof r !== 'object') return false;
-        const recYear = deriveYearFromDate(r.receiptDate || r.privacyAcquisitionDate);
-        return !recYear || recYear === safeYear;
-    });
+    const yearFiltered = (Array.isArray(records) ? records : [])
+        .map((r) => migrateLegacySuicidePicFields(r))
+        .filter((r) => {
+            if (!r || typeof r !== 'object') return false;
+            const recYear = deriveYearFromDate(r.receiptDate || r.privacyAcquisitionDate);
+            return !recYear || recYear === safeYear;
+        });
 
     const stats = computeSuicideMonthlyStats({
         records: yearFiltered,
@@ -337,14 +344,15 @@ export function buildSuicideExcelBuffer({
     const cTarget = allocateGroup('3. 정보제공 대상(건)', ['계', '자살시도자', '자살시도자가족', '자살유족', '미상']);
     const cAge = allocateGroup('4. 연령대(건)', [
         '계',
-        '10대 이하',
+        '10세 미만',
+        '10대',
         '20대',
         '30대',
         '40대',
         '50대',
         '60대',
         '70대',
-        '80대 이상',
+        '80세 이상',
         '미상',
     ]);
     const cProcess = allocateGroup('5. 처리 현황(건)', ['계', '개인정보파기', '서비스동의', '처리중']);
@@ -539,7 +547,8 @@ export function buildSuicideExcelBuffer({
         });
 
         const ageBands = [
-            ['>=0', '<=19', mStat.age.tens],
+            ['>=0', '<=9', mStat.age.underTen],
+            ['>=10', '<=19', mStat.age.tens],
             ['>=20', '<=29', mStat.age.twenties],
             ['>=30', '<=39', mStat.age.thirties],
             ['>=40', '<=49', mStat.age.forties],
@@ -555,21 +564,21 @@ export function buildSuicideExcelBuffer({
                 s: STYLE_STAT_CELL,
             });
         });
-        setCell(row0, cAge + 8, {
+        setCell(row0, cAge + 9, {
             t: 'n',
             f: `COUNTIFS(${fRange},${m},${kRange},">=80")`,
             v: mStat.age.eightiesOver,
             s: STYLE_STAT_CELL,
         });
-        setCell(row0, cAge + 9, {
+        setCell(row0, cAge + 10, {
             t: 'n',
-            f: `${totalRef}-SUM(${colLetter(cAge + 1)}${exRow}:${colLetter(cAge + 8)}${exRow})`,
+            f: `${totalRef}-SUM(${colLetter(cAge + 1)}${exRow}:${colLetter(cAge + 9)}${exRow})`,
             v: mStat.age.unknown,
             s: STYLE_STAT_CELL,
         });
         setCell(row0, cAge, {
             t: 'n',
-            f: `SUM(${colLetter(cAge + 1)}${exRow}:${colLetter(cAge + 9)}${exRow})`,
+            f: `SUM(${colLetter(cAge + 1)}${exRow}:${colLetter(cAge + 10)}${exRow})`,
             v: mStat.age.total,
             s: STYLE_STAT_TOTAL,
         });
@@ -782,8 +791,13 @@ export function buildSuicideExcelBuffer({
         { sqref: `P3:P${maxRangeRow}`, list: joinValidationList(SUICIDE_EXCEL_REGISTRATIONS) },
         { sqref: `Q3:Q${maxRangeRow}`, list: joinValidationList(regionOptions) },
     ];
-    if (staffColumns.length > 0) {
-        const staffListStr = joinValidationList(staffColumns);
+    const eligibleValidationStaff = filterSuicideAssigneeUsers(
+        users,
+        normalizeSuicideAccessScope(suicideAccessScope),
+    ).map((u) => String(u.name ?? '').trim());
+    const validationStaffList = Array.from(new Set([...eligibleValidationStaff, ...staffColumns].filter(Boolean)));
+    if (validationStaffList.length > 0) {
+        const staffListStr = joinValidationList(validationStaffList);
         if (staffListStr) {
             validations.push({ sqref: `R3:R${maxRangeRow}`, list: staffListStr });
         }

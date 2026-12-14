@@ -44,6 +44,7 @@ import {
     filterSuicideExcelRecords,
     getActiveSuicideFilterColumns,
     getExcelCellDisplayValue,
+    getSuicideColumnFilterGroupMeta,
     isCellEditable,
     isSuicideColumnFilterActive,
     parseExcelCellInputToPatch,
@@ -111,6 +112,9 @@ export interface SuicideExcelGridProps {
     onExportExcel?: () => void;
     onSwitchToStats?: () => void;
     onLockShareSession?: () => void;
+    dockedStatsSlot?: React.ReactNode;
+    isDockedStatsOpen?: boolean;
+    onToggleDockedStats?: () => void;
 }
 
 const FONT_SIZE_CONFIG: Record<ExcelFontSizeStep, { label: string; textClass: string; badgeClass: string }> = {
@@ -131,8 +135,8 @@ const MEMO_PANEL_STORAGE_KEY = 'imhc_sa_excel_memo_panel_open';
 
 function readInitialMemoPanelOpen(): boolean {
     const saved = safeLocalStorage.getItem(MEMO_PANEL_STORAGE_KEY);
-    if (saved === '0') return false;
-    return true;
+    if (saved === '1') return true;
+    return false;
 }
 
 function readInitialFontStep(): ExcelFontSizeStep {
@@ -181,6 +185,9 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
     onExportExcel,
     onSwitchToStats,
     onLockShareSession,
+    dockedStatsSlot,
+    isDockedStatsOpen = false,
+    onToggleDockedStats,
 }) => {
     const [fontStep, setFontStep] = useState<ExcelFontSizeStep>(readInitialFontStep);
     const [heightStep, setHeightStep] = useState<ExcelRowHeightStep>(readInitialHeightStep);
@@ -1274,6 +1281,23 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                         </span>
                     </div>
 
+                    {onToggleDockedStats && (
+                        <button
+                            type="button"
+                            data-testid="excel-docked-stats-toggle-btn"
+                            aria-pressed={isDockedStatsOpen}
+                            onClick={onToggleDockedStats}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-xs font-semibold transition-colors ${
+                                isDockedStatsOpen
+                                    ? 'bg-[#E7F4EE] border-[#1D5C4B] text-[#14533E]'
+                                    : 'bg-white border-[#C8D0DC] text-[#182230] hover:bg-[#F7F8FA]'
+                            }`}
+                        >
+                            <BarChart3 size={13} />
+                            <span>{isDockedStatsOpen ? '통계 요약 표시중' : '통계 요약 보기'}</span>
+                        </button>
+                    )}
+
                     <button
                         type="button"
                         data-testid="excel-memo-panel-toggle-btn"
@@ -1381,6 +1405,12 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                 </div>
             </div>
 
+            {isFullscreen && isDockedStatsOpen && dockedStatsSlot && (
+                <div className="px-3 pt-2 pb-1 bg-[#F7F8FA] border-b border-[#C8D0DC] shrink-0">
+                    {dockedStatsSlot}
+                </div>
+            )}
+
             <div className="flex flex-col xl:flex-row flex-1 min-h-0">
                 <div
                     ref={gridContainerRef}
@@ -1389,7 +1419,9 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                     className={
                         isFullscreen
                             ? 'overflow-auto flex-1 min-w-0 min-h-0 bg-white outline-none'
-                            : 'overflow-auto flex-1 min-w-0 max-h-[70vh] bg-white outline-none'
+                            : isDockedStatsOpen
+                              ? 'overflow-auto flex-1 min-w-0 max-h-[54vh] bg-white outline-none'
+                              : 'overflow-auto flex-1 min-w-0 max-h-[72vh] bg-white outline-none'
                     }
                 >
                     <table
@@ -2125,6 +2157,14 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                         });
                     };
 
+                    const groupMeta = getSuicideColumnFilterGroupMeta(openFilterCol);
+                    const searchPlaceholder =
+                        groupMeta.kind === 'year-month'
+                            ? '연-월(예: 2026-03) 또는 날짜 검색...'
+                            : groupMeta.kind === 'age-band'
+                              ? '연령대(예: 30대) 또는 나이 검색...'
+                              : `${colDef.label} 검색어로 거르기...`;
+
                     return (
                         <div
                             ref={filterPopoverRef}
@@ -2145,6 +2185,14 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                                     <span className="truncate">
                                         {colDef.label} 필터
                                     </span>
+                                    {groupMeta.grouped && (
+                                        <span
+                                            data-testid={`header-filter-group-badge-${openFilterCol}`}
+                                            className="px-1.5 py-0.5 rounded bg-[#1D5C4B] text-[10px] font-bold text-[#A6F4C5] shrink-0"
+                                        >
+                                            {groupMeta.badge}
+                                        </span>
+                                    )}
                                 </div>
                                 <div className="flex items-center gap-1 shrink-0">
                                     {isColFiltered && (
@@ -2180,7 +2228,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                                         data-testid="header-filter-search-input"
                                         value={queryText}
                                         onChange={(e) => handleQueryChange(e.target.value)}
-                                        placeholder={`${colDef.label} 검색어로 거르기...`}
+                                        placeholder={searchPlaceholder}
                                         className="w-full pl-8 pr-7 py-1.5 rounded-md border border-[#C8D0DC] bg-white text-xs text-[#182230] placeholder:text-[#8A94A6] focus:outline-none focus:border-[#1D5C4B]"
                                     />
                                     {queryText && (

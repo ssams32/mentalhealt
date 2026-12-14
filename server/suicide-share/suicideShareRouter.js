@@ -8,6 +8,7 @@ import {
     filterSuicideAssigneeUsers,
     isEligibleSuicideAssigneeName,
     maskDestroyedSuicideRecordForExport,
+    migrateLegacySuicidePicFields,
     normalizeAnonymizeDestroyedSuicide,
     normalizeSuicideAccessScope,
     shouldMaskDestroyedSuicideRecord,
@@ -110,7 +111,8 @@ function generateShareSessionId() {
 
 export function sanitizeRecordForShareResponse(record, anonymizeEnabled = false) {
     if (!record || typeof record !== 'object') return record;
-    const masked = maskDestroyedSuicideRecordForExport(record, anonymizeEnabled);
+    const normalized = migrateLegacySuicidePicFields(record);
+    const masked = maskDestroyedSuicideRecordForExport(normalized, anonymizeEnabled);
     return {
         uid: masked.uid,
         sn: masked.sn || '',
@@ -681,7 +683,7 @@ export function createSuicideShareRouter({
             });
         }
 
-        const current = records[index];
+        const current = migrateLegacySuicidePicFields(records[index]);
         const anonymizeDestroyed = normalizeAnonymizeDestroyedSuicide(getOrgSettings()?.anonymizeDestroyedSuicide);
 
         if (

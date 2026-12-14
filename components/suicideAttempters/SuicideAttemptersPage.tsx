@@ -20,10 +20,14 @@ import {
     LayoutList,
     Download,
     Link2,
+    Maximize2,
+    Minimize2,
+    RefreshCw,
 } from 'lucide-react';
 import { INFO_TARGET_OPTIONS, PROCESSING_STATUS_OPTIONS } from '../../constants';
 import { getOrgConfig, getRegions, getTeams } from '../../services/orgConfig';
 import {
+    migrateLegacySuicidePicFields,
     normalizeAnonymizeDestroyedSuicide,
     normalizeSuicideAccessScope,
     shouldMaskDestroyedSuicideRecord,
@@ -34,8 +38,13 @@ import {
     normalizeFullSuicideReferral,
 } from '../../utils/clientIdentity';
 import {
+    SUICIDE_AGE_FILTER_LABELS,
+    SUICIDE_EMPTY_FILTER_LABEL,
+    classifySuicideAgeBand,
     computeConsentSummary,
+    deriveYearMonthFromDate,
     resolveAvailableSuicideYears,
+    resolveSuicideGridEscapeAction,
 } from '../../shared/suicideExcelDomain';
 import { downloadSuicideExcelWorkbook } from '../../utils/suicideExcelDownload';
 import _ from 'lodash';
@@ -70,6 +79,8 @@ interface SuicideAttemptersPageProps {
     onExcelFullscreenChange?: (isFullscreen: boolean) => void;
 }
 
+const EMPTY_YEAR_MONTH_TOKEN = '__EMPTY_YM__';
+
 const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
     allReferrals,
     setAllReferrals,
@@ -93,9 +104,15 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
 }) => {
     const [viewMode, setViewMode] = useState<SuicideLedgerViewMode>('excel');
     const [localFullscreen, setLocalFullscreen] = useState(false);
-    const effectiveFullscreen = (isExcelFullscreen ?? localFullscreen) && viewMode === 'excel';
+    const [isDockedStatsOpen, setIsDockedStatsOpen] = useState(true);
+    const [isRefreshingMail, setIsRefreshingMail] = useState(false);
 
-    const setExcelFullscreen = useCallback(
+    const rawFullscreen = isExcelFullscreen ?? localFullscreen;
+    const isAnyFullscreen = Boolean(rawFullscreen) && (viewMode === 'excel' || viewMode === 'cards');
+    const isExcelGridFullscreen = isAnyFullscreen && viewMode === 'excel';
+    const isCardsFullscreen = isAnyFullscreen && viewMode === 'cards';
+
+    const setPageFullscreen = useCallback(
         (next: boolean) => {
             setLocalFullscreen(next);
             onExcelFullscreenChange?.(next);
@@ -108,11 +125,14 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
             onExcelFullscreenChange?.(false);
         };
     }, [onExcelFullscreenChange]);
+
     const [searchInput, setSearchInput] = useState('');
     const [searchTerm, setSearchTerm] = useState('');
 
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
+    const [yearMonthFilter, setYearMonthFilter] = useState('all');
+    const [ageBandFilter, setAgeBandFilter] = useState('all');
     const [agencyFilter, setAgencyFilter] = useState('all');
     const [targetFilter, setTargetFilter] = useState('all');
     const [regionFilter, setRegionFilter] = useState('all');
@@ -137,7 +157,37 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
     const [shareEnabled, setShareEnabled] = useState(false);
     const [includeNotesInExcel, setIncludeNotesInExcel] = useState(false);
 
-    const availableYears = useMemo(() => resolveAvailableSuicideYears(allReferrals, '2026'), [allReferrals]);
+    const hasBlockingModal =
+        isAddModalOpen || isEditModalOpen || isNotesModalOpen || isAttachmentModalOpen || isShareModalOpen;
+
+    useEffect(() => {
+        if (!isCardsFullscreen) return;
+        const handleEscapeKey = (ev: KeyboardEvent) => {
+            if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+            const action = resolveSuicideGridEscapeAction({
+                isFullscreen: isCardsFullscreen,
+                hasBlockingModal,
+            });
+            if (action === 'exit-fullscreen') {
+                ev.preventDefault();
+                setPageFullscreen(false);
+            }
+        };
+        document.addEventListener('keydown', handleEscapeKey);
+        return () => {
+            document.removeEventListener('keydown', handleEscapeKey);
+        };
+    }, [isCardsFullscreen, hasBlockingModal, setPageFullscreen]);
+
+    const normalizedAllReferrals = useMemo(
+        () => allReferrals.map((r) => migrateLegacySuicidePicFields(r)),
+        [allReferrals],
+    );
+
+    const availableYears = useMemo(
+        () => resolveAvailableSuicideYears(normalizedAllReferrals, '2026'),
+        [normalizedAllReferrals],
+    );
     const [selectedStatsYear, setSelectedStatsYear] = useState<string>(() => availableYears[0] || '2026');
     useEffect(() => {
         if (availableYears.length > 0 && !availableYears.includes(selectedStatsYear)) {
@@ -153,10 +203,10 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
             .catch(() => {});
     }, []);
 
-    const allReferralsRef = useRef<SuicideAttempterReferral[]>(allReferrals);
+    const allReferralsRef = useRef<SuicideAttempterReferral[]>(normalizedAllReferrals);
     useEffect(() => {
-        allReferralsRef.current = allReferrals;
-    }, [allReferrals]);
+        allReferralsRef.current = normalizedAllReferrals;
+    }, [normalizedAllReferrals]);
     const inFlightHydrationRef = useRef(new Map<string, Promise<SuicideAttempterReferral>>());
 
     const ensureFullSuicideRecord = useCallback(
@@ -172,7 +222,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                 pending = apiClient
                     .getSuicideAttempter(uid)
                     .then((loaded) => {
-                        const full = normalizeFullSuicideReferral(loaded);
+                        const full = migrateLegacySuicidePicFields(normalizeFullSuicideReferral(loaded));
                         allReferralsRef.current = mergeFullSuicideReferralIntoList(allReferralsRef.current, full);
                         setAllReferrals((prev) => mergeFullSuicideReferralIntoList(prev, full));
                         return full;
@@ -200,10 +250,11 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
             const fullByUid = new Map<string, SuicideAttempterReferral>();
             for (const item of prev) {
                 if (item && !isSummarySuicideReferral(item)) {
-                    fullByUid.set(item.uid, item);
+                    fullByUid.set(item.uid, migrateLegacySuicidePicFields(item));
                 }
             }
-            const next = latestSummary.map((summaryItem) => {
+            const next = latestSummary.map((rawSummaryItem) => {
+                const summaryItem = migrateLegacySuicidePicFields(rawSummaryItem);
                 const existingFull = fullByUid.get(summaryItem.uid);
                 if (existingFull && existingFull.version === summaryItem.version) {
                     return existingFull;
@@ -214,6 +265,24 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
             return next;
         });
     }, [setAllReferrals]);
+
+    const handleQuickMailCheck = useCallback(async () => {
+        if (isRefreshingMail) return;
+        setIsRefreshingMail(true);
+        try {
+            if (apiClient.isAvailable() && typeof apiClient.refreshMailIntake === 'function') {
+                await apiClient.refreshMailIntake();
+            }
+            if (onRefreshSuicideCandidates) {
+                await onRefreshSuicideCandidates();
+            }
+            showToast('자살시도자 대장 검토함을 새로 확인했습니다.');
+        } catch (err: any) {
+            showToast(`메일 확인 실패: ${err?.message || '네트워크 오류'}`);
+        } finally {
+            setIsRefreshingMail(false);
+        }
+    }, [isRefreshingMail, onRefreshSuicideCandidates, showToast]);
 
     const debouncedSetSearchTerm = useMemo(() => _.debounce((value: string) => setSearchTerm(value), 300), []);
 
@@ -227,9 +296,21 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
     );
 
     const assigneeOptions = useMemo(() => {
-        const assignees = allReferrals.map((r) => r.assignee).filter(Boolean);
+        const assignees = normalizedAllReferrals.map((r) => r.assignee).filter(Boolean);
         return Array.from(new Set(assignees)).sort();
-    }, [allReferrals]);
+    }, [normalizedAllReferrals]);
+
+    const yearMonthOptions = useMemo(() => {
+        const set = new Set<string>();
+        let hasEmpty = false;
+        for (const r of normalizedAllReferrals) {
+            const ym = deriveYearMonthFromDate(r.receiptDate || r.privacyAcquisitionDate);
+            if (ym) set.add(ym);
+            else hasEmpty = true;
+        }
+        const sorted = Array.from(set).sort((a, b) => b.localeCompare(a));
+        return { sorted, hasEmpty };
+    }, [normalizedAllReferrals]);
 
     const orgCfg = getOrgConfig();
     const suicideAccessScope = normalizeSuicideAccessScope(orgCfg?.suicideAccessScope);
@@ -239,7 +320,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
 
     const filteredReferrals = useMemo(() => {
         const lowerSearch = searchTerm.toLowerCase();
-        return allReferrals
+        return normalizedAllReferrals
             .filter((item) => {
                 const isMasked = shouldMaskDestroyedSuicideRecord(item, anonymizeDestroyed);
                 const matchesCommon =
@@ -274,6 +355,15 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     processingStatusFilter === 'all' || item.processingStatus === processingStatusFilter;
                 const matchesDate =
                     (!startDate || item.receiptDate >= startDate) && (!endDate || item.receiptDate <= endDate);
+                const itemYearMonth = deriveYearMonthFromDate(item.receiptDate || item.privacyAcquisitionDate);
+                const matchesYearMonth =
+                    yearMonthFilter === 'all'
+                        ? true
+                        : yearMonthFilter === EMPTY_YEAR_MONTH_TOKEN
+                          ? itemYearMonth === ''
+                          : itemYearMonth === yearMonthFilter;
+                const itemAgeBand = classifySuicideAgeBand(item, anonymizeDestroyed).label;
+                const matchesAgeBand = ageBandFilter === 'all' || itemAgeBand === ageBandFilter;
                 return (
                     matchesSearch &&
                     matchesAgency &&
@@ -281,12 +371,14 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     matchesRegion &&
                     matchesAssignee &&
                     matchesStatus &&
-                    matchesDate
+                    matchesDate &&
+                    matchesYearMonth &&
+                    matchesAgeBand
                 );
             })
             .sort((a, b) => new Date(b.receiptDate).getTime() - new Date(a.receiptDate).getTime());
     }, [
-        allReferrals,
+        normalizedAllReferrals,
         searchTerm,
         agencyFilter,
         targetFilter,
@@ -295,6 +387,8 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
         processingStatusFilter,
         startDate,
         endDate,
+        yearMonthFilter,
+        ageBandFilter,
         anonymizeDestroyed,
     ]);
 
@@ -367,7 +461,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
         async (item: SuicideAttempterReferral) => {
             const resolved = isSummarySuicideReferral(item) ? await ensureFullSuicideRecord(item.uid) : item;
             if (!resolved) return;
-            setEditingReferral(resolved);
+            setEditingReferral(migrateLegacySuicidePicFields(resolved));
             setIsEditModalOpen(true);
         },
         [ensureFullSuicideRecord],
@@ -377,7 +471,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
         async (item: SuicideAttempterReferral) => {
             const resolved = isSummarySuicideReferral(item) ? await ensureFullSuicideRecord(item.uid) : item;
             if (!resolved) return;
-            setSelectedReferralForNotes(resolved);
+            setSelectedReferralForNotes(migrateLegacySuicidePicFields(resolved));
             setIsNotesModalOpen(true);
         },
         [ensureFullSuicideRecord],
@@ -387,7 +481,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
         async (item: SuicideAttempterReferral) => {
             const resolved = isSummarySuicideReferral(item) ? await ensureFullSuicideRecord(item.uid) : item;
             if (!resolved) return;
-            setSelectedReferralForAttachment(resolved);
+            setSelectedReferralForAttachment(migrateLegacySuicidePicFields(resolved));
             setIsAttachmentModalOpen(true);
         },
         [ensureFullSuicideRecord],
@@ -398,7 +492,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
             if (!onTransferToReferral) return;
             const resolved = isSummarySuicideReferral(item) ? await ensureFullSuicideRecord(item.uid) : item;
             if (!resolved) return;
-            onTransferToReferral(resolved);
+            onTransferToReferral(migrateLegacySuicidePicFields(resolved));
         },
         [onTransferToReferral, ensureFullSuicideRecord],
     );
@@ -406,9 +500,12 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
     const saveReferralChange = useCallback(
         async (uid: string, change: Partial<SuicideAttempterReferral>): Promise<SuicideAttempterReferral> => {
             const current =
-                allReferralsRef.current.find((r) => r.uid === uid) || allReferrals.find((r) => r.uid === uid);
+                allReferralsRef.current.find((r) => r.uid === uid) ||
+                normalizedAllReferrals.find((r) => r.uid === uid);
             if (!apiClient.isAvailable()) {
-                return onUpdateSAReferral({ ...current, ...change } as SuicideAttempterReferral);
+                return onUpdateSAReferral(
+                    migrateLegacySuicidePicFields({ ...current, ...change } as SuicideAttempterReferral),
+                );
             }
             try {
                 const sanitizedChange: Partial<SuicideAttempterReferral> = { ...change };
@@ -423,8 +520,10 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                 }
                 const res = await apiClient.patchSuicideAttempter(uid, sanitizedChange);
                 const savedRecord = res?.record
-                    ? normalizeFullSuicideReferral({ ...current, ...res.record } as SuicideAttempterReferral)
-                    : ({ ...current, ...change } as SuicideAttempterReferral);
+                    ? migrateLegacySuicidePicFields(
+                          normalizeFullSuicideReferral({ ...current, ...res.record } as SuicideAttempterReferral),
+                      )
+                    : migrateLegacySuicidePicFields({ ...current, ...change } as SuicideAttempterReferral);
                 allReferralsRef.current = allReferralsRef.current.map((r) => (r.uid === uid ? savedRecord : r));
                 setAllReferrals((prev) => prev.map((r) => (r.uid === uid ? savedRecord : r)));
                 setSelectedReferralForNotes((prev) => (prev && prev.uid === uid ? savedRecord : prev));
@@ -443,7 +542,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                 throw error;
             }
         },
-        [allReferrals, onUpdateSAReferral, setAllReferrals, showToast],
+        [normalizedAllReferrals, onUpdateSAReferral, setAllReferrals, showToast],
     );
 
     const handleCreateFromExcelGrid = useCallback(
@@ -456,10 +555,13 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
 
     const handleReplaceLocalRecord = useCallback(
         (latest: SuicideAttempterReferral) => {
+            const normalizedLatest = migrateLegacySuicidePicFields(latest);
             allReferralsRef.current = allReferralsRef.current.map((r) =>
-                r.uid === latest.uid ? { ...r, ...latest } : r,
+                r.uid === normalizedLatest.uid ? { ...r, ...normalizedLatest } : r,
             );
-            setAllReferrals((prev) => prev.map((r) => (r.uid === latest.uid ? { ...r, ...latest } : r)));
+            setAllReferrals((prev) =>
+                prev.map((r) => (r.uid === normalizedLatest.uid ? { ...r, ...normalizedLatest } : r)),
+            );
         },
         [setAllReferrals],
     );
@@ -484,7 +586,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
     const handleExportOfficialExcel = useCallback(async () => {
         const exportYear = selectedStatsYear || availableYears[0] || '2026';
         downloadSuicideExcelWorkbook({
-            records: allReferrals,
+            records: normalizedAllReferrals,
             year: exportYear,
             regions: configuredRegions,
             users,
@@ -502,14 +604,14 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                 .logActivity(
                     '자살시도자',
                     '공식 양식 엑셀 다운로드',
-                    `${exportYear}년 경찰, 소방 의뢰자 (${allReferrals.length}건${includeNotesInExcel ? ', 메모·비고 포함' : ''})`,
+                    `${exportYear}년 경찰, 소방 의뢰자 (${normalizedAllReferrals.length}건${includeNotesInExcel ? ', 메모·비고 포함' : ''})`,
                 )
                 .catch(() => {});
         }
     }, [
         selectedStatsYear,
         availableYears,
-        allReferrals,
+        normalizedAllReferrals,
         configuredRegions,
         users,
         suicideAccessScope,
@@ -517,6 +619,188 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
         includeNotesInExcel,
         showToast,
     ]);
+
+    const dockedStatsElement = (
+        <SuicideMonthlyStatsTab
+            variant="docked"
+            records={normalizedAllReferrals}
+            year={selectedStatsYear}
+            availableYears={availableYears}
+            onChangeYear={setSelectedStatsYear}
+            regions={configuredRegions}
+            users={users}
+            suicideAccessScope={suicideAccessScope}
+            anonymizeDestroyed={anonymizeDestroyed}
+            onCollapseDocked={() => setIsDockedStatsOpen(false)}
+            onOpenFullStats={() => {
+                setPageFullscreen(false);
+                setViewMode('stats');
+            }}
+        />
+    );
+
+    const renderDetailFilterPanel = (forceVisible = false) => (
+        <div
+            className={`${
+                forceVisible
+                    ? 'grid'
+                    : viewMode === 'cards'
+                      ? `${showFilters ? 'grid' : 'hidden'} lg:grid`
+                      : showFilters
+                        ? 'grid'
+                        : 'hidden'
+            } grid-cols-2 md:grid-cols-3 lg:grid-cols-9 gap-2 p-2.5 bg-white rounded-lg border border-[#C8D0DC]`}
+        >
+            <div className="flex flex-col gap-1 col-span-2 md:col-span-1">
+                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">대상자 검색</label>
+                <div className="relative">
+                    <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8A94A6]" />
+                    <input
+                        type="text"
+                        className="w-full pl-8 pr-2.5 py-1.5 bg-[#F7F8FA] border border-[#C8D0DC] rounded-md text-xs font-semibold text-[#182230] placeholder:text-[#8A94A6] focus:outline-none focus:border-[#1D5C4B]"
+                        placeholder="이름, 고유번호, 의뢰자, PIC"
+                        value={searchInput}
+                        onChange={handleSearchChange}
+                    />
+                </div>
+            </div>
+
+            <div className="flex flex-col gap-1 col-span-1">
+                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">접수 연-월</label>
+                <select
+                    aria-label="접수 연-월 필터"
+                    data-testid="detail-filter-year-month"
+                    value={yearMonthFilter}
+                    onChange={(e) => setYearMonthFilter(e.target.value)}
+                    className="w-full bg-[#F7F8FA] border border-[#C8D0DC] text-[#182230] text-xs font-semibold rounded-md px-2 py-1.5 outline-none"
+                >
+                    <option value="all">전체 연-월</option>
+                    {yearMonthOptions.sorted.map((ym) => (
+                        <option key={ym} value={ym}>
+                            {ym}
+                        </option>
+                    ))}
+                    {yearMonthOptions.hasEmpty && (
+                        <option value={EMPTY_YEAR_MONTH_TOKEN}>{SUICIDE_EMPTY_FILTER_LABEL}</option>
+                    )}
+                </select>
+            </div>
+
+            <div className="flex flex-col gap-1 col-span-1">
+                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">연령대</label>
+                <select
+                    aria-label="연령대 필터"
+                    data-testid="detail-filter-age-band"
+                    value={ageBandFilter}
+                    onChange={(e) => setAgeBandFilter(e.target.value)}
+                    className="w-full bg-[#F7F8FA] border border-[#C8D0DC] text-[#182230] text-xs font-semibold rounded-md px-2 py-1.5 outline-none"
+                >
+                    <option value="all">전체 연령대</option>
+                    {SUICIDE_AGE_FILTER_LABELS.map((bandLabel) => (
+                        <option key={bandLabel} value={bandLabel}>
+                            {bandLabel}
+                        </option>
+                    ))}
+                </select>
+            </div>
+
+            <div className="col-span-2 md:col-span-1 lg:col-span-1 flex flex-col gap-1">
+                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">접수 기간</label>
+                <div className="flex items-center gap-1 bg-[#F7F8FA] px-2 py-1 rounded-md border border-[#C8D0DC]">
+                    <input
+                        type="date"
+                        className="bg-transparent border-none focus:ring-0 text-xs font-semibold text-[#182230] p-0 flex-1 min-w-0"
+                        value={startDate}
+                        onChange={(e) => setStartDate(e.target.value)}
+                    />
+                    <span className="text-[#8A94A6]">~</span>
+                    <input
+                        type="date"
+                        className="bg-transparent border-none focus:ring-0 text-xs font-semibold text-[#182230] p-0 flex-1 min-w-0"
+                        value={endDate}
+                        onChange={(e) => setEndDate(e.target.value)}
+                    />
+                </div>
+            </div>
+
+            <div className="flex flex-col gap-1 col-span-1">
+                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">의뢰 기관</label>
+                <select
+                    value={agencyFilter}
+                    onChange={(e) => setAgencyFilter(e.target.value)}
+                    className="w-full bg-[#F7F8FA] border border-[#C8D0DC] text-[#182230] text-xs font-semibold rounded-md px-2 py-1.5 outline-none cursor-pointer"
+                >
+                    <option value="all">전체 기관</option>
+                    <option value="police">경찰</option>
+                    <option value="fire">소방</option>
+                </select>
+            </div>
+
+            <div className="flex flex-col gap-1 col-span-1">
+                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">담당자</label>
+                <select
+                    value={assigneeFilter}
+                    onChange={(e) => setAssigneeFilter(e.target.value)}
+                    className="w-full bg-[#F7F8FA] border border-[#C8D0DC] text-[#182230] text-xs font-semibold rounded-md px-2 py-1.5 outline-none"
+                >
+                    <option value="all">전체</option>
+                    {assigneeOptions.map((opt) => (
+                        <option key={opt} value={opt}>
+                            {opt}
+                        </option>
+                    ))}
+                </select>
+            </div>
+
+            <div className="flex flex-col gap-1 col-span-1">
+                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">대상 구분</label>
+                <select
+                    value={targetFilter}
+                    onChange={(e) => setTargetFilter(e.target.value)}
+                    className="w-full bg-[#F7F8FA] border border-[#C8D0DC] text-[#182230] text-xs font-semibold rounded-md px-2 py-1.5 outline-none"
+                >
+                    <option value="all">전체</option>
+                    {INFO_TARGET_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                            {opt}
+                        </option>
+                    ))}
+                </select>
+            </div>
+
+            <div className="flex flex-col gap-1 col-span-1">
+                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">지역</label>
+                <select
+                    value={regionFilter}
+                    onChange={(e) => setRegionFilter(e.target.value)}
+                    className="w-full bg-[#F7F8FA] border border-[#C8D0DC] text-[#182230] text-xs font-semibold rounded-md px-2 py-1.5 outline-none"
+                >
+                    <option value="all">전체</option>
+                    {configuredRegions.map((opt) => (
+                        <option key={opt} value={opt}>
+                            {opt}
+                        </option>
+                    ))}
+                </select>
+            </div>
+
+            <div className="flex flex-col gap-1 col-span-1">
+                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">처리구분</label>
+                <select
+                    value={processingStatusFilter}
+                    onChange={(e) => setProcessingStatusFilter(e.target.value)}
+                    className="w-full bg-[#F7F8FA] border border-[#C8D0DC] text-[#182230] text-xs font-semibold rounded-md px-2 py-1.5 outline-none"
+                >
+                    <option value="all">전체 내역</option>
+                    {PROCESSING_STATUS_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                            {opt}
+                        </option>
+                    ))}
+                </select>
+            </div>
+        </div>
+    );
 
     const headerContent = (
         <div className="flex flex-wrap items-center gap-2">
@@ -537,6 +821,19 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     서비스동의율 {consentSummary.rate.toFixed(1)}%
                 </span>
             </div>
+
+            {mailIntakeEnabled && suicideMailCandidates.length === 0 && (
+                <button
+                    type="button"
+                    data-testid="suicide-quick-mail-check-btn"
+                    onClick={handleQuickMailCheck}
+                    disabled={isRefreshingMail}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#C8D0DC] bg-white hover:bg-[#F7F8FA] text-xs font-bold text-[#182230] transition-colors disabled:opacity-50"
+                >
+                    <RefreshCw size={13} className={isRefreshingMail ? 'animate-spin text-[#1D5C4B]' : ''} />
+                    <span>{isRefreshingMail ? '확인 중...' : '메일 확인'}</span>
+                </button>
+            )}
 
             <div className="inline-flex items-center rounded-lg border border-[#C8D0DC] bg-white overflow-hidden">
                 <label
@@ -606,13 +903,13 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
             subtitle="경찰·소방 의뢰자 대장 및 제12조 2 처리 현황"
             headerContent={headerContent}
         >
-            {!effectiveFullscreen && (
-                <div className="space-y-2.5">
-                    {onDismissSuicideCandidate && onRegisterSuicideCandidate && (
+            {!isAnyFullscreen && (
+                <div className="space-y-2">
+                    {onDismissSuicideCandidate && onRegisterSuicideCandidate && suicideMailCandidates.length > 0 && (
                         <SuicideMailReviewInbox
                             candidates={suicideMailCandidates}
                             mailIntakeEnabled={mailIntakeEnabled}
-                            showWhenEmpty={true}
+                            showWhenEmpty={false}
                             onDismiss={onDismissSuicideCandidate}
                             onRegisterToLedger={onRegisterSuicideCandidate}
                             currentUser={currentUser}
@@ -637,13 +934,13 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                                 }`}
                             >
                                 <Table2 size={14} />
-                                <span>엑셀식 표 편집</span>
+                                <span>표 · 통계 한눈에</span>
                             </button>
                             <button
                                 type="button"
                                 data-testid="tab-suicide-stats"
                                 onClick={() => {
-                                    setExcelFullscreen(false);
+                                    setPageFullscreen(false);
                                     setViewMode('stats');
                                 }}
                                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors ${
@@ -653,13 +950,13 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                                 }`}
                             >
                                 <BarChart3 size={14} />
-                                <span>통계 집계 (제12조 2)</span>
+                                <span>전체 통계표 (제12조 2)</span>
                             </button>
                             <button
                                 type="button"
                                 data-testid="tab-suicide-cards"
                                 onClick={() => {
-                                    setExcelFullscreen(false);
+                                    setPageFullscreen(false);
                                     setViewMode('cards');
                                 }}
                                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors ${
@@ -673,7 +970,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                             </button>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                             {viewMode === 'excel' && !showFilters && (
                                 <div className="relative w-52">
                                     <Search
@@ -713,141 +1010,33 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                                     <span>{selectedIds.size}건 삭제</span>
                                 </button>
                             )}
+                            {viewMode === 'cards' && (
+                                <button
+                                    type="button"
+                                    data-testid="cards-fullscreen-toggle-btn"
+                                    aria-pressed={isCardsFullscreen}
+                                    onClick={() => setPageFullscreen(true)}
+                                    title="주변 요소를 숨기고 기존 카드 보기를 전체화면으로 열기"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#C8D0DC] bg-white hover:bg-[#F7F8FA] text-xs font-bold text-[#182230] transition-colors"
+                                >
+                                    <Maximize2 size={13} />
+                                    <span>전체화면</span>
+                                </button>
+                            )}
                         </div>
                     </div>
 
-                    {viewMode !== 'stats' && (
-                        <div
-                            className={`${
-                                viewMode === 'cards'
-                                    ? `${showFilters ? 'grid' : 'hidden'} lg:grid`
-                                    : showFilters
-                                      ? 'grid'
-                                      : 'hidden'
-                            } grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-2.5 p-3 bg-white rounded-lg border border-[#C8D0DC]`}
-                        >
-                            <div className="flex flex-col gap-1 col-span-2 md:col-span-1">
-                                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">대상자 검색</label>
-                                <div className="relative">
-                                    <Search
-                                        size={13}
-                                        className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8A94A6]"
-                                    />
-                                    <input
-                                        type="text"
-                                        className="w-full pl-8 pr-2.5 py-1.5 bg-[#F7F8FA] border border-[#C8D0DC] rounded-md text-xs font-semibold text-[#182230] placeholder:text-[#8A94A6] focus:outline-none focus:border-[#1D5C4B]"
-                                        placeholder="이름, 고유번호, PIC 번호"
-                                        value={searchInput}
-                                        onChange={handleSearchChange}
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="col-span-2 md:col-span-1 lg:col-span-1 flex flex-col gap-1">
-                                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">접수 기간</label>
-                                <div className="flex items-center gap-1 bg-[#F7F8FA] px-2 py-1 rounded-md border border-[#C8D0DC]">
-                                    <input
-                                        type="date"
-                                        className="bg-transparent border-none focus:ring-0 text-xs font-semibold text-[#182230] p-0 flex-1 min-w-0"
-                                        value={startDate}
-                                        onChange={(e) => setStartDate(e.target.value)}
-                                    />
-                                    <span className="text-[#8A94A6]">~</span>
-                                    <input
-                                        type="date"
-                                        className="bg-transparent border-none focus:ring-0 text-xs font-semibold text-[#182230] p-0 flex-1 min-w-0"
-                                        value={endDate}
-                                        onChange={(e) => setEndDate(e.target.value)}
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="flex flex-col gap-1 col-span-1">
-                                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">의뢰 기관</label>
-                                <select
-                                    value={agencyFilter}
-                                    onChange={(e) => setAgencyFilter(e.target.value)}
-                                    className="w-full bg-[#F7F8FA] border border-[#C8D0DC] text-[#182230] text-xs font-semibold rounded-md px-2.5 py-1.5 outline-none cursor-pointer"
-                                >
-                                    <option value="all">전체 기관</option>
-                                    <option value="police">경찰</option>
-                                    <option value="fire">소방</option>
-                                </select>
-                            </div>
-
-                            <div className="flex flex-col gap-1 col-span-1">
-                                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">담당자</label>
-                                <select
-                                    value={assigneeFilter}
-                                    onChange={(e) => setAssigneeFilter(e.target.value)}
-                                    className="w-full bg-[#F7F8FA] border border-[#C8D0DC] text-[#182230] text-xs font-semibold rounded-md px-2.5 py-1.5 outline-none"
-                                >
-                                    <option value="all">전체</option>
-                                    {assigneeOptions.map((opt) => (
-                                        <option key={opt} value={opt}>
-                                            {opt}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div className="flex flex-col gap-1 col-span-1">
-                                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">대상 구분</label>
-                                <select
-                                    value={targetFilter}
-                                    onChange={(e) => setTargetFilter(e.target.value)}
-                                    className="w-full bg-[#F7F8FA] border border-[#C8D0DC] text-[#182230] text-xs font-semibold rounded-md px-2.5 py-1.5 outline-none"
-                                >
-                                    <option value="all">전체</option>
-                                    {INFO_TARGET_OPTIONS.map((opt) => (
-                                        <option key={opt} value={opt}>
-                                            {opt}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div className="flex flex-col gap-1 col-span-1">
-                                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">지역</label>
-                                <select
-                                    value={regionFilter}
-                                    onChange={(e) => setRegionFilter(e.target.value)}
-                                    className="w-full bg-[#F7F8FA] border border-[#C8D0DC] text-[#182230] text-xs font-semibold rounded-md px-2.5 py-1.5 outline-none"
-                                >
-                                    <option value="all">전체</option>
-                                    {configuredRegions.map((opt) => (
-                                        <option key={opt} value={opt}>
-                                            {opt}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div className="flex flex-col gap-1 col-span-1">
-                                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">처리구분</label>
-                                <select
-                                    value={processingStatusFilter}
-                                    onChange={(e) => setProcessingStatusFilter(e.target.value)}
-                                    className="w-full bg-[#F7F8FA] border border-[#C8D0DC] text-[#182230] text-xs font-semibold rounded-md px-2.5 py-1.5 outline-none"
-                                >
-                                    <option value="all">전체 내역</option>
-                                    {PROCESSING_STATUS_OPTIONS.map((opt) => (
-                                        <option key={opt} value={opt}>
-                                            {opt}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-                        </div>
-                    )}
+                    {viewMode !== 'stats' && renderDetailFilterPanel(false)}
                 </div>
             )}
 
             {viewMode === 'excel' && (
-                <div className={effectiveFullscreen ? '' : 'mt-2'}>
+                <div className={isExcelGridFullscreen ? '' : 'mt-2 space-y-2'}>
+                    {!isExcelGridFullscreen && isDockedStatsOpen && dockedStatsElement}
+
                     <SuicideExcelGrid
                         records={filteredReferrals}
-                        allRecords={allReferrals}
+                        allRecords={normalizedAllReferrals}
                         users={users}
                         regions={configuredRegions}
                         suicideAccessScope={suicideAccessScope}
@@ -865,15 +1054,9 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                         includeNotesInExcel={includeNotesInExcel}
                         onChangeIncludeNotesInExcel={setIncludeNotesInExcel}
                         showToast={showToast}
-                        isFullscreen={effectiveFullscreen}
-                        onToggleFullscreen={() => setExcelFullscreen(!effectiveFullscreen)}
-                        hasBlockingModal={
-                            isAddModalOpen ||
-                            isEditModalOpen ||
-                            isNotesModalOpen ||
-                            isAttachmentModalOpen ||
-                            isShareModalOpen
-                        }
+                        isFullscreen={isExcelGridFullscreen}
+                        onToggleFullscreen={() => setPageFullscreen(!isExcelGridFullscreen)}
+                        hasBlockingModal={hasBlockingModal}
                         fullscreenMeta={{
                             badge: '전체화면',
                             title: '자살시도자 의뢰대장',
@@ -883,9 +1066,12 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                         }}
                         onExportExcel={handleExportOfficialExcel}
                         onSwitchToStats={() => {
-                            setExcelFullscreen(false);
+                            setPageFullscreen(false);
                             setViewMode('stats');
                         }}
+                        dockedStatsSlot={dockedStatsElement}
+                        isDockedStatsOpen={isDockedStatsOpen}
+                        onToggleDockedStats={() => setIsDockedStatsOpen((prev) => !prev)}
                     />
                 </div>
             )}
@@ -893,7 +1079,8 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
             {viewMode === 'stats' && (
                 <div className="mt-2 pb-6">
                     <SuicideMonthlyStatsTab
-                        records={allReferrals}
+                        variant="full"
+                        records={normalizedAllReferrals}
                         year={selectedStatsYear}
                         availableYears={availableYears}
                         onChangeYear={setSelectedStatsYear}
@@ -901,11 +1088,15 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                         users={users}
                         suicideAccessScope={suicideAccessScope}
                         anonymizeDestroyed={anonymizeDestroyed}
+                        onBackToCombined={() => {
+                            setIsDockedStatsOpen(true);
+                            setViewMode('excel');
+                        }}
                     />
                 </div>
             )}
 
-            {viewMode === 'cards' && (
+            {viewMode === 'cards' && !isCardsFullscreen && (
                 <>
                     <div className="overflow-y-auto max-h-[72vh] custom-scrollbar pr-[var(--space-3)] pb-[var(--space-5)] mt-2">
                         <SuicideAttempterTable
@@ -929,10 +1120,134 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     <div className="mt-3 flex items-center justify-between px-4 py-2.5 bg-white rounded-lg border border-[#C8D0DC]">
                         <div className="text-xs font-semibold text-[#5A6577]">
                             표시 건수 <strong className="text-[#182230]">{filteredReferrals.length}</strong>건 / 전체{' '}
-                            <strong className="text-[#182230]">{allReferrals.length}</strong>건
+                            <strong className="text-[#182230]">{normalizedAllReferrals.length}</strong>건
                         </div>
                     </div>
                 </>
+            )}
+
+            {viewMode === 'cards' && isCardsFullscreen && (
+                <div
+                    data-testid="suicide-cards-fullscreen-root"
+                    data-fullscreen="true"
+                    className="fixed inset-0 z-40 h-screen supports-[height:100dvh]:h-[100dvh] w-screen flex flex-col bg-[#F7F8FA] overflow-hidden"
+                >
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-white border-b border-[#C8D0DC] shrink-0">
+                        <div className="flex flex-wrap items-center gap-2" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <span className="px-2 py-0.5 rounded bg-[#E7F4EE] border border-[#B7DEC9] text-[11px] font-bold text-[#14533E]">
+                                전체화면
+                            </span>
+                            <span className="text-xs font-bold text-[#182230]">
+                                자살시도자 의뢰대장 · 기존 카드 보기
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-[#F7F8FA] border border-[#C8D0DC] text-[11px] text-[#182230]">
+                                <span>
+                                    표시 <strong>{filteredReferrals.length}</strong> / 전체{' '}
+                                    <strong>{normalizedAllReferrals.length}</strong>건
+                                </span>
+                                <span className="text-[#C8D0DC]">|</span>
+                                <span className="font-bold text-[#14533E]">
+                                    동의율 {consentSummary.rate.toFixed(1)}%
+                                </span>
+                            </span>
+                            <button
+                                type="button"
+                                onClick={handleOpenAddModal}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#1D5C4B] hover:bg-[#16493B] text-white text-xs font-bold"
+                            >
+                                <Plus size={14} />
+                                <span>신규 등록</span>
+                            </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="relative w-52">
+                                <Search
+                                    size={13}
+                                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8A94A6]"
+                                />
+                                <input
+                                    type="text"
+                                    aria-label="카드 전체화면 검색"
+                                    className="w-full pl-8 pr-2.5 py-1.5 bg-[#F7F8FA] border border-[#C8D0DC] rounded-md text-xs font-semibold text-[#182230] placeholder:text-[#8A94A6] focus:outline-none focus:border-[#1D5C4B]"
+                                    placeholder="이름·고유번호·의뢰자·PIC 검색"
+                                    value={searchInput}
+                                    onChange={handleSearchChange}
+                                />
+                            </div>
+
+                            <button
+                                type="button"
+                                onClick={() => setShowFilters((prev) => !prev)}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-bold transition-colors ${
+                                    showFilters
+                                        ? 'bg-[#182230] border-[#182230] text-white'
+                                        : 'bg-white border-[#C8D0DC] text-[#182230] hover:bg-[#F7F8FA]'
+                                }`}
+                            >
+                                <Filter size={13} />
+                                <span>{showFilters ? '상세 필터 닫기' : '상세 필터'}</span>
+                            </button>
+
+                            {currentUser.role === 'admin' && selectedIds.size > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={handleDeleteSelected}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold"
+                                >
+                                    <Trash2 size={13} />
+                                    <span>{selectedIds.size}건 삭제</span>
+                                </button>
+                            )}
+
+                            <button
+                                type="button"
+                                onClick={() => setViewMode('excel')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#C8D0DC] bg-white hover:bg-[#F7F8FA] text-xs font-semibold text-[#182230]"
+                            >
+                                <Table2 size={13} />
+                                <span>표 편집으로</span>
+                            </button>
+
+                            <button
+                                type="button"
+                                data-testid="cards-fullscreen-toggle-btn"
+                                aria-pressed={true}
+                                onClick={() => setPageFullscreen(false)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#182230] hover:bg-[#2A374B] text-white text-xs font-bold"
+                            >
+                                <Minimize2 size={13} />
+                                <span>전체화면 종료 (Esc)</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    {showFilters && (
+                        <div className="px-4 py-2 bg-[#F7F8FA] border-b border-[#C8D0DC] shrink-0">
+                            {renderDetailFilterPanel(true)}
+                        </div>
+                    )}
+
+                    <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 custom-scrollbar">
+                        <SuicideAttempterTable
+                            data={filteredReferrals}
+                            onEdit={handleEdit}
+                            onOpenNotes={handleOpenNotes}
+                            selectedIds={selectedIds}
+                            onToggleSelect={handleToggleSelect}
+                            onToggleSelectAll={handleToggleSelectAll}
+                            onOpenAttachments={handleOpenAttachments}
+                            onUpdateField={handleUpdateField}
+                            currentUser={currentUser}
+                            users={users}
+                            suicideAccessScope={suicideAccessScope}
+                            anonymizeDestroyed={anonymizeDestroyed}
+                            onTransferToReferral={onTransferToReferral ? handleTransferToReferralResolved : undefined}
+                            onEnsureFullRecord={ensureFullSuicideRecord}
+                            isFullscreen={true}
+                        />
+                    </div>
+                </div>
             )}
 
             {isAddModalOpen && (
@@ -943,7 +1258,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     initialData={modalInitialData}
                     currentUser={currentUser}
                     isEditing={false}
-                    allReferrals={allReferrals}
+                    allReferrals={normalizedAllReferrals}
                     showToast={showToast}
                     users={users}
                     teams={configuredTeams}
@@ -964,7 +1279,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     referralData={editingReferral}
                     currentUser={currentUser}
                     isEditing={true}
-                    allReferrals={allReferrals}
+                    allReferrals={normalizedAllReferrals}
                     showToast={showToast}
                     users={users}
                     teams={configuredTeams}

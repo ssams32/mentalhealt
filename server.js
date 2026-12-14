@@ -103,7 +103,13 @@ import { setBranchTeamSource, setOrgSettingsSource } from './server/permissions/
 import { TEAM_NAME_FIELDS, renameTeamsIn, teamRenamesOf, renameSettingsFields, renameIntakeAssignmentSettings } from './server/settings/teamRename.js';
 import { withReportGroups, reportGroupsError } from './server/settings/reportGroups.js';
 import { validateNotificationEmail } from './shared/notificationEmail.js';
-import { INVALID_SUICIDE_ASSIGNEE_MESSAGE, canViewSuicideOverview, isEligibleSuicideAssigneeName } from './shared/suicideAccess.js';
+import {
+    INVALID_SUICIDE_ASSIGNEE_MESSAGE,
+    canViewSuicideOverview,
+    isEligibleSuicideAssigneeName,
+    isLegacyPicNameRecord,
+    migrateLegacySuicidePicFields,
+} from './shared/suicideAccess.js';
 import { createSuicideShareRouter } from './server/suicide-share/suicideShareRouter.js';
 import { syncWatchtowerNotifyEnvFile } from './server/settings/watchtowerNotify.js';
 
@@ -2048,7 +2054,8 @@ function summarizeReferralRecord(r) {
     };
 }
 
-function summarizeSuicideAttempterRecord(sa) {
+function summarizeSuicideAttempterRecord(rawSa) {
+    const sa = migrateLegacySuicidePicFields(rawSa);
     const { notes, attachments, ...rest } = sa;
     const safeNotes = Array.isArray(notes) ? notes : [];
     const safeAttachments = Array.isArray(attachments) ? attachments : [];
@@ -3635,7 +3642,7 @@ app.get('/api/suicideattempters', requireAuth, (req, res) => {
     if (req.query.view === 'summary') {
         return res.json(records.map(summarizeSuicideAttempterRecord));
     }
-    res.json(records);
+    res.json(records.map(migrateLegacySuicidePicFields));
 });
 
 app.get('/api/suicideattempters/my-open-work-queue', requireAuth, (req, res) => {
@@ -3676,7 +3683,7 @@ app.get('/api/suicideattempters/:uid', requireAuth, (req, res) => {
     if (!target) {
         return res.status(404).json({ success: false, error: 'Record not found' });
     }
-    res.json(target);
+    res.json(migrateLegacySuicidePicFields(target));
 });
 
 const isAllowedSuicideAssigneeInput = (assigneeValue, users, preservedAssignee = '') => {
@@ -5177,7 +5184,7 @@ const applySuicideAttempterMutation = async (req, res, next, targetUid, changes)
         }
         const records = [...getData('SuicideAttempters', [])];
         const index = records.findIndex(r => r && r.uid === targetUid);
-        const current = index !== -1 ? records[index] : null;
+        const current = index !== -1 ? migrateLegacySuicidePicFields(records[index]) : null;
         if (!canAccessSuicideScope(req)) {
             if (!current || !isLegacyAssignedToSuicideRecord(current, resolveActorUser(req))) {
                 return res.status(403).json({
@@ -7609,9 +7616,30 @@ const shutdownGracefully = async (signal) => {
 process.on('SIGTERM', () => { shutdownGracefully('SIGTERM'); });
 process.on('SIGINT', () => { shutdownGracefully('SIGINT'); });
 
+const sanitizeSuicideAttemptersOnStartup = async () => {
+    try {
+        const records = getData('SuicideAttempters', []);
+        if (!Array.isArray(records) || records.length === 0) return;
+        let migratedCount = 0;
+        const nextRecords = records.map((r) => {
+            if (!r || typeof r !== 'object' || !isLegacyPicNameRecord(r.pic)) {
+                return r;
+            }
+            migratedCount += 1;
+            return migrateLegacySuicidePicFields(r);
+        });
+        if (migratedCount > 0) {
+            await persistData('SuicideAttempters', nextRecords);
+        }
+    } catch (e) {
+        console.warn('⚠️ [STARTUP] Notice in sanitizeSuicideAttemptersOnStartup:', e.message);
+    }
+};
+
 const httpServer = app.listen(PORT, async () => {
     console.log(`🚀 의뢰관리시스템 v${SERVER_VERSION} 서버 실행 중 (포트: ${PORT})`);
     await sanitizeReferralsOnStartup();
+    await sanitizeSuicideAttemptersOnStartup();
 });
 httpServer.requestTimeout = 300_000;
 httpServer.headersTimeout = 120_000;

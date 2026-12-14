@@ -11,6 +11,7 @@ import {
     filterSuicideAssigneesByTeam,
     getEligibleSuicideTeams,
     isEligibleSuicideAssigneeName,
+    migrateLegacySuicidePicFields,
     normalizeAnonymizeDestroyedSuicide,
     normalizeSuicideAccessScope,
     parseStrictBirthDateYMD,
@@ -116,12 +117,13 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
             return { data: {} as Partial<SuicideAttempterReferral>, genderCustom: false, agencyCustom: false };
         }
         if (isEditing && referralData) {
-            const explicitTeam = typeof referralData.team === 'string' ? referralData.team.trim() : '';
-            const inferredTeam = explicitTeam || resolveTeamOfEligibleAssignee(referralData.assignee, eligibleUsers);
+            const migratedReferral = migrateLegacySuicidePicFields(referralData);
+            const explicitTeam = typeof migratedReferral.team === 'string' ? migratedReferral.team.trim() : '';
+            const inferredTeam = explicitTeam || resolveTeamOfEligibleAssignee(migratedReferral.assignee, eligibleUsers);
             return {
-                data: { ...referralData, ...(inferredTeam ? { team: inferredTeam } : {}) },
-                genderCustom: Boolean(referralData.gender && !GENDER_OPTIONS.includes(referralData.gender as any)),
-                agencyCustom: Boolean(referralData.requestAgency && !['경찰', '소방'].includes(referralData.requestAgency)),
+                data: { ...migratedReferral, ...(inferredTeam ? { team: inferredTeam } : {}) },
+                genderCustom: Boolean(migratedReferral.gender && !GENDER_OPTIONS.includes(migratedReferral.gender as any)),
+                agencyCustom: Boolean(migratedReferral.requestAgency && !['경찰', '소방'].includes(migratedReferral.requestAgency)),
             };
         }
         if (initialData) {
@@ -138,7 +140,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                 notes: [],
                 attachments: [],
             };
-            const merged = { ...defaultNew, ...initialData };
+            const merged = migrateLegacySuicidePicFields({ ...defaultNew, ...initialData });
             const safeInitialAssignee = isEligibleSuicideAssigneeName(merged.assignee, users, effectiveScope)
                 ? merged.assignee
                 : '';
@@ -175,24 +177,25 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
             }
         }
         if (recovered) {
-            const safeRecoveredAssignee = isEligibleSuicideAssigneeName(recovered.assignee, users, effectiveScope)
-                ? recovered.assignee
+            const migratedRecovered = migrateLegacySuicidePicFields(recovered);
+            const safeRecoveredAssignee = isEligibleSuicideAssigneeName(migratedRecovered.assignee, users, effectiveScope)
+                ? migratedRecovered.assignee
                 : '';
-            const explicitTeam = typeof recovered.team === 'string' ? recovered.team.trim() : '';
+            const explicitTeam = typeof migratedRecovered.team === 'string' ? migratedRecovered.team.trim() : '';
             const inferredTeam = explicitTeam || resolveTeamOfEligibleAssignee(safeRecoveredAssignee, eligibleUsers);
-            const uidConflict = !recovered.uid || allReferrals.some(r => r.uid === recovered!.uid);
+            const uidConflict = !migratedRecovered.uid || allReferrals.some(r => r.uid === migratedRecovered.uid);
             const safeUid = uidConflict
-                ? nextSuicideAttempterUid(allReferrals, (/^(\d{4})-/.exec(String(recovered.uid || '')) || [])[1])
-                : recovered.uid;
+                ? nextSuicideAttempterUid(allReferrals, (/^(\d{4})-/.exec(String(migratedRecovered.uid || '')) || [])[1])
+                : migratedRecovered.uid;
             return {
                 data: {
-                    ...recovered,
+                    ...migratedRecovered,
                     uid: safeUid,
                     assignee: safeRecoveredAssignee,
                     ...(inferredTeam ? { team: inferredTeam } : {}),
                 },
-                genderCustom: Boolean(recovered.gender && !GENDER_OPTIONS.includes(recovered.gender as any)),
-                agencyCustom: Boolean(recovered.requestAgency && !['경찰', '소방'].includes(recovered.requestAgency)),
+                genderCustom: Boolean(migratedRecovered.gender && !GENDER_OPTIONS.includes(migratedRecovered.gender as any)),
+                agencyCustom: Boolean(migratedRecovered.requestAgency && !['경찰', '소방'].includes(migratedRecovered.requestAgency)),
             };
         }
 

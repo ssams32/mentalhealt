@@ -18,6 +18,9 @@ export interface SuicideExcelAgeBand {
     max: number;
 }
 export const SUICIDE_EXCEL_AGE_BANDS: SuicideExcelAgeBand[];
+export const SUICIDE_UNKNOWN_AGE_BAND: { key: 'unknown'; label: '미상' };
+export const SUICIDE_AGE_FILTER_LABELS: string[];
+export const SUICIDE_YEAR_MONTH_FILTER_COLUMNS: SuicideExcelColumnKey[];
 
 export type SuicideExcelColumnKey =
     | 'rowNumber'
@@ -68,6 +71,15 @@ export function parseStrictBirthDateYMD(rawValue: unknown): {
 } | null;
 export function deriveMonthFromDate(dateText: unknown): number | null;
 export function deriveYearFromDate(dateText: unknown): string;
+export function deriveYearMonthFromDate(dateText: unknown): string;
+export function deriveSuicideAgeBandFromNumber(ageNum: number | null | undefined): { key: string; label: string };
+export function classifySuicideAgeBand(
+    record: Record<string, any> | null | undefined,
+    anonymizeDestroyed?: boolean,
+    referenceDate?: string,
+): { key: string; label: string };
+export function isLegacyPicNameRecord(rawPic: unknown): boolean;
+export function migrateLegacySuicidePicFields<T extends Record<string, any> | null | undefined>(record: T): T;
 export function validateAndFormatExcelDateInput(
     rawValue: unknown,
     options?: { fieldLabel?: string; disallowFutureDate?: string },
@@ -146,6 +158,18 @@ export interface SuicideColumnFilterOption {
     count: number;
 }
 
+export function getSuicideColumnFilterGroupMeta(columnKey: SuicideExcelColumnKey): {
+    grouped: boolean;
+    kind: 'year-month' | 'age-band' | 'exact';
+    badge: string;
+};
+export function getSuicideColumnFilterValue(
+    record: Record<string, any> | null | undefined,
+    columnKey: SuicideExcelColumnKey,
+    rowIndex?: number,
+    anonymizeDestroyed?: boolean,
+    referenceDate?: string,
+): string;
 export function isSuicideColumnFilterActive(rule: SuicideColumnFilterRule | null | undefined): boolean;
 export function getActiveSuicideFilterColumns(columnFilters?: SuicideColumnFilterMap | null): SuicideExcelColumnKey[];
 export function filterSuicideExcelRecords<T extends Record<string, any> = SuicideAttempterReferral>(
@@ -199,6 +223,7 @@ export interface SuicideMonthlyStatRow {
     target: { total: number; self: number; family: number; bereaved: number; unknown: number };
     age: {
         total: number;
+        underTen: number;
         tens: number;
         twenties: number;
         thirties: number;

@@ -4,6 +4,7 @@ import type { SuicideAttempterReferral } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import { safeSessionStorage } from '../../utils/safeLocalStorage';
 import {
+    migrateLegacySuicidePicFields,
     shouldMaskDestroyedSuicideRecord,
     suicideShareTokenFromSearch,
     type SuicideAccessScope,
@@ -47,6 +48,7 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
 
     const [activeView, setActiveView] = useState<'excel' | 'stats'>('excel');
     const [isFullscreen, setIsFullscreen] = useState<boolean>(true);
+    const [isDockedStatsOpen, setIsDockedStatsOpen] = useState<boolean>(true);
     const [searchTerm, setSearchTerm] = useState<string>('');
     const [agencyFilter, setAgencyFilter] = useState<string>('all');
     const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -94,9 +96,9 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
             try {
                 const res = await apiClient.getSuicideShareBootstrap(token, sid);
                 setRecords(
-                    [...(res.records || [])].sort(
-                        (a, b) => new Date(b.receiptDate || 0).getTime() - new Date(a.receiptDate || 0).getTime(),
-                    ),
+                    [...(res.records || [])]
+                        .map((r) => migrateLegacySuicidePicFields(r))
+                        .sort((a, b) => new Date(b.receiptDate || 0).getTime() - new Date(a.receiptDate || 0).getTime()),
                 );
                 setEligibleUsers(res.eligibleUsers || []);
                 setRegions(res.regions || []);
@@ -507,6 +509,25 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
                             </div>
                         )}
 
+                        {!isGridFullscreen && isDockedStatsOpen && (
+                            <SuicideMonthlyStatsTab
+                                variant="docked"
+                                records={records}
+                                year={selectedYear}
+                                availableYears={availableYears}
+                                onChangeYear={setSelectedYear}
+                                regions={regions}
+                                users={eligibleUsers}
+                                suicideAccessScope={suicideAccessScope}
+                                anonymizeDestroyed={anonymizeDestroyed}
+                                onCollapseDocked={() => setIsDockedStatsOpen(false)}
+                                onOpenFullStats={() => {
+                                    setIsFullscreen(false);
+                                    setActiveView('stats');
+                                }}
+                            />
+                        )}
+
                         <SuicideExcelGrid
                             records={filteredRecords}
                             allRecords={records}
@@ -518,7 +539,9 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
                             onCreateRecord={handleCreateRecord}
                             onEnsureFullRecord={handleEnsureFullRecord}
                             onReplaceLocalRecord={(latest) =>
-                                setRecords((prev) => prev.map((r) => (r.uid === latest.uid ? latest : r)))
+                                setRecords((prev) =>
+                                    prev.map((r) => (r.uid === latest.uid ? migrateLegacySuicidePicFields(latest) : r)),
+                                )
                             }
                             onRefreshRecords={() => loadBootstrap(shareSessionToken, true)}
                             showToast={showToast}
@@ -540,10 +563,31 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
                                 setActiveView('stats');
                             }}
                             onLockShareSession={() => handleLockSession()}
+                            dockedStatsSlot={
+                                <SuicideMonthlyStatsTab
+                                    variant="docked"
+                                    records={records}
+                                    year={selectedYear}
+                                    availableYears={availableYears}
+                                    onChangeYear={setSelectedYear}
+                                    regions={regions}
+                                    users={eligibleUsers}
+                                    suicideAccessScope={suicideAccessScope}
+                                    anonymizeDestroyed={anonymizeDestroyed}
+                                    onCollapseDocked={() => setIsDockedStatsOpen(false)}
+                                    onOpenFullStats={() => {
+                                        setIsFullscreen(false);
+                                        setActiveView('stats');
+                                    }}
+                                />
+                            }
+                            isDockedStatsOpen={isDockedStatsOpen}
+                            onToggleDockedStats={() => setIsDockedStatsOpen((prev) => !prev)}
                         />
                     </>
                 ) : (
                     <SuicideMonthlyStatsTab
+                        variant="full"
                         records={records}
                         year={selectedYear}
                         availableYears={availableYears}
@@ -552,6 +596,10 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
                         users={eligibleUsers}
                         suicideAccessScope={suicideAccessScope}
                         anonymizeDestroyed={anonymizeDestroyed}
+                        onBackToCombined={() => {
+                            setIsDockedStatsOpen(true);
+                            setActiveView('excel');
+                        }}
                     />
                 )}
             </main>

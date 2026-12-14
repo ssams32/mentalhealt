@@ -69,6 +69,8 @@ export function parseStrictBirthDateYMD(rawValue: unknown): {
 } | null;
 export function deriveAgeFromBirthDate(birthDateText: unknown, referenceDate?: string | number | Date): number | null;
 export function fromExcelGenderInput(input: unknown): string;
+export function isLegacyPicNameRecord(rawPic: unknown): boolean;
+export function migrateLegacySuicidePicFields<T extends Record<string, any> | null | undefined>(record: T): T;
 export function buildReferralTransferPrefillFromSuicide(
     sa: Record<string, any> | null | undefined,
     options?: {

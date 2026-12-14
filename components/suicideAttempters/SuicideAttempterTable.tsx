@@ -11,6 +11,7 @@ import { buildNextSuicideAttempterNotes, resolveNoteSyncStatus } from '../../uti
 import { isSummarySuicideReferral } from '../../utils/clientIdentity';
 import {
     filterSuicideAssigneeUsers,
+    migrateLegacySuicidePicFields,
     normalizeAnonymizeDestroyedSuicide,
     normalizeSuicideAccessScope,
     shouldMaskDestroyedSuicideRecord,
@@ -37,6 +38,7 @@ interface SuicideAttempterTableProps {
     anonymizeDestroyed?: boolean;
     onTransferToReferral?: (sa: SuicideAttempterReferral) => void;
     onEnsureFullRecord?: (uid: string) => Promise<SuicideAttempterReferral | null>;
+    isFullscreen?: boolean;
 }
 
 const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo(({
@@ -54,6 +56,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     anonymizeDestroyed,
     onTransferToReferral,
     onEnsureFullRecord,
+    isFullscreen = false,
 }) => {
     const rawOrgCfg = typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig() : undefined;
     const effectiveScope = normalizeSuicideAccessScope(suicideAccessScope ?? rawOrgCfg?.suicideAccessScope);
@@ -225,11 +228,20 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     };
 
     return (
-        <div className="w-full pb-4 px-2 flex flex-col gap-3 max-h-[75vh] overflow-y-auto custom-scrollbar">
-            {data.map((item) => {
+        <div
+            className={`w-full pb-4 px-2 flex flex-col gap-3 ${
+                isFullscreen ? '' : 'max-h-[75vh] overflow-y-auto custom-scrollbar'
+            }`}
+        >
+            {data.map((rawItem) => {
+                const item = migrateLegacySuicidePicFields(rawItem);
                 const isSelected = selectedIds.has(item.uid);
                 const isDuplicate = duplicates.has(item.uid);
                 const isMasked = shouldMaskDestroyedSuicideRecord(item, effectiveAnonymize);
+                const agencyMetaParts = [
+                    item.requesterInfo ? item.requesterInfo : '',
+                    item.pic ? `PIC ${item.pic}` : '',
+                ].filter(Boolean);
 
                 return (
                     <div
@@ -237,7 +249,6 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                         className={`group relative bg-white rounded-[24px] border transition-all duration-300 hover:shadow-[0_15px_40px_rgba(0,0,0,0.06)] flex ${isSelected ? 'border-indigo-500 shadow-[0_10px_30px_rgba(79,70,229,0.08)] ring-1 ring-indigo-500/20' : 'border-slate-100 shadow-sm'}`}
                         onClick={() => onToggleSelect(item.uid)}
                     >
-                        {/* 0. Minimal Status Sidebar */}
                         <div className={`absolute left-0 top-4 bottom-4 w-1.5 rounded-r-lg transition-all duration-300 ${item.processingStatus === '서비스동의' ? 'bg-emerald-500' :
                             item.processingStatus === '처리중' ? 'bg-blue-600' :
                                 item.processingStatus === '거부' ? 'bg-rose-500' :
@@ -246,7 +257,6 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                             }`} />
 
                         <div className="flex w-full min-h-[120px] items-center relative overflow-hidden">
-                            {/* 1. SLIM PROFILE (LEFT) - V14.0 Masterpiece Layout */}
                             <div className="w-[240px] px-5 flex flex-col justify-center gap-1 shrink-0">
                                 <div className="flex flex-col gap-0.5">
                                     <div className="flex items-center gap-1.5 h-5">
@@ -295,7 +305,10 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                 )}
                                 <div className="flex items-center gap-2 text-[11px] text-slate-400 font-medium">
                                     <Building2 size={10} className="text-slate-300" />
-                                    <span className="truncate max-w-[160px]">{item.requestAgency || '기관미상'} | {item.pic ? `PIC ${item.pic}` : 'PIC 미기입'}</span>
+                                    <span className="truncate max-w-[180px]">
+                                        {item.requestAgency || '기관미상'} |{' '}
+                                        {agencyMetaParts.length > 0 ? agencyMetaParts.join(' · ') : '의뢰자·PIC 미기입'}
+                                    </span>
                                 </div>
                                 <div className="flex items-center gap-2 mt-1">
                                     <div className="text-[10px] text-indigo-600 font-bold flex items-center gap-1 bg-indigo-50 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">

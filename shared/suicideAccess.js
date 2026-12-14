@@ -250,8 +250,45 @@ export function fromExcelGenderInput(input) {
     return v;
 }
 
+const LEGACY_PIC_UNKNOWN_PLACEHOLDER_RE = /^(미상|모름|없음|요청자미상|담당자미상|-+)$/;
+
+export function isLegacyPicNameRecord(rawPic) {
+    const text = String(rawPic ?? '').trim();
+    if (!text) return false;
+    if (/[가-힣ㄱ-ㅎㅏ-ㅣ○◯●]/.test(text)) return true;
+    if (/^0\d{1,2}[-\s.]?\d{3,4}[-\s.]?\d{4}$/.test(text)) return true;
+    if (!/\d/.test(text) && /[A-Za-z]/.test(text)) return true;
+    return false;
+}
+
+export function migrateLegacySuicidePicFields(record) {
+    if (!record || typeof record !== 'object' || Array.isArray(record)) {
+        return record;
+    }
+    const rawPic = String(record.pic ?? '').trim();
+    if (!isLegacyPicNameRecord(rawPic)) {
+        return record;
+    }
+    const existingRequester = String(record.requesterInfo ?? '').trim();
+    let nextRequester = existingRequester;
+    if (!existingRequester) {
+        nextRequester = LEGACY_PIC_UNKNOWN_PLACEHOLDER_RE.test(rawPic) ? '' : rawPic;
+    } else if (LEGACY_PIC_UNKNOWN_PLACEHOLDER_RE.test(rawPic) || existingRequester.includes(rawPic)) {
+        nextRequester = existingRequester;
+    } else if (rawPic.includes(existingRequester)) {
+        nextRequester = rawPic;
+    } else {
+        nextRequester = `${existingRequester} ${rawPic}`;
+    }
+    return {
+        ...record,
+        requesterInfo: nextRequester,
+        pic: '',
+    };
+}
+
 export function buildReferralTransferPrefillFromSuicide(
-    sa,
+    rawSa,
     {
         anonymizeDestroyed = false,
         today = getTodayKstDateString(),
@@ -260,7 +297,8 @@ export function buildReferralTransferPrefillFromSuicide(
         noteId = `trans_${Date.now()}`,
     } = {},
 ) {
-    if (!sa || typeof sa !== 'object') return null;
+    if (!rawSa || typeof rawSa !== 'object') return null;
+    const sa = migrateLegacySuicidePicFields(rawSa);
     if (shouldMaskDestroyedSuicideRecord(sa, anonymizeDestroyed)) {
         return null;
     }

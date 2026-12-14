@@ -4,7 +4,9 @@ import {
     filterSuicideAssigneeUsers,
     fromExcelGenderInput,
     getTodayKstDateString,
+    isLegacyPicNameRecord,
     maskDestroyedSuicideRecordForExport,
+    migrateLegacySuicidePicFields,
     normalizeAnonymizeDestroyedSuicide,
     normalizeSuicideAccessScope,
     parseStrictBirthDateYMD,
@@ -16,6 +18,8 @@ export {
     deriveAgeFromBirthDate,
     fromExcelGenderInput,
     getTodayKstDateString,
+    isLegacyPicNameRecord,
+    migrateLegacySuicidePicFields,
     parseStrictBirthDateYMD,
 };
 
@@ -32,20 +36,26 @@ export const SUICIDE_EXCEL_DEFAULT_REGIONS = [
     '부발', '모가', '증포', '아미(부발)', '장호원', '율면', '설성', '기타',
 ];
 export const SUICIDE_EXCEL_AGE_BANDS = [
-    { key: 'tens', label: '10대 이하', min: 0, max: 19 },
+    { key: 'underTen', label: '10세 미만', min: 0, max: 9 },
+    { key: 'tens', label: '10대', min: 10, max: 19 },
     { key: 'twenties', label: '20대', min: 20, max: 29 },
     { key: 'thirties', label: '30대', min: 30, max: 39 },
     { key: 'forties', label: '40대', min: 40, max: 49 },
     { key: 'fifties', label: '50대', min: 50, max: 59 },
     { key: 'sixties', label: '60대', min: 60, max: 69 },
     { key: 'seventies', label: '70대', min: 70, max: 79 },
-    { key: 'eightiesOver', label: '80대 이상', min: 80, max: 200 },
+    { key: 'eightiesOver', label: '80세 이상', min: 80, max: 200 },
+];
+export const SUICIDE_UNKNOWN_AGE_BAND = { key: 'unknown', label: '미상' };
+export const SUICIDE_AGE_FILTER_LABELS = [
+    ...SUICIDE_EXCEL_AGE_BANDS.map((band) => band.label),
+    SUICIDE_UNKNOWN_AGE_BAND.label,
 ];
 
 export const SUICIDE_EXCEL_COLUMNS = [
-    { key: 'code', excelCol: 'B', label: '고유번호', widthCh: 14.8, px: 100, kind: 'text', stickyLeft: 0, placeholder: '예: 2026-001' },
-    { key: 'pic', excelCol: 'G', label: 'PIC', widthCh: 13.3, px: 108, kind: 'text', stickyLeft: 100, placeholder: 'PIC 고유번호' },
-    { key: 'requestAgency', excelCol: 'C', label: '의뢰기관', widthCh: 11.3, px: 88, kind: 'select', options: SUICIDE_EXCEL_AGENCIES },
+    { key: 'code', excelCol: 'B', label: '고유번호', widthCh: 14.8, px: 88, kind: 'text', stickyLeft: 0, placeholder: '예: 2026-001' },
+    { key: 'pic', excelCol: 'G', label: 'PIC', widthCh: 13.3, px: 94, kind: 'text', stickyLeft: 88, placeholder: 'PIC 고유번호' },
+    { key: 'requestAgency', excelCol: 'C', label: '의뢰기관', widthCh: 11.3, px: 76, kind: 'select', options: SUICIDE_EXCEL_AGENCIES },
     {
         key: 'requesterInfo',
         excelCol: '',
@@ -53,25 +63,25 @@ export const SUICIDE_EXCEL_COLUMNS = [
         subLabel: '재단 보고 제외',
         reportExcluded: true,
         widthCh: 18.0,
-        px: 164,
+        px: 148,
         kind: 'text',
         placeholder: '담당자명/연락처',
     },
-    { key: 'privacyAcquisitionDate', excelCol: 'D', label: '정보취득일', widthCh: 13.4, px: 104, kind: 'date_text', placeholder: 'YYYYMMDD' },
-    { key: 'receiptDate', excelCol: 'E', label: '접수일자', widthCh: 13.4, px: 104, kind: 'date_text', placeholder: 'YYYYMMDD' },
-    { key: 'month', excelCol: 'F', label: '월', widthCh: 7.4, px: 54, kind: 'readonly' },
-    { key: 'name', excelCol: 'H', label: '이름', widthCh: 8.9, px: 196, kind: 'text', stickyLeft: 208, pii: true, placeholder: '성명 입력' },
-    { key: 'gender', excelCol: 'I', label: '성별', widthCh: 9.9, px: 68, kind: 'select', options: SUICIDE_EXCEL_GENDERS, pii: true },
-    { key: 'birthDate', excelCol: 'J', label: '생년월일', widthCh: 13.5, px: 104, kind: 'date_text', pii: true, placeholder: 'YYYYMMDD' },
-    { key: 'age', excelCol: 'K', label: '연령', widthCh: 10.8, px: 64, kind: 'readonly', pii: true },
-    { key: 'infoTarget', excelCol: 'L', label: '정보제공대상', widthCh: 17.3, px: 122, kind: 'select', options: SUICIDE_EXCEL_TARGETS },
-    { key: 'processingStatus', excelCol: 'M', label: '처리구분', widthCh: 15.0, px: 112, kind: 'select', options: SUICIDE_EXCEL_PROCESSES },
-    { key: 'disposalReason', excelCol: 'N', label: '파기사유', widthCh: 19.0, px: 124, kind: 'select', options: SUICIDE_EXCEL_DISPOSAL_REASONS },
-    { key: 'interventionStatus', excelCol: 'O', label: '개입현황', widthCh: 30.0, px: 182, kind: 'select', options: SUICIDE_EXCEL_INTERVENTIONS },
-    { key: 'registrationStatus', excelCol: 'P', label: '등록여부', widthCh: 16.3, px: 96, kind: 'select', options: SUICIDE_EXCEL_REGISTRATIONS },
-    { key: 'region', excelCol: 'Q', label: '지역', widthCh: 12.8, px: 90, kind: 'select', options: SUICIDE_EXCEL_DEFAULT_REGIONS },
-    { key: 'assignee', excelCol: 'R', label: '담당자', widthCh: 12.8, px: 92, kind: 'select', options: [] },
-    { key: 'remarks', excelCol: '', label: '비고', widthCh: 28.0, px: 196, kind: 'text', placeholder: '예: 정신과 입원, 주소 오류' },
+    { key: 'privacyAcquisitionDate', excelCol: 'D', label: '정보취득일', widthCh: 13.4, px: 96, kind: 'date_text', placeholder: 'YYYYMMDD' },
+    { key: 'receiptDate', excelCol: 'E', label: '접수일자', widthCh: 13.4, px: 96, kind: 'date_text', placeholder: 'YYYYMMDD' },
+    { key: 'month', excelCol: 'F', label: '월', widthCh: 7.4, px: 48, kind: 'readonly' },
+    { key: 'name', excelCol: 'H', label: '이름', widthCh: 8.9, px: 162, kind: 'text', stickyLeft: 182, pii: true, placeholder: '성명 입력' },
+    { key: 'gender', excelCol: 'I', label: '성별', widthCh: 9.9, px: 60, kind: 'select', options: SUICIDE_EXCEL_GENDERS, pii: true },
+    { key: 'birthDate', excelCol: 'J', label: '생년월일', widthCh: 13.5, px: 96, kind: 'date_text', pii: true, placeholder: 'YYYYMMDD' },
+    { key: 'age', excelCol: 'K', label: '연령', widthCh: 10.8, px: 56, kind: 'readonly', pii: true },
+    { key: 'infoTarget', excelCol: 'L', label: '정보제공대상', widthCh: 17.3, px: 112, kind: 'select', options: SUICIDE_EXCEL_TARGETS },
+    { key: 'processingStatus', excelCol: 'M', label: '처리구분', widthCh: 15.0, px: 98, kind: 'select', options: SUICIDE_EXCEL_PROCESSES },
+    { key: 'disposalReason', excelCol: 'N', label: '파기사유', widthCh: 19.0, px: 108, kind: 'select', options: SUICIDE_EXCEL_DISPOSAL_REASONS },
+    { key: 'interventionStatus', excelCol: 'O', label: '개입현황', widthCh: 30.0, px: 152, kind: 'select', options: SUICIDE_EXCEL_INTERVENTIONS },
+    { key: 'registrationStatus', excelCol: 'P', label: '등록여부', widthCh: 16.3, px: 82, kind: 'select', options: SUICIDE_EXCEL_REGISTRATIONS },
+    { key: 'region', excelCol: 'Q', label: '지역', widthCh: 12.8, px: 80, kind: 'select', options: SUICIDE_EXCEL_DEFAULT_REGIONS },
+    { key: 'assignee', excelCol: 'R', label: '담당자', widthCh: 12.8, px: 80, kind: 'select', options: [] },
+    { key: 'remarks', excelCol: '', label: '비고', widthCh: 28.0, px: 152, kind: 'text', placeholder: '예: 정신과 입원, 주소 오류' },
 ];
 
 export const SUICIDE_OFFICIAL_EXCEL_COLUMNS = [
@@ -109,6 +119,59 @@ export function deriveYearFromDate(dateText) {
     if (!text) return '';
     const match = text.match(/^(\d{4})[-./]\d{1,2}/);
     return match ? match[1] : '';
+}
+
+export function deriveYearMonthFromDate(dateText) {
+    const text = String(dateText ?? '').trim();
+    if (!text) return '';
+    const match = text.match(/^(\d{4})[-./](\d{1,2})(?:[-./](\d{1,2}))?/);
+    if (match) {
+        const year = Number(match[1]);
+        const month = Number(match[2]);
+        if (year >= 1900 && year <= 2100 && month >= 1 && month <= 12) {
+            return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+        }
+        return '';
+    }
+    const digits = text.replace(/[^0-9]/g, '');
+    if ((digits.length === 6 || digits.length === 8) && /^[\d\s./-]+$/.test(text)) {
+        const year = Number(digits.slice(0, 4));
+        const month = Number(digits.slice(4, 6));
+        if (year >= 1900 && year <= 2100 && month >= 1 && month <= 12) {
+            return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+        }
+    }
+    return '';
+}
+
+export function deriveSuicideAgeBandFromNumber(ageNum) {
+    if (typeof ageNum !== 'number' || !Number.isFinite(ageNum) || ageNum < 0) {
+        return SUICIDE_UNKNOWN_AGE_BAND;
+    }
+    for (const band of SUICIDE_EXCEL_AGE_BANDS) {
+        if (ageNum >= band.min && ageNum <= band.max) {
+            return { key: band.key, label: band.label };
+        }
+    }
+    if (ageNum >= 80) {
+        return { key: 'eightiesOver', label: '80세 이상' };
+    }
+    return SUICIDE_UNKNOWN_AGE_BAND;
+}
+
+export function classifySuicideAgeBand(
+    rawRecord,
+    anonymizeDestroyed = false,
+    referenceDate = getTodayKstDateString(),
+) {
+    if (!rawRecord || typeof rawRecord !== 'object') {
+        return SUICIDE_UNKNOWN_AGE_BAND;
+    }
+    if (shouldMaskDestroyedSuicideRecord(rawRecord, anonymizeDestroyed)) {
+        return SUICIDE_UNKNOWN_AGE_BAND;
+    }
+    const ageNum = deriveAgeFromBirthDate(rawRecord.birthDate, referenceDate);
+    return deriveSuicideAgeBandFromNumber(ageNum);
 }
 
 export function validateAndFormatExcelDateInput(rawValue, { fieldLabel = '날짜', disallowFutureDate = '' } = {}) {
@@ -220,13 +283,14 @@ export function buildRegionOptionList(configuredRegions = []) {
 }
 
 export function getExcelCellDisplayValue(
-    record,
+    rawRecord,
     columnKey,
     rowIndex = 0,
     anonymizeDestroyed = false,
     referenceDate = getTodayKstDateString(),
 ) {
-    if (!record) return '';
+    if (!rawRecord) return '';
+    const record = migrateLegacySuicidePicFields(rawRecord);
     const masked = shouldMaskDestroyedSuicideRecord(record, anonymizeDestroyed);
     switch (columnKey) {
         case 'rowNumber':
@@ -288,7 +352,9 @@ export function isCellEditable(record, columnKey, anonymizeDestroyed = false) {
     return true;
 }
 
-export function parseExcelCellInputToPatch(record, columnKey, rawInput, options = {}) {
+export function parseExcelCellInputToPatch(rawRecord, columnKey, rawInput, options = {}) {
+    const record = migrateLegacySuicidePicFields(rawRecord);
+    const hadLegacyPic = Boolean(rawRecord && isLegacyPicNameRecord(rawRecord.pic));
     const anonymizeDestroyed = normalizeAnonymizeDestroyedSuicide(options.anonymizeDestroyed);
     if (!isCellEditable(record, columnKey, anonymizeDestroyed)) {
         return null;
@@ -309,7 +375,8 @@ export function parseExcelCellInputToPatch(record, columnKey, rawInput, options 
         case 'requestAgency':
             return text === String(record?.requestAgency || '') ? null : { requestAgency: text };
         case 'requesterInfo':
-            return text === String(record?.requesterInfo || '') ? null : { requesterInfo: text };
+            if (text === String(record?.requesterInfo || '') && !hadLegacyPic) return null;
+            return hadLegacyPic ? { requesterInfo: text, pic: '' } : { requesterInfo: text };
         case 'privacyAcquisitionDate': {
             const checked = validateAndFormatExcelDateInput(text, { fieldLabel: '정보취득일' });
             if (checked.error) return { error: checked.error };
@@ -325,7 +392,10 @@ export function parseExcelCellInputToPatch(record, columnKey, rawInput, options 
                 : { receiptDate: checked.formatted };
         }
         case 'pic':
-            return text === String(record?.pic || '') ? null : { pic: text };
+            if (text === String(record?.pic || '') && !hadLegacyPic) return null;
+            return hadLegacyPic
+                ? { pic: text, requesterInfo: String(record?.requesterInfo || '') }
+                : { pic: text };
         case 'name':
             return text === String(record?.name || '') ? null : { name: text };
         case 'gender': {
@@ -564,17 +634,67 @@ export function getActiveSuicideFilterColumns(columnFilters = {}) {
     return active;
 }
 
-function matchesSingleSuicideColumnFilter(displayValue, rule) {
+export const SUICIDE_YEAR_MONTH_FILTER_COLUMNS = ['privacyAcquisitionDate', 'receiptDate', 'month'];
+
+export function getSuicideColumnFilterGroupMeta(columnKey) {
+    if (SUICIDE_YEAR_MONTH_FILTER_COLUMNS.includes(columnKey)) {
+        return { grouped: true, kind: 'year-month', badge: '연-월 묶음' };
+    }
+    if (columnKey === 'age') {
+        return { grouped: true, kind: 'age-band', badge: '연령대 묶음' };
+    }
+    return { grouped: false, kind: 'exact', badge: '' };
+}
+
+export function getSuicideColumnFilterValue(
+    rawRecord,
+    columnKey,
+    rowIndex = 0,
+    anonymizeDestroyed = false,
+    referenceDate = getTodayKstDateString(),
+) {
+    if (!rawRecord) return '';
+    if (columnKey === 'privacyAcquisitionDate') {
+        return deriveYearMonthFromDate(rawRecord.privacyAcquisitionDate);
+    }
+    if (columnKey === 'receiptDate') {
+        return deriveYearMonthFromDate(rawRecord.receiptDate);
+    }
+    if (columnKey === 'month') {
+        return deriveYearMonthFromDate(rawRecord.receiptDate || rawRecord.privacyAcquisitionDate);
+    }
+    if (columnKey === 'age') {
+        return classifySuicideAgeBand(rawRecord, anonymizeDestroyed, referenceDate).label;
+    }
+    return getExcelCellDisplayValue(rawRecord, columnKey, rowIndex, anonymizeDestroyed, referenceDate);
+}
+
+function buildFilterSearchableHaystack(columnKey, filterValue, displayValue) {
+    const parts = [String(filterValue ?? ''), String(displayValue ?? '')];
+    if (SUICIDE_YEAR_MONTH_FILTER_COLUMNS.includes(columnKey) && filterValue) {
+        const ymMatch = String(filterValue).match(/^(\d{4})-(\d{2})$/);
+        if (ymMatch) {
+            const yearText = ymMatch[1];
+            const paddedMonth = ymMatch[2];
+            const plainMonth = String(Number(paddedMonth));
+            parts.push(`${yearText}년 ${plainMonth}월`, `${yearText}년 ${paddedMonth}월`, `${yearText}.${paddedMonth}`, `${plainMonth}월`);
+        }
+    }
+    return parts.join(' ').toLowerCase();
+}
+
+function matchesSingleSuicideColumnFilter(columnKey, filterValue, displayValue, rule) {
     if (!isSuicideColumnFilterActive(rule)) return true;
-    const cellText = String(displayValue ?? '');
+    const bucketText = String(filterValue ?? '');
     if (typeof rule.query === 'string' && rule.query.trim().length > 0) {
         const needle = rule.query.trim().toLowerCase();
-        if (!cellText.toLowerCase().includes(needle)) {
+        const haystack = buildFilterSearchableHaystack(columnKey, bucketText, displayValue);
+        if (!haystack.includes(needle)) {
             return false;
         }
     }
     if (Array.isArray(rule.selectedValues)) {
-        if (!rule.selectedValues.includes(cellText)) {
+        if (!rule.selectedValues.includes(bucketText)) {
             return false;
         }
     }
@@ -597,6 +717,13 @@ export function filterSuicideExcelRecords(
         const record = safeRecords[baseIndex];
         let matched = true;
         for (const colKey of activeCols) {
+            const filterVal = getSuicideColumnFilterValue(
+                record,
+                colKey,
+                baseIndex,
+                anonymizeDestroyed,
+                referenceDate,
+            );
             const displayVal = getExcelCellDisplayValue(
                 record,
                 colKey,
@@ -604,7 +731,7 @@ export function filterSuicideExcelRecords(
                 anonymizeDestroyed,
                 referenceDate,
             );
-            if (!matchesSingleSuicideColumnFilter(displayVal, columnFilters[colKey])) {
+            if (!matchesSingleSuicideColumnFilter(colKey, filterVal, displayVal, columnFilters[colKey])) {
                 matched = false;
                 break;
             }
@@ -634,8 +761,13 @@ export function collectSuicideColumnFilterOptions(
     }
     const baseEntries = filterSuicideExcelRecords(safeRecords, otherFilters, anonymizeDestroyed, referenceDate);
     const counts = new Map();
+    if (columnKey === 'age') {
+        for (const bandLabel of SUICIDE_AGE_FILTER_LABELS) {
+            counts.set(bandLabel, 0);
+        }
+    }
     for (const { record, baseIndex } of baseEntries) {
-        const val = getExcelCellDisplayValue(record, columnKey, baseIndex, anonymizeDestroyed, referenceDate);
+        const val = getSuicideColumnFilterValue(record, columnKey, baseIndex, anonymizeDestroyed, referenceDate);
         counts.set(val, (counts.get(val) || 0) + 1);
     }
     const currentRule = columnFilters?.[columnKey];
@@ -649,8 +781,13 @@ export function collectSuicideColumnFilterOptions(
     }
 
     const colDef = SUICIDE_EXCEL_COLUMNS.find((c) => c.key === columnKey);
-    const predefinedOrder = Array.isArray(colDef?.options) && colDef.options.length > 0 ? colDef.options : null;
-    const isNumericCol = columnKey === 'rowNumber' || columnKey === 'month' || columnKey === 'age';
+    const predefinedOrder =
+        columnKey === 'age'
+            ? SUICIDE_AGE_FILTER_LABELS
+            : Array.isArray(colDef?.options) && colDef.options.length > 0
+              ? colDef.options
+              : null;
+    const isNumericCol = columnKey === 'rowNumber';
 
     const distinctValues = Array.from(counts.keys());
     distinctValues.sort((a, b) => {
@@ -738,7 +875,7 @@ export function computeSuicideMonthlyStats({
 
     const normalizedScope = normalizeSuicideAccessScope(suicideAccessScope);
     const eligibleStaffNames = filterSuicideAssigneeUsers(users, normalizedScope).map((u) => u.name.trim());
-    const assigneeNamesSet = new Set(eligibleStaffNames);
+    const actualAssigneeNamesSet = new Set();
 
     const safeRecords = Array.isArray(records) ? records : [];
     const yearStr = year ? String(year) : '';
@@ -746,17 +883,31 @@ export function computeSuicideMonthlyStats({
 
     for (const raw of safeRecords) {
         if (!raw || typeof raw !== 'object') continue;
-        const recYear = deriveYearFromDate(raw.receiptDate || raw.privacyAcquisitionDate);
+        const migrated = migrateLegacySuicidePicFields(raw);
+        const recYear = deriveYearFromDate(migrated.receiptDate || migrated.privacyAcquisitionDate);
         if (yearStr && recYear !== yearStr) continue;
-        const month = deriveMonthFromDate(raw.receiptDate || raw.privacyAcquisitionDate);
+        const month = deriveMonthFromDate(migrated.receiptDate || migrated.privacyAcquisitionDate);
         if (!month) continue;
-        const effective = maskDestroyedSuicideRecordForExport(raw, anonymizeDestroyed);
+        const effective = maskDestroyedSuicideRecordForExport(migrated, anonymizeDestroyed);
         const assignee = String(effective.assignee ?? '').trim();
-        if (assignee) assigneeNamesSet.add(assignee);
+        if (assignee) actualAssigneeNamesSet.add(assignee);
         yearRecords.push({ record: effective, month });
     }
 
-    const assigneeList = Array.from(assigneeNamesSet);
+    const assigneeList = [];
+    const seenAssigneeNames = new Set();
+    for (const staffName of eligibleStaffNames) {
+        if (actualAssigneeNamesSet.has(staffName) && !seenAssigneeNames.has(staffName)) {
+            seenAssigneeNames.add(staffName);
+            assigneeList.push(staffName);
+        }
+    }
+    for (const staffName of actualAssigneeNamesSet) {
+        if (!seenAssigneeNames.has(staffName)) {
+            seenAssigneeNames.add(staffName);
+            assigneeList.push(staffName);
+        }
+    }
 
     const createEmptyRow = (label, monthNum = null) => ({
         label,
@@ -767,6 +918,7 @@ export function computeSuicideMonthlyStats({
         target: { total: 0, self: 0, family: 0, bereaved: 0, unknown: 0 },
         age: {
             total: 0,
+            underTen: 0,
             tens: 0,
             twenties: 0,
             thirties: 0,
@@ -816,18 +968,8 @@ export function computeSuicideMonthlyStats({
 
         row.age.total += 1;
         const ageNum = deriveAgeFromBirthDate(record.birthDate, referenceDate);
-        if (ageNum !== null) {
-            if (ageNum < 20) row.age.tens += 1;
-            else if (ageNum < 30) row.age.twenties += 1;
-            else if (ageNum < 40) row.age.thirties += 1;
-            else if (ageNum < 50) row.age.forties += 1;
-            else if (ageNum < 60) row.age.fifties += 1;
-            else if (ageNum < 70) row.age.sixties += 1;
-            else if (ageNum < 80) row.age.seventies += 1;
-            else row.age.eightiesOver += 1;
-        } else {
-            row.age.unknown += 1;
-        }
+        const ageBand = deriveSuicideAgeBandFromNumber(ageNum);
+        row.age[ageBand.key] += 1;
 
         const proc = toExcelProcessingDisplay(record.processingStatus);
         row.process.total += 1;
