@@ -248,11 +248,29 @@ export function findSuspectedDuplicateMatches<T extends ClientLike>(
 }
 
 const NO_REPLY_MAIL_TOKEN_RE = /(?:^|[^a-z])(?:no[-_.]?reply|do[-_.]?not[-_.]?reply)(?:$|[^a-z])/i;
-const MAIL_REFERRAL_SIGNAL_RE = /의뢰|협진|연계|팩스|fax/i;
+const MAIL_SUBJECT_PREFIX_RE =
+    /^(?:(?:re|fw|fwd|전달(?:\s*메일)?|답장|회신)\s*[:：]|\[(?:re|fw|fwd|전달(?:\s*메일)?|답장|회신)\])\s*/i;
+export const MAIL_REFERRAL_SIGNAL_RE = /의뢰|협진|연계|팩스|fax/i;
+export const ADMIN_MAIL_SUBJECT_RE =
+    /제출\s*요청|자료\s*제출|현황|명단|교육\s*이수|교육\s*신청|회의|간담회|워크숍|세미나|안내|공지|협조\s*요청|조사|실적|보고|공문\s*전달|지침|예산|정산/i;
 const DOCUMENT_ATTACHMENT_FORMAT_RE = /^(?:hwpx?|pdf|png|jpe?g|gif|webp|bmp|tiff?)$/i;
 const DOCUMENT_ATTACHMENT_EXT_RE = /\.(?:hwpx?|pdf|png|jpe?g|gif|webp|bmp|tiff?)(?:$|[?#])/i;
 const DOCUMENT_ATTACHMENT_MIME_RE =
     /^(?:application\/(?:pdf|x-hwp|haansofthwp|vnd\.hancom\.hwp|vnd\.hancom\.hwpx|hwp\+zip|x-hwpx)|image\/(?:jpe?g|png|gif|webp|bmp|x-?tiff?))$/i;
+
+export function normalizeMailSubject(subject: unknown): string {
+    let text = String(subject ?? '').trim();
+    while (MAIL_SUBJECT_PREFIX_RE.test(text)) {
+        text = text.replace(MAIL_SUBJECT_PREFIX_RE, '').trim();
+    }
+    return text;
+}
+
+export function isAdministrativeMailSubject(subject: unknown): boolean {
+    const normalized = normalizeMailSubject(subject);
+    if (!normalized) return false;
+    return ADMIN_MAIL_SUBJECT_RE.test(normalized);
+}
 
 export function isNoReplyMailSender(from: unknown): boolean {
     if (typeof from !== 'string' || from.length === 0) return false;
@@ -277,12 +295,17 @@ export function shouldDisplayUnnamedMailReferral(incoming: any): boolean {
     const mailFiles: any[] = Array.isArray(incoming.mail?.files) ? incoming.mail.files : [];
     const attachments: any[] = Array.isArray(incoming.attachments) ? incoming.attachments : [];
 
+    const hasNameOrBirthDate =
+        String(incoming.name ?? '').trim().length > 0 ||
+        String(incoming.birthDate ?? '').trim().length > 0;
     const hasPhoneOrBirthDate =
         String(incoming.phone ?? '').trim().length > 0 ||
         String(incoming.birthDate ?? '').trim().length > 0;
 
     const subject = String(incoming.mail?.subject ?? incoming.subject ?? '');
+    const normalizedSubject = normalizeMailSubject(subject);
     const hasReferralSignal =
+        MAIL_REFERRAL_SIGNAL_RE.test(normalizedSubject) ||
         MAIL_REFERRAL_SIGNAL_RE.test(subject) ||
         mailFiles.some((f) => MAIL_REFERRAL_SIGNAL_RE.test(String(f?.name ?? f?.fileName ?? ''))) ||
         attachments.some((a) => MAIL_REFERRAL_SIGNAL_RE.test(String(a?.name ?? a?.fileName ?? '')));
@@ -295,6 +318,23 @@ export function shouldDisplayUnnamedMailReferral(incoming: any): boolean {
         incoming.locked === true ||
         mailFiles.some((f) => f?.locked === true) ||
         attachments.some((a) => a?.locked === true);
+
+    const isSuicideCandidate = Boolean(
+        incoming.isSuicideCandidate === true ||
+        incoming.intakeTarget === 'suicide_attempter' ||
+        incoming.mail?.suicideCandidate === true,
+    );
+
+    if (
+        !isSuicideCandidate &&
+        incoming.mail?.failed !== true &&
+        !hasLockedAttachment &&
+        !hasNameOrBirthDate &&
+        !hasReferralSignal &&
+        isAdministrativeMailSubject(subject)
+    ) {
+        return false;
+    }
 
     const attachmentTypeByName = new Map<string, string>();
     for (const att of attachments) {

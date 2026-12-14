@@ -3,7 +3,13 @@ import path from 'node:path';
 import { extractReferral } from './referralExtractor.js';
 import { matchSuicideKeywords } from './suicideKeywords.js';
 import { maskSensitiveMailText, maskSensitiveEml, maskSensitiveEmlBuffer } from './emlMasker.js';
-import { toKstDateString } from '../../shared/referralDomain.js';
+import {
+    hasMailReferralSignal,
+    isAdministrativeNonReferralMail,
+    isNoReplyMailAddress,
+    isSuicideMailCandidateItem,
+    toKstDateString,
+} from '../../shared/referralDomain.js';
 import { mutatePendingReferrals } from '../referrals/pendingReferralsMutex.js';
 
 export { maskSensitiveMailText, maskSensitiveEml, maskSensitiveEmlBuffer };
@@ -15,19 +21,10 @@ const PERSON_FIELDS = [
     'birthDate',
     'phone',
 ];
-const NO_REPLY_TOKEN = /(?:^|[^a-z])(?:no[-_.]?reply|do[-_.]?not[-_.]?reply)(?:$|[^a-z])/i;
-const REFERRAL_SIGNAL_PATTERN = /의뢰|협진|연계|팩스|fax/i;
-
 const safeFileName = (name) => name.replace(/[^a-z0-9가-힣._\-]/gi, '_');
 
 export function isNoReplySender(from) {
-    if (typeof from !== 'string' || from.length === 0) return false;
-    const addresses = from.match(/[^\s<>,"'();:]+@[^\s<>,"'();:]+/g);
-    if (!addresses) return false;
-    return addresses.some((address) => {
-        const [local, domain = ''] = address.split('@');
-        return NO_REPLY_TOKEN.test(local) || NO_REPLY_TOKEN.test(domain);
-    });
+    return isNoReplyMailAddress(from);
 }
 
 function hasNonEmptyValue(value) {
@@ -42,8 +39,7 @@ const EXPLICIT_SIGNAL_FIELDS = ['name', 'birthDate', 'reason', 'agency'];
 
 function hasExplicitReferralSignal({ subject = '', fileNames = [], fields = null } = {}) {
     if (EXPLICIT_SIGNAL_FIELDS.some((key) => hasNonEmptyValue(fields?.[key]))) return true;
-    if (REFERRAL_SIGNAL_PATTERN.test(String(subject || ''))) return true;
-    return fileNames.some((fileName) => REFERRAL_SIGNAL_PATTERN.test(String(fileName || '')));
+    return hasMailReferralSignal({ subject, fileNames });
 }
 
 function hasUnreadableAttachment(attachments = []) {
@@ -113,6 +109,18 @@ export function createReferralQueue({ getData, persistData, attachmentsDir, stor
             if (isNoReplySender(record.from) && !hasExplicitReferralSignal({ subject: record.subject, fileNames, fields })) {
                 return { pendingId: null, created: false, notReferral: true };
             }
+            if (
+                isAdministrativeNonReferralMail({
+                    subject: record.subject,
+                    fileNames,
+                    fields,
+                    attachments: record.attachments,
+                    isSuicideCandidate: false,
+                    failed: record.status === 'failed',
+                })
+            ) {
+                return { pendingId: null, created: false, notReferral: true };
+            }
             if (record.status !== 'failed' && !hasUnreadableAttachment(record.attachments) && !hasReferralContent(fields)) {
                 return { pendingId: null, created: false, notReferral: true };
             }
@@ -174,22 +182,36 @@ export function createReferralQueue({ getData, persistData, attachmentsDir, stor
                 if (!item || item.source !== 'mail' || item.dismissedAt) return item;
                 if (item.status === 'completed' || item.registeredAt || item.registeredReferralId) return item;
                 if (item.restoredAt || item.restoredBy) return item;
-                if (item.isSuicideCandidate || item.intakeTarget === 'suicide_attempter' || item.mail?.suicideCandidate) return item;
-                if (hasReferralContent(item)) return item;
+                if (isSuicideMailCandidateItem(item)) return item;
+                const subject = item.mail?.subject ?? item.subject ?? '';
+                const mailFiles = Array.isArray(item.mail?.files) ? item.mail.files : [];
+                const itemAttachments = Array.isArray(item.attachments) ? item.attachments : [];
                 const fileNames = [
-                    ...(item.mail?.files || []).map((f) => f?.name ?? f?.fileName),
-                    ...(item.attachments || []).map((a) => a?.name ?? a?.fileName),
+                    ...mailFiles.map((f) => f?.name ?? f?.fileName),
+                    ...itemAttachments.map((a) => a?.name ?? a?.fileName),
                 ];
-                const isNoReplyWithoutSignal =
-                    isNoReplySender(item.mail?.from ?? item.from) &&
-                    !hasExplicitReferralSignal({
-                        subject: item.mail?.subject ?? item.subject,
-                        fileNames,
-                        fields: item,
-                    });
-                if (!isNoReplyWithoutSignal) {
-                    if (item.mail?.failed) return item;
-                    if (hasUnreadableAttachment(item.mail?.files || [])) return item;
+                const isAdminNonReferral = isAdministrativeNonReferralMail({
+                    subject,
+                    fileNames,
+                    fields: item,
+                    attachments: [...mailFiles, ...itemAttachments],
+                    locked: item.locked === true,
+                    isSuicideCandidate: false,
+                    failed: item.mail?.failed === true,
+                });
+                if (!isAdminNonReferral) {
+                    if (hasReferralContent(item)) return item;
+                    const isNoReplyWithoutSignal =
+                        isNoReplySender(item.mail?.from ?? item.from) &&
+                        !hasExplicitReferralSignal({
+                            subject,
+                            fileNames,
+                            fields: item,
+                        });
+                    if (!isNoReplyWithoutSignal) {
+                        if (item.mail?.failed) return item;
+                        if (hasUnreadableAttachment(mailFiles)) return item;
+                    }
                 }
                 cleaned += 1;
                 return { ...item, dismissedAt: now, dismissedBy: '자동 정리' };

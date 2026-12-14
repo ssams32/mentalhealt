@@ -9,7 +9,14 @@ import { createMailStore } from '../server/mail-intake/mailStore.js';
 import { createReferralQueue } from '../server/mail-intake/referralQueue.js';
 import { runMailCycle } from '../server/mail-intake/intake.js';
 import { parseDocument } from '../server/mail-intake/documentParser.js';
-import { isSuicideMailCandidateItem, isWebsiteReferralItem } from '../shared/referralDomain.js';
+import {
+    ADMIN_MAIL_SUBJECT_PATTERN,
+    MAIL_REFERRAL_SIGNAL_PATTERN,
+    isAdministrativeMailSubject as domainIsAdministrativeMailSubject,
+    isSuicideMailCandidateItem,
+    isWebsiteReferralItem,
+    normalizeMailSubject as domainNormalizeMailSubject,
+} from '../shared/referralDomain.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -22,7 +29,7 @@ async function loadFrontendModules() {
         entryFile,
         [
             `export { apiClient } from ${JSON.stringify(path.join(repoRoot, 'services/apiClient.ts'))};`,
-            `export { shouldDisplayUnnamedMailReferral, isNoReplyMailSender } from ${JSON.stringify(path.join(repoRoot, 'utils/clientIdentity.ts'))};`,
+            `export { shouldDisplayUnnamedMailReferral, isNoReplyMailSender, MAIL_REFERRAL_SIGNAL_RE, ADMIN_MAIL_SUBJECT_RE, normalizeMailSubject, isAdministrativeMailSubject } from ${JSON.stringify(path.join(repoRoot, 'utils/clientIdentity.ts'))};`,
         ].join('\n'),
     );
     try {
@@ -401,5 +408,410 @@ describe('행정·자동 발송 메일 수신 게이트·자동 정리·화면 �
         };
         assert.equal(isSuicideMailCandidateItem(suicideCandidateMail), true);
         assert.equal(isWebsiteReferralItem(suicideCandidateMail), false);
+    });
+
+    it('blocks official administrative gongmun mails (including internal Fw:/전달 forwards with PDF+xlsx and extracted agency phone) while protecting referral-signaled gongmuns, named/birthDate items, locked gongmuns, and suicide candidates', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mail-admin-gongmun-'));
+        try {
+            const tables = {};
+            const getData = (name, fallback = []) => tables[name] ?? fallback;
+            const persistData = async (name, value) => {
+                tables[name] = value;
+            };
+            const store = createMailStore({ dir: path.join(tmpRoot, 'mail'), getData, persistData });
+            const queue = createReferralQueue({
+                getData,
+                persistData,
+                attachmentsDir: path.join(tmpRoot, 'attachments'),
+                store,
+            });
+
+            const gyeonggiSubject =
+                '[붙임 공문 전달] 2026년 상반기 재난 심리지원 담당인력 명단 및 교육 이수 현황 제출 요청(~1/22까지 광역 제출)';
+            const forwardedGyeonggiSubject =
+                'Fw: [붙임 공문 전달] 2026년 상반기 정신건강복지센터 재난 심리지원 담당인력 명단 및 교육 이수 현황 제출 요청(~1/22까지 광역 제출)';
+
+            const seedOfficialGongmunRecord = (mailKey, { from, subject, pdfText, pdfManualReview = true, locked = false }) => {
+                store.writeFile(mailKey, 'message.eml', 'RAW OFFICIAL MAIL');
+                store.writeFile(mailKey, 'body.txt', '붙임 공문 및 양식을 확인하여 기한 내 제출 바랍니다.\n전화번호: 031-8008-4320');
+                store.writeFile(mailKey, 'attachment-1.pdf', '%PDF-1.4 official');
+                store.writeFile(mailKey, 'attachment-1.pdf.md', pdfText);
+                store.writeFile(mailKey, 'attachment-2.xlsx', 'PK-FAKE-XLSX');
+                return {
+                    mailKey,
+                    from,
+                    subject,
+                    receivedAt: '2026-01-14T00:10:00.000Z',
+                    status: 'needs_review',
+                    bodyFile: 'body.txt',
+                    attachments: [
+                        {
+                            fileName: '공문.pdf',
+                            storedName: 'attachment-1.pdf',
+                            contentType: 'application/pdf',
+                            size: 17,
+                            analysed: true,
+                            format: 'pdf',
+                            markdownFile: 'attachment-1.pdf.md',
+                            locked,
+                            needsManualReview: locked || pdfManualReview,
+                        },
+                        {
+                            fileName: '현황(양식).xlsx',
+                            storedName: 'attachment-2.xlsx',
+                            contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                            size: 12,
+                            analysed: false,
+                        },
+                    ],
+                };
+            };
+
+            const daumAdminRes = await queue.enqueue(
+                seedOfficialGongmunRecord('gyeonggi_daum', {
+                    from: '"경기도정신건강복지센터" <gpmhc@daum.net>',
+                    subject: gyeonggiSubject,
+                    pdfText: '수신: 각 기초정신건강복지센터장\n연락처: 031-8008-4320\n담당인력 명단 및 교육 이수 현황을 제출하여 주시기 바랍니다.',
+                }),
+            );
+            assert.equal(daumAdminRes.notReferral, true);
+            assert.equal(daumAdminRes.created, false);
+            assert.equal(daumAdminRes.pendingId, null);
+
+            const internalForwardRes = await queue.enqueue(
+                seedOfficialGongmunRecord('gyeonggi_fw_staff', {
+                    from: '"김○○" <staff@center.onmicrosoft.com>',
+                    subject: forwardedGyeonggiSubject,
+                    pdfText: '수신: 각 정신건강복지센터\n전화번호: 031-8008-4320\n기한 내 현황(양식) 제출 바랍니다.',
+                }),
+            );
+            assert.equal(internalForwardRes.notReferral, true);
+            assert.equal(internalForwardRes.created, false);
+
+            const korPrefixForwardRes = await queue.enqueue(
+                seedOfficialGongmunRecord('gyeonggi_kor_fw', {
+                    from: '"이○○" <staff2@center.onmicrosoft.com>',
+                    subject: '전달: [공지] 2026년 1분기 정신건강사업 실적 보고 및 회의 안내',
+                    pdfText: '연락처: 031-8008-4320',
+                    pdfManualReview: false,
+                }),
+            );
+            assert.equal(korPrefixForwardRes.notReferral, true);
+            assert.equal(korPrefixForwardRes.created, false);
+            assert.deepEqual(getData('PendingReferrals', []), []);
+
+            const referralSignalGongmunRes = await queue.enqueue(
+                seedOfficialGongmunRecord('gongmun_with_referral_signal', {
+                    from: '"경기도정신건강복지센터" <gpmhc@daum.net>',
+                    subject: 'Fw: [붙임 공문 전달] 고위험군 사례관리 대상자 연계 협조 요청',
+                    pdfText: '연락처: 031-8008-4320\n사례관리 연계 건입니다.',
+                }),
+            );
+            assert.equal(referralSignalGongmunRes.created, true);
+
+            const namedAdminMailRes = await queue.enqueue(
+                seedOfficialGongmunRecord('admin_subject_with_name', {
+                    from: '"경기도정신건강복지센터" <gpmhc@daum.net>',
+                    subject: '2026년 상반기 심리지원 대상자 명단 제출 요청',
+                    pdfText: '대상자성명: 김가짜\n연락처: 010-2222-3333',
+                }),
+            );
+            assert.equal(namedAdminMailRes.created, true);
+            const namedPending = getData('PendingReferrals', []).find((p) => p.id === 'mail_admin_subject_with_name');
+            assert.equal(namedPending.name, '김가짜');
+
+            const birthAdminMailRes = await queue.enqueue(
+                seedOfficialGongmunRecord('admin_subject_with_birth', {
+                    from: '"경기도정신건강복지센터" <gpmhc@daum.net>',
+                    subject: '2026년 상반기 심리지원 대상자 현황 제출 요청',
+                    pdfText: '생년월일: 1991-04-12\n연락처: 031-8008-4320',
+                }),
+            );
+            assert.equal(birthAdminMailRes.created, true);
+            const birthPending = getData('PendingReferrals', []).find((p) => p.id === 'mail_admin_subject_with_birth');
+            assert.equal(birthPending.birthDate, '1991-04-12');
+
+            const suicideAdminMailRes = await queue.enqueue(
+                seedOfficialGongmunRecord('admin_subject_suicide', {
+                    from: '"경기도정신건강복지센터" <gpmhc@daum.net>',
+                    subject: '[공지] 자살시도 응급개입 현황 제출 요청',
+                    pdfText: '연락처: 031-8008-4320',
+                }),
+            );
+            assert.equal(suicideAdminMailRes.created, true);
+            const suicideAdminPending = getData('PendingReferrals', []).find((p) => p.id === 'mail_admin_subject_suicide');
+            assert.equal(suicideAdminPending.isSuicideCandidate, true);
+            assert.equal(suicideAdminPending.intakeTarget, 'suicide_attempter');
+
+            const lockedGongmunRes = await queue.enqueue(
+                seedOfficialGongmunRecord('admin_subject_locked', {
+                    from: '보건소 <official@health.example>',
+                    subject: '[공문 안내] 업무 협조 요청',
+                    pdfText: '',
+                    locked: true,
+                }),
+            );
+            assert.equal(lockedGongmunRes.created, true);
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it('auto-cleans existing administrative gongmun pending items (daum & internal Fw:) with phone+PDF+xlsx without deleting records, while keeping referral-signaled, named/birthDate, restored, locked, and suicide items', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mail-admin-gongmun-cleanup-'));
+        try {
+            const gongmunFiles = [
+                { name: '공문.pdf', format: 'pdf', analysed: true, locked: false, needsManualReview: true },
+                { name: '현황(양식).xlsx', analysed: false },
+            ];
+            const tables = {
+                PendingReferrals: [
+                    {
+                        id: 'mail_gyeonggi_daum_stale',
+                        source: 'mail',
+                        isWebsiteReferral: true,
+                        name: '',
+                        phone: '031-8008-4320',
+                        externalReceivedAt: '2026-01-14T00:10:00.000Z',
+                        mail: {
+                            from: '"경기도정신건강복지센터" <gpmhc@daum.net>',
+                            subject: '[붙임 공문 전달] 2026년 상반기 재난 심리지원 담당인력 명단 및 교육 이수 현황 제출 요청(~1/22까지 광역 제출)',
+                            files: gongmunFiles,
+                        },
+                    },
+                    {
+                        id: 'mail_gyeonggi_fw_stale',
+                        source: 'mail',
+                        isWebsiteReferral: true,
+                        name: '',
+                        phone: '031-8008-4320',
+                        externalReceivedAt: '2026-01-14T00:12:00.000Z',
+                        mail: {
+                            from: '"김○○" <staff@center.onmicrosoft.com>',
+                            subject: 'Fw: [붙임 공문 전달] 2026년 상반기 정신건강복지센터 재난 심리지원 담당인력 명단 및 교육 이수 현황 제출 요청(~1/22까지 광역 제출)',
+                            files: gongmunFiles,
+                        },
+                    },
+                    {
+                        id: 'mail_gongmun_referral_signal',
+                        source: 'mail',
+                        isWebsiteReferral: true,
+                        name: '',
+                        phone: '031-8008-4320',
+                        mail: {
+                            from: '"경기도정신건강복지센터" <gpmhc@daum.net>',
+                            subject: '[붙임 공문 전달] 사례관리 대상자 의뢰 및 협조 요청',
+                            files: gongmunFiles,
+                        },
+                    },
+                    {
+                        id: 'mail_admin_with_name',
+                        source: 'mail',
+                        isWebsiteReferral: true,
+                        name: '김○○',
+                        phone: '031-8008-4320',
+                        mail: {
+                            from: '"경기도정신건강복지센터" <gpmhc@daum.net>',
+                            subject: '2026년 상반기 대상자 명단 제출 요청',
+                            files: gongmunFiles,
+                        },
+                    },
+                    {
+                        id: 'mail_admin_with_birth',
+                        source: 'mail',
+                        isWebsiteReferral: true,
+                        name: '',
+                        birthDate: '1991-04-12',
+                        phone: '031-8008-4320',
+                        mail: {
+                            from: '"경기도정신건강복지센터" <gpmhc@daum.net>',
+                            subject: '2026년 상반기 대상자 현황 제출 요청',
+                            files: gongmunFiles,
+                        },
+                    },
+                    {
+                        id: 'mail_admin_restored',
+                        source: 'mail',
+                        isWebsiteReferral: true,
+                        name: '',
+                        phone: '031-8008-4320',
+                        restoredAt: '2026-12-14T01:00:00.000Z',
+                        restoredBy: 'admin',
+                        mail: {
+                            from: '"경기도정신건강복지센터" <gpmhc@daum.net>',
+                            subject: '[붙임 공문 전달] 교육 이수 현황 제출 요청',
+                            files: gongmunFiles,
+                        },
+                    },
+                    {
+                        id: 'mail_admin_suicide',
+                        source: 'mail',
+                        isWebsiteReferral: false,
+                        isSuicideCandidate: true,
+                        intakeTarget: 'suicide_attempter',
+                        name: '',
+                        phone: '031-8008-4320',
+                        mail: {
+                            from: '"경기도정신건강복지센터" <gpmhc@daum.net>',
+                            subject: '[공지] 자살시도 사후관리 현황 제출 요청',
+                            suicideCandidate: true,
+                            files: gongmunFiles,
+                        },
+                    },
+                    {
+                        id: 'mail_admin_locked_gongmun',
+                        source: 'mail',
+                        isWebsiteReferral: true,
+                        name: '',
+                        phone: '031-8008-4320',
+                        mail: {
+                            from: '보건소 <official@health.example>',
+                            subject: '[공문 안내] 업무 협조 요청',
+                            files: [{ name: '공문.hwp', format: 'hwp', analysed: true, locked: true, needsManualReview: true }],
+                        },
+                    },
+                ],
+            };
+            const getData = (name, fallback = []) => tables[name] ?? fallback;
+            const persistData = async (name, value) => {
+                tables[name] = value;
+            };
+            const store = createMailStore({ dir: path.join(tmpRoot, 'mail'), getData, persistData });
+            const queue = createReferralQueue({
+                getData,
+                persistData,
+                attachmentsDir: path.join(tmpRoot, 'attachments'),
+                store,
+            });
+
+            const cleaned = await queue.cleanupStaleMailPending();
+            assert.equal(cleaned, 2);
+            assert.equal(tables.PendingReferrals.length, 8);
+
+            const byId = Object.fromEntries(tables.PendingReferrals.map((p) => [p.id, p]));
+            assert.equal(byId.mail_gyeonggi_daum_stale.dismissedBy, '자동 정리');
+            assert.ok(byId.mail_gyeonggi_daum_stale.dismissedAt);
+            assert.equal(byId.mail_gyeonggi_fw_stale.dismissedBy, '자동 정리');
+            assert.ok(byId.mail_gyeonggi_fw_stale.dismissedAt);
+
+            for (const keptId of [
+                'mail_gongmun_referral_signal',
+                'mail_admin_with_name',
+                'mail_admin_with_birth',
+                'mail_admin_restored',
+                'mail_admin_suicide',
+                'mail_admin_locked_gongmun',
+            ]) {
+                assert.equal(byId[keptId].dismissedAt, undefined, `${keptId} must not be auto-cleaned`);
+            }
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it('hides unnamed administrative gongmun mails (including Fw: forwards with agency phone and PDF+xlsx) on screen while keeping referral-signaled gongmuns, birthDate/named items, locked gongmuns, and enforcing server-frontend rule parity', async () => {
+        const {
+            apiClient,
+            shouldDisplayUnnamedMailReferral,
+            MAIL_REFERRAL_SIGNAL_RE,
+            ADMIN_MAIL_SUBJECT_RE,
+            normalizeMailSubject,
+            isAdministrativeMailSubject,
+        } = await loadFrontendModules();
+
+        assert.equal(
+            MAIL_REFERRAL_SIGNAL_RE.source,
+            MAIL_REFERRAL_SIGNAL_PATTERN.source,
+            'utils/clientIdentity.ts MAIL_REFERRAL_SIGNAL_RE must match shared/referralDomain.js MAIL_REFERRAL_SIGNAL_PATTERN',
+        );
+        assert.equal(
+            ADMIN_MAIL_SUBJECT_RE.source,
+            ADMIN_MAIL_SUBJECT_PATTERN.source,
+            'utils/clientIdentity.ts ADMIN_MAIL_SUBJECT_RE must match shared/referralDomain.js ADMIN_MAIL_SUBJECT_PATTERN',
+        );
+
+        const sampleSubjects = [
+            '[붙임 공문 전달] 2026년 상반기 재난 심리지원 담당인력 명단 및 교육 이수 현황 제출 요청(~1/22까지 광역 제출)',
+            'Fw: [붙임 공문 전달] 2026년 상반기 정신건강복지센터 재난 심리지원 담당인력 명단 및 교육 이수 현황 제출 요청(~1/22까지 광역 제출)',
+            'RE: 전달: [공지] 제2차 실무자 회의 개최 안내',
+            '스캔 문서 전달',
+            '접수 알림',
+            '문서 송부',
+        ];
+        for (const subject of sampleSubjects) {
+            assert.equal(normalizeMailSubject(subject), domainNormalizeMailSubject(subject), subject);
+            assert.equal(isAdministrativeMailSubject(subject), domainIsAdministrativeMailSubject(subject), subject);
+        }
+
+        const baseGyeonggiPending = {
+            id: 'mail_gyeonggi_ui_1',
+            source: 'mail',
+            isWebsiteReferral: true,
+            name: '',
+            phone: '031-8008-4320',
+            attachments: [
+                { name: '공문.pdf', type: 'application/pdf', url: '/attachments/mail-gg/1_공문.pdf' },
+                { name: '현황(양식).xlsx', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', url: '/attachments/mail-gg/2_현황_양식_.xlsx' },
+            ],
+            mail: {
+                from: '"경기도정신건강복지센터" <gpmhc@daum.net>',
+                subject: '[붙임 공문 전달] 2026년 상반기 재난 심리지원 담당인력 명단 및 교육 이수 현황 제출 요청(~1/22까지 광역 제출)',
+                files: [
+                    { name: '공문.pdf', format: 'pdf', analysed: true, locked: false, needsManualReview: true },
+                    { name: '현황(양식).xlsx', analysed: false },
+                ],
+            },
+        };
+        assert.equal(shouldDisplayUnnamedMailReferral(baseGyeonggiPending), false);
+        assert.equal((await apiClient.syncRequest(baseGyeonggiPending, [])).alert, false);
+
+        const forwardedGyeonggiPending = {
+            ...baseGyeonggiPending,
+            id: 'mail_gyeonggi_ui_fw',
+            mail: {
+                ...baseGyeonggiPending.mail,
+                from: '"김○○" <staff@center.onmicrosoft.com>',
+                subject: 'Fw: [붙임 공문 전달] 2026년 상반기 정신건강복지센터 재난 심리지원 담당인력 명단 및 교육 이수 현황 제출 요청(~1/22까지 광역 제출)',
+            },
+        };
+        assert.equal(shouldDisplayUnnamedMailReferral(forwardedGyeonggiPending), false);
+        assert.equal((await apiClient.syncRequest(forwardedGyeonggiPending, [])).alert, false);
+
+        const referralGongmunWithPhone = {
+            ...baseGyeonggiPending,
+            id: 'mail_referral_gongmun_ui',
+            mail: {
+                ...baseGyeonggiPending.mail,
+                subject: 'Fw: [붙임 공문 전달] 사례관리 대상자 연계 협진 요청',
+            },
+        };
+        assert.equal(shouldDisplayUnnamedMailReferral(referralGongmunWithPhone), true);
+        assert.equal((await apiClient.syncRequest(referralGongmunWithPhone, [])).alert, true);
+
+        const adminSubjectWithBirthDate = {
+            ...baseGyeonggiPending,
+            id: 'mail_admin_birth_ui',
+            birthDate: '1991-04-12',
+        };
+        assert.equal(shouldDisplayUnnamedMailReferral(adminSubjectWithBirthDate), true);
+        assert.equal((await apiClient.syncRequest(adminSubjectWithBirthDate, [])).alert, true);
+
+        const adminSubjectWithName = {
+            ...baseGyeonggiPending,
+            id: 'mail_admin_named_ui',
+            name: '김○○',
+        };
+        assert.equal((await apiClient.syncRequest(adminSubjectWithName, [])).alert, true);
+
+        const lockedAdminGongmun = {
+            ...baseGyeonggiPending,
+            id: 'mail_admin_locked_ui',
+            mail: {
+                ...baseGyeonggiPending.mail,
+                files: [{ name: '공문.pdf', format: 'pdf', analysed: true, locked: true, needsManualReview: true }],
+            },
+        };
+        assert.equal(shouldDisplayUnnamedMailReferral(lockedAdminGongmun), true);
+        assert.equal((await apiClient.syncRequest(lockedAdminGongmun, [])).alert, true);
     });
 });

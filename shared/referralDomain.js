@@ -201,3 +201,75 @@ export function normalizeSurveyGender(input) {
     }
     return '미상';
 }
+
+const NO_REPLY_MAIL_TOKEN_PATTERN = /(?:^|[^a-z])(?:no[-_.]?reply|do[-_.]?not[-_.]?reply)(?:$|[^a-z])/i;
+const MAIL_SUBJECT_PREFIX_PATTERN =
+    /^(?:(?:re|fw|fwd|전달(?:\s*메일)?|답장|회신)\s*[:：]|\[(?:re|fw|fwd|전달(?:\s*메일)?|답장|회신)\])\s*/i;
+
+export const MAIL_REFERRAL_SIGNAL_PATTERN = /의뢰|협진|연계|팩스|fax/i;
+export const ADMIN_MAIL_SUBJECT_PATTERN =
+    /제출\s*요청|자료\s*제출|현황|명단|교육\s*이수|교육\s*신청|회의|간담회|워크숍|세미나|안내|공지|협조\s*요청|조사|실적|보고|공문\s*전달|지침|예산|정산/i;
+
+export function isNoReplyMailAddress(from) {
+    if (typeof from !== 'string' || from.length === 0) return false;
+    const addresses = from.match(/[^\s<>,"'();:]+@[^\s<>,"'();:]+/g);
+    if (!addresses) return false;
+    return addresses.some((address) => {
+        const [local, domain = ''] = address.split('@');
+        return NO_REPLY_MAIL_TOKEN_PATTERN.test(local) || NO_REPLY_MAIL_TOKEN_PATTERN.test(domain);
+    });
+}
+
+export function normalizeMailSubject(subject) {
+    let text = String(subject ?? '').trim();
+    while (MAIL_SUBJECT_PREFIX_PATTERN.test(text)) {
+        text = text.replace(MAIL_SUBJECT_PREFIX_PATTERN, '').trim();
+    }
+    return text;
+}
+
+export function hasMailReferralSignal({ subject = '', fileNames = [] } = {}) {
+    const rawSubject = String(subject ?? '');
+    const normalizedSubject = normalizeMailSubject(rawSubject);
+    if (MAIL_REFERRAL_SIGNAL_PATTERN.test(normalizedSubject) || MAIL_REFERRAL_SIGNAL_PATTERN.test(rawSubject)) {
+        return true;
+    }
+    return (
+        Array.isArray(fileNames) &&
+        fileNames.some((fileName) => MAIL_REFERRAL_SIGNAL_PATTERN.test(String(fileName ?? '')))
+    );
+}
+
+export function isAdministrativeMailSubject(subject) {
+    const normalized = normalizeMailSubject(subject);
+    if (!normalized) return false;
+    return ADMIN_MAIL_SUBJECT_PATTERN.test(normalized);
+}
+
+export function hasIdentifiedReferralPerson(fields) {
+    if (!fields || typeof fields !== 'object') return false;
+    return (
+        String(fields.name ?? '').trim().length > 0 ||
+        String(fields.birthDate ?? '').trim().length > 0
+    );
+}
+
+export function hasLockedMailAttachment(entries = []) {
+    return Array.isArray(entries) && entries.some((entry) => entry?.locked === true);
+}
+
+export function isAdministrativeNonReferralMail({
+    subject = '',
+    fileNames = [],
+    fields = null,
+    attachments = [],
+    locked = false,
+    isSuicideCandidate = false,
+    failed = false,
+} = {}) {
+    if (isSuicideCandidate || failed || locked) return false;
+    if (hasLockedMailAttachment(attachments)) return false;
+    if (hasIdentifiedReferralPerson(fields)) return false;
+    if (hasMailReferralSignal({ subject, fileNames })) return false;
+    return isAdministrativeMailSubject(subject);
+}
