@@ -21,35 +21,140 @@ async function loadTsModule(relPath) {
     return mod;
 }
 
-const { filterStaffByTeam, resolveAssigneeForTeam } = await loadTsModule('../utils/teamStaffFilter.ts');
+const {
+    filterStaffByTeam,
+    resolveAssigneeForTeam,
+    matchConfiguredTeam,
+} = await loadTsModule('../utils/teamStaffFilter.ts');
 
 describe('teamStaffFilter', () => {
-    const staff = [
-        { name: '김아동', team: '아동청소년팀' },
-        { name: '이아동', team: '아동청소년팀' },
-        { name: '박동광', team: '동광재활팀' },
-        { name: '최기타', team: '기타' },
+    const sasangStaff = [
+        { name: '김○○', team: '아동청소년팀' },
+        { name: '이○○', team: '아동청소년팀' },
+        { name: '박○○', team: '동광재활팀' },
+        { name: '최○○', team: '기타' },
     ];
 
     it('returns only staff belonging to the selected team', () => {
         assert.deepEqual(
-            filterStaffByTeam(staff, '아동청소년팀').map(s => s.name),
-            ['김아동', '이아동']
+            filterStaffByTeam(sasangStaff, '아동청소년팀').map(s => s.name),
+            ['김○○', '이○○']
         );
         assert.deepEqual(
-            filterStaffByTeam(staff, '동광재활팀').map(s => s.name),
-            ['박동광']
+            filterStaffByTeam(sasangStaff, '동광재활팀').map(s => s.name),
+            ['박○○']
         );
     });
 
     it('returns all staff when no team is specified', () => {
-        assert.equal(filterStaffByTeam(staff, '').length, 4);
-        assert.equal(filterStaffByTeam(staff, undefined).length, 4);
+        assert.equal(filterStaffByTeam(sasangStaff, '').length, 4);
+        assert.equal(filterStaffByTeam(sasangStaff, undefined).length, 4);
     });
 
     it('clears assignee when switching to a team without that assignee', () => {
-        assert.equal(resolveAssigneeForTeam('김아동', '동광재활팀', staff), '');
-        assert.equal(resolveAssigneeForTeam('김아동', '아동청소년팀', staff), '김아동');
-        assert.equal(resolveAssigneeForTeam('', '동광재활팀', staff), '');
+        assert.equal(resolveAssigneeForTeam('김○○', '동광재활팀', sasangStaff), '');
+        assert.equal(resolveAssigneeForTeam('김○○', '아동청소년팀', sasangStaff), '김○○');
+        assert.equal(resolveAssigneeForTeam('', '동광재활팀', sasangStaff), '');
+    });
+
+    describe('child and adolescent team name variants', () => {
+        const configuredTeams = ['증진팀', '회복팀', '자살예방센터', '아동청소년', '남부분소'];
+        const centerStaff = [
+            { name: '김○○', team: '증진팀' },
+            { name: '이○○', team: '회복팀' },
+            { name: '박○○', team: '자살예방센터' },
+            { name: '최○○', team: '아동청소년팀' },
+            { name: '정○○', team: '아동·청소년' },
+            { name: '윤○○', team: '아동/청소년팀' },
+            { name: '강○○', team: '아청팀' },
+            { name: '조○○', team: '아동청소년' },
+            { name: '한○○', team: '남부분소' },
+        ];
+
+        it('includes staff across child/youth team spelling variants when 아동청소년 is selected', () => {
+            assert.deepEqual(
+                filterStaffByTeam(centerStaff, '아동청소년', configuredTeams).map(s => s.name),
+                ['최○○', '정○○', '윤○○', '강○○', '조○○']
+            );
+        });
+
+        it('matches child/youth staff when the configured team uses another child/youth variant', () => {
+            for (const teamLabel of ['아동청소년팀', '아동·청소년', '아동/청소년', '아청팀', '아동청소년사업팀']) {
+                assert.deepEqual(
+                    filterStaffByTeam(centerStaff, teamLabel, ['증진팀', '회복팀', '자살예방센터', teamLabel]).map(s => s.name),
+                    ['최○○', '정○○', '윤○○', '강○○', '조○○']
+                );
+            }
+        });
+
+        it('does not change strict exact matching for non-child/youth teams', () => {
+            const mixedNonChildStaff = [
+                { name: '김○○', team: '회복팀' },
+                { name: '이○○', team: '회복지원팀' },
+                { name: '박○○', team: '자살예방센터' },
+                { name: '최○○', team: '자살예방팀' },
+                { name: '정○○', team: '청년팀' },
+                { name: '윤○○', team: '아동청소년팀' },
+            ];
+            assert.deepEqual(
+                filterStaffByTeam(mixedNonChildStaff, '회복팀', configuredTeams).map(s => s.name),
+                ['김○○']
+            );
+            assert.deepEqual(
+                filterStaffByTeam(mixedNonChildStaff, '자살예방센터', configuredTeams).map(s => s.name),
+                ['박○○']
+            );
+            assert.deepEqual(
+                filterStaffByTeam(mixedNonChildStaff, '청년팀', ['청년팀', '아동청소년']).map(s => s.name),
+                ['정○○']
+            );
+            assert.deepEqual(
+                filterStaffByTeam(mixedNonChildStaff, '아동청소년', ['청년팀', '아동청소년']).map(s => s.name),
+                ['윤○○']
+            );
+        });
+
+        it('keeps separate child and youth teams distinct when a centre configures both', () => {
+            const splitTeams = ['아동팀', '청소년팀', '회복팀'];
+            const splitStaff = [
+                { name: '김○○', team: '아동팀' },
+                { name: '이○○', team: '청소년팀' },
+            ];
+            assert.deepEqual(
+                filterStaffByTeam(splitStaff, '아동팀', splitTeams).map(s => s.name),
+                ['김○○']
+            );
+            assert.deepEqual(
+                filterStaffByTeam(splitStaff, '청소년팀', splitTeams).map(s => s.name),
+                ['이○○']
+            );
+
+            const numberedStaff = [
+                { name: '박○○', team: '아동청소년1팀' },
+                { name: '최○○', team: '아동청소년2팀' },
+            ];
+            assert.deepEqual(
+                filterStaffByTeam(numberedStaff, '아동청소년1팀', ['아동청소년1팀', '아동청소년2팀']).map(s => s.name),
+                ['박○○']
+            );
+        });
+
+        it('clears previous team assignee on team switch while keeping child/youth assignee within child/youth team', () => {
+            assert.equal(resolveAssigneeForTeam('김○○', '아동청소년', centerStaff, configuredTeams), '');
+            assert.equal(resolveAssigneeForTeam('최○○', '아동청소년', centerStaff, configuredTeams), '최○○');
+            assert.equal(resolveAssigneeForTeam('강○○', '아동청소년', centerStaff, configuredTeams), '강○○');
+            assert.equal(resolveAssigneeForTeam('최○○', '회복팀', centerStaff, configuredTeams), '');
+            assert.equal(resolveAssigneeForTeam('최○○', '증진팀', centerStaff, configuredTeams), '');
+        });
+
+        it('resolves child/youth team variants against configuredTeams without altering unknown non-child teams', () => {
+            assert.equal(matchConfiguredTeam('아동청소년팀', configuredTeams), '아동청소년');
+            assert.equal(matchConfiguredTeam('아동·청소년', configuredTeams), '아동청소년');
+            assert.equal(matchConfiguredTeam('아동/청소년', configuredTeams), '아동청소년');
+            assert.equal(matchConfiguredTeam('아청팀', configuredTeams), '아동청소년');
+            assert.equal(matchConfiguredTeam('증진팀', configuredTeams), '증진팀');
+            assert.equal(matchConfiguredTeam('폐지된팀', configuredTeams), undefined);
+            assert.equal(matchConfiguredTeam('', configuredTeams), undefined);
+        });
     });
 });

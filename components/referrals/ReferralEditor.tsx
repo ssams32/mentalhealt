@@ -19,7 +19,7 @@ import ToggleSwitch from '../common/ToggleSwitch';
 import FilePreviewModal from '../common/FilePreviewModal';
 import { apiClient } from '../../services/apiClient';
 import { todayKST } from '../../utils/date';
-import { filterStaffByTeam, resolveAssigneeForTeam } from '../../utils/teamStaffFilter';
+import { filterStaffByTeam, matchConfiguredTeam, resolveAssigneeForTeam } from '../../utils/teamStaffFilter';
 import { isAllowedPreviewUrl, safeDecodeURIComponent } from '../../utils/previewUrlGuard';
 import { findSuspectedDuplicateMatches, getReferralKey, isPlaceholderRefNo, normalizeAge } from '../../utils/clientIdentity';
 import { normalizeReferralPath, toKstDateString } from '../../shared/referralDomain';
@@ -195,7 +195,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             const validAge = normalizedAge !== null ? normalizedAge : '';
 
             const configuredTeams = getTeams();
-            const defaultTeam = (currentUser?.team && configuredTeams.includes(currentUser.team) ? currentUser.team : configuredTeams[0]) as Team;
+            const defaultTeam = (matchConfiguredTeam(currentUser?.team, configuredTeams) || configuredTeams[0]) as Team;
             const availablePaths = getReferralPaths();
             const defaultReferralPath = availablePaths.includes('기타') ? '기타' : (availablePaths[0] || '기타');
             const normalizedIncomingPath =
@@ -220,7 +220,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 ...referralData,
                 requestDate: resolvedRequestDate,
                 referralPath: resolvedReferralPath,
-                team: (referralData.team || defaultTeam) as Team,
+                team: (matchConfiguredTeam(referralData.team, configuredTeams) || referralData.team || defaultTeam) as Team,
                 closureStatus: referralData.closureStatus || '미종결',
                 criLevel: referralData.criLevel || 'c',
                 gender: validGender as any,
@@ -241,7 +241,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         } else if (!isEditing) {
             lastSyncedNotesJsonRef.current = '[]';
             const configuredTeams = getTeams();
-            const defaultTeam = (currentUser?.team && configuredTeams.includes(currentUser.team) ? currentUser.team : configuredTeams[0]) as Team;
+            const defaultTeam = (matchConfiguredTeam(currentUser?.team, configuredTeams) || configuredTeams[0]) as Team;
             const availablePaths = getReferralPaths();
             const defaultReferralPath = availablePaths.includes('기타') ? '기타' : (availablePaths[0] || '기타');
             setFormData({
@@ -418,10 +418,9 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
 
     const staffList = users.map(u => ({ name: u.name, team: u.team }));
     const configuredTeams = getTeams();
-    const effectiveTeam = (formData.team && configuredTeams.includes(formData.team))
-        ? formData.team
-        : (configuredTeams[0] || formData.team || '');
-    const filteredStaffList = filterStaffByTeam(staffList, effectiveTeam);
+    const matchedFormTeam = matchConfiguredTeam(formData.team, configuredTeams);
+    const effectiveTeam = matchedFormTeam || configuredTeams[0] || formData.team || '';
+    const filteredStaffList = filterStaffByTeam(staffList, effectiveTeam, configuredTeams);
 
     // Official Document Attachment Handlers
     const officialDocInputRef = useRef<HTMLInputElement>(null);
@@ -530,14 +529,12 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
     };
 
 
-    // 입력 필드(input, select, textarea) 값 변경 핸들러
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
         const { name, value } = e.target;
 
         setFormData(prev => {
             const updated = { ...prev, [name]: value };
 
-            // [NEW] Auto-populate requestAgency for '가족' or '본인' per user request
             if (name === 'referralPath' && (value === '가족' || value === '본인')) {
                 updated.requestAgency = value;
             }
@@ -546,10 +543,9 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 if (getSubTeamsFor(value).length === 0) {
                     updated.subTeam = '';
                 }
-                updated.assignee = resolveAssigneeForTeam(prev.assignee, value, staffList);
+                updated.assignee = resolveAssigneeForTeam(prev.assignee, value, staffList, configuredTeams);
             }
 
-            // Auto-save logic
             if (isEditing) {
                 triggerAutoSave(updated);
             }

@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.8';
+export const APP_VERSION = '3.4.9';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-17',
+        changes: [
+            '의뢰관리에서 아동청소년 팀을 골라도 담당 직원을 선택할 수 없던 문제를 고쳤습니다. 직원 소속 표기가 아동청소년팀 등으로 달라도 같은 팀으로 알아봅니다.',
+        ],
+    },
+    {
+        version: '3.4.8',
         date: '2026-12-15',
         changes: [
             '사례분석 풀 브리핑에서 직원별로 검색하면 대상자가 최근 ISP 수립일 순으로 나옵니다. ISP를 많이 수립한 사람이 아니라 가장 최근에 수립한 사람이 위로 오고, ISP 기록이 없는 대상자는 뒤로 갑니다.',
