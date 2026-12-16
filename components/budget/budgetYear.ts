@@ -54,43 +54,98 @@ export interface BudgetPlanLike {
     year?: number;
 }
 
+const MAX_NORMALIZE_CACHE_SIZE = 4096;
+const compactTextCache = new Map<string, string>();
+const normalizedBudgetItemCache = new Map<string, string>();
+const beforeSuffixItemCache = new Map<string, string>();
+const shortTeamLabelCache = new Map<string, string>();
+const teamEntriesCache = new Map<string, Array<{ compactTeam: string; label: string }>>();
+
+function asString(value: unknown): string {
+    if (typeof value === 'string') return value;
+    if (value == null) return '';
+    return String(value);
+}
+
+function setBoundedCache<V>(cache: Map<string, V>, key: string, value: V): V {
+    if (cache.size >= MAX_NORMALIZE_CACHE_SIZE) {
+        cache.clear();
+    }
+    cache.set(key, value);
+    return value;
+}
+
 function compactText(value?: string): string {
-    if (!value) return '';
-    return value.normalize('NFKC').replace(/[\s\u00A0\u200B-\u200D\uFEFF]+/g, '');
+    const raw = asString(value);
+    if (!raw) return '';
+    const hit = compactTextCache.get(raw);
+    if (hit !== undefined) return hit;
+    return setBoundedCache(
+        compactTextCache,
+        raw,
+        raw.normalize('NFKC').replace(/[\s\u00A0\u200B-\u200D\uFEFF]+/g, '')
+    );
 }
 
 export function normalizeBudgetItem(name?: string): string {
-    if (!name) return '';
-    const withoutExtraCount = name.normalize('NFKC').trim().replace(/[\s\u00A0]*외[\s\u00A0]*\d+[\s\u00A0]*건.*$/, '');
+    const raw = asString(name);
+    if (!raw) return '';
+    const hit = normalizedBudgetItemCache.get(raw);
+    if (hit !== undefined) return hit;
+    const withoutExtraCount = raw.normalize('NFKC').trim().replace(/[\s\u00A0]*외[\s\u00A0]*\d+[\s\u00A0]*건.*$/, '');
     const compact = compactText(withoutExtraCount);
-    if (compact.endsWith('사업') && compact.length > 2) {
-        return compact.slice(0, -2);
-    }
-    return compact;
+    const result = compact.endsWith('사업') && compact.length > 2
+        ? compact.slice(0, -2)
+        : compact;
+    return setBoundedCache(normalizedBudgetItemCache, raw, result);
 }
 
 export function normalizeBudgetItemBeforeSuffixOnlyRule(name: string): string {
-    let normalized = name.trim();
+    const raw = asString(name);
+    if (!raw) return '';
+    const hit = beforeSuffixItemCache.get(raw);
+    if (hit !== undefined) return hit;
+    let normalized = raw.trim();
     if (normalized.includes(' 외 ')) {
         normalized = normalized.split(' 외 ')[0].trim();
     } else {
         normalized = normalized.replace(/[\s\u00A0]*외[\s\u00A0]*\d+[\s\u00A0]*건\s*$/, '').trim();
     }
-    return normalized;
+    return setBoundedCache(beforeSuffixItemCache, raw, normalized);
 }
 
 const OFFICE_ENDING = /(예방센터|분소|지소|센터|지원팀|사업팀|부서|팀)$/;
 
 export function shortTeamLabel(teamName?: string): string {
-    const name = compactText(teamName);
-    if (!name) return '';
-    return name.replace(OFFICE_ENDING, '') || name;
+    const raw = asString(teamName);
+    if (!raw) return '';
+    const hit = shortTeamLabelCache.get(raw);
+    if (hit !== undefined) return hit;
+    const name = compactText(raw);
+    const result = name ? (name.replace(OFFICE_ENDING, '') || name) : '';
+    return setBoundedCache(shortTeamLabelCache, raw, result);
+}
+
+function getNormalizedTeamEntries(configuredTeams: ReadonlyArray<string>): Array<{ compactTeam: string; label: string }> {
+    if (!Array.isArray(configuredTeams) || configuredTeams.length === 0) return [];
+    const cacheKey = configuredTeams.join('\u0001');
+    const hit = teamEntriesCache.get(cacheKey);
+    if (hit !== undefined) return hit;
+    const entries: Array<{ compactTeam: string; label: string }> = [];
+    for (const team of configuredTeams) {
+        const compactTeam = compactText(team);
+        const label = shortTeamLabel(compactTeam);
+        if (label) {
+            entries.push({ compactTeam, label });
+        }
+    }
+    return setBoundedCache(teamEntriesCache, cacheKey, entries);
 }
 
 export function buildBudgetTeams(configuredTeams: string[] = [], subTeamParent: string = ''): string[] {
     const result: string[] = ['공통'];
     const appendTeam = (teamName: string) => {
-        const trimmed = (teamName || '').trim();
+        const trimmed = asString(teamName).trim();
         if (!trimmed) return;
         const label = shortTeamLabel(trimmed);
         if (label && !result.includes(label)) result.push(label);
@@ -108,10 +163,10 @@ export function buildBudgetTeams(configuredTeams: string[] = [], subTeamParent: 
 export function normalizeDepartmentName(name?: string, configuredTeams: string[] = []): string {
     const text = compactText(name);
     if (!text) return '';
-    for (const team of configuredTeams) {
-        const compactTeam = compactText(team);
-        const label = shortTeamLabel(compactTeam);
-        if (label && (text === compactTeam || text.includes(label))) return label;
+    const teamEntries = getNormalizedTeamEntries(configuredTeams);
+    for (let i = 0; i < teamEntries.length; i++) {
+        const { compactTeam, label } = teamEntries[i];
+        if (text === compactTeam || text.includes(label)) return label;
     }
     if (text.includes('증진')) return '증진';
     if (text.includes('회복')) return '회복';

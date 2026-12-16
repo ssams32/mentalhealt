@@ -5754,30 +5754,126 @@ const resolveServerTransactionYear = (transaction, fallbackYear) => {
     return isValidBudgetTransactionYear(parsedYear) ? parsedYear : fallbackYear;
 };
 
+const resolveServerTransactionDocType = (transaction, fallbackDocType = 'proposal') => {
+    if (transaction?.sourceDocType === 'proposal' || transaction?.sourceDocType === 'resolution') {
+        return transaction.sourceDocType;
+    }
+    return fallbackDocType === 'resolution' ? 'resolution' : 'proposal';
+};
+
+let budgetTransactionsViewCache = {
+    rawRef: null,
+    storeVersion: -1,
+    currentYear: -1,
+    years: [],
+    countsByYear: {},
+    byYear: new Map(),
+    byDocKey: new Map(),
+    byYearAndDocKey: new Map(),
+};
+
+const getBudgetTransactionsIndex = () => {
+    const allTransactions = getData('BudgetTransactions', []);
+    const storeVersion = getStoreVersion('BudgetTransactions');
+    const currentYear = new Date().getFullYear();
+
+    if (
+        budgetTransactionsViewCache.rawRef === allTransactions &&
+        budgetTransactionsViewCache.storeVersion === storeVersion &&
+        budgetTransactionsViewCache.currentYear === currentYear
+    ) {
+        return { allTransactions, index: budgetTransactionsViewCache };
+    }
+
+    const countsByYear = {};
+    const byYear = new Map();
+    const byDocKey = new Map([
+        ['proposal|proposal', []],
+        ['proposal|resolution', []],
+        ['resolution|proposal', []],
+        ['resolution|resolution', []],
+    ]);
+    const byYearAndDocKey = new Map();
+
+    for (const item of allTransactions) {
+        if (!item || typeof item !== 'object') continue;
+        const y = resolveServerTransactionYear(item, currentYear);
+        countsByYear[y] = (countsByYear[y] || 0) + 1;
+
+        let yearBucket = byYear.get(y);
+        if (!yearBucket) {
+            yearBucket = [];
+            byYear.set(y, yearBucket);
+        }
+        yearBucket.push(item);
+
+        if (item.type !== '수기입력') {
+            for (const fb of ['proposal', 'resolution']) {
+                const resolvedDoc = resolveServerTransactionDocType(item, fb);
+                const docKey = `${resolvedDoc}|${fb}`;
+                byDocKey.get(docKey).push(item);
+
+                const yearDocKey = `${y}|${docKey}`;
+                let ydBucket = byYearAndDocKey.get(yearDocKey);
+                if (!ydBucket) {
+                    ydBucket = [];
+                    byYearAndDocKey.set(yearDocKey, ydBucket);
+                }
+                ydBucket.push(item);
+            }
+        }
+    }
+
+    const years = Object.keys(countsByYear).map(Number).sort((a, b) => b - a);
+    budgetTransactionsViewCache = {
+        rawRef: allTransactions,
+        storeVersion,
+        currentYear,
+        years,
+        countsByYear,
+        byYear,
+        byDocKey,
+        byYearAndDocKey,
+    };
+    return { allTransactions, index: budgetTransactionsViewCache };
+};
+
 app.get('/api/budget/transactions', requireAuth, (req, res) => {
     res.setHeader('X-Resource-Version', String(getStoreVersion('BudgetTransactions')));
-    const allTransactions = getData('BudgetTransactions', []);
+    const { allTransactions, index } = getBudgetTransactionsIndex();
+
+    const rawDocType = req.query.docType;
+    const hasDocType = rawDocType !== undefined && rawDocType !== '';
+    if (hasDocType && rawDocType !== 'proposal' && rawDocType !== 'resolution') {
+        return res.status(400).json({ success: false, error: '문서 유형 형식이 올바르지 않습니다.' });
+    }
+
+    const configuredFallback = getData('Settings', null)?.budgetDocType === 'resolution' ? 'resolution' : 'proposal';
+    const fallbackDocType = req.query.fallbackDocType === 'resolution'
+        ? 'resolution'
+        : req.query.fallbackDocType === 'proposal'
+            ? 'proposal'
+            : configuredFallback;
+
     if (req.query.year === undefined || req.query.year === '') {
-        return res.json(allTransactions);
+        if (!hasDocType) {
+            return res.json(allTransactions);
+        }
+        return res.json(index.byDocKey.get(`${rawDocType}|${fallbackDocType}`) || []);
     }
     if (!isValidBudgetTransactionYear(req.query.year)) {
         return res.status(400).json({ success: false, error: '연도 형식이 올바르지 않습니다.' });
     }
     const targetYear = Number(req.query.year);
-    const currentYear = new Date().getFullYear();
-    res.json(allTransactions.filter(t => resolveServerTransactionYear(t, currentYear) === targetYear));
+    if (!hasDocType) {
+        return res.json(index.byYear.get(targetYear) || []);
+    }
+    return res.json(index.byYearAndDocKey.get(`${targetYear}|${rawDocType}|${fallbackDocType}`) || []);
 });
 
 app.get('/api/budget/transactions/years', requireAuth, (req, res) => {
-    const currentYear = new Date().getFullYear();
-    const countsByYear = {};
-    for (const item of getData('BudgetTransactions', [])) {
-        if (!item || typeof item !== 'object') continue;
-        const y = resolveServerTransactionYear(item, currentYear);
-        countsByYear[y] = (countsByYear[y] || 0) + 1;
-    }
-    const years = Object.keys(countsByYear).map(Number).sort((a, b) => b - a);
-    res.json({ years, countsByYear });
+    const { index } = getBudgetTransactionsIndex();
+    res.json({ years: index.years, countsByYear: index.countsByYear });
 });
 
 app.post('/api/budget/transactions', requireAuth, async (req, res, next) => {

@@ -57,25 +57,37 @@ export interface ImportProposalsResult<TEntry extends ImportableManualEntry = Im
     skippedProposals: BudgetTransaction[];
 }
 
+function asRawText(value: unknown): string {
+    if (typeof value === 'string') return value;
+    if (value == null) return '';
+    return String(value);
+}
+
+function asTrimmedText(value: unknown): string {
+    return asRawText(value).trim();
+}
+
 function isPopulatedManualEntry(entry: ManualEntryImportRefLike | null | undefined): entry is ManualEntryImportRefLike {
     if (!entry) return false;
     if (!entry.isPlaceholder) return true;
     const amount = Number(entry.amount) || 0;
-    const hasDescription = Boolean(entry.description && entry.description.trim() !== '');
+    const hasDescription = asTrimmedText(entry.description) !== '';
     return amount !== 0 || hasDescription;
 }
 
 export function getImportedProposalApprovalNo(entry: ManualEntryImportRefLike | null | undefined): string {
     if (!isPopulatedManualEntry(entry)) return '';
-    return typeof entry.sourceApprovalNo === 'string' ? entry.sourceApprovalNo.trim() : '';
+    return asTrimmedText(entry.sourceApprovalNo);
 }
 
 function getLinkedApprovalNoForDuplicateCheck(entry: ManualEntryImportRefLike): string {
-    if (typeof entry.sourceApprovalNo === 'string' && entry.sourceApprovalNo.trim() !== '') {
-        return entry.sourceApprovalNo.trim();
+    const sourceAppNo = asTrimmedText(entry.sourceApprovalNo);
+    if (sourceAppNo !== '') {
+        return sourceAppNo;
     }
-    if (typeof entry.approvalNo === 'string' && entry.approvalNo.trim() !== '') {
-        return entry.approvalNo.trim();
+    const appNo = asTrimmedText(entry.approvalNo);
+    if (appNo !== '') {
+        return appNo;
     }
     return '';
 }
@@ -92,16 +104,18 @@ export function computeImportedProposalSet(
 
     const proposalsById = new Map<string, BudgetTransaction[]>();
     for (const proposal of proposals) {
-        if (!proposal || !proposal.id) continue;
-        const list = proposalsById.get(proposal.id);
+        if (!proposal) continue;
+        const pid = asTrimmedText(proposal.id);
+        if (!pid) continue;
+        const list = proposalsById.get(pid);
         if (list) list.push(proposal);
-        else proposalsById.set(proposal.id, [proposal]);
+        else proposalsById.set(pid, [proposal]);
     }
 
     const unmatchedCountByApprovalNo = new Map<string, number>();
 
     for (const entry of populatedEntries) {
-        const sourceId = typeof entry.sourceProposalId === 'string' ? entry.sourceProposalId.trim() : '';
+        const sourceId = asTrimmedText(entry.sourceProposalId);
         if (sourceId && proposalsById.has(sourceId)) {
             for (const matched of proposalsById.get(sourceId)!) {
                 importedProposals.add(matched);
@@ -114,18 +128,51 @@ export function computeImportedProposalSet(
         }
     }
 
-    for (const proposal of proposals) {
-        if (!proposal || importedProposals.has(proposal)) continue;
-        const appNo = (proposal.approvalNo || '').trim();
-        if (!appNo) continue;
-        const remaining = unmatchedCountByApprovalNo.get(appNo) || 0;
-        if (remaining > 0) {
-            importedProposals.add(proposal);
-            unmatchedCountByApprovalNo.set(appNo, remaining - 1);
+    if (unmatchedCountByApprovalNo.size > 0) {
+        for (const proposal of proposals) {
+            if (!proposal || importedProposals.has(proposal)) continue;
+            const appNo = asTrimmedText(proposal.approvalNo);
+            if (!appNo) continue;
+            const remaining = unmatchedCountByApprovalNo.get(appNo) || 0;
+            if (remaining > 0) {
+                importedProposals.add(proposal);
+                unmatchedCountByApprovalNo.set(appNo, remaining - 1);
+            }
         }
     }
 
     return importedProposals;
+}
+
+const proposalSearchHaystackCache = new WeakMap<BudgetTransaction, { teamSig: string; haystack: string }>();
+
+function getProposalSearchHaystack(
+    proposal: BudgetTransaction,
+    configuredTeams: string[],
+    teamSig: string,
+    teamAliasesByLabel: Map<string, string[]>
+): string {
+    const cached = proposalSearchHaystackCache.get(proposal);
+    if (cached && cached.teamSig === teamSig) {
+        return cached.haystack;
+    }
+    const rawDept = asRawText(proposal.department);
+    const normalizedDept = normalizeDepartmentName(rawDept, configuredTeams);
+    const matchingTeams = normalizedDept ? (teamAliasesByLabel.get(normalizedDept) || []) : [];
+    const haystack = [
+        asRawText(proposal.approvalNo),
+        asRawText(proposal.description),
+        asRawText(proposal.date),
+        rawDept,
+        normalizedDept,
+        ...matchingTeams,
+        asRawText(proposal.budgetItem),
+        asRawText(proposal.vendor),
+    ]
+        .join('\n')
+        .toLowerCase();
+    proposalSearchHaystackCache.set(proposal, { teamSig, haystack });
+    return haystack;
 }
 
 export function filterProposalImportCandidates(
@@ -133,36 +180,54 @@ export function filterProposalImportCandidates(
     searchQuery: string = '',
     configuredTeams: ReadonlyArray<string> = []
 ): ProposalImportCandidate[] {
-    const query = searchQuery.trim().toLowerCase();
+    const query = asTrimmedText(searchQuery).toLowerCase();
     if (!query) {
         return [...candidates];
     }
 
+    const teamList = Array.isArray(configuredTeams) ? [...configuredTeams] : [];
+    const teamSig = teamList.join('\u0001');
     const teamAliasesByLabel = new Map<string, string[]>();
-    for (const team of configuredTeams) {
+    for (const team of teamList) {
         const label = shortTeamLabel(team);
         if (!label) continue;
         const list = teamAliasesByLabel.get(label);
-        if (list) list.push(team);
-        else teamAliasesByLabel.set(label, [team]);
+        if (list) list.push(asRawText(team));
+        else teamAliasesByLabel.set(label, [asRawText(team)]);
     }
 
-    return candidates.filter(({ proposal }) => {
-        const rawDept = proposal.department || '';
-        const normalizedDept = normalizeDepartmentName(rawDept, [...configuredTeams]);
-        const matchingTeams = normalizedDept ? (teamAliasesByLabel.get(normalizedDept) || []) : [];
-        const haystacks = [
-            proposal.approvalNo || '',
-            proposal.description || '',
-            proposal.date || '',
-            rawDept,
-            normalizedDept,
-            ...matchingTeams,
-            proposal.budgetItem || '',
-            proposal.vendor || '',
-        ];
-        return haystacks.some(value => value.toLowerCase().includes(query));
+    return candidates.filter(({ proposal }) =>
+        Boolean(proposal) &&
+        getProposalSearchHaystack(proposal, teamList, teamSig, teamAliasesByLabel).includes(query)
+    );
+}
+
+export function extractSortedProposals(
+    transactions: ReadonlyArray<BudgetTransaction>,
+    fallbackDocType: BudgetDocType = 'proposal'
+): BudgetTransaction[] {
+    const scopedProposals = (Array.isArray(transactions) ? transactions : []).filter((t): t is BudgetTransaction => {
+        if (!t || t.type === '수기입력') return false;
+        if (resolveTransactionDocType(t, fallbackDocType) !== 'proposal') return false;
+        return true;
     });
+
+    return [...scopedProposals].sort((a, b) =>
+        asRawText(b.date).localeCompare(asRawText(a.date)) ||
+        asRawText(b.approvalNo).localeCompare(asRawText(a.approvalNo)) ||
+        asRawText(a.id).localeCompare(asRawText(b.id))
+    );
+}
+
+export function buildProposalCandidatesFromSorted(
+    sortedProposals: ReadonlyArray<BudgetTransaction>,
+    existingEntries: ReadonlyArray<ManualEntryImportRefLike> = []
+): ProposalImportCandidate[] {
+    const importedSet = computeImportedProposalSet(sortedProposals, existingEntries);
+    return sortedProposals.map(proposal => ({
+        proposal,
+        alreadyImported: importedSet.has(proposal),
+    }));
 }
 
 export function buildProposalImportCandidates({
@@ -172,26 +237,10 @@ export function buildProposalImportCandidates({
     fallbackDocType = 'proposal',
     searchQuery = '',
 }: BuildProposalCandidatesParams): ProposalImportCandidate[] {
-    const scopedProposals = (Array.isArray(transactions) ? transactions : []).filter((t): t is BudgetTransaction => {
-        if (!t || t.type === '수기입력') return false;
-        if (resolveTransactionDocType(t, fallbackDocType) !== 'proposal') return false;
-        return true;
-    });
+    const sortedProposals = extractSortedProposals(transactions, fallbackDocType);
+    const sortedCandidates = buildProposalCandidatesFromSorted(sortedProposals, existingEntries);
 
-    const importedSet = computeImportedProposalSet(scopedProposals, existingEntries);
-
-    const sortedCandidates: ProposalImportCandidate[] = [...scopedProposals]
-        .sort((a, b) =>
-            (b.date || '').localeCompare(a.date || '') ||
-            (b.approvalNo || '').localeCompare(a.approvalNo || '') ||
-            (a.id || '').localeCompare(b.id || '')
-        )
-        .map(proposal => ({
-            proposal,
-            alreadyImported: importedSet.has(proposal),
-        }));
-
-    if (!searchQuery.trim()) {
+    if (!asTrimmedText(searchQuery)) {
         return sortedCandidates;
     }
 
@@ -203,8 +252,8 @@ export function createManualEntryFromProposal(
     writerName: string,
     id: string
 ): ImportableManualEntry {
-    const appNo = typeof proposal.approvalNo === 'string' ? proposal.approvalNo.trim() : '';
-    const rawDate = typeof proposal.date === 'string' ? proposal.date.trim() : '';
+    const appNo = asTrimmedText(proposal.approvalNo);
+    const rawDate = asTrimmedText(proposal.date);
     const resolvedDate = rawDate || (appNo ? parseApprovalDate(appNo) : '');
 
     return {
@@ -212,11 +261,11 @@ export function createManualEntryFromProposal(
         date: resolvedDate,
         writer: writerName,
         amount: Number(proposal.amount) || 0,
-        description: typeof proposal.description === 'string' ? proposal.description : String(proposal.description ?? ''),
+        description: asRawText(proposal.description),
         isPlaceholder: false,
         approvalNo: appNo,
         sourceApprovalNo: appNo,
-        sourceProposalId: proposal.id || undefined,
+        sourceProposalId: asTrimmedText(proposal.id) || undefined,
     };
 }
 
@@ -245,12 +294,32 @@ export function importProposalsIntoManualEntries<TEntry extends ImportableManual
     const workingExisting: ManualEntryImportRefLike[] = [...safeCurrent, ...otherEntries];
     const poolForCheck: BudgetTransaction[] = candidatePool && candidatePool.length > 0
         ? Array.from(new Set([...candidatePool, ...safeSelected]))
-        : safeSelected;
+        : Array.from(new Set(safeSelected));
+
+    const importedSet = computeImportedProposalSet(poolForCheck, workingExisting);
+    const proposalsById = new Map<string, BudgetTransaction[]>();
+    const proposalsByApprovalNo = new Map<string, BudgetTransaction[]>();
+    const approvalNoCursor = new Map<string, number>();
+
+    for (const item of poolForCheck) {
+        if (!item) continue;
+        const pid = asTrimmedText(item.id);
+        if (pid) {
+            const idBucket = proposalsById.get(pid);
+            if (idBucket) idBucket.push(item);
+            else proposalsById.set(pid, [item]);
+        }
+        const appNo = asTrimmedText(item.approvalNo);
+        if (appNo) {
+            const appBucket = proposalsByApprovalNo.get(appNo);
+            if (appBucket) appBucket.push(item);
+            else proposalsByApprovalNo.set(appNo, [item]);
+        }
+    }
 
     for (const proposal of safeSelected) {
         if (!proposal) continue;
-        const alreadyImported = computeImportedProposalSet(poolForCheck, workingExisting).has(proposal);
-        if (alreadyImported) {
+        if (importedSet.has(proposal)) {
             skippedProposals.push(proposal);
             continue;
         }
@@ -260,7 +329,28 @@ export function importProposalsIntoManualEntries<TEntry extends ImportableManual
             : `imported_${baseTimestamp}_${nextIndex}_${Math.random().toString(36).slice(2, 7)}`;
         const created = createManualEntryFromProposal(proposal, writerName, nextId);
         addedEntries.push(created);
-        workingExisting.push(created);
+
+        const sourceId = asTrimmedText(created.sourceProposalId);
+        if (sourceId && proposalsById.has(sourceId)) {
+            for (const matched of proposalsById.get(sourceId)!) {
+                importedSet.add(matched);
+            }
+        } else {
+            const linkedAppNo = getLinkedApprovalNoForDuplicateCheck(created);
+            if (linkedAppNo) {
+                const appBucket = proposalsByApprovalNo.get(linkedAppNo);
+                if (appBucket) {
+                    let cursor = approvalNoCursor.get(linkedAppNo) || 0;
+                    while (cursor < appBucket.length && importedSet.has(appBucket[cursor])) {
+                        cursor += 1;
+                    }
+                    if (cursor < appBucket.length) {
+                        importedSet.add(appBucket[cursor]);
+                        approvalNoCursor.set(linkedAppNo, cursor + 1);
+                    }
+                }
+            }
+        }
     }
 
     return {

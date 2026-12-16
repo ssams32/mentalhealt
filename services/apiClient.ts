@@ -523,9 +523,16 @@ class ApiClient {
         const body = expectedVersion !== undefined && plan.version === undefined ? { ...plan, version: expectedVersion } : plan;
         return this.request(`/budget/plans/${encodeURIComponent(key)}`, { method: 'PATCH', body: JSON.stringify(body) });
     }
-    async getBudgetTransactions(year?: number): Promise<any[]> {
-        const query = year !== undefined ? `?year=${encodeURIComponent(String(year))}` : '';
-        return this.request<any[]>(`/budget/transactions${query}`);
+    async getBudgetTransactions(
+        year?: number,
+        options?: { docType?: 'proposal' | 'resolution'; fallbackDocType?: 'proposal' | 'resolution' }
+    ): Promise<any[]> {
+        const params = new URLSearchParams();
+        if (year !== undefined) params.set('year', String(year));
+        if (options?.docType) params.set('docType', options.docType);
+        if (options?.fallbackDocType) params.set('fallbackDocType', options.fallbackDocType);
+        const query = params.toString();
+        return this.request<any[]>(`/budget/transactions${query ? `?${query}` : ''}`);
     }
     async getBudgetTransactionYears(): Promise<{ years: number[]; countsByYear?: Record<string, number> }> {
         return this.request<{ years: number[]; countsByYear?: Record<string, number> }>('/budget/transactions/years');

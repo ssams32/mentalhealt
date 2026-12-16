@@ -12,7 +12,12 @@ import { getBudgetDocLabels, isResolutionDocType, resolveItemExecution } from '.
 import { safeLocalStorage } from '../../utils/safeLocalStorage';
 import { todayKST } from '../../utils/date';
 import sampleBudgetHierarchy from './sampleBudgetHierarchy.json';
-import { matchManualEntriesToProposals, buildManualEntryFromProposal, isProposalEntered } from './proposalMatch';
+import {
+    createProposalMatchIndex,
+    matchManualEntriesWithIndex,
+    buildManualEntryFromProposal,
+    isProposalEntered,
+} from './proposalMatch';
 import type { ProposalMatchResult } from './proposalMatch';
 import {
     isSelectableManualEntry,
@@ -28,7 +33,8 @@ import {
 } from './manualEntrySelection';
 import type { ManualSelectionState, ManualDragSelectionSession } from './manualEntrySelection';
 import {
-    buildProposalImportCandidates,
+    buildProposalCandidatesFromSorted,
+    extractSortedProposals,
     filterProposalImportCandidates,
     getImportedProposalApprovalNo,
     importProposalsIntoManualEntries,
@@ -273,8 +279,8 @@ const HCard = ({ children, className = '', ...props }: { children: React.ReactNo
     </div>
 );
 
-const HButton = ({ onClick, children, variant = 'primary', className = '', title = '' }: any) => {
-    const baseStyle = "px-4 py-2 rounded-lg font-bold text-sm transition-all duration-200 flex items-center justify-center gap-2";
+const HButton = ({ onClick, children, variant = 'primary', className = '', title = '', disabled = false, type = 'button' }: any) => {
+    const baseStyle = "px-4 py-2 rounded-lg font-bold text-sm transition-all duration-200 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed";
     const variants = {
         primary: "bg-black text-white hover:bg-gray-800 shadow-md hover:shadow-lg",
         secondary: "bg-gray-100 text-gray-700 hover:bg-gray-200",
@@ -283,7 +289,7 @@ const HButton = ({ onClick, children, variant = 'primary', className = '', title
         danger: "bg-red-50 text-red-600 hover:bg-red-100"
     };
     return (
-        <button onClick={onClick} className={`${baseStyle} ${variants[variant as keyof typeof variants]} ${className}`} title={title}>
+        <button type={type} disabled={disabled} onClick={onClick} className={`${baseStyle} ${variants[variant as keyof typeof variants]} ${className}`} title={title}>
             {children}
         </button>
     );
@@ -418,9 +424,31 @@ function renderCrosscheckCell(match: ProposalMatchResult) {
     );
 }
 
-const proposalCandidateKey = (p: BudgetTransaction) => p.id || p.approvalNo;
+const proposalCandidateKey = (p: BudgetTransaction) => String(p?.id || p?.approvalNo || '');
 const EMPTY_BUDGET_TRANSACTIONS: BudgetTransaction[] = [];
 const EMPTY_MANUAL_ENTRIES: ManualEntry[] = [];
+const EMPTY_MATCH_RESULT: ProposalMatchResult = {
+    status: 'skipped',
+    badgeText: '-',
+    detailText: '',
+    matchedCount: 0,
+};
+
+function sanitizeManualEntry(raw: Partial<ManualEntry> | null | undefined, fallbackIndex: number, fallbackWriter: string): ManualEntry {
+    const rawId = raw?.id != null ? String(raw.id) : '';
+    return {
+        ...raw,
+        id: rawId || `manual_fallback_${fallbackIndex}`,
+        date: raw?.date != null ? String(raw.date) : '',
+        writer: raw?.writer != null ? String(raw.writer) : fallbackWriter,
+        amount: Number(raw?.amount) || 0,
+        description: raw?.description != null ? String(raw.description) : '',
+        isPlaceholder: Boolean(raw?.isPlaceholder),
+        approvalNo: raw?.approvalNo != null ? String(raw.approvalNo) : undefined,
+        sourceApprovalNo: raw?.sourceApprovalNo != null ? String(raw.sourceApprovalNo) : undefined,
+        sourceProposalId: raw?.sourceProposalId != null ? String(raw.sourceProposalId) : undefined,
+    };
+}
 
 interface ManualEntryTableRowProps {
     entry: ManualEntry;
@@ -518,7 +546,7 @@ const ManualEntryTableRow = React.memo(function ManualEntryTableRow({
             <td className="p-0 border-r border-gray-200 col-amount bg-gray-50/10">
                 <input
                     type="text"
-                    value={entry.amount === 0 ? '' : entry.amount.toLocaleString()}
+                    value={(Number(entry.amount) || 0) === 0 ? '' : (Number(entry.amount) || 0).toLocaleString()}
                     onChange={(e) => onFieldChange(entry.id, 'amount', parseAmount(e.target.value))}
                     onFocus={() => onCellFocus(entry.id, 'amount')}
                     placeholder="0"
@@ -570,6 +598,123 @@ const ManualEntryTableRow = React.memo(function ManualEntryTableRow({
     );
 });
 
+const PROPOSAL_VIRTUALIZE_THRESHOLD = 200;
+const PROPOSAL_ROW_HEIGHT = 64;
+const PROPOSAL_VIEWPORT_FALLBACK_HEIGHT = 560;
+const PROPOSAL_OVERSCAN = 10;
+
+const MANUAL_VIRTUALIZE_THRESHOLD = 250;
+const MANUAL_ROW_HEIGHT = 38;
+const MANUAL_VIEWPORT_FALLBACK_HEIGHT = 640;
+const MANUAL_OVERSCAN = 15;
+
+interface ProposalImportItemRowProps {
+    proposal: BudgetTransaction;
+    alreadyImported: boolean;
+    isChecked: boolean;
+    fixedHeight: boolean;
+    onToggleCandidate: (proposal: BudgetTransaction, alreadyImported: boolean) => void;
+}
+
+const ProposalImportItemRow = React.memo(function ProposalImportItemRow({
+    proposal,
+    alreadyImported,
+    isChecked,
+    fixedHeight,
+    onToggleCandidate,
+}: ProposalImportItemRowProps) {
+    const itemTestKey = String(proposal.approvalNo || proposal.id || '');
+    const rawDate = proposal.date != null ? String(proposal.date) : '';
+    const rawDept = proposal.department != null ? String(proposal.department) : '';
+    const rawApprovalNo = proposal.approvalNo != null ? String(proposal.approvalNo) : '';
+    const rawBudgetItem = proposal.budgetItem != null ? String(proposal.budgetItem) : '';
+    const rawDescription = proposal.description != null ? String(proposal.description) : '';
+
+    return (
+        <div
+            data-testid={`proposal-import-item-${itemTestKey}`}
+            data-proposal-id={proposal.id}
+            data-already-imported={alreadyImported ? 'true' : 'false'}
+            onClick={() => onToggleCandidate(proposal, alreadyImported)}
+            className={`px-3.5 py-2.5 flex items-start gap-2.5 transition-colors ${
+                fixedHeight ? 'h-[64px] border-b border-slate-100 overflow-hidden' : ''
+            } ${
+                alreadyImported
+                    ? 'bg-slate-50/90 opacity-65 cursor-not-allowed'
+                    : isChecked
+                        ? 'bg-indigo-50/70 hover:bg-indigo-50 cursor-pointer'
+                        : 'bg-white hover:bg-slate-50 cursor-pointer'
+            }`}
+        >
+            <button
+                type="button"
+                role="checkbox"
+                aria-label={`${rawApprovalNo || rawDescription} 선택`}
+                aria-checked={isChecked}
+                disabled={alreadyImported}
+                onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleCandidate(proposal, alreadyImported);
+                }}
+                className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                    alreadyImported
+                        ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed'
+                        : isChecked
+                            ? 'bg-indigo-600 border-indigo-600 text-white'
+                            : 'bg-white border-slate-300 hover:border-indigo-500'
+                }`}
+            >
+                {isChecked && <Check size={11} strokeWidth={3} />}
+            </button>
+
+            <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                    <div className={`flex items-center gap-1.5 min-w-0 ${fixedHeight ? 'flex-nowrap overflow-hidden' : 'flex-wrap'}`}>
+                        <span className="text-[11px] font-mono font-bold text-slate-500 shrink-0">
+                            {rawDate || '-'}
+                        </span>
+                        {rawDept && (
+                            <span
+                                data-testid={`proposal-import-dept-${itemTestKey}`}
+                                className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-100 text-[10px] font-bold text-indigo-700 whitespace-nowrap shrink-0"
+                            >
+                                {rawDept}
+                            </span>
+                        )}
+                        {rawApprovalNo && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-mono font-bold text-slate-800 whitespace-nowrap shrink-0">
+                                {rawApprovalNo}
+                            </span>
+                        )}
+                        {rawBudgetItem && (
+                            <span className="text-[10px] font-bold text-slate-400 truncate max-w-[110px]" title={rawBudgetItem}>
+                                {rawBudgetItem}
+                            </span>
+                        )}
+                    </div>
+                    <span className="text-xs font-mono tabular-nums font-black text-slate-900 shrink-0">
+                        {(Number(proposal.amount) || 0).toLocaleString()}원
+                    </span>
+                </div>
+
+                <div className="mt-1 flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-slate-700 truncate" title={rawDescription}>
+                        {rawDescription || '(적요 없음)'}
+                    </p>
+                    {alreadyImported && (
+                        <span
+                            data-testid={`proposal-already-imported-${itemTestKey}`}
+                            className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-200/90 text-slate-600 text-[10px] font-black whitespace-nowrap shrink-0"
+                        >
+                            이미 가져옴
+                        </span>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+});
+
 interface ProposalImportPanelProps {
     allCandidatesCount: number;
     availableCandidatesCount: number;
@@ -603,6 +748,42 @@ const ProposalImportPanel = React.memo(function ProposalImportPanel({
     onToggleCandidate,
     onConfirmImport,
 }: ProposalImportPanelProps) {
+    const listRef = useRef<HTMLDivElement | null>(null);
+    const [listScrollTop, setListScrollTop] = useState(0);
+    const [listViewportHeight, setListViewportHeight] = useState(PROPOSAL_VIEWPORT_FALLBACK_HEIGHT);
+
+    useEffect(() => {
+        setListScrollTop(0);
+        if (listRef.current) {
+            listRef.current.scrollTop = 0;
+            if (listRef.current.clientHeight > 0) {
+                setListViewportHeight(listRef.current.clientHeight);
+            }
+        }
+    }, [importSearchTerm]);
+
+    useEffect(() => {
+        if (listRef.current && listRef.current.clientHeight > 0) {
+            setListViewportHeight(listRef.current.clientHeight);
+        }
+    }, []);
+
+    const isVirtualized = visibleCandidates.length > PROPOSAL_VIRTUALIZE_THRESHOLD;
+    const startIndex = isVirtualized
+        ? Math.max(0, Math.floor(listScrollTop / PROPOSAL_ROW_HEIGHT) - PROPOSAL_OVERSCAN)
+        : 0;
+    const endIndex = isVirtualized
+        ? Math.min(
+            visibleCandidates.length,
+            Math.ceil((listScrollTop + listViewportHeight) / PROPOSAL_ROW_HEIGHT) + PROPOSAL_OVERSCAN
+        )
+        : visibleCandidates.length;
+    const renderedCandidates = isVirtualized
+        ? visibleCandidates.slice(startIndex, endIndex)
+        : visibleCandidates;
+    const topSpacerHeight = isVirtualized ? startIndex * PROPOSAL_ROW_HEIGHT : 0;
+    const bottomSpacerHeight = isVirtualized ? Math.max(0, (visibleCandidates.length - endIndex) * PROPOSAL_ROW_HEIGHT) : 0;
+
     return (
         <aside
             data-testid="proposal-import-panel"
@@ -687,96 +868,33 @@ const ProposalImportPanel = React.memo(function ProposalImportPanel({
             </div>
 
             <div
+                ref={listRef}
                 data-testid="proposal-import-list"
-                className="flex-1 overflow-y-auto divide-y divide-slate-100 custom-scrollbar"
+                onScroll={(e) => {
+                    const el = e.currentTarget;
+                    setListScrollTop(el.scrollTop);
+                    if (el.clientHeight > 0 && el.clientHeight !== listViewportHeight) {
+                        setListViewportHeight(el.clientHeight);
+                    }
+                }}
+                className={`flex-1 overflow-y-auto custom-scrollbar ${isVirtualized ? '' : 'divide-y divide-slate-100'}`}
             >
-                {visibleCandidates.map(({ proposal, alreadyImported }) => {
+                {topSpacerHeight > 0 && <div style={{ height: topSpacerHeight }} aria-hidden="true" />}
+                {renderedCandidates.map(({ proposal, alreadyImported }, idx) => {
                     const candidateKey = proposalCandidateKey(proposal);
                     const isChecked = !alreadyImported && selectedProposalIds.has(candidateKey);
-                    const itemTestKey = proposal.approvalNo || proposal.id;
                     return (
-                        <div
-                            key={candidateKey}
-                            data-testid={`proposal-import-item-${itemTestKey}`}
-                            data-proposal-id={proposal.id}
-                            data-already-imported={alreadyImported ? 'true' : 'false'}
-                            onClick={() => onToggleCandidate(proposal, alreadyImported)}
-                            className={`px-3.5 py-2.5 flex items-start gap-2.5 transition-colors ${
-                                alreadyImported
-                                    ? 'bg-slate-50/90 opacity-65 cursor-not-allowed'
-                                    : isChecked
-                                        ? 'bg-indigo-50/70 hover:bg-indigo-50 cursor-pointer'
-                                        : 'bg-white hover:bg-slate-50 cursor-pointer'
-                            }`}
-                        >
-                            <button
-                                type="button"
-                                role="checkbox"
-                                aria-label={`${proposal.approvalNo || proposal.description} 선택`}
-                                aria-checked={isChecked}
-                                disabled={alreadyImported}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    onToggleCandidate(proposal, alreadyImported);
-                                }}
-                                className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
-                                    alreadyImported
-                                        ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed'
-                                        : isChecked
-                                            ? 'bg-indigo-600 border-indigo-600 text-white'
-                                            : 'bg-white border-slate-300 hover:border-indigo-500'
-                                }`}
-                            >
-                                {isChecked && <Check size={11} strokeWidth={3} />}
-                            </button>
-
-                            <div className="flex-1 min-w-0">
-                                <div className="flex items-center justify-between gap-2">
-                                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                                        <span className="text-[11px] font-mono font-bold text-slate-500">
-                                            {proposal.date || '-'}
-                                        </span>
-                                        {proposal.department && (
-                                            <span
-                                                data-testid={`proposal-import-dept-${itemTestKey}`}
-                                                className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-100 text-[10px] font-bold text-indigo-700 whitespace-nowrap"
-                                            >
-                                                {proposal.department}
-                                            </span>
-                                        )}
-                                        {proposal.approvalNo && (
-                                            <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-mono font-bold text-slate-800">
-                                                {proposal.approvalNo}
-                                            </span>
-                                        )}
-                                        {proposal.budgetItem && (
-                                            <span className="text-[10px] font-bold text-slate-400 truncate max-w-[110px]" title={proposal.budgetItem}>
-                                                {proposal.budgetItem}
-                                            </span>
-                                        )}
-                                    </div>
-                                    <span className="text-xs font-mono tabular-nums font-black text-slate-900 shrink-0">
-                                        {(Number(proposal.amount) || 0).toLocaleString()}원
-                                    </span>
-                                </div>
-
-                                <div className="mt-1 flex items-center justify-between gap-2">
-                                    <p className="text-xs font-medium text-slate-700 truncate" title={proposal.description}>
-                                        {proposal.description || '(적요 없음)'}
-                                    </p>
-                                    {alreadyImported && (
-                                        <span
-                                            data-testid={`proposal-already-imported-${itemTestKey}`}
-                                            className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-200/90 text-slate-600 text-[10px] font-black whitespace-nowrap shrink-0"
-                                        >
-                                            이미 가져옴
-                                        </span>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
+                        <ProposalImportItemRow
+                            key={candidateKey || `proposal_row_${startIndex + idx}`}
+                            proposal={proposal}
+                            alreadyImported={alreadyImported}
+                            isChecked={isChecked}
+                            fixedHeight={isVirtualized}
+                            onToggleCandidate={onToggleCandidate}
+                        />
                     );
                 })}
+                {bottomSpacerHeight > 0 && <div style={{ height: bottomSpacerHeight }} aria-hidden="true" />}
 
                 {allCandidatesCount === 0 && (
                     <div className="p-8 text-center">
@@ -852,10 +970,11 @@ export function ManualEntryModal({
     const effectiveResolutionTransactions = resolutionTransactions ?? EMPTY_BUDGET_TRANSACTIONS;
     const [localEntries, setLocalEntries] = useState<ManualEntry[]>(() => {
         if (!isOpen) return [];
-        const populated = entries
-            .map(e => ({ ...e }))
-            .filter(e => !e.isPlaceholder || (e.amount !== 0 || (e.description || '').trim() !== ''));
-        const sorted = [...populated].sort((a, b) => b.date.localeCompare(a.date));
+        const safeInput = Array.isArray(entries) ? entries : [];
+        const populated = safeInput
+            .map((e, idx) => sanitizeManualEntry(e, idx, currentUser.name))
+            .filter(e => !e.isPlaceholder || (e.amount !== 0 || e.description.trim() !== ''));
+        const sorted = [...populated].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
         const placeholders = Array.from({ length: 5 }).map((_, i) => ({
             id: `empty_init_${i}`,
             date: todayKST(),
@@ -868,6 +987,7 @@ export function ManualEntryModal({
     });
     const [selectionState, setSelectionState] = useState<ManualSelectionState>(() => createEmptyManualSelection());
     const [isImportOpen, setIsImportOpen] = useState<boolean>(initialImportOpen);
+    const importOpenedAtRef = useRef<number>(0);
     const [importSearchTerm, setImportSearchTerm] = useState('');
     const [selectedProposalIds, setSelectedProposalIds] = useState<Set<string>>(() => new Set());
     const [sessionImportedIds, setSessionImportedIds] = useState<Set<string>>(() => new Set());
@@ -875,6 +995,7 @@ export function ManualEntryModal({
     const [isAutoSaving, setIsAutoSaving] = useState(false);
     const [lastSaved, setLastSaved] = useState<Date | null>(null);
     const autoSaveTimerRef = useRef<NodeJS.Timeout | null>(null);
+    const inFlightSaveRef = useRef<Promise<void> | null>(null);
     const isCancelledRef = useRef(false);
     const baselineSerializedRef = useRef<string>('[]');
     const latestEntriesRef = useRef(localEntries);
@@ -883,7 +1004,7 @@ export function ManualEntryModal({
     const serializeEntriesForDirtyCheck = (list: ManualEntry[]) =>
         JSON.stringify(
             list
-                .filter(e => !e.isPlaceholder || e.amount !== 0 || (e.description || '').trim() !== '')
+                .filter(e => !e.isPlaceholder || (Number(e.amount) || 0) !== 0 || (e.description || '').trim() !== '')
                 .map(e => ({
                     id: e.id,
                     date: e.date || '',
@@ -899,11 +1020,24 @@ export function ManualEntryModal({
     const [searchTerm, setSearchTerm] = useState('');
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
+    const manualScrollRef = useRef<HTMLDivElement | null>(null);
+    const [manualScrollTop, setManualScrollTop] = useState(0);
+    const [manualViewportHeight, setManualViewportHeight] = useState(MANUAL_VIEWPORT_FALLBACK_HEIGHT);
     const focusedCellRef = useRef<{ id: string; field: keyof ManualEntry } | null>(null);
 
+    useEffect(() => {
+        setManualScrollTop(0);
+        if (manualScrollRef.current) {
+            manualScrollRef.current.scrollTop = 0;
+        }
+    }, [searchTerm, startDate, endDate]);
+
     const padEntries = useCallback((rawEntries: ManualEntry[]) => {
-        const populated = rawEntries.filter(e => !e.isPlaceholder || (e.amount !== 0 || (e.description || '').trim() !== ''));
-        const sorted = [...populated].sort((a, b) => b.date.localeCompare(a.date));
+        const safeInput = Array.isArray(rawEntries) ? rawEntries : [];
+        const populated = safeInput
+            .map((e, idx) => sanitizeManualEntry(e, idx, currentUser.name))
+            .filter(e => !e.isPlaceholder || (e.amount !== 0 || e.description.trim() !== ''));
+        const sorted = [...populated].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
         const placeholders = Array.from({ length: 5 }).map((_, i) => ({
             id: `empty_${Date.now()}_${i}`,
             date: todayKST(),
@@ -918,7 +1052,7 @@ export function ManualEntryModal({
     const handleChange = useCallback((id: string, field: keyof ManualEntry, value: string | number) => {
         setLocalEntries(prev => {
             const next = prev.map(e => e.id === id ? { ...e, [field]: value, isPlaceholder: false } : e);
-            const emptyCount = next.filter(e => e.isPlaceholder && e.amount === 0 && e.description.trim() === '').length;
+            const emptyCount = next.filter(e => e.isPlaceholder && (Number(e.amount) || 0) === 0 && (e.description || '').trim() === '').length;
             if (emptyCount < 5) {
                 const needed = 5 - emptyCount;
                 const newOnes = Array.from({ length: needed }).map((_, i) => ({
@@ -939,7 +1073,7 @@ export function ManualEntryModal({
                 const blanksToRemove = emptyCount - 5;
                 for (let i = 0; i < next.length; i++) {
                     const item = next[i];
-                    if (item.isPlaceholder && item.amount === 0 && item.description.trim() === '' && blanksRemoved < blanksToRemove) {
+                    if (item.isPlaceholder && (Number(item.amount) || 0) === 0 && (item.description || '').trim() === '' && blanksRemoved < blanksToRemove) {
                         blanksRemoved++;
                         continue;
                     }
@@ -1013,7 +1147,7 @@ export function ManualEntryModal({
 
         if (newEntries.length > 0) {
             e.preventDefault();
-            const existingData = localEntries.filter(ent => !ent.isPlaceholder || (ent.amount !== 0 || ent.description !== ''));
+            const existingData = localEntries.filter(ent => !ent.isPlaceholder || ((Number(ent.amount) || 0) !== 0 || (ent.description || '') !== ''));
             const merged = [...newEntries, ...existingData];
             const padded = padEntries(merged);
             latestEntriesRef.current = padded;
@@ -1025,7 +1159,7 @@ export function ManualEntryModal({
 
     useEffect(() => {
         if (isOpen && !initialLoadDone.current) {
-            const padded = padEntries(entries.map(e => ({ ...e })));
+            const padded = padEntries(entries);
             latestEntriesRef.current = padded;
             setLocalEntries(padded);
             setSelectionState(createEmptyManualSelection());
@@ -1088,14 +1222,32 @@ export function ManualEntryModal({
             clearTimeout(autoSaveTimerRef.current);
             autoSaveTimerRef.current = null;
         }
+        if (inFlightSaveRef.current) {
+            if (silent) return;
+            setIsSavingLocal(true);
+            try {
+                await inFlightSaveRef.current;
+            } catch {}
+            if (serializeEntriesForDirtyCheck(latestEntriesRef.current) === baselineSerializedRef.current) {
+                setIsSavingLocal(false);
+                setSessionImportedIds(new Set());
+                onClose();
+                return;
+            }
+        }
         if (!silent) setIsSavingLocal(true);
         else setIsAutoSaving(true);
 
-        try {
+        const saveTask = (async () => {
             const snapshot = latestEntriesRef.current;
             await onSave(snapshot);
             baselineSerializedRef.current = serializeEntriesForDirtyCheck(snapshot);
             setLastSaved(new Date());
+        })();
+        inFlightSaveRef.current = saveTask;
+
+        try {
+            await saveTask;
             if (!silent) {
                 setSessionImportedIds(new Set());
                 onClose();
@@ -1104,6 +1256,9 @@ export function ManualEntryModal({
             console.error('Save failed:', error);
             if (!silent) alert('저장에 실패했습니다. 다시 시도해 주세요.');
         } finally {
+            if (inFlightSaveRef.current === saveTask) {
+                inFlightSaveRef.current = null;
+            }
             setIsSavingLocal(false);
             setIsAutoSaving(false);
         }
@@ -1170,50 +1325,53 @@ export function ManualEntryModal({
     const filteredEntries = useMemo(() => {
         return localEntries
             .filter(entry => {
+                const descText = entry.description || '';
+                const dateText = entry.date || '';
+                const numAmt = Number(entry.amount) || 0;
                 if (entry.isPlaceholder && !searchTerm && !startDate && !endDate) return true;
                 if (entry.isPlaceholder && (searchTerm || startDate || endDate)) {
-                    const hasData = (entry.amount !== 0 || entry.description !== '');
+                    const hasData = (numAmt !== 0 || descText !== '');
                     if (!hasData) return false;
                 }
 
-                if (startDate && entry.date < startDate) return false;
-                if (endDate && entry.date > endDate) return false;
+                if (startDate && dateText < startDate) return false;
+                if (endDate && dateText > endDate) return false;
 
                 if (searchTerm) {
                     const term = searchTerm.toLowerCase();
                     const writer = (entry.writer || '').toLowerCase();
-                    const desc = (entry.description || '').toLowerCase();
+                    const desc = descText.toLowerCase();
                     const sourceNo = (entry.sourceApprovalNo || '').toLowerCase();
                     return writer.includes(term) || desc.includes(term) || sourceNo.includes(term);
                 }
                 return true;
             })
             .sort((a, b) => {
-                const aIsBlank = a.isPlaceholder && !a.description && a.amount === 0;
-                const bIsBlank = b.isPlaceholder && !b.description && b.amount === 0;
+                const aIsBlank = Boolean(a.isPlaceholder && !(a.description || '') && (Number(a.amount) || 0) === 0);
+                const bIsBlank = Boolean(b.isPlaceholder && !(b.description || '') && (Number(b.amount) || 0) === 0);
 
                 if (aIsBlank && !bIsBlank) return -1;
                 if (!aIsBlank && bIsBlank) return 1;
 
-                return b.date.localeCompare(a.date);
+                return (b.date || '').localeCompare(a.date || '');
             });
     }, [localEntries, startDate, endDate, searchTerm]);
 
     const configuredTeams = configuredTeamsProp ?? getTeams();
 
     const allExistingImportRefs = useMemo(
-        () => [...localEntries, ...otherYearEntries],
+        () => [...localEntries, ...(Array.isArray(otherYearEntries) ? otherYearEntries.filter(Boolean) : [])],
         [localEntries, otherYearEntries]
     );
 
+    const sortedProposalPool = useMemo(
+        () => extractSortedProposals(effectiveProposalTransactions, fallbackDocType),
+        [effectiveProposalTransactions, fallbackDocType]
+    );
+
     const allProposalCandidates = useMemo(
-        () => buildProposalImportCandidates({
-            transactions: effectiveProposalTransactions,
-            existingEntries: allExistingImportRefs,
-            configuredTeams,
-            fallbackDocType,
-        }),
-        [effectiveProposalTransactions, allExistingImportRefs, configuredTeams, fallbackDocType]
+        () => buildProposalCandidatesFromSorted(sortedProposalPool, allExistingImportRefs),
+        [sortedProposalPool, allExistingImportRefs]
     );
 
     const visibleProposalCandidates = useMemo(
@@ -1282,7 +1440,7 @@ export function ManualEntryModal({
             selectedProposals: selectedImportProposals,
             writerName: currentUser.name,
             otherEntries: otherYearEntries,
-            candidatePool: allProposalCandidates.map(c => c.proposal),
+            candidatePool: sortedProposalPool,
         });
         if (result.addedEntries.length > 0) {
             const padded = padEntries(result.entries as ManualEntry[]);
@@ -1297,7 +1455,7 @@ export function ManualEntryModal({
             });
         }
         setSelectedProposalIds(new Set());
-    }, [selectedImportProposals, localEntries, currentUser.name, otherYearEntries, allProposalCandidates, padEntries]);
+    }, [selectedImportProposals, localEntries, currentUser.name, otherYearEntries, sortedProposalPool, padEntries]);
 
     const undoableImportedIds = useMemo(() => {
         if (sessionImportedIds.size === 0) return new Set<string>();
@@ -1321,21 +1479,42 @@ export function ManualEntryModal({
         setSessionImportedIds(new Set());
     }, [localEntries, undoableImportedIds, padEntries]);
 
+    const handleToggleImportPanel = useCallback(() => {
+        setIsImportOpen(prev => {
+            if (!prev) {
+                importOpenedAtRef.current = Date.now();
+                return true;
+            }
+            if (Date.now() - importOpenedAtRef.current < 400) {
+                return true;
+            }
+            return false;
+        });
+    }, []);
+
     const handleCloseImportPanel = useCallback(() => {
+        importOpenedAtRef.current = 0;
         setIsImportOpen(false);
     }, []);
 
-    const resolutionMatchByEntryId = useMemo(() => {
-        const results = matchManualEntriesToProposals(
-            localEntries,
+    const resolutionMatchIndex = useMemo(
+        () => createProposalMatchIndex(
             effectiveResolutionTransactions,
             budgetItem,
             department,
-            configuredTeams,
+            configuredTeams
+        ),
+        [effectiveResolutionTransactions, budgetItem, department, configuredTeams]
+    );
+
+    const resolutionMatchByEntryId = useMemo(() => {
+        const results = matchManualEntriesWithIndex(
+            localEntries,
+            resolutionMatchIndex,
             '결의 없음'
         );
         return new Map(localEntries.map((entry, i) => [entry.id, results[i]]));
-    }, [localEntries, effectiveResolutionTransactions, budgetItem, department, configuredTeams]);
+    }, [localEntries, resolutionMatchIndex]);
 
     const totalAmount = useMemo(
         () => filteredEntries.reduce((sum, e) => sum + (Number(e.amount) || 0), 0),
@@ -1617,7 +1796,7 @@ export function ManualEntryModal({
                                     <button
                                         type="button"
                                         data-testid="open-proposal-import"
-                                        onClick={() => setIsImportOpen(prev => !prev)}
+                                        onClick={handleToggleImportPanel}
                                         className={`h-11 px-4 rounded-lg font-bold text-sm md:text-base transition-all duration-200 flex items-center justify-center gap-2 border ${
                                             isImportOpen
                                                 ? 'bg-indigo-600 text-white border-indigo-600 shadow-md hover:bg-indigo-700'
@@ -1681,7 +1860,17 @@ export function ManualEntryModal({
 
                     <div className="px-5 pb-4 flex-1 flex flex-col xl:flex-row gap-4 overflow-hidden min-h-0">
                         <div className="flex-1 min-w-0 flex flex-col overflow-hidden min-h-0">
-                            <div className="bg-white rounded-xl shadow-sm border border-gray-200 manual-budget-table-scroll custom-scrollbar">
+                            <div
+                                ref={manualScrollRef}
+                                onScroll={(e) => {
+                                    const el = e.currentTarget;
+                                    setManualScrollTop(el.scrollTop);
+                                    if (el.clientHeight > 0 && el.clientHeight !== manualViewportHeight) {
+                                        setManualViewportHeight(el.clientHeight);
+                                    }
+                                }}
+                                className="bg-white rounded-xl shadow-sm border border-gray-200 manual-budget-table-scroll custom-scrollbar"
+                            >
                                 <table className="w-full text-[11px] md:text-xs text-left border-collapse relative" onPaste={handlePaste}>
                                     <thead className="bg-gray-100 text-gray-600 font-black border-b border-gray-200 sticky top-0 z-10 transition-colors">
                                         <tr>
@@ -1718,29 +1907,63 @@ export function ManualEntryModal({
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-gray-200">
-                                        {filteredEntries.map(entry => {
-                                            const resolutionMatch = resolutionMatchByEntryId.get(entry.id)!;
-                                            const selectable = visibleSelectableIndex.amountById.has(entry.id);
-                                            const isSelected = selectable && selectionState.selectedIds.has(entry.id);
+                                        {(() => {
+                                            const isManualVirtualized = filteredEntries.length > MANUAL_VIRTUALIZE_THRESHOLD;
+                                            const mStart = isManualVirtualized
+                                                ? Math.max(0, Math.floor(manualScrollTop / MANUAL_ROW_HEIGHT) - MANUAL_OVERSCAN)
+                                                : 0;
+                                            const mEnd = isManualVirtualized
+                                                ? Math.min(
+                                                    filteredEntries.length,
+                                                    Math.ceil((manualScrollTop + manualViewportHeight) / MANUAL_ROW_HEIGHT) + MANUAL_OVERSCAN
+                                                )
+                                                : filteredEntries.length;
+                                            const visibleSlice = isManualVirtualized
+                                                ? filteredEntries.slice(mStart, mEnd)
+                                                : filteredEntries;
+                                            const mTopHeight = isManualVirtualized ? mStart * MANUAL_ROW_HEIGHT : 0;
+                                            const mBottomHeight = isManualVirtualized
+                                                ? Math.max(0, (filteredEntries.length - mEnd) * MANUAL_ROW_HEIGHT)
+                                                : 0;
 
                                             return (
-                                                <ManualEntryTableRow
-                                                    key={entry.id}
-                                                    entry={entry}
-                                                    resolutionMatch={resolutionMatch}
-                                                    selectable={selectable}
-                                                    isSelected={isSelected}
-                                                    onFieldChange={handleChange}
-                                                    onCellFocus={handleCellFocus}
-                                                    onDelete={handleDelete}
-                                                    onRowMouseDown={handleRowMouseDown}
-                                                    onRowMouseEnter={handleRowMouseEnter}
-                                                    onRowClick={handleRowClick}
-                                                    onCheckboxMouseDown={handleCheckboxMouseDown}
-                                                    onCheckboxClick={handleCheckboxCellClick}
-                                                />
+                                                <>
+                                                    {mTopHeight > 0 && (
+                                                        <tr aria-hidden="true">
+                                                            <td colSpan={7} style={{ height: mTopHeight, padding: 0, border: 'none' }} />
+                                                        </tr>
+                                                    )}
+                                                    {visibleSlice.map(entry => {
+                                                        const resolutionMatch = resolutionMatchByEntryId.get(entry.id) || EMPTY_MATCH_RESULT;
+                                                        const selectable = visibleSelectableIndex.amountById.has(entry.id);
+                                                        const isSelected = selectable && selectionState.selectedIds.has(entry.id);
+
+                                                        return (
+                                                            <ManualEntryTableRow
+                                                                key={entry.id}
+                                                                entry={entry}
+                                                                resolutionMatch={resolutionMatch}
+                                                                selectable={selectable}
+                                                                isSelected={isSelected}
+                                                                onFieldChange={handleChange}
+                                                                onCellFocus={handleCellFocus}
+                                                                onDelete={handleDelete}
+                                                                onRowMouseDown={handleRowMouseDown}
+                                                                onRowMouseEnter={handleRowMouseEnter}
+                                                                onRowClick={handleRowClick}
+                                                                onCheckboxMouseDown={handleCheckboxMouseDown}
+                                                                onCheckboxClick={handleCheckboxCellClick}
+                                                            />
+                                                        );
+                                                    })}
+                                                    {mBottomHeight > 0 && (
+                                                        <tr aria-hidden="true">
+                                                            <td colSpan={7} style={{ height: mBottomHeight, padding: 0, border: 'none' }} />
+                                                        </tr>
+                                                    )}
+                                                </>
                                             );
-                                        })}
+                                        })()}
                                         {filteredEntries.length === 0 && (
                                             <tr>
                                                 <td colSpan={7} className="p-12 text-center text-gray-300 bg-white">
@@ -2004,6 +2227,24 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         return null;
     };
 
+    const [extraProposalsByYear, setExtraProposalsByYear] = useState<Map<number, BudgetTransaction[]>>(() => new Map());
+    const extraProposalInFlightRef = useRef<Set<number>>(new Set());
+    const localStorageTxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const scheduleTransactionsLocalStorageSync = useCallback((nextTransactions: BudgetTransaction[], nextLoadedYears: Set<number>) => {
+        if (localStorageTxTimerRef.current) {
+            clearTimeout(localStorageTxTimerRef.current);
+        }
+        localStorageTxTimerRef.current = setTimeout(() => {
+            localStorageTxTimerRef.current = null;
+            if (nextTransactions.length > 0) {
+                safeLocalStorage.setItem('budget_transactions', JSON.stringify(nextTransactions));
+            } else if (computeUnloadedTransactionCount(serverTransactionCountsRef.current, nextLoadedYears) === 0) {
+                safeLocalStorage.removeItem('budget_transactions');
+            }
+        }, 250);
+    }, []);
+
     const yearCacheRef = useRef<BudgetYearCacheController | null>(null);
     if (!yearCacheRef.current) {
         yearCacheRef.current = createBudgetYearCache({
@@ -2013,11 +2254,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 loadedYearsRef.current = nextLoadedYears;
                 setLoadedYears(nextLoadedYears);
                 setTransactions(nextTransactions);
-                if (nextTransactions.length > 0) {
-                    safeLocalStorage.setItem('budget_transactions', JSON.stringify(nextTransactions));
-                } else if (computeUnloadedTransactionCount(serverTransactionCountsRef.current, nextLoadedYears) === 0) {
-                    safeLocalStorage.removeItem('budget_transactions');
-                }
+                scheduleTransactionsLocalStorageSync(nextTransactions, nextLoadedYears);
             },
         });
     }
@@ -2034,6 +2271,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         mountedRef.current = true;
         return () => {
             mountedRef.current = false;
+            if (localStorageTxTimerRef.current) {
+                clearTimeout(localStorageTxTimerRef.current);
+                localStorageTxTimerRef.current = null;
+            }
         };
     }, []);
 
@@ -3210,9 +3451,16 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
     const handleManualEntrySave = async (entries: ManualEntry[]) => {
         if (!modalState) return;
-        // MUST strip placeholders before saving to prevent row bloat and preserve correct count
-        const cleanEntries = entries.filter(e => !e.isPlaceholder || (e.amount !== 0 || e.description.trim() !== ''));
-        await saveBudgetPlan(selectedYear, modalState.department, modalState.budgetItem, 'manualEntries', cleanEntries, modalState.seedAmount);
+        const cleanEntries = entries.filter(e => !e.isPlaceholder || ((Number(e.amount) || 0) !== 0 || (e.description || '').trim() !== ''));
+        await saveBudgetPlan(
+            selectedYear,
+            modalState.department,
+            modalState.budgetItem,
+            'manualEntries',
+            cleanEntries,
+            modalState.seedAmount,
+            { skipDelay: true }
+        );
     };
 
     const sameCellProposalKey = (t: BudgetTransaction) =>
@@ -3220,11 +3468,13 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
     const proposalsBySameCell = useMemo(() => {
         const map = new Map<string, BudgetTransaction[]>();
-        transactions.forEach(t => {
-            if (t.type === '수기입력' || resolveTransactionDocType(t, budgetDocType) !== 'proposal') return;
+        for (const t of transactions) {
+            if (!t || t.type === '수기입력' || resolveTransactionDocType(t, budgetDocType) !== 'proposal') continue;
             const key = sameCellProposalKey(t);
-            map.set(key, [...(map.get(key) || []), t]);
-        });
+            const bucket = map.get(key);
+            if (bucket) bucket.push(t);
+            else map.set(key, [t]);
+        }
         return map;
     }, [transactions, budgetDocType]);
 
@@ -3423,13 +3673,40 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         () => availableYears(transactions, budgetPlans, unloadedServerYears),
         [transactions, budgetPlans, unloadedServerYears],
     );
-    const yearTransactions = useMemo(() => transactions.filter(t => getTransactionYear(t) === selectedYear), [transactions, selectedYear]);
-    const allProposalTransactions = useMemo(
-        () => transactions.filter(t => t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'proposal'),
-        [transactions, budgetDocType]
-    );
+    const prevYearTxCacheRef = useRef<{ year: number; list: BudgetTransaction[] }>({
+        year: selectedYear,
+        list: EMPTY_BUDGET_TRANSACTIONS,
+    });
+    const yearTransactions = useMemo(() => {
+        const nextList = transactions.filter(t => getTransactionYear(t) === selectedYear);
+        const prev = prevYearTxCacheRef.current;
+        if (
+            prev.year === selectedYear &&
+            prev.list.length === nextList.length &&
+            nextList.every((item, idx) => item === prev.list[idx])
+        ) {
+            return prev.list;
+        }
+        prevYearTxCacheRef.current = { year: selectedYear, list: nextList };
+        return nextList;
+    }, [transactions, selectedYear]);
+
+    const allProposalTransactions = useMemo(() => {
+        const loadedProposals = transactions.filter(
+            t => t && t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'proposal'
+        );
+        if (extraProposalsByYear.size === 0) return loadedProposals;
+        const unloadedProposals: BudgetTransaction[] = [];
+        for (const [yr, list] of extraProposalsByYear.entries()) {
+            if (!loadedYears.has(yr) && Array.isArray(list) && list.length > 0) {
+                unloadedProposals.push(...list);
+            }
+        }
+        return unloadedProposals.length > 0 ? [...loadedProposals, ...unloadedProposals] : loadedProposals;
+    }, [transactions, budgetDocType, extraProposalsByYear, loadedYears]);
+
     const yearProposalTransactions = useMemo(
-        () => yearTransactions.filter(t => t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'proposal'),
+        () => yearTransactions.filter(t => t && t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'proposal'),
         [yearTransactions, budgetDocType]
     );
 
@@ -3446,25 +3723,53 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
     useEffect(() => {
         if (!modalState?.isOpen || !apiClient.isAvailable()) return;
-        const cache = yearCacheRef.current;
-        if (!cache || unloadedServerYears.length === 0) return;
-        unloadedServerYears.forEach((y) => {
-            cache.loadYear(y);
+        const missingYears = unloadedServerYears.filter(
+            y => !extraProposalsByYear.has(y) && !extraProposalInFlightRef.current.has(y)
+        );
+        if (missingYears.length === 0) return;
+
+        for (const y of missingYears) {
+            extraProposalInFlightRef.current.add(y);
+        }
+
+        Promise.all(
+            missingYears.map(async (y) => {
+                const fetched = await withRetry(
+                    () => apiClient.getBudgetTransactions(y, { docType: 'proposal', fallbackDocType: budgetDocType }),
+                    `Proposals(${y})`
+                );
+                return [y, Array.isArray(fetched) ? fetched : null] as const;
+            })
+        ).then((pairs) => {
+            for (const y of missingYears) {
+                extraProposalInFlightRef.current.delete(y);
+            }
+            if (!mountedRef.current) return;
+            const validPairs = pairs.filter((entry): entry is readonly [number, BudgetTransaction[]] => Array.isArray(entry[1]));
+            if (validPairs.length === 0) return;
+            setExtraProposalsByYear(prev => {
+                const next = new Map(prev);
+                for (const [y, list] of validPairs) {
+                    next.set(y, list.filter(t => t && t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'proposal'));
+                }
+                return next;
+            });
         });
-    }, [modalState?.isOpen, unloadedServerYears]);
+    }, [modalState?.isOpen, unloadedServerYears, extraProposalsByYear, budgetDocType]);
+
     const yearResolutionTransactions = useMemo(
-        () => yearTransactions.filter(t => t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'resolution'),
+        () => yearTransactions.filter(t => t && t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'resolution'),
         [yearTransactions, budgetDocType]
     );
     const yearHistoryTransactions = useMemo(
-        () => yearTransactions.filter(t => t.type === '수기입력' || resolveTransactionDocType(t, budgetDocType) === budgetDocType),
+        () => yearTransactions.filter(t => t && (t.type === '수기입력' || resolveTransactionDocType(t, budgetDocType) === budgetDocType)),
         [yearTransactions, budgetDocType]
     );
     const selectedYearPlans = useMemo(() => (Object.values(budgetPlans) as BudgetPlan[]).filter(p => getPlanYear(p) === selectedYear), [budgetPlans, selectedYear]);
     const yearManualEntryCount = useMemo(() => countManualEntriesForYear(budgetPlans, selectedYear), [budgetPlans, selectedYear]);
     const reconcileResult = useMemo(
-        () => resolveReconcileResult(budgetDocType, selectedYear, transactions, selectedYearPlans, configuredTeams),
-        [budgetDocType, selectedYear, transactions, selectedYearPlans, configuredTeams]
+        () => resolveReconcileResult(budgetDocType, selectedYear, yearProposalTransactions, selectedYearPlans, configuredTeams),
+        [budgetDocType, selectedYear, yearProposalTransactions, selectedYearPlans, configuredTeams]
     );
     const reconcileIssueCount = isResolution
         ? 0
@@ -3651,12 +3956,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     };
 
     const filteredData = useMemo(() => {
-        const primaryTransactions = transactions.filter(
-            t => t.type === '수기입력' || resolveTransactionDocType(t, budgetDocType) === budgetDocType
-        );
+        if (activeTab !== 'history') return EMPTY_BUDGET_TRANSACTIONS;
 
-        let data = primaryTransactions.filter(t => {
-            if (getTransactionYear(t) !== selectedYear) return false;
+        let data = yearHistoryTransactions.filter(t => {
             const resolved = isResolution && yearClassification ? yearClassification.resolvedByTransaction.get(t) : undefined;
             const effectiveDepartment = resolved?.cell?.department || t.department;
             const effectiveBudgetItem = resolved?.cell?.budgetItem || t.budgetItem;
@@ -3666,26 +3968,26 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             ) {
                 return false;
             }
-            if (filter.startDate && t.date < filter.startDate) return false;
-            if (filter.endDate && t.date > filter.endDate) return false;
+            if (filter.startDate && (t.date || '') < filter.startDate) return false;
+            if (filter.endDate && (t.date || '') > filter.endDate) return false;
             if (filter.budgetItem?.length && !filter.budgetItem.includes(normalizeBudgetItem(effectiveBudgetItem))) return false;
 
             if (historySearch) {
                 const searchLower = historySearch.toLowerCase();
                 return (
-                    (t.description || '').toLowerCase().includes(searchLower) ||
-                    (t.budgetItem || '').toLowerCase().includes(searchLower) ||
-                    (t.projectName || '').toLowerCase().includes(searchLower) ||
-                    (effectiveBudgetItem || '').toLowerCase().includes(searchLower) ||
-                    (t.writer || '').toLowerCase().includes(searchLower) ||
-                    (t.approvalNo || '').toLowerCase().includes(searchLower)
+                    String(t.description ?? '').toLowerCase().includes(searchLower) ||
+                    String(t.budgetItem ?? '').toLowerCase().includes(searchLower) ||
+                    String(t.projectName ?? '').toLowerCase().includes(searchLower) ||
+                    String(effectiveBudgetItem ?? '').toLowerCase().includes(searchLower) ||
+                    String(t.writer ?? '').toLowerCase().includes(searchLower) ||
+                    String(t.approvalNo ?? '').toLowerCase().includes(searchLower)
                 );
             }
             return true;
         });
-        
+
         if (!sortConfig.key) {
-            data = [...data].sort((a, b) => b.date.localeCompare(a.date));
+            data = [...data].sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')));
         }
 
         if (sortConfig.key) {
@@ -3699,19 +4001,34 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         }
 
         return data;
-    }, [transactions, filter, historySearch, sortConfig, selectedYear, isResolution, budgetDocType, yearClassification, configuredTeams]);
-
-    const budgetItemOptions = useMemo(() => {
-        return Array.from(new Set(transactions.map(t => normalizeBudgetItem(t.budgetItem)))).filter(Boolean).sort();
-    }, [transactions]);
+    }, [activeTab, yearHistoryTransactions, filter, historySearch, sortConfig, isResolution, yearClassification, configuredTeams]);
 
     const tableData = useMemo(() => {
-        // Filter hierarchyData based on selected team
         const filteredHierarchy = filter.department && filter.department.length > 0
             ? hierarchyData.filter(root =>
                 filter.department!.some(team => normalizeDepartmentName(root.name, configuredTeams) === normalizeDepartmentName(team, configuredTeams))
             )
             : hierarchyData;
+
+        const proposalSumsByCell = new Map<string, { total: number; q1: number; q2: number; q3: number; q4: number }>();
+        if (!(isResolution && yearClassification)) {
+            for (const t of yearProposalTransactions) {
+                const normItem = normalizeBudgetItem(t.budgetItem);
+                const normDept = normalizeDepartmentName(t.department, configuredTeams);
+                const cellKey = `${normDept}\u0000${normItem}`;
+                const amt = Number(t.amount) || 0;
+                let sums = proposalSumsByCell.get(cellKey);
+                if (!sums) {
+                    sums = { total: 0, q1: 0, q2: 0, q3: 0, q4: 0 };
+                    proposalSumsByCell.set(cellKey, sums);
+                }
+                sums.total += amt;
+                if (t.quarter === 1) sums.q1 += amt;
+                else if (t.quarter === 2) sums.q2 += amt;
+                else if (t.quarter === 3) sums.q3 += amt;
+                else if (t.quarter === 4) sums.q4 += amt;
+            }
+        }
 
         const flatList: any[] = [];
 
@@ -3719,33 +4036,40 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             const normName = normalizeBudgetItem(item.name);
             const normalizedDept = normalizeDepartmentName(dept, configuredTeams);
 
-            const itemTransactions = isResolution && yearClassification
-                ? (yearClassification.matchedByItemId.get(item.id) || [])
-                : yearProposalTransactions.filter(t =>
-                    normalizeBudgetItem(t.budgetItem) === normName &&
-                    normalizeDepartmentName(t.department, configuredTeams) === normalizedDept
-                );
-
             const originalItemName = item.originalName || item.name;
             const planKey = resolvePlanKey(budgetPlans, selectedYear, dept, originalItemName);
             const plan = budgetPlans[planKey];
-            const manualEntries = plan?.manualEntries || [];
+            const manualEntries = Array.isArray(plan?.manualEntries) ? plan.manualEntries : [];
             const ownAmount = resolveOwnAmount(plan, item.amount || 0, selectedYear === LEGACY_PLAN_YEAR);
 
-            const getQuarter = (dateStr: string) => {
-                if (!dateStr || dateStr.length < 5) return 0;
-                const month = Number(dateStr.split('-')[1]);
-                if (isNaN(month)) return 0;
-                return Math.floor((month - 1) / 3) + 1;
-            };
+            const manualExec = manualEntries.reduce((sum, e) => sum + (Number(e?.amount) || 0), 0);
 
-            const manualExec = manualEntries.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-            
-            const pumiExec = itemTransactions.reduce((sum, t) => sum + t.amount, 0);
-            const pumiQ1 = itemTransactions.filter(t => t.quarter === 1).reduce((sum, t) => sum + t.amount, 0);
-            const pumiQ2 = itemTransactions.filter(t => t.quarter === 2).reduce((sum, t) => sum + t.amount, 0);
-            const pumiQ3 = itemTransactions.filter(t => t.quarter === 3).reduce((sum, t) => sum + t.amount, 0);
-            const pumiQ4 = itemTransactions.filter(t => t.quarter === 4).reduce((sum, t) => sum + t.amount, 0);
+            let pumiExec = 0;
+            let pumiQ1 = 0;
+            let pumiQ2 = 0;
+            let pumiQ3 = 0;
+            let pumiQ4 = 0;
+
+            if (isResolution && yearClassification) {
+                const itemTransactions = yearClassification.matchedByItemId.get(item.id) || [];
+                for (const t of itemTransactions) {
+                    const amt = Number(t.amount) || 0;
+                    pumiExec += amt;
+                    if (t.quarter === 1) pumiQ1 += amt;
+                    else if (t.quarter === 2) pumiQ2 += amt;
+                    else if (t.quarter === 3) pumiQ3 += amt;
+                    else if (t.quarter === 4) pumiQ4 += amt;
+                }
+            } else {
+                const sums = proposalSumsByCell.get(`${normalizedDept}\u0000${normName}`);
+                if (sums) {
+                    pumiExec = sums.total;
+                    pumiQ1 = sums.q1;
+                    pumiQ2 = sums.q2;
+                    pumiQ3 = sums.q3;
+                    pumiQ4 = sums.q4;
+                }
+            }
 
             let execution = resolveItemExecution(budgetDocType, manualExec, pumiExec);
             let q1 = pumiQ1;
@@ -3929,6 +4253,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         cacheSync?: { allServerYears?: Iterable<number>; markYears?: Iterable<number> },
     ) => {
         setUploadDate(nextUploadDate);
+        extraProposalInFlightRef.current.clear();
+        if (extraProposalsByYear.size > 0) {
+            setExtraProposalsByYear(new Map());
+        }
         if (yearCacheRef.current) {
             if (cacheSync?.allServerYears) {
                 yearCacheRef.current.replaceWithAllServerTransactions(nextTransactions, cacheSync.allServerYears);
@@ -3938,11 +4266,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             return;
         }
         setTransactions(nextTransactions);
-        if (nextTransactions.length > 0) {
-            safeLocalStorage.setItem('budget_transactions', JSON.stringify(nextTransactions));
-        } else if (computeUnloadedTransactionCount(serverTransactionCountsRef.current, loadedYearsRef.current) === 0) {
-            safeLocalStorage.removeItem('budget_transactions');
-        }
+        scheduleTransactionsLocalStorageSync(nextTransactions, loadedYearsRef.current);
     };
 
     const applyLocalPlans = (nextPlans: Record<string, BudgetPlan>) => {

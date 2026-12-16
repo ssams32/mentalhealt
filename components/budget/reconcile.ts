@@ -59,41 +59,55 @@ export const EMPTY_RECONCILE_RESULT: ReconcileResult = {
     unlinkedSpendings: [],
 };
 
+function asTrimmedText(value: unknown): string {
+    if (typeof value === 'string') return value.trim();
+    if (value == null) return '';
+    return String(value).trim();
+}
+
 const sameCell = (plan: ReconcilePlan, proposal: BudgetTransaction, configuredTeams: string[] = []) => {
     const planItem = normalizeBudgetItem(plan.budgetItem);
-    const proposalItem = proposal.budgetItem || '';
+    const proposalItem = asTrimmedText(proposal.budgetItem);
     return normalizeDepartmentName(plan.department, configuredTeams) === normalizeDepartmentName(proposal.department, configuredTeams) &&
         planItem !== '' &&
         (planItem === normalizeBudgetItem(proposalItem) || planItem === normalizeBudgetItemBeforeSuffixOnlyRule(proposalItem));
 };
 
-const isRealEntry = (entry: ReconcileEntry) =>
-    !entry.isPlaceholder && (Number(entry.amount) !== 0 || (entry.description || '').trim() !== '');
+function getPlanCellKey(plan: ReconcilePlan, configuredTeams: string[]): string {
+    const normItem = normalizeBudgetItem(plan.budgetItem);
+    if (!normItem) return '';
+    const normDept = normalizeDepartmentName(plan.department, configuredTeams);
+    return `${normDept}\u0000${normItem}`;
+}
+
+function getProposalCellKeys(proposal: BudgetTransaction, configuredTeams: string[]): string[] {
+    const rawItem = asTrimmedText(proposal.budgetItem);
+    const normDept = normalizeDepartmentName(proposal.department, configuredTeams);
+    const normA = normalizeBudgetItem(rawItem);
+    const normB = normalizeBudgetItemBeforeSuffixOnlyRule(rawItem);
+    const keys: string[] = [];
+    if (normA) keys.push(`${normDept}\u0000${normA}`);
+    if (normB && normB !== normA) keys.push(`${normDept}\u0000${normB}`);
+    return keys;
+}
+
+const isRealEntry = (entry: ReconcileEntry | null | undefined): entry is ReconcileEntry =>
+    Boolean(entry) && !entry.isPlaceholder && (Number(entry.amount) !== 0 || asTrimmedText(entry.description) !== '');
 
 const daysBetween = (a: string, b: string) => {
-    const diff = Date.parse(a) - Date.parse(b);
+    const diff = Date.parse(asTrimmedText(a)) - Date.parse(asTrimmedText(b));
     return Number.isNaN(diff) ? Number.MAX_SAFE_INTEGER : Math.abs(diff) / 86_400_000;
 };
 
-/**
- * The approval number a spending row points at, if any.
- * `approvalNo === ''` means a staff member explicitly unlinked the row, so neither the
- * description tag nor automatic date+amount matching may link it again.
- */
-export function linkedApprovalNo(entry: ReconcileEntry): string | null | undefined {
+export function linkedApprovalNo(entry: ReconcileEntry | null | undefined): string | null | undefined {
+    if (!entry) return undefined;
     if (entry.approvalNo === '') return null;
-    if (entry.approvalNo) return entry.approvalNo.trim();
-    if (entry.sourceApprovalNo) return entry.sourceApprovalNo.trim();
-    const tag = (entry.description || '').match(APPROVAL_TAG);
+    if (entry.approvalNo) return asTrimmedText(entry.approvalNo);
+    if (entry.sourceApprovalNo) return asTrimmedText(entry.sourceApprovalNo);
+    const tag = asTrimmedText(entry.description).match(APPROVAL_TAG);
     return tag ? tag[1].trim() : undefined;
 }
 
-/**
- * Pairs the ERP proposals of `year` with the spending rows staff entered for that year.
- * A row links to a proposal by its stored approval number, then by a `[번호]` tag in its
- * description, then automatically when department, budget item, date and amount are all equal
- * (at most one automatic row per proposal). One proposal may collect several rows (split payments).
- */
 export function reconcileBudget(
     year: number,
     transactions: BudgetTransaction[],
@@ -101,24 +115,47 @@ export function reconcileBudget(
     configuredTeams: string[] = [],
     fallbackDocType: BudgetDocType = 'proposal'
 ): ReconcileResult {
-    const proposals = transactions.filter(
+    const proposals = (Array.isArray(transactions) ? transactions : []).filter(
         t =>
+            t &&
             t.type !== MANUAL_TRANSACTION_TYPE &&
             getTransactionYear(t) === year &&
             resolveTransactionDocType(t, fallbackDocType) === 'proposal'
     );
-    const yearPlans = plans.filter(p => getPlanYear(p) === year);
+    const yearPlans = (Array.isArray(plans) ? plans : []).filter(p => p && getPlanYear(p) === year);
+
+    const planCellKeySet = new Set<string>();
+    const planCellKeyByPlan = new Map<ReconcilePlan, string>();
+    for (const plan of yearPlans) {
+        const key = getPlanCellKey(plan, configuredTeams);
+        planCellKeyByPlan.set(plan, key);
+        if (key) planCellKeySet.add(key);
+    }
 
     const proposalByNo = new Map<string, BudgetTransaction[]>();
-    proposals.forEach(p => {
-        const no = (p.approvalNo || '').trim();
-        if (!no) return;
-        const bucket = proposalByNo.get(no);
-        if (bucket) bucket.push(p);
-        else proposalByNo.set(no, [p]);
-    });
+    const proposalsByCellKey = new Map<string, BudgetTransaction[]>();
+    const proposalHasPlan = new Map<BudgetTransaction, boolean>();
+
+    for (const p of proposals) {
+        const no = asTrimmedText(p.approvalNo);
+        if (no) {
+            const bucket = proposalByNo.get(no);
+            if (bucket) bucket.push(p);
+            else proposalByNo.set(no, [p]);
+        }
+        const cellKeys = getProposalCellKeys(p, configuredTeams);
+        let matchedAnyPlan = false;
+        for (const ck of cellKeys) {
+            if (planCellKeySet.has(ck)) matchedAnyPlan = true;
+            const list = proposalsByCellKey.get(ck);
+            if (list) list.push(p);
+            else proposalsByCellKey.set(ck, [p]);
+        }
+        proposalHasPlan.set(p, matchedAnyPlan);
+    }
 
     const spendingsByProposal = new Map<BudgetTransaction, SpendingRow[]>(proposals.map(p => [p, []]));
+    const autoLinkedProposals = new Set<BudgetTransaction>();
     const unlinked: SpendingRow[] = [];
     const waitingForAutoMatch: SpendingRow[] = [];
 
@@ -143,7 +180,7 @@ export function reconcileBudget(
     };
 
     yearPlans.forEach(plan => {
-        (plan.manualEntries || []).filter(isRealEntry).forEach(entry => {
+        (Array.isArray(plan.manualEntries) ? plan.manualEntries : []).filter(isRealEntry).forEach(entry => {
             const row: SpendingRow = { plan, entry, amount: Number(entry.amount) || 0 };
             const no = linkedApprovalNo(entry);
             const target = no ? selectProposalByApprovalNo(no, row) : undefined;
@@ -158,16 +195,22 @@ export function reconcileBudget(
     });
 
     waitingForAutoMatch
-        .sort((a, b) => a.entry.date.localeCompare(b.entry.date))
+        .sort((a, b) => asTrimmedText(a.entry.date).localeCompare(asTrimmedText(b.entry.date)))
         .forEach(row => {
-            const target = proposals.find(p =>
-                !spendingsByProposal.get(p)!.some(s => s.linkSource === 'auto') &&
-                sameCell(row.plan, p, configuredTeams) &&
-                (p.date || '').trim() === (row.entry.date || '').trim() &&
+            const cellKey = planCellKeyByPlan.get(row.plan) || '';
+            const cellCandidates = cellKey ? (proposalsByCellKey.get(cellKey) || []) : [];
+            const rowDate = asTrimmedText(row.entry.date);
+            const target = cellCandidates.find(p =>
+                !autoLinkedProposals.has(p) &&
+                asTrimmedText(p.date) === rowDate &&
                 Number(p.amount) === row.amount
             );
-            if (target) spendingsByProposal.get(target)!.push({ ...row, linkSource: 'auto' });
-            else unlinked.push(row);
+            if (target) {
+                autoLinkedProposals.add(target);
+                spendingsByProposal.get(target)!.push({ ...row, linkSource: 'auto' });
+            } else {
+                unlinked.push(row);
+            }
         });
 
     const proposalRows: ProposalRow[] = proposals.map(proposal => {
@@ -175,19 +218,31 @@ export function reconcileBudget(
         const spent = spendings.reduce((sum, s) => sum + s.amount, 0);
         const difference = (Number(proposal.amount) || 0) - spent;
         const status: ProposalStatus = spendings.length === 0 ? 'proposal-only' : difference === 0 ? 'matched' : 'amount-diff';
-        return { proposal, status, spendings, spent, difference, hasPlan: yearPlans.some(plan => sameCell(plan, proposal, configuredTeams)) };
+        return {
+            proposal,
+            status,
+            spendings,
+            spent,
+            difference,
+            hasPlan: Boolean(proposalHasPlan.get(proposal)),
+        };
     });
 
     const remainingByProposal = new Map(proposalRows.map(r => [r.proposal, r.difference]));
-    const unlinkedSpendings = [...unlinked].sort((a, b) => a.entry.date.localeCompare(b.entry.date)).map(row => ({
-        ...row,
-        suggestions: proposals
-            .filter(p => sameCell(row.plan, p, configuredTeams))
-            .sort((a, b) =>
-                Math.abs(remainingByProposal.get(a)! - row.amount) - Math.abs(remainingByProposal.get(b)! - row.amount) ||
-                daysBetween(a.date, row.entry.date) - daysBetween(b.date, row.entry.date))
-            .slice(0, MAX_SUGGESTIONS),
-    }));
+    const unlinkedSpendings = [...unlinked]
+        .sort((a, b) => asTrimmedText(a.entry.date).localeCompare(asTrimmedText(b.entry.date)))
+        .map(row => {
+            const cellKey = planCellKeyByPlan.get(row.plan) || '';
+            const cellCandidates = cellKey ? (proposalsByCellKey.get(cellKey) || []) : [];
+            return {
+                ...row,
+                suggestions: [...cellCandidates]
+                    .sort((a, b) =>
+                        Math.abs(remainingByProposal.get(a)! - row.amount) - Math.abs(remainingByProposal.get(b)! - row.amount) ||
+                        daysBetween(a.date, row.entry.date) - daysBetween(b.date, row.entry.date))
+                    .slice(0, MAX_SUGGESTIONS),
+            };
+        });
 
     return { proposals: proposalRows, unlinkedSpendings };
 }
