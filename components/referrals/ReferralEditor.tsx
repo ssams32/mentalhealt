@@ -2,7 +2,16 @@ import { setUnsavedChanges } from '../../utils/unsavedChanges';
 import { AlertCircleIcon } from 'lucide-react';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Referral, User, Attachment, Note, ReferralNote, Team } from '../../types';
-import { GENDER_OPTIONS, DIAGNOSIS_OPTIONS, CRI_LEVELS, INTERVENTION_GUIDE_TEXT, ACTION_RESULT_OPTIONS } from '../../constants';
+import {
+    GENDER_OPTIONS,
+    DIAGNOSIS_OPTIONS,
+    CRI_LEVELS,
+    INTERVENTION_GUIDE_TEXT,
+    ACTION_RESULT_OPTIONS,
+    SUICIDE_CATEGORY_OPTIONS,
+    SUICIDE_RISK_LEVEL_OPTIONS,
+    SUICIDE_LINKAGE_PATH_OPTIONS,
+} from '../../constants';
 
 const CUSTOM_DIAGNOSIS = '__custom__';
 import { getTeams, getRegions, getReferralPaths, getSubTeamsFor } from '../../services/orgConfig';
@@ -1206,7 +1215,83 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                     </div>
                 </div>
 
-                {/* 상담/개입 이력 (고성능 오밀조밀 버전) */}
+                <div
+                    data-testid="referral-suicide-fields-section"
+                    className={`p-3.5 rounded-2xl border transition-colors ${
+                        formData.suicideCategory && formData.suicideCategory !== '해당없음'
+                            ? 'bg-rose-50/50 border-rose-200'
+                            : 'bg-slate-50/60 border-slate-200/80'
+                    }`}
+                >
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                        <div className="flex items-center gap-2">
+                            <div className="w-1 h-3.5 bg-rose-500 rounded-full"></div>
+                            <h3 className="text-xs font-black text-slate-900">자살 전용 항목 (선택)</h3>
+                            {formData.suicideCategory && formData.suicideCategory !== '해당없음' && (
+                                <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-black">
+                                    자살 통계 집계 대상
+                                </span>
+                            )}
+                        </div>
+                        <span className="text-[10px] font-bold text-slate-400">
+                            자살 구분을 지정하면 자살 통계(퇴원 연계·고위험군 서비스 등록율·65세 이상 의뢰)에 반영됩니다.
+                        </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                            <label htmlFor="referral-suicide-category" className={labelClass}>자살 구분</label>
+                            <select
+                                id="referral-suicide-category"
+                                data-testid="referral-suicide-category"
+                                name="suicideCategory"
+                                value={formData.suicideCategory || '해당없음'}
+                                onChange={handleInputChange}
+                                className={inputClass}
+                            >
+                                {SUICIDE_CATEGORY_OPTIONS.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                        {opt === '해당없음' ? '해당없음 (기본)' : opt}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                        <div>
+                            <label htmlFor="referral-suicide-risk-level" className={labelClass}>위험도 (자살)</label>
+                            <select
+                                id="referral-suicide-risk-level"
+                                data-testid="referral-suicide-risk-level"
+                                name="suicideRiskLevel"
+                                value={formData.suicideRiskLevel || '미평가'}
+                                onChange={handleInputChange}
+                                className={inputClass}
+                            >
+                                {SUICIDE_RISK_LEVEL_OPTIONS.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                        {opt === '미평가' ? '미평가 (기본)' : opt}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                        <div>
+                            <label htmlFor="referral-suicide-linkage-path" className={labelClass}>연계 경로 (자살)</label>
+                            <select
+                                id="referral-suicide-linkage-path"
+                                data-testid="referral-suicide-linkage-path"
+                                name="suicideLinkagePath"
+                                value={formData.suicideLinkagePath || '미지정'}
+                                onChange={handleInputChange}
+                                className={inputClass}
+                            >
+                                {SUICIDE_LINKAGE_PATH_OPTIONS.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                        {opt === '미지정' ? '미지정 (기본)' : opt}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
                 <div className="space-y-3 pt-4 border-t border-slate-100">
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">

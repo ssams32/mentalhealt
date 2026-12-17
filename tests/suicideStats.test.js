@@ -1,0 +1,921 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+import { hashPassword } from '../server/auth/passwordHash.js';
+import { todayKst } from '../shared/referralDomain.js';
+import {
+    applyAutomaticSuicideClosedDate,
+    buildReferralTransferPrefillFromSuicide,
+} from '../shared/suicideAccess.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '..');
+
+const statsSource = fs.readFileSync(path.join(repoRoot, 'utils/suicideStats.ts'), 'utf8');
+const { outputText } = ts.transpileModule(statsSource, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+});
+const tmpModuleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'suicide-stats-mod-'));
+const tmpModulePath = path.join(tmpModuleDir, 'suicideStats.mjs');
+fs.writeFileSync(tmpModulePath, outputText);
+const {
+    computeSuicideDashboardStats,
+    hasSixMonthsElapsed,
+    computeAgeAtDate,
+    isActiveInSuicideCaseloadAtMonthEnd,
+    isReferralServiceRegistered,
+    resolveAvailableSuicideStatsYears,
+} = await import(pathToFileURL(tmpModulePath).href);
+fs.rmSync(tmpModuleDir, { recursive: true, force: true });
+
+let saSeq = 0;
+function makeSa(overrides = {}) {
+    saSeq += 1;
+    return {
+        uid: `2026-${String(saSeq).padStart(3, '0')}`,
+        sn: `2026-${String(saSeq).padStart(3, '0')}`,
+        requestAgency: '경찰',
+        pic: `26-10${saSeq}`,
+        name: '가○○',
+        receiptDate: '2026-03-10',
+        privacyAcquisitionDate: '2026-03-10',
+        gender: '남성',
+        birthDate: '1988-05-10',
+        age: 38,
+        infoTarget: '자살시도자',
+        processingStatus: '서비스동의',
+        disposalReason: '',
+        interventionStatus: '자살위기지원서비스(등록_미등록)',
+        registrationStatus: '등록',
+        region: '창전',
+        assignee: '김○○',
+        notes: [],
+        attachments: [],
+        ...overrides,
+    };
+}
+
+let refSeq = 0;
+function makeReferral(overrides = {}) {
+    refSeq += 1;
+    return {
+        referralId: `ref-id-${refSeq}`,
+        refNo: `JY-26-${String(refSeq).padStart(3, '0')}`,
+        clientId: `C-${refSeq}`,
+        name: '나○○',
+        phone: `010-1234-${String(refSeq).padStart(4, '0')}`,
+        gender: '여성',
+        age: 42,
+        requestDate: '2026-04-15',
+        referralPath: '의료기관',
+        requestAgency: '이천병원',
+        diagnosisProtectionRequest: false,
+        writtenRequest: false,
+        phoneRequest: true,
+        diagnosisName: '우울증',
+        interventionContent: '',
+        actionResult: '지속상담',
+        closureStatus: '미종결',
+        policeIntervention: false,
+        criLevel: 'b',
+        region: '중리',
+        assignee: '김○○',
+        reply: false,
+        team: '자살예방센터',
+        attachments: [],
+        notes: [],
+        suicideCategory: '시도자',
+        suicideRiskLevel: '미평가',
+        suicideLinkagePath: '미지정',
+        ...overrides,
+    };
+}
+
+function getFreePort() {
+    return new Promise((resolve, reject) => {
+        const srv = net.createServer();
+        srv.listen(0, '127.0.0.1', () => {
+            const addr = srv.address();
+            const port = typeof addr === 'object' && addr ? addr.port : 0;
+            srv.close((err) => (err ? reject(err) : resolve(port)));
+        });
+        srv.on('error', reject);
+    });
+}
+
+async function waitForServer(port, timeoutMs = 15000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+        try {
+            const res = await fetch(`http://127.0.0.1:${port}/api/health`);
+            if (res.ok) return;
+        } catch {}
+        await new Promise((r) => setTimeout(r, 120));
+    }
+    throw new Error(`Server on port ${port} did not start within ${timeoutMs}ms`);
+}
+
+async function stopChild(child) {
+    if (!child || child.exitCode !== null) return;
+    child.kill('SIGTERM');
+    await Promise.race([
+        new Promise((resolve) => child.once('exit', resolve)),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+    ]);
+    if (child.exitCode === null) {
+        child.kill('SIGKILL');
+    }
+}
+
+describe('computeSuicideDashboardStats: 6 core suicide management metrics', () => {
+    it('Metric 1: computes month-end cumulative active caseload (carry-over, receipt/closure month boundaries, legacy closed exclusion, registered/unregistered split, and >1.5x overload without minimum count)', () => {
+        const jan31Receipt = makeSa({ receiptDate: '2026-01-31', registrationStatus: '등록' });
+        assert.equal(isActiveInSuicideCaseloadAtMonthEnd(jan31Receipt, '2026-01-31'), true);
+
+        const closedMidMar = makeSa({
+            receiptDate: '2026-01-10',
+            registrationStatus: '종결',
+            closedDate: '2026-03-15',
+        });
+        assert.equal(isActiveInSuicideCaseloadAtMonthEnd(closedMidMar, '2026-01-31'), true);
+        assert.equal(isActiveInSuicideCaseloadAtMonthEnd(closedMidMar, '2026-02-28'), true);
+        assert.equal(isActiveInSuicideCaseloadAtMonthEnd(closedMidMar, '2026-03-31'), false);
+
+        const closedOnMonthEnd = makeSa({
+            receiptDate: '2026-01-10',
+            registrationStatus: '종결',
+            closedDate: '2026-02-28',
+        });
+        assert.equal(isActiveInSuicideCaseloadAtMonthEnd(closedOnMonthEnd, '2026-01-31'), true);
+        assert.equal(isActiveInSuicideCaseloadAtMonthEnd(closedOnMonthEnd, '2026-02-28'), false);
+
+        const closedNextMonthFirstDay = makeSa({
+            receiptDate: '2026-01-10',
+            registrationStatus: '종결',
+            closedDate: '2026-03-01',
+        });
+        assert.equal(isActiveInSuicideCaseloadAtMonthEnd(closedNextMonthFirstDay, '2026-02-28'), true);
+        assert.equal(isActiveInSuicideCaseloadAtMonthEnd(closedNextMonthFirstDay, '2026-03-31'), false);
+
+        const legacyClosedNoDate = makeSa({
+            receiptDate: '2026-01-05',
+            registrationStatus: '종결',
+            closedDate: undefined,
+        });
+        assert.equal(isActiveInSuicideCaseloadAtMonthEnd(legacyClosedNoDate, '2026-01-31'), false);
+
+        const records = [
+            makeSa({ name: '오○○', assignee: '김○○', receiptDate: '2025-12-20', registrationStatus: '등록' }),
+            makeSa({ name: '윤○○', assignee: '김○○', receiptDate: '2026-01-31', registrationStatus: '기등록' }),
+            makeSa({
+                name: '장○○',
+                assignee: '박○○',
+                receiptDate: '2026-01-15',
+                registrationStatus: '종결',
+                closedDate: '2026-03-10',
+                interventionStatus: '퇴록(등록)',
+            }),
+            makeSa({
+                name: '임○○',
+                assignee: '이○○',
+                receiptDate: '',
+                privacyAcquisitionDate: '2026-02-28',
+                registrationStatus: '확인중',
+            }),
+            makeSa({
+                name: '한○○',
+                assignee: '김○○',
+                receiptDate: '2026-02-05',
+                registrationStatus: '미등록',
+            }),
+            makeSa({
+                name: '신○○',
+                assignee: '김○○',
+                receiptDate: '2026-02-06',
+                registrationStatus: '등록',
+            }),
+            makeSa({
+                name: '조○○',
+                assignee: '김○○',
+                receiptDate: '2026-02-07',
+                registrationStatus: '종결',
+                closedDate: '2026-04-01',
+                interventionStatus: '일반상담(미등록)',
+            }),
+            makeSa({
+                name: '문○○',
+                assignee: '김○○',
+                receiptDate: '2026-01-12',
+                registrationStatus: '종결',
+            }),
+            makeSa({
+                name: '양○○',
+                assignee: '김○○',
+                receiptDate: '2026-01-13',
+                registrationStatus: '미등록',
+                processingStatus: '개인정보파기',
+            }),
+            makeSa({
+                name: '배○○',
+                assignee: '',
+                receiptDate: '2026-01-20',
+                registrationStatus: '미등록',
+            }),
+        ];
+
+        const statsQ1 = computeSuicideDashboardStats({
+            suicideAttempters: records,
+            referrals: [],
+            year: '2026',
+            referenceDate: '2026-04-15',
+            overloadMultiplier: 1.5,
+        });
+
+        assert.equal(statsQ1.workload.managerCount, 3);
+        assert.equal(statsQ1.workload.evaluatedThroughMonth, 4);
+        assert.equal(statsQ1.workload.legacyClosedExcludedCount, 1);
+
+        const kimRow = statsQ1.workload.rows.find((r) => r.assignee === '김○○');
+        const parkRow = statsQ1.workload.rows.find((r) => r.assignee === '박○○');
+        const leeRow = statsQ1.workload.rows.find((r) => r.assignee === '이○○');
+        const unassignedRow = statsQ1.workload.rows.find((r) => r.isUnassigned);
+        assert.ok(kimRow && parkRow && leeRow && unassignedRow);
+
+        assert.deepEqual(kimRow.months[0], {
+            month: 1,
+            registered: 2,
+            unregistered: 0,
+            total: 2,
+            isOverloaded: true,
+        });
+        assert.deepEqual(parkRow.months[0], {
+            month: 1,
+            registered: 1,
+            unregistered: 0,
+            total: 1,
+            isOverloaded: false,
+        });
+        assert.deepEqual(leeRow.months[0], {
+            month: 1,
+            registered: 0,
+            unregistered: 0,
+            total: 0,
+            isOverloaded: false,
+        });
+        assert.equal(statsQ1.workload.monthlySummaries[0].assignedTotal, 3);
+        assert.equal(statsQ1.workload.monthlySummaries[0].averagePerManager, 1);
+        assert.equal(statsQ1.workload.monthlySummaries[0].overloadThreshold, 1.5);
+
+        assert.deepEqual(kimRow.months[1], {
+            month: 2,
+            registered: 3,
+            unregistered: 2,
+            total: 5,
+            isOverloaded: true,
+        });
+        assert.equal(parkRow.months[1].total, 1);
+        assert.equal(leeRow.months[1].unregistered, 1);
+        assert.equal(statsQ1.workload.monthlySummaries[1].assignedTotal, 7);
+
+        assert.deepEqual(kimRow.months[2], {
+            month: 3,
+            registered: 3,
+            unregistered: 2,
+            total: 5,
+            isOverloaded: true,
+        });
+        assert.equal(parkRow.months[2].total, 0);
+        assert.equal(leeRow.months[2].total, 1);
+        assert.equal(statsQ1.workload.monthlySummaries[2].assignedTotal, 6);
+        assert.equal(statsQ1.workload.monthlySummaries[2].overloadThreshold, 3);
+
+        assert.deepEqual(kimRow.months[3], {
+            month: 4,
+            registered: 3,
+            unregistered: 1,
+            total: 4,
+            isOverloaded: true,
+        });
+        assert.equal(statsQ1.workload.snapshotMonth, 4);
+        assert.equal(statsQ1.workload.snapshotRegistered, 3);
+        assert.equal(statsQ1.workload.snapshotUnregistered, 3);
+        assert.equal(statsQ1.workload.monthlySummaries[4].total, 0);
+
+        assert.equal(unassignedRow.months[0].total, 1);
+        assert.equal(unassignedRow.months[3].total, 1);
+        assert.deepEqual(statsQ1.workload.overloadedManagers, ['김○○']);
+
+        const serialized = JSON.stringify(statsQ1);
+        assert.equal(serialized.includes('오○○'), false);
+        assert.equal(serialized.includes('윤○○'), false);
+
+        const statsHigherThreshold = computeSuicideDashboardStats({
+            suicideAttempters: records,
+            referrals: [],
+            year: '2026',
+            referenceDate: '2026-04-15',
+            overloadMultiplier: 3.0,
+        });
+        assert.equal(statsHigherThreshold.workload.overloadCellCount, 0);
+        assert.deepEqual(statsHigherThreshold.workload.overloadedManagers, []);
+    });
+
+    it('Metric 2: enforces exact 6-month calendar boundary (with privacyAcquisitionDate fallback) and splits by infoTarget', () => {
+        assert.equal(hasSixMonthsElapsed('2026-06-17', '2026-12-17'), true);
+        assert.equal(hasSixMonthsElapsed('2026-06-18', '2026-12-17'), false);
+        assert.equal(hasSixMonthsElapsed('2026-08-31', '2027-02-28'), true);
+        assert.equal(hasSixMonthsElapsed('2027-02-27', '2026-08-31'), false);
+        assert.equal(hasSixMonthsElapsed('2026-08-31', '2027-02-27'), false);
+
+        const records = [
+            makeSa({
+                receiptDate: '2026-06-17',
+                infoTarget: '자살시도자',
+                registrationStatus: '등록',
+                processingStatus: '서비스동의',
+            }),
+            makeSa({
+                receiptDate: '2026-04-01',
+                infoTarget: '자살시도자',
+                registrationStatus: '종결',
+                processingStatus: '서비스동의',
+            }),
+            makeSa({
+                receiptDate: '2026-05-01',
+                infoTarget: '자살시도자 가족',
+                registrationStatus: '미등록',
+                processingStatus: '개인정보파기',
+            }),
+            makeSa({
+                receiptDate: '2026-05-10',
+                infoTarget: '자살시도자가족',
+                registrationStatus: '미등록',
+                processingStatus: '처리중',
+            }),
+            makeSa({
+                receiptDate: '',
+                privacyAcquisitionDate: '2026-03-15',
+                infoTarget: '자살유족',
+                registrationStatus: '등록',
+                processingStatus: '서비스동의',
+            }),
+            makeSa({
+                receiptDate: '2026-06-18',
+                infoTarget: '자살시도자',
+                registrationStatus: '등록',
+                processingStatus: '서비스동의',
+            }),
+        ];
+
+        const stats = computeSuicideDashboardStats({
+            suicideAttempters: records,
+            referrals: [],
+            year: '2026',
+            referenceDate: '2026-12-17',
+        });
+
+        assert.deepEqual(stats.sixMonthRetention.total, {
+            numerator: 3,
+            denominator: 5,
+            rate: 60,
+        });
+        assert.deepEqual(stats.sixMonthRetention.byTarget.attempter, {
+            label: '시도자',
+            numerator: 1,
+            denominator: 2,
+            rate: 50,
+        });
+        assert.deepEqual(stats.sixMonthRetention.byTarget.family, {
+            label: '가족',
+            numerator: 1,
+            denominator: 2,
+            rate: 50,
+        });
+        assert.deepEqual(stats.sixMonthRetention.byTarget.bereaved, {
+            label: '유족',
+            numerator: 1,
+            denominator: 1,
+            rate: 100,
+        });
+    });
+
+    it('Metric 3: counts only registrationStatus="등록" by receipt month and excludes 기등록/기등록자/미등록/확인중/종결/개인정보파기', () => {
+        const records = [
+            makeSa({ receiptDate: '2026-03-01', registrationStatus: '등록', processingStatus: '서비스동의' }),
+            makeSa({ receiptDate: '2026-03-15', registrationStatus: '기등록', processingStatus: '서비스동의' }),
+            makeSa({ receiptDate: '2026-03-20', registrationStatus: '기등록자', processingStatus: '서비스동의' }),
+            makeSa({ receiptDate: '2026-03-22', registrationStatus: '미등록', processingStatus: '처리중' }),
+            makeSa({ receiptDate: '2026-03-25', registrationStatus: '확인중', processingStatus: '처리중' }),
+            makeSa({ receiptDate: '2026-03-28', registrationStatus: '종결', processingStatus: '서비스동의' }),
+            makeSa({ receiptDate: '2026-04-02', registrationStatus: '등록', processingStatus: '개인정보파기' }),
+            makeSa({ receiptDate: '', privacyAcquisitionDate: '2026-07-09', registrationStatus: '등록', processingStatus: '서비스동의' }),
+        ];
+
+        const stats = computeSuicideDashboardStats({
+            suicideAttempters: records,
+            referrals: [],
+            year: '2026',
+            referenceDate: '2026-12-17',
+        });
+
+        assert.equal(stats.newRegistrations.total, 2);
+        assert.equal(stats.newRegistrations.monthly[2], 1);
+        assert.equal(stats.newRegistrations.monthly[3], 0);
+        assert.equal(stats.newRegistrations.monthly[6], 1);
+    });
+
+    it('Metrics 4 & 5: counts hospital-discharge linkages and high-risk service registration rate from suicide-designated referrals only', () => {
+        const referrals = [
+            makeReferral({
+                requestDate: '2026-02-10',
+                suicideCategory: '시도자',
+                suicideRiskLevel: '고',
+                suicideLinkagePath: '병원 퇴원',
+                actionResult: '등록관리(기등록 포함)',
+            }),
+            makeReferral({
+                requestDate: '2026-05-18',
+                suicideCategory: '시도자',
+                suicideRiskLevel: '고',
+                suicideLinkagePath: '병원 퇴원',
+                actionResult: '서비스연계',
+            }),
+            makeReferral({
+                requestDate: '2026-06-11',
+                suicideCategory: '고위험군',
+                suicideRiskLevel: '고',
+                suicideLinkagePath: '경찰',
+                actionResult: '지속상담',
+                registrationStatus: '등록',
+            }),
+            makeReferral({
+                requestDate: '2026-06-20',
+                suicideCategory: '유족',
+                suicideRiskLevel: '고',
+                suicideLinkagePath: '병원 퇴원',
+                actionResult: '등록관리(기등록 포함)',
+                isUnregistered: true,
+            }),
+            makeReferral({
+                requestDate: '2026-07-04',
+                suicideCategory: '고위험군',
+                suicideRiskLevel: '고',
+                suicideLinkagePath: '기타',
+                actionResult: '정보제공',
+                referralStatus: 'REGISTERED',
+            }),
+            makeReferral({
+                requestDate: '2026-08-01',
+                suicideCategory: '시도자',
+                suicideRiskLevel: '중',
+                suicideLinkagePath: '소방',
+                actionResult: '등록관리(기등록 포함)',
+            }),
+            makeReferral({
+                requestDate: '2026-09-12',
+                suicideCategory: '해당없음',
+                suicideRiskLevel: '고',
+                suicideLinkagePath: '병원 퇴원',
+                actionResult: '등록관리(기등록 포함)',
+            }),
+            makeReferral({
+                requestDate: '2026-09-15',
+                suicideCategory: undefined,
+                suicideRiskLevel: '고',
+                suicideLinkagePath: '병원 퇴원',
+                actionResult: '등록관리(기등록 포함)',
+            }),
+        ];
+
+        assert.equal(isReferralServiceRegistered(referrals[0]), true);
+        assert.equal(isReferralServiceRegistered(referrals[1]), false);
+        assert.equal(isReferralServiceRegistered(referrals[2]), true);
+        assert.equal(isReferralServiceRegistered(referrals[3]), false);
+        assert.equal(isReferralServiceRegistered(referrals[4]), false);
+
+        const stats = computeSuicideDashboardStats({
+            suicideAttempters: [],
+            referrals,
+            year: '2026',
+            referenceDate: '2026-12-17',
+        });
+
+        assert.equal(stats.dischargedLinkages.total, 3);
+        assert.equal(stats.dischargedLinkages.attempterCount, 2);
+        assert.equal(stats.dischargedLinkages.otherCategoryCount, 1);
+        assert.equal(stats.dischargedLinkages.monthly[1], 1);
+        assert.equal(stats.dischargedLinkages.monthly[4], 1);
+        assert.equal(stats.dischargedLinkages.monthly[5], 1);
+
+        assert.deepEqual(stats.highRiskRegistration, {
+            numerator: 2,
+            denominator: 5,
+            rate: 40,
+        });
+    });
+
+    it('Metric 6: enforces exact 65-year age boundary on receipt/request date and keeps suicide ledger and referral counts separate', () => {
+        assert.equal(computeAgeAtDate('1961-06-15', 64, '2026-06-15'), 65);
+        assert.equal(computeAgeAtDate('1961-06-16', 65, '2026-06-15'), 64);
+        assert.equal(computeAgeAtDate('', 65, '2026-06-15'), 65);
+        assert.equal(computeAgeAtDate('', 64, '2026-06-15'), 64);
+
+        const suicideAttempters = [
+            makeSa({ receiptDate: '2026-06-15', birthDate: '1961-06-15', age: 65 }),
+            makeSa({ receiptDate: '2026-06-15', birthDate: '1961-06-16', age: 65 }),
+            makeSa({ receiptDate: '2026-10-03', birthDate: '', age: 65 }),
+            makeSa({
+                receiptDate: '2026-10-05',
+                birthDate: '1950-01-01',
+                age: 76,
+                processingStatus: '개인정보파기',
+            }),
+        ];
+
+        const referrals = [
+            makeReferral({ requestDate: '2026-06-15', birthDate: '1961-06-15', age: 65, suicideCategory: '시도자' }),
+            makeReferral({ requestDate: '2026-06-15', birthDate: '1961-06-16', age: 65, suicideCategory: '시도자' }),
+            makeReferral({ requestDate: '2026-11-01', birthDate: '', age: 65, suicideCategory: '유족' }),
+            makeReferral({ requestDate: '2026-11-02', birthDate: '', age: 64, suicideCategory: '고위험군' }),
+            makeReferral({ requestDate: '2026-11-03', birthDate: '', age: 72, suicideCategory: '해당없음' }),
+        ];
+
+        const statsMasked = computeSuicideDashboardStats({
+            suicideAttempters,
+            referrals,
+            year: '2026',
+            referenceDate: '2026-12-17',
+            anonymizeDestroyed: true,
+        });
+
+        assert.equal(statsMasked.elderlyReferrals.suicideLedgerCount, 2);
+        assert.equal(statsMasked.elderlyReferrals.suicideLedgerMonthly[5], 1);
+        assert.equal(statsMasked.elderlyReferrals.suicideLedgerMonthly[9], 1);
+        assert.equal(statsMasked.elderlyReferrals.referralCount, 2);
+        assert.equal(statsMasked.elderlyReferrals.referralMonthly[5], 1);
+        assert.equal(statsMasked.elderlyReferrals.referralMonthly[10], 1);
+
+        const years = resolveAvailableSuicideStatsYears({
+            suicideAttempters: [...suicideAttempters, makeSa({ receiptDate: '2025-11-01' })],
+            referrals,
+            defaultYear: '2026',
+        });
+        assert.deepEqual(years, ['2026', '2025']);
+    });
+
+    it('automatically records closedDate on transition to 종결, preserves it on unrelated edits, and clears it on revert across POST/PATCH/PUT and share endpoints', async () => {
+        const createdOpen = applyAutomaticSuicideClosedDate(
+            null,
+            { uid: '2026-001', registrationStatus: '등록', closedDate: '2020-01-01' },
+            '2026-12-17',
+        );
+        assert.equal(Object.prototype.hasOwnProperty.call(createdOpen, 'closedDate'), false);
+
+        const createdClosed = applyAutomaticSuicideClosedDate(
+            null,
+            { uid: '2026-002', registrationStatus: '종결' },
+            '2026-12-17',
+        );
+        assert.equal(createdClosed.closedDate, '2026-12-17');
+
+        const transitionedToClosed = applyAutomaticSuicideClosedDate(
+            { uid: '2026-001', registrationStatus: '등록' },
+            { uid: '2026-001', registrationStatus: '종결' },
+            '2026-05-10',
+        );
+        assert.equal(transitionedToClosed.closedDate, '2026-05-10');
+
+        const editedWhileClosed = applyAutomaticSuicideClosedDate(
+            transitionedToClosed,
+            { ...transitionedToClosed, remarks: '메모 추가', closedDate: '1999-01-01' },
+            '2026-12-17',
+        );
+        assert.equal(editedWhileClosed.closedDate, '2026-05-10');
+
+        const legacyClosedEdited = applyAutomaticSuicideClosedDate(
+            { uid: '2025-099', registrationStatus: '종결' },
+            { uid: '2025-099', registrationStatus: '종결', remarks: '비고 보완' },
+            '2026-12-17',
+        );
+        assert.equal(Object.prototype.hasOwnProperty.call(legacyClosedEdited, 'closedDate'), false);
+
+        const revertedToOpen = applyAutomaticSuicideClosedDate(
+            editedWhileClosed,
+            { ...editedWhileClosed, registrationStatus: '등록' },
+            '2026-12-17',
+        );
+        assert.equal(revertedToOpen.closedDate, '');
+
+        const legacyPrefill = buildReferralTransferPrefillFromSuicide(
+            makeSa({ name: '최○○', suicideRiskLevel: undefined, suicideLinkagePath: undefined }),
+            { today: '2026-12-17', authorName: '김○○' },
+        );
+        assert.equal(Object.prototype.hasOwnProperty.call(legacyPrefill, 'suicideRiskLevel'), false);
+        assert.equal(Object.prototype.hasOwnProperty.call(legacyPrefill, 'suicideLinkagePath'), false);
+
+        const enrichedPrefill = buildReferralTransferPrefillFromSuicide(
+            makeSa({ name: '정○○', suicideRiskLevel: '고', suicideLinkagePath: '병원 퇴원' }),
+            { today: '2026-12-17', authorName: '김○○' },
+        );
+        assert.equal(enrichedPrefill.suicideRiskLevel, '고');
+        assert.equal(enrichedPrefill.suicideLinkagePath, '병원 퇴원');
+
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'suicide-referral-api-'));
+        const dataDir = path.join(tmpRoot, 'data');
+        const attDir = path.join(tmpRoot, 'attachments');
+        fs.mkdirSync(dataDir, { recursive: true });
+        fs.mkdirSync(attDir, { recursive: true });
+
+        const adminPass = 'TestPass!2026';
+        fs.writeFileSync(
+            path.join(dataDir, 'Users.json'),
+            JSON.stringify(
+                [
+                    {
+                        id: 'admin_1',
+                        username: 'admin_1',
+                        name: '김○○',
+                        password: hashPassword(adminPass),
+                        role: 'admin',
+                        status: 'active',
+                        team: '자살예방센터',
+                    },
+                ],
+                null,
+                2,
+            ),
+        );
+        fs.writeFileSync(
+            path.join(dataDir, 'Settings.json'),
+            JSON.stringify({ orgName: '가짜정신건강복지센터', setupCompleted: true }, null, 2),
+        );
+        fs.writeFileSync(
+            path.join(dataDir, 'Referrals.json'),
+            JSON.stringify(
+                [
+                    {
+                        referralId: 'legacy-ref-1',
+                        refNo: 'JY-26-001',
+                        clientId: 'C-legacy-1',
+                        version: 1,
+                        name: '박○○',
+                        phone: '010-0000-0001',
+                        gender: '남성',
+                        age: 67,
+                        requestDate: '2026-05-01',
+                        referralPath: '의료기관',
+                        requestAgency: '가짜병원',
+                        diagnosisName: '우울증',
+                        actionResult: '지속상담',
+                        closureStatus: '미종결',
+                        criLevel: 'b',
+                        region: '창전',
+                        assignee: '김○○',
+                        team: '자살예방센터',
+                        attachments: [],
+                        notes: [],
+                    },
+                ],
+                null,
+                2,
+            ),
+        );
+        fs.writeFileSync(
+            path.join(dataDir, 'SuicideAttempters.json'),
+            JSON.stringify(
+                [
+                    makeSa({
+                        uid: '2025-001',
+                        sn: '2025-001',
+                        name: '구○○',
+                        receiptDate: '2025-06-10',
+                        registrationStatus: '종결',
+                        assignee: '김○○',
+                        version: 1,
+                    }),
+                ],
+                null,
+                2,
+            ),
+        );
+
+        const port = await getFreePort();
+        const child = spawn(process.execPath, ['server.js'], {
+            cwd: repoRoot,
+            env: {
+                ...process.env,
+                PORT: String(port),
+                DATA_DIR: dataDir,
+                ATTACHMENTS_DIR: attDir,
+                SURVEY_TRACK_A_MODE: 'mock',
+                EXTERNAL_SCRAPER_ENABLED: 'false',
+            },
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        const baseUrl = `http://127.0.0.1:${port}`;
+        try {
+            await waitForServer(port);
+            const expectedToday = todayKst();
+
+            const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: 'admin_1', password: adminPass }),
+            });
+            assert.equal(loginRes.status, 200);
+            const cookie = (loginRes.headers.get('set-cookie') || '').split(';')[0];
+
+            const putRes = await fetch(`${baseUrl}/api/referrals/legacy-ref-1`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Cookie: cookie },
+                body: JSON.stringify({
+                    referralId: 'legacy-ref-1',
+                    refNo: 'JY-26-001',
+                    version: 1,
+                    suicideCategory: '시도자',
+                    suicideRiskLevel: '고',
+                    suicideLinkagePath: '병원 퇴원',
+                    actionResult: '등록관리(기등록 포함)',
+                }),
+            });
+            assert.equal(putRes.status, 200);
+            const putJson = await putRes.json();
+            assert.equal(putJson.data.suicideCategory, '시도자');
+            assert.equal(putJson.data.suicideRiskLevel, '고');
+            assert.equal(putJson.data.suicideLinkagePath, '병원 퇴원');
+
+            const postOpenRes = await fetch(`${baseUrl}/api/suicideattempters`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Cookie: cookie },
+                body: JSON.stringify(
+                    makeSa({
+                        uid: '2026-101',
+                        sn: '2026-101',
+                        name: '강○○',
+                        assignee: '김○○',
+                        registrationStatus: '등록',
+                        closedDate: '2020-01-01',
+                    }),
+                ),
+            });
+            assert.equal(postOpenRes.status, 200);
+            const postOpenJson = await postOpenRes.json();
+            assert.equal(postOpenJson.record.closedDate, undefined);
+
+            const postClosedRes = await fetch(`${baseUrl}/api/suicideattempters`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Cookie: cookie },
+                body: JSON.stringify(
+                    makeSa({
+                        uid: '2026-102',
+                        sn: '2026-102',
+                        name: '노○○',
+                        assignee: '김○○',
+                        registrationStatus: '종결',
+                    }),
+                ),
+            });
+            assert.equal(postClosedRes.status, 200);
+            const postClosedJson = await postClosedRes.json();
+            assert.equal(postClosedJson.record.closedDate, expectedToday);
+
+            const patchCloseRes = await fetch(`${baseUrl}/api/suicideattempters/2026-101`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', Cookie: cookie },
+                body: JSON.stringify({
+                    registrationStatus: '종결',
+                    version: postOpenJson.record.version,
+                }),
+            });
+            assert.equal(patchCloseRes.status, 200);
+            const patchCloseJson = await patchCloseRes.json();
+            assert.equal(patchCloseJson.record.registrationStatus, '종결');
+            assert.equal(patchCloseJson.record.closedDate, expectedToday);
+
+            const patchReopenRes = await fetch(`${baseUrl}/api/suicideattempters/2026-101`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', Cookie: cookie },
+                body: JSON.stringify({
+                    registrationStatus: '미등록',
+                    version: patchCloseJson.record.version,
+                }),
+            });
+            assert.equal(patchReopenRes.status, 200);
+            const patchReopenJson = await patchReopenRes.json();
+            assert.equal(patchReopenJson.record.registrationStatus, '미등록');
+            assert.equal(patchReopenJson.record.closedDate, '');
+
+            const putCloseModalRes = await fetch(`${baseUrl}/api/suicideattempters`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Cookie: cookie },
+                body: JSON.stringify({
+                    ...patchReopenJson.record,
+                    registrationStatus: '종결',
+                    version: patchReopenJson.record.version,
+                }),
+            });
+            assert.equal(putCloseModalRes.status, 200);
+            const putCloseModalJson = await putCloseModalRes.json();
+            assert.equal(putCloseModalJson.record.closedDate, expectedToday);
+
+            const putReopenModalRes = await fetch(`${baseUrl}/api/suicideattempters`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Cookie: cookie },
+                body: JSON.stringify({
+                    ...putCloseModalJson.record,
+                    registrationStatus: '등록',
+                    closedDate: expectedToday,
+                    version: putCloseModalJson.record.version,
+                }),
+            });
+            assert.equal(putReopenModalRes.status, 200);
+            const putReopenModalJson = await putReopenModalRes.json();
+            assert.equal(putReopenModalJson.record.registrationStatus, '등록');
+            assert.equal(putReopenModalJson.record.closedDate, '');
+
+            const patchLegacyClosedRes = await fetch(`${baseUrl}/api/suicideattempters/2025-001`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', Cookie: cookie },
+                body: JSON.stringify({
+                    remarks: '옛 종결 건 비고 보완',
+                    version: 1,
+                }),
+            });
+            assert.equal(patchLegacyClosedRes.status, 200);
+            const patchLegacyClosedJson = await patchLegacyClosedRes.json();
+            assert.equal(patchLegacyClosedJson.record.registrationStatus, '종결');
+            assert.equal(patchLegacyClosedJson.record.closedDate, undefined);
+
+            const shareEnableRes = await fetch(`${baseUrl}/api/suicide-share/admin`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Cookie: cookie },
+                body: JSON.stringify({ enabled: true, password: 'SharePw!26' }),
+            });
+            assert.equal(shareEnableRes.status, 200);
+            const { token: shareToken } = await shareEnableRes.json();
+
+            const shareVerifyRes = await fetch(`${baseUrl}/api/suicide-share/public/${shareToken}/verify`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: 'SharePw!26' }),
+            });
+            assert.equal(shareVerifyRes.status, 200);
+            const { shareSessionToken } = await shareVerifyRes.json();
+
+            const shareCloseRes = await fetch(
+                `${baseUrl}/api/suicide-share/public/${shareToken}/records/2026-101`,
+                {
+                    method: 'PATCH',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-suicide-share-session': shareSessionToken,
+                    },
+                    body: JSON.stringify({
+                        registrationStatus: '종결',
+                        version: putReopenModalJson.record.version,
+                    }),
+                },
+            );
+            assert.equal(shareCloseRes.status, 200);
+            const shareCloseJson = await shareCloseRes.json();
+            assert.equal(shareCloseJson.record.closedDate, expectedToday);
+
+            const shareReopenRes = await fetch(
+                `${baseUrl}/api/suicide-share/public/${shareToken}/records/2026-101`,
+                {
+                    method: 'PATCH',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-suicide-share-session': shareSessionToken,
+                    },
+                    body: JSON.stringify({
+                        registrationStatus: '등록',
+                        version: shareCloseJson.record.version,
+                    }),
+                },
+            );
+            assert.equal(shareReopenRes.status, 200);
+            const shareReopenJson = await shareReopenRes.json();
+            assert.equal(shareReopenJson.record.closedDate, '');
+
+            const summarySaRes = await fetch(`${baseUrl}/api/suicideattempters?view=summary`, {
+                headers: { Cookie: cookie },
+            });
+            assert.equal(summarySaRes.status, 200);
+            const summarySaList = await summarySaRes.json();
+            const closedInSummary = summarySaList.find((r) => r.uid === '2026-102');
+            const reopenedInSummary = summarySaList.find((r) => r.uid === '2026-101');
+            assert.equal(closedInSummary.closedDate, expectedToday);
+            assert.equal(reopenedInSummary.closedDate, '');
+        } finally {
+            await stopChild(child);
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+});

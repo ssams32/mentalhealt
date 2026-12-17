@@ -122,6 +122,10 @@ export interface Attachment {
     fileHash?: string;
 }
 
+export type SuicideCategory = '시도자' | '유족' | '고위험군' | '해당없음';
+export type SuicideRiskLevel = '고' | '중' | '저' | '미평가';
+export type SuicideLinkagePath = '경찰' | '소방' | '병원 퇴원' | '기타' | '미지정';
+
 export interface Referral {
     referralId?: string; // [v5.5 Immutable Primary Key]
     refNo: string;
@@ -166,8 +170,11 @@ export interface Referral {
     isUnregistered?: boolean; // 미등록 대상자 여부 (모니터링 관리용)
     isWebsiteReferral?: boolean; // 홈페이지 의뢰 여부
     externalIdx?: string; // [NEW] ID for external referrals for deletion tracking
-    address?: string; // 주소 필드 추가
+    address?: string;
     birthDate?: string;
+    suicideCategory?: SuicideCategory;
+    suicideRiskLevel?: SuicideRiskLevel;
+    suicideLinkagePath?: SuicideLinkagePath;
 
     // Online Survey Referral Integration Fields
     source?: string;
@@ -298,6 +305,9 @@ export interface SuicideAttempterReferral {
     address?: string;
     privacyAcquisitionDate?: string;
     nextContactDate?: string;
+    closedDate?: string;
+    suicideRiskLevel?: SuicideRiskLevel;
+    suicideLinkagePath?: SuicideLinkagePath;
     version?: number;
     updatedAt?: string;
     lastModifiedBy?: string;

@@ -1,7 +1,17 @@
 import { AlertCircleIcon, CircleUserIcon, FileIcon, HistoryIcon, HospitalIcon, ListIcon, Loader2Icon, MapPinnedIcon, PaperclipIcon, PenIcon, SquarePenIcon, Trash2Icon, XIcon } from 'lucide-react';
 import React, { useState, useEffect, useCallback } from 'react';
 import { SuicideAttempterReferral, ReferralNote, Attachment, User } from '../../types';
-import { GENDER_OPTIONS, PROCESSING_STATUS_OPTIONS, DISPOSAL_REASON_OPTIONS, INTERVENTION_STATUS_OPTIONS, REGISTRATION_STATUS_OPTIONS, DIAGNOSIS_OPTIONS, INFO_TARGET_OPTIONS } from '../../constants';
+import {
+    GENDER_OPTIONS,
+    PROCESSING_STATUS_OPTIONS,
+    DISPOSAL_REASON_OPTIONS,
+    INTERVENTION_STATUS_OPTIONS,
+    REGISTRATION_STATUS_OPTIONS,
+    DIAGNOSIS_OPTIONS,
+    INFO_TARGET_OPTIONS,
+    SUICIDE_RISK_LEVEL_OPTIONS,
+    SUICIDE_LINKAGE_PATH_OPTIONS,
+} from '../../constants';
 import * as orgConfig from '../../services/orgConfig';
 import DocumentAttachmentModal from '../common/document-modal/DocumentAttachmentModal';
 import { todayKST } from '../../utils/date';
@@ -741,7 +751,37 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                     {DISPOSAL_REASON_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
                                 </select>
                             </div>
-                            <div className="col-span-12">
+                            <div className="col-span-12 md:col-span-3">
+                                <label htmlFor="sa-suicide-risk-level" className={labelClass}>위험도 (선택)</label>
+                                <select
+                                    id="sa-suicide-risk-level"
+                                    data-testid="sa-suicide-risk-level"
+                                    name="suicideRiskLevel"
+                                    value={formData.suicideRiskLevel || '미평가'}
+                                    onChange={handleInputChange}
+                                    className={inputClass}
+                                >
+                                    {SUICIDE_RISK_LEVEL_OPTIONS.map(o => (
+                                        <option key={o} value={o}>{o === '미평가' ? '미평가 (기본)' : o}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div className="col-span-12 md:col-span-3">
+                                <label htmlFor="sa-suicide-linkage-path" className={labelClass}>연계 경로 (선택)</label>
+                                <select
+                                    id="sa-suicide-linkage-path"
+                                    data-testid="sa-suicide-linkage-path"
+                                    name="suicideLinkagePath"
+                                    value={formData.suicideLinkagePath || '미지정'}
+                                    onChange={handleInputChange}
+                                    className={inputClass}
+                                >
+                                    {SUICIDE_LINKAGE_PATH_OPTIONS.map(o => (
+                                        <option key={o} value={o}>{o === '미지정' ? '미지정 (기본)' : o}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div className="col-span-12 md:col-span-6">
                                 <label className={labelClass}>비고 (파기사유 기타 내용 등)</label>
                                 <input
                                     type="text"

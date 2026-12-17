@@ -5,7 +5,9 @@ import { hashPassword, isPasswordHash, verifyPassword } from '../auth/passwordHa
 import { createLoginThrottle } from '../auth/loginThrottle.js';
 import {
     INVALID_SUICIDE_ASSIGNEE_MESSAGE,
+    applyAutomaticSuicideClosedDate,
     filterSuicideAssigneeUsers,
+    getTodayKstDateString,
     isEligibleSuicideAssigneeName,
     maskDestroyedSuicideRecordForExport,
     migrateLegacySuicidePicFields,
@@ -130,6 +132,7 @@ export function sanitizeRecordForShareResponse(record, anonymizeEnabled = false)
         disposalReason: masked.disposalReason || '',
         interventionStatus: masked.interventionStatus || '',
         registrationStatus: masked.registrationStatus || '미등록',
+        ...(typeof masked.closedDate === 'string' ? { closedDate: masked.closedDate } : {}),
         region: masked.region || '',
         team: masked.team || '',
         assignee: masked.assignee || '',
@@ -574,8 +577,9 @@ export function createSuicideShareRouter({
                 assignedUid = `${year}-${String(maxSeq + 1).padStart(3, '0')}`;
             }
 
-            const nowIso = new Date(now()).toISOString();
-            const todayStr = nowIso.slice(0, 10);
+            const nowDate = new Date(now());
+            const nowIso = nowDate.toISOString();
+            const todayStr = getTodayKstDateString(nowDate);
             const rawBirthCheck = validateAndFormatExcelDateInput(cleaned.birthDate ?? '', {
                 fieldLabel: '생년월일',
                 disallowFutureDate: todayStr,
@@ -611,33 +615,37 @@ export function createSuicideShareRouter({
             }
             const normalizedBirth = rawBirthCheck.formatted || '';
             const derivedNewAge = deriveAgeFromBirthDate(normalizedBirth, todayStr);
-            const newRecord = {
-                uid: assignedUid,
-                sn: String(cleaned.sn ?? ''),
-                requestAgency: String(cleaned.requestAgency ?? '경찰'),
-                requesterInfo: String(cleaned.requesterInfo ?? ''),
-                privacyAcquisitionDate: rawAcqCheck.formatted || normalizedReceipt,
-                receiptDate: normalizedReceipt,
-                pic: String(cleaned.pic ?? ''),
-                name: String(cleaned.name ?? ''),
-                gender: String(cleaned.gender ?? '기타'),
-                birthDate: normalizedBirth,
-                age: derivedNewAge !== null ? derivedNewAge : 0,
-                infoTarget: String(cleaned.infoTarget ?? '자살시도자'),
-                processingStatus: String(cleaned.processingStatus ?? '처리중'),
-                disposalReason: String(cleaned.disposalReason ?? ''),
-                interventionStatus: String(cleaned.interventionStatus ?? '일반상담(미등록)'),
-                registrationStatus: String(cleaned.registrationStatus ?? '미등록'),
-                region: String(cleaned.region ?? ''),
-                team: String(cleaned.team ?? ''),
-                assignee: String(cleaned.assignee ?? ''),
-                remarks: String(cleaned.remarks ?? ''),
-                notes: sanitizeShareNotesArray(cleaned.notes),
-                attachments: [],
-                version: 1,
-                updatedAt: nowIso,
-                lastModifiedBy: 'share-link',
-            };
+            const newRecord = applyAutomaticSuicideClosedDate(
+                null,
+                {
+                    uid: assignedUid,
+                    sn: String(cleaned.sn ?? ''),
+                    requestAgency: String(cleaned.requestAgency ?? '경찰'),
+                    requesterInfo: String(cleaned.requesterInfo ?? ''),
+                    privacyAcquisitionDate: rawAcqCheck.formatted || normalizedReceipt,
+                    receiptDate: normalizedReceipt,
+                    pic: String(cleaned.pic ?? ''),
+                    name: String(cleaned.name ?? ''),
+                    gender: String(cleaned.gender ?? '기타'),
+                    birthDate: normalizedBirth,
+                    age: derivedNewAge !== null ? derivedNewAge : 0,
+                    infoTarget: String(cleaned.infoTarget ?? '자살시도자'),
+                    processingStatus: String(cleaned.processingStatus ?? '처리중'),
+                    disposalReason: String(cleaned.disposalReason ?? ''),
+                    interventionStatus: String(cleaned.interventionStatus ?? '일반상담(미등록)'),
+                    registrationStatus: String(cleaned.registrationStatus ?? '미등록'),
+                    region: String(cleaned.region ?? ''),
+                    team: String(cleaned.team ?? ''),
+                    assignee: String(cleaned.assignee ?? ''),
+                    remarks: String(cleaned.remarks ?? ''),
+                    notes: sanitizeShareNotesArray(cleaned.notes),
+                    attachments: [],
+                    version: 1,
+                    updatedAt: nowIso,
+                    lastModifiedBy: 'share-link',
+                },
+                todayStr,
+            );
 
             existingRecords.push(newRecord);
             await persistData('SuicideAttempters', existingRecords);
@@ -803,15 +811,20 @@ export function createSuicideShareRouter({
             }
         }
 
+        const nowDate = new Date(now());
         const nextVersion = (Number(current.version) || 1) + 1;
-        const updated = {
-            ...current,
-            ...allowedPatch,
-            uid: current.uid,
-            version: nextVersion,
-            updatedAt: new Date(now()).toISOString(),
-            lastModifiedBy: 'share-link',
-        };
+        const updated = applyAutomaticSuicideClosedDate(
+            current,
+            {
+                ...current,
+                ...allowedPatch,
+                uid: current.uid,
+                version: nextVersion,
+                updatedAt: nowDate.toISOString(),
+                lastModifiedBy: 'share-link',
+            },
+            getTodayKstDateString(nowDate),
+        );
 
         records[index] = updated;
         await persistData('SuicideAttempters', records);

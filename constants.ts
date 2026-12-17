@@ -1,5 +1,5 @@
 
-import { User, Referral, SuicideAttempterReferral, PageConfig, Team, Staff } from './types';
+import { User, Referral, SuicideAttempterReferral, PageConfig, Team, Staff, SuicideCategory, SuicideRiskLevel, SuicideLinkagePath } from './types';
 import { REFERRAL_PATH_OPTIONS } from './shared/referralDomain';
 
 export { REFERRAL_PATH_OPTIONS };
@@ -29,6 +29,9 @@ export const REGISTRATION_STATUS_OPTIONS = ['등록', '미등록', '확인중', 
 export const INTERVENTION_STATUS_OPTIONS = ['일반상담(미등록)', '자살위기지원서비스(등록_미등록)', '퇴록(등록)', '연계(등록)'];
 export const ACTION_RESULT_OPTIONS = ['기타조치', '등록관리(기등록 포함)', '서비스연계', '정보제공', '종결', '지속상담', '처리중', '치료연계'];
 export const INFO_TARGET_OPTIONS = ['자살시도자', '자살시도자 가족', '자살유족'];
+export const SUICIDE_CATEGORY_OPTIONS: SuicideCategory[] = ['해당없음', '시도자', '유족', '고위험군'];
+export const SUICIDE_RISK_LEVEL_OPTIONS: SuicideRiskLevel[] = ['미평가', '고', '중', '저'];
+export const SUICIDE_LINKAGE_PATH_OPTIONS: SuicideLinkagePath[] = ['미지정', '경찰', '소방', '병원 퇴원', '기타'];
 
 export const AGE_BRACKETS = ['10대', '20대', '30대', '40대', '50대', '60대', '70대', '80대 이상', '미상'];
 export const MONTH_LABELS = ['1월', '2월', '3월', '4월', '5월', '6월', '7월', '8월', '9월', '10월', '11월', '12월'];
@@ -126,7 +129,8 @@ export const REFERRAL_EXCEL_HEADERS: Partial<Record<keyof Referral, string>> = {
     diagnosisProtectionRequest: '진단/보호의뢰', writtenRequest: '공문접수',
     phoneRequest: '전화접수', policeIntervention: '경찰동행', reply: '회신여부',
     replyStatus: '회신상태', attachments: '첨부파일 수', notes: '노트', latestNote: '최근 노트',
-    requestorName: '의뢰자 성명', isUnregistered: '미등록 여부', officialDoc: '의뢰공문'
+    requestorName: '의뢰자 성명', isUnregistered: '미등록 여부', officialDoc: '의뢰공문',
+    suicideCategory: '자살구분', suicideRiskLevel: '자살위험도', suicideLinkagePath: '자살연계경로'
 };
 
 export const SA_EXCEL_HEADERS: Record<keyof Omit<SuicideAttempterReferral, 'details' | 'version' | 'updatedAt' | 'lastModifiedBy' | 'noteCount' | 'latestNote' | 'latestNoteAuthor' | 'latestNoteDate' | 'attachmentCount' | '_isSummary'>, string> = {
@@ -136,5 +140,6 @@ export const SA_EXCEL_HEADERS: Record<keyof Omit<SuicideAttempterReferral, 'deta
     processingStatus: '처리구분', disposalReason: '미동의/미연계 사유',
     interventionStatus: '개입현황', registrationStatus: '등록여부',
     team: '담당팀', assignee: '담당자', notes: '최근 노트', attachments: '첨부파일 수',
-    phoneNumber: '전화번호', address: '주소', privacyAcquisitionDate: '개인정보동의일', nextContactDate: '다음 연락일'
+    phoneNumber: '전화번호', address: '주소', privacyAcquisitionDate: '개인정보동의일', nextContactDate: '다음 연락일', closedDate: '종결일자',
+    suicideRiskLevel: '자살위험도', suicideLinkagePath: '자살연계경로'
 };

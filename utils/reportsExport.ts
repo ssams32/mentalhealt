@@ -1,4 +1,4 @@
-export type ReportsTabType = 'all' | 'team' | 'suicide' | 'nambu';
+export type ReportsTabType = 'all' | 'team' | 'suicide' | 'suicideStats' | 'nambu';
 
 export interface DistributionDatum {
     name: string;
@@ -188,6 +188,7 @@ function buildDistributionTable(
 
 function resolveTabLabel(activeTab: ReportsTabType, selectedTeam: string, branchTeam: string): string {
     if (activeTab === 'suicide') return '자살시도자';
+    if (activeTab === 'suicideStats') return '자살 통계';
     if (activeTab === 'nambu') return branchTeam || '분소';
     if (activeTab === 'team') return `팀별 분석 (${selectedTeam || '전체'})`;
     return '일반 의뢰';

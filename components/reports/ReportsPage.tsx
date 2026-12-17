@@ -33,6 +33,7 @@ import { apiClient, ReferralNoteMetaEntry } from '../../services/apiClient';
 import PerformanceReportView from './PerformanceReportView';
 import CaseMeetingReportView from './CaseMeetingReportView';
 import ReportsPrintSummary from './ReportsPrintSummary';
+import SuicideStatsView from './SuicideStatsView';
 import {
     AGE_BAR_CHART_COLOR,
     ReportBarChart,
@@ -510,7 +511,7 @@ interface ReportsPageProps {
     onEnsureFullSuicideAttempters?: () => Promise<SuicideAttempterReferral[]>;
 }
 
-type TabType = 'all' | 'team' | 'suicide' | 'nambu';
+type TabType = 'all' | 'team' | 'suicide' | 'suicideStats' | 'nambu';
 
 const AGE_LABEL_MAP: Record<string, string> = {
     'tens': '10대',
@@ -688,7 +689,7 @@ export default function ReportsPage({
     }, [collapsedReferrals, startDate, endDate]);
 
     const filteredReferrals = useMemo(() => {
-        if (activeTab === 'suicide') return [];
+        if (activeTab === 'suicide' || activeTab === 'suicideStats') return [];
         let data = periodReferrals;
         if (activeTab === 'team' && selectedTeam !== '전체') {
             data = data.filter(r =>
@@ -734,10 +735,8 @@ export default function ReportsPage({
 
     const suicideSegmentSummary = useMemo(() => buildSuicideSegmentSummary(periodSaReferrals, userTeamMap, branchTeam), [periodSaReferrals, userTeamMap, branchTeam]);
 
-    // 12. 진단명 현황 (실제 데이터 집계 + 정규화)
     const diagnosisData = useMemo(() => {
-        if (activeTab === 'suicide') return []; // Short-circuit
-        // 1. 모든 표준 진단명에 대해 초기값 0 설정
+        if (activeTab === 'suicide' || activeTab === 'suicideStats') return [];
         const counts: Record<string, number> = {};
         DIAGNOSIS_OPTIONS.forEach(option => {
             counts[option] = 0;
@@ -1120,12 +1119,12 @@ export default function ReportsPage({
     const effectiveRegionMonthYear = regionMonthYears.includes(selectedRegionMonthYear) ? selectedRegionMonthYear : (regionMonthYears[0] || '');
 
     const regionMonthData = useMemo(
-        () => (activeTab === 'suicide' ? emptyRegionMonthTable() : buildRegionMonthTable(filteredReferrals, effectiveRegionMonthYear)),
+        () => (activeTab === 'suicide' || activeTab === 'suicideStats' ? emptyRegionMonthTable() : buildRegionMonthTable(filteredReferrals, effectiveRegionMonthYear)),
         [activeTab, filteredReferrals, effectiveRegionMonthYear],
     );
 
     const regionAgeData = useMemo(
-        () => (activeTab === 'suicide' ? emptyRegionAgeTable() : buildRegionAgeTable(filteredReferrals, effectiveRegionMonthYear)),
+        () => (activeTab === 'suicide' || activeTab === 'suicideStats' ? emptyRegionAgeTable() : buildRegionAgeTable(filteredReferrals, effectiveRegionMonthYear)),
         [activeTab, filteredReferrals, effectiveRegionMonthYear],
     );
 
@@ -1248,25 +1247,26 @@ export default function ReportsPage({
                 </div>
 
                 <div className="flex flex-col md:flex-row items-center gap-4 animate-load" style={{ animationDelay: '0.1s' }}>
-                    {/* Period Filter */}
-                    <div className="flex items-center gap-4 bg-white/80 backdrop-blur-xl p-3 px-5 rounded-[2rem] border-2 border-slate-50 shadow-xl shadow-slate-200/50 group transition-all hover:border-indigo-100">
-                        <Calendar size={18} className="text-slate-300 group-hover:text-indigo-500 transition-colors" />
-                        <div className="flex items-center gap-3">
-                            <input
-                                type="date"
-                                value={startDate}
-                                onChange={(e) => setStartDate(e.target.value)}
-                                className="bg-transparent border-none text-sm font-black text-slate-700 outline-none focus:ring-0 cursor-pointer"
-                            />
-                            <span className="text-slate-200 font-black">/</span>
-                            <input
-                                type="date"
-                                value={endDate}
-                                onChange={(e) => setEndDate(e.target.value)}
-                                className="bg-transparent border-none text-sm font-black text-slate-700 outline-none focus:ring-0 cursor-pointer"
-                            />
+                    {activeTab !== 'suicideStats' && (
+                        <div className="flex items-center gap-4 bg-white/80 backdrop-blur-xl p-3 px-5 rounded-[2rem] border-2 border-slate-50 shadow-xl shadow-slate-200/50 group transition-all hover:border-indigo-100">
+                            <Calendar size={18} className="text-slate-300 group-hover:text-indigo-500 transition-colors" />
+                            <div className="flex items-center gap-3">
+                                <input
+                                    type="date"
+                                    value={startDate}
+                                    onChange={(e) => setStartDate(e.target.value)}
+                                    className="bg-transparent border-none text-sm font-black text-slate-700 outline-none focus:ring-0 cursor-pointer"
+                                />
+                                <span className="text-slate-200 font-black">/</span>
+                                <input
+                                    type="date"
+                                    value={endDate}
+                                    onChange={(e) => setEndDate(e.target.value)}
+                                    className="bg-transparent border-none text-sm font-black text-slate-700 outline-none focus:ring-0 cursor-pointer"
+                                />
+                            </div>
                         </div>
-                    </div>
+                    )}
 
                     <div className="flex items-center gap-2">
                         <button
@@ -1290,7 +1290,7 @@ export default function ReportsPage({
                             <Printer size={20} />
                             <span>인쇄</span>
                         </button>
-                        {isAdmin && (
+                        {isAdmin && activeTab !== 'suicideStats' && (
                             <button
                                 onClick={handleBulkExport}
                                 className="flex items-center gap-3 px-6 py-4 bg-indigo-600 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-indigo-100 hover:bg-indigo-700 transition-all hover:-translate-y-1 active:scale-95"
@@ -1346,58 +1346,62 @@ export default function ReportsPage({
                 document.body
             )}
 
-            {/* Quick Stats Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-[13px] mb-[34px] animate-load no-print" style={{ animationDelay: '0.2s' }}>
-                <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-indigo-100 transition-all duration-500">
-                    <div>
-                        <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">전체 의뢰</p>
-                        <h4 className="text-3xl font-black text-slate-900 tracking-tighter">{filteredReferrals.length}</h4>
+            {activeTab !== 'suicideStats' && (
+                <>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-[13px] mb-[34px] animate-load no-print" style={{ animationDelay: '0.2s' }}>
+                        <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-indigo-100 transition-all duration-500">
+                            <div>
+                                <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">전체 의뢰</p>
+                                <h4 className="text-3xl font-black text-slate-900 tracking-tighter">{filteredReferrals.length}</h4>
+                            </div>
+                            <div className="p-4 bg-indigo-50 rounded-2xl text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white transition-all duration-500">
+                                <Users size={24} />
+                            </div>
+                        </div>
+                        <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-rose-100 transition-all duration-500">
+                            <div>
+                                <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">자살 시도자</p>
+                                <h4 className="text-3xl font-black text-slate-900 tracking-tighter">{filteredSaReferrals.length}</h4>
+                            </div>
+                            <div className="p-4 bg-rose-50 rounded-2xl text-rose-600 group-hover:bg-rose-600 group-hover:text-white transition-all duration-500">
+                                <TrendingUp size={24} />
+                            </div>
+                        </div>
+                        <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-emerald-100 transition-all duration-500">
+                            <div>
+                                <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">종결율</p>
+                                <h4 className="text-3xl font-black text-slate-900 tracking-tighter">
+                                    {filteredReferrals.length > 0 ? Math.round((filteredReferrals.filter(r => r.closureStatus === '종결').length / filteredReferrals.length) * 100) : 0}%
+                                </h4>
+                            </div>
+                            <div className="p-4 bg-emerald-50 rounded-2xl text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white transition-all duration-500">
+                                <div className="font-black">OK</div>
+                            </div>
+                        </div>
                     </div>
-                    <div className="p-4 bg-indigo-50 rounded-2xl text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white transition-all duration-500">
-                        <Users size={24} />
-                    </div>
-                </div>
-                <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-rose-100 transition-all duration-500">
-                    <div>
-                        <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">자살 시도자</p>
-                        <h4 className="text-3xl font-black text-slate-900 tracking-tighter">{filteredSaReferrals.length}</h4>
-                    </div>
-                    <div className="p-4 bg-rose-50 rounded-2xl text-rose-600 group-hover:bg-rose-600 group-hover:text-white transition-all duration-500">
-                        <TrendingUp size={24} />
-                    </div>
-                </div>
-                <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-emerald-100 transition-all duration-500">
-                    <div>
-                        <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">종결율</p>
-                        <h4 className="text-3xl font-black text-slate-900 tracking-tighter">
-                            {filteredReferrals.length > 0 ? Math.round((filteredReferrals.filter(r => r.closureStatus === '종결').length / filteredReferrals.length) * 100) : 0}%
-                        </h4>
-                    </div>
-                    <div className="p-4 bg-emerald-50 rounded-2xl text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white transition-all duration-500">
-                        <div className="font-black">OK</div>
-                    </div>
-                </div>
-            </div>
 
-            {branchTeam && (
-                <SegmentSummaryPanel
-                    referralSummary={referralSegmentSummary}
-                    suicideSummary={suicideSegmentSummary}
-                    hasUsersMap={!!users && users.length > 0}
-                    branch={branchWordOf(branchTeam)}
-                />
+                    {branchTeam && (
+                        <SegmentSummaryPanel
+                            referralSummary={referralSegmentSummary}
+                            suicideSummary={suicideSegmentSummary}
+                            hasUsersMap={!!users && users.length > 0}
+                            branch={branchWordOf(branchTeam)}
+                        />
+                    )}
+                </>
             )}
 
-            {/* Navigation Tabs */}
-            <div className="flex items-center gap-2 bg-slate-200/50 backdrop-blur-md p-1.5 rounded-[2rem] border-2 border-white/50 w-fit mb-[34px] animate-load no-print" style={{ animationDelay: '0.3s' }}>
+            <div className="flex flex-wrap items-center gap-2 bg-slate-200/50 backdrop-blur-md p-1.5 rounded-[2rem] border-2 border-white/50 w-fit mb-[34px] animate-load no-print" style={{ animationDelay: '0.3s' }}>
                 {[
                     { id: 'all', label: '일반 의뢰', icon: '📊' },
                     { id: 'suicide', label: '자살시도자', icon: '🚨' },
+                    { id: 'suicideStats', label: '자살 통계', icon: '📈' },
                     ...(getSubTeamParent() ? [{ id: 'nambu', label: getSubTeamParent(), icon: '📍' }] : []),
                     { id: 'team', label: '팀별 분석', icon: '👥' }
                 ].map((tab) => (
                     <button
                         key={tab.id}
+                        data-testid={`reports-tab-${tab.id}`}
                         onClick={() => setActiveTab(tab.id as TabType)}
                         className={`flex items-center gap-3 px-8 py-3 rounded-2xl text-sm font-black transition-all duration-300 ${activeTab === tab.id
                             ? 'bg-white text-indigo-700 shadow-xl shadow-indigo-100/50'
@@ -1443,7 +1447,13 @@ export default function ReportsPage({
                         )}
                     </div>
                 )}
-                {activeTab === 'suicide' ? (
+                {activeTab === 'suicideStats' ? (
+                    <SuicideStatsView
+                        referrals={collapsedReferrals}
+                        suicideAttempterReferrals={suicideAttempterReferrals}
+                        anonymizeDestroyed={getOrgConfig()?.anonymizeDestroyedSuicide === true}
+                    />
+                ) : activeTab === 'suicide' ? (
                     <SuicideReportDashboard 
                         stats={suicideStats} 
                         filteredSaReferrals={filteredSaReferrals}

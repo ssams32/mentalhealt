@@ -105,6 +105,7 @@ import { withReportGroups, reportGroupsError } from './server/settings/reportGro
 import { validateNotificationEmail } from './shared/notificationEmail.js';
 import {
     INVALID_SUICIDE_ASSIGNEE_MESSAGE,
+    applyAutomaticSuicideClosedDate,
     canViewSuicideOverview,
     isEligibleSuicideAssigneeName,
     isLegacyPicNameRecord,
@@ -582,6 +583,7 @@ const REFERRAL_ALLOWLIST = new Set([
     'interventionContent', 'actionResult', 'closureStatus', 'registrationStatus',
     'policeIntervention', 'criLevel', 'region', 'reply', 'replyStatus',
     'isUnregistered', 'isWebsiteReferral', 'referralStatus', 'nextContactDate',
+    'suicideCategory', 'suicideRiskLevel', 'suicideLinkagePath',
     // Guardian & Consent
     'medicalInsurance', 'disabilityStatus', 'guardianPresence', 'guardianName',
     'guardianRelation', 'guardianPhone', 'guardianNotes', 'consentToReferral',
@@ -3897,7 +3899,8 @@ app.post('/api/suicideattempters', requireAuth, suicideRegistrationLock, async (
     sa.version = 1;
     sa.updatedAt = new Date().toISOString();
     sa.lastModifiedBy = req.auth?.id || req.auth?.userId || null;
-    records.push(sa);
+    const preparedSa = applyAutomaticSuicideClosedDate(null, sa, todayKst());
+    records.push(preparedSa);
     await persistData('SuicideAttempters', records);
     if (matchedPendingKeys.size > 0) {
         await mutatePendingReferrals({ getData, persistData }, (list) => {
@@ -3912,8 +3915,8 @@ app.post('/api/suicideattempters', requireAuth, suicideRegistrationLock, async (
                 const copy = {
                     ...p,
                     status: 'completed',
-                    registeredAt: sa.updatedAt,
-                    registeredSuicideUid: sa.uid,
+                    registeredAt: preparedSa.updatedAt,
+                    registeredSuicideUid: preparedSa.uid,
                 };
                 delete copy.dismissedAt;
                 delete copy.dismissedBy;
@@ -3922,7 +3925,7 @@ app.post('/api/suicideattempters', requireAuth, suicideRegistrationLock, async (
             return { persist: touched, nextList, result: touched };
         });
     }
-    res.json({ success: true, record: sa });
+    res.json({ success: true, record: preparedSa });
 });
 
 app.use(
@@ -5305,13 +5308,17 @@ const applySuicideAttempterMutation = async (req, res, next, targetUid, changes)
         }
         const nextVersion = (Number(current.version) || 1) + 1;
         const mergedFields = mergePreservingSummaryProtectedFields(current, changes, { stripLatestNoteFields: true });
-        const updated = {
-            ...mergedFields,
-            uid: current.uid,
-            version: nextVersion,
-            updatedAt: new Date().toISOString(),
-            lastModifiedBy: req.auth?.id || req.auth?.userId || current.lastModifiedBy || null,
-        };
+        const updated = applyAutomaticSuicideClosedDate(
+            current,
+            {
+                ...mergedFields,
+                uid: current.uid,
+                version: nextVersion,
+                updatedAt: new Date().toISOString(),
+                lastModifiedBy: req.auth?.id || req.auth?.userId || current.lastModifiedBy || null,
+            },
+            todayKst(),
+        );
         records[index] = updated;
         await persistData('SuicideAttempters', records);
         return res.json({ success: true, record: updated });

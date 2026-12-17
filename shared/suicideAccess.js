@@ -367,5 +367,46 @@ export function buildReferralTransferPrefillFromSuicide(
     if (resolvedAge !== undefined) {
         prefill.age = resolvedAge;
     }
+    if (typeof sa.suicideRiskLevel === 'string' && sa.suicideRiskLevel.trim()) {
+        prefill.suicideRiskLevel = sa.suicideRiskLevel.trim();
+    }
+    if (typeof sa.suicideLinkagePath === 'string' && sa.suicideLinkagePath.trim()) {
+        prefill.suicideLinkagePath = sa.suicideLinkagePath.trim();
+    }
     return prefill;
+}
+
+export function applyAutomaticSuicideClosedDate(
+    prevRecord,
+    nextRecord,
+    todayYmd = getTodayKstDateString(),
+) {
+    if (!nextRecord || typeof nextRecord !== 'object' || Array.isArray(nextRecord)) {
+        return nextRecord;
+    }
+    const prevReg = String(prevRecord?.registrationStatus ?? '').trim();
+    const nextReg = String(nextRecord.registrationStatus ?? '').trim();
+    const prevClosed = typeof prevRecord?.closedDate === 'string' ? prevRecord.closedDate.trim() : '';
+    const hadClosedDateProp = Boolean(
+        prevRecord && Object.prototype.hasOwnProperty.call(prevRecord, 'closedDate'),
+    );
+
+    const result = { ...nextRecord };
+    delete result.closedDate;
+
+    if (nextReg === '종결') {
+        if (prevReg === '종결') {
+            if (prevClosed) {
+                result.closedDate = prevClosed;
+            } else if (hadClosedDateProp) {
+                result.closedDate = '';
+            }
+        } else {
+            result.closedDate = todayYmd;
+        }
+    } else if (prevReg === '종결' || prevClosed || hadClosedDateProp) {
+        result.closedDate = '';
+    }
+
+    return result;
 }

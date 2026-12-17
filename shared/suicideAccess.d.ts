@@ -81,3 +81,9 @@ export function buildReferralTransferPrefillFromSuicide(
         noteId?: string;
     },
 ): Partial<Omit<Referral, 'refNo' | 'clientId'>> | null;
+
+export function applyAutomaticSuicideClosedDate<T extends Record<string, any> | null | undefined>(
+    prevRecord: Record<string, any> | null | undefined,
+    nextRecord: T,
+    todayYmd?: string,
+): T;
