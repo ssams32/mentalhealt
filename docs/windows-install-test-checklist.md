@@ -43,7 +43,8 @@
   - 임시 오버라이드 파일(`docker-compose.init-override.yml`)이 설치 완료 후 `C:\referral-system\` 폴더에 **남아 있지 않고 삭제되었는지** 확인
 - [ ] **2-3. 랜덤 초기 관리자 비밀번호 1회 표시 확인:**
   - `docker compose pull` 및 `up -d` 완료 후 화면의 별표(`****`) 상자에 **영문+숫자 12자리 랜덤 초기 비밀번호**가 출력되는지 확인
-  - `C:\referral-system\` 아래 어떤 파일(`docker-compose.yml`, `.env` 등)에도 이 비밀번호 문자열이 평문으로 적혀 있지 않은지 확인
+  - `C:\referral-system\` 아래 어떤 파일(`docker-compose.yml`, `.env` 등)에도 이 초기 관리자 비밀번호 문자열이 평문으로 적혀 있지 않은지 확인
+  - `C:\referral-system\.env` 파일에 `WATCHTOWER_API_TOKEN=<64자리 소문자 hex>`가 자동 생성되어 있고, 이 토큰 값은 설치 화면(콘솔)에 출력되지 않았는지 확인
   - `docker ps` 실행 시 `referral-system`과 `watchtower` 두 컨테이너가 모두 `Up` 상태인지 확인
 - [ ] **2-4. 브라우저 자동 열림 확인:**
   - `[7/7 완료]`와 함께 기본 브라우저가 자동으로 열리며 `http://localhost:3000`으로 접속되고, 설치 도우미 완료 화면에 같은 사무실 접속 주소(`http://192.168.x.x:3000`)와 서버 PC 전원·절전 주의 문구가 표시되는지 확인
@@ -61,7 +62,7 @@
   - 화면 새로고침 후 로그인 화면이 뜨면 방금 만든 관리자 계정으로 로그인되는지 확인
   - 재부팅 후 데이터 보존 확인을 위해 가짜 테스트 의뢰 1건(예: 이름 `홍길동테스트`, 연락처 `010-0000-0000`)을 등록하고 `C:\referral-system\data\` 폴더에 JSON 파일들이 생성되는지 확인
 - [ ] **3-3. 재실행 멱등성 확인:**
-  - 이미 계정이 만들어진 상태에서 `install-windows.bat`를 다시 한 번 관리자 권한으로 실행했을 때, 기존 `data` 폴더나 비밀번호가 초기화되지 않고 **`[안내] 이미 생성된 계정과 자료(data 폴더)가 있어 기존 비밀번호와 자료를 그대로 유지했습니다.`** 문구가 나오며 정상 기동되는지 확인
+  - 이미 계정이 만들어진 상태에서 `install-windows.bat`를 다시 한 번 관리자 권한으로 실행했을 때, 기존 `data` 폴더나 비밀번호가 초기화되지 않고 **`[안내] 이미 생성된 계정과 자료(data 폴더)가 있어 기존 비밀번호와 자료를 그대로 유지했습니다.`** 문구가 나오며, `C:\referral-system\.env`의 기존 `WATCHTOWER_API_TOKEN` 값도 바뀌지 않고 그대로 유지되는지 확인
 
 ---
 
@@ -100,7 +101,7 @@ Watchtower는 매일 밤 12시(`0 0 0 * * *`, 한국 시간 `Asia/Seoul`)에 `re
     ```powershell
     docker inspect watchtower --format "{{json .Args}}"
     ```
-    출력값이 `["--schedule","0 0 0 * * *","referral-system"]`이고 `--cleanup`이 **없는지** 확인합니다.
+    출력값이 `["--schedule","0 0 0 * * *","--http-api-update","--http-api-periodic-polls","referral-system"]`이고 `--cleanup`이 **없는지** 확인합니다. (수동 설치 환경에서 `.env`에 `WATCHTOWER_API_TOKEN`을 넣지 않은 경우에는 HTTP API 없이 `["--schedule","0 0 0 * * *","referral-system"]`으로 안전하게 기동합니다.)
 
 - [ ] **6-2. 자정까지 기다리지 않고 수동 1회 업데이트 동작 즉시 시험하기:**
   - 관리자 PowerShell에서 Watchtower를 1회성(`--run-once`)으로 돌려 GHCR 레지스트리 조회가 정상 동작하는지 바로 확인합니다.

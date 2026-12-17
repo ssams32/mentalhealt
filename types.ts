@@ -1423,3 +1423,21 @@ export interface RegistrationEntry {
     registeredDate: string;
     diagnosis: string;
 }
+
+export interface ManualUpdateStatus {
+    success: boolean;
+    configured: boolean;
+    apiUrl: string;
+    inProgress: boolean;
+    code: string;
+    message: string;
+}
+
+export interface ManualUpdateTriggerResult {
+    success: boolean;
+    configured: boolean;
+    code: string;
+    requestedAt?: string;
+    message?: string;
+    error?: string;
+}

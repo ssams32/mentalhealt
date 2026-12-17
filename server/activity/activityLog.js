@@ -38,6 +38,7 @@ const ROUTE_ACTIONS = [
     ['POST', /^\/api\/users\/reset-password$/, '계정', '비밀번호 초기화', req => req.body?.targetId],
     ['POST', /^\/api\/users\/change-password$/, '계정', '비밀번호 변경', req => req.body?.userId],
     ['PUT', /^\/api\/settings$/, '기관 설정', '기관 설정 변경'],
+    ['POST', /^\/api\/system\/manual-update$/, '시스템 업데이트', '수동 업데이트 확인·적용 요청'],
     ['PUT', /^\/api\/case-meeting-reports\/([^/]+)$/, '통계/보고서', '사례회의 결과보고 저장', (req, m) => safeDecodeURIComponent(m[1])],
     ['PUT', /^\/api\/intake-assignment\/settings$/, '기관 설정', '신규 의뢰 팀 배정 담당 변경'],
     ['PUT', /^\/api\/intake-assignment\/pending\/([^/]+)\/team$/, '신규 의뢰', '팀 배정', req => req.body?.team || '배정 취소'],

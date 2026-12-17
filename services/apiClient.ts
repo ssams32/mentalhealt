@@ -1,6 +1,7 @@
 import { User, Log, Referral, SuicideAttempterReferral, Note, ActivityLog, ActivityEntry, ActivityFilters, WebsiteReferralSummary,
     ExternalApiConfig, ExternalApiStatus, ExternalApiHistoryItem, ExternalApiTestResult, ExternalApiSyncJob, MailIntakeStatus, MailProviderId, MailProviderStatus,
-    IntakeAssignmentInfo, IntakeAssignmentSettings, CaseMeetingOverview, CaseMeetingReportInput
+    IntakeAssignmentInfo, IntakeAssignmentSettings, CaseMeetingOverview, CaseMeetingReportInput,
+    ManualUpdateStatus, ManualUpdateTriggerResult
 } from '../types';
 import {
     classifyIncomingReferral,
@@ -1563,6 +1564,14 @@ class ApiClient {
 
     async retryExternalApiHistoryItem(id: string): Promise<{ success: boolean }> {
         return this.request<{ success: boolean }>(`/external-api/retry/${encodeURIComponent(id)}`, { method: 'POST' });
+    }
+
+    async getManualUpdateStatus(): Promise<ManualUpdateStatus> {
+        return this.request<ManualUpdateStatus>('/system/manual-update');
+    }
+
+    async triggerManualUpdate(): Promise<ManualUpdateTriggerResult> {
+        return this.request<ManualUpdateTriggerResult>('/system/manual-update', { method: 'POST' }, 0, 25000);
     }
 }
 

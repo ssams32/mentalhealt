@@ -10,6 +10,7 @@ import {
     isPlaceholderInitPassword,
     validatePasswordPolicy,
 } from '../server/auth/passwordPolicy.js';
+import { isPlaceholderWatchtowerToken } from '../server/system/watchtowerUpdate.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -173,8 +174,15 @@ print(json.dumps(doc))
     assert.equal(doc.services.referral.container_name, 'referral-system');
     assert.deepEqual(doc.services.referral.ports, ['3000:3001']);
     assert.equal(doc.services.watchtower.image, 'containrrr/watchtower:latest');
-    assert.equal(doc.services.watchtower.command, '--schedule "0 0 0 * * *" referral-system');
+    assert.equal(
+        doc.services.watchtower.command,
+        '--schedule "0 0 0 * * *" ${WATCHTOWER_API_TOKEN:+--http-api-update --http-api-periodic-polls} referral-system'
+    );
     assert.equal(doc.services.watchtower.command.includes('--cleanup'), false);
+
+    const composeRawText = originalComposeBytes.toString('utf8');
+    assert.ok(composeRawText.includes('openssl rand -hex 32'), 'deploy compose must document token generation');
+    assert.ok(composeRawText.includes('WATCHTOWER_API_TOKEN'), 'deploy compose must document WATCHTOWER_API_TOKEN');
 });
 
 function runInstallerScenario(scenarioPsBody, options = {}) {
@@ -248,23 +256,37 @@ $portOverridePath = Join-Path $testInstallDir 'docker-compose.override.yml'
 $portOverrideYaml = if (Test-Path -LiteralPath $portOverridePath) { [System.IO.File]::ReadAllText($portOverridePath) } else { '' }
 $selectedPortPath = Join-Path $testInstallDir 'selected-port.txt'
 $selectedPortFile = if (Test-Path -LiteralPath $selectedPortPath) { ([System.IO.File]::ReadAllText($selectedPortPath)).Trim() } else { '' }
+$dotEnvPath = Join-Path $testInstallDir '.env'
+$dotEnvExists = Test-Path -LiteralPath $dotEnvPath
+$dotEnvHasBom = $false
+$dotEnvContent = ''
+if ($dotEnvExists) {
+    $dotEnvBytes = [System.IO.File]::ReadAllBytes($dotEnvPath)
+    $dotEnvHasBom = ($dotEnvBytes.Length -ge 3 -and $dotEnvBytes[0] -eq 0xEF -and $dotEnvBytes[1] -eq 0xBB -and $dotEnvBytes[2] -eq 0xBF)
+    $dotEnvContent = [System.Text.Encoding]::UTF8.GetString($dotEnvBytes)
+}
+$envWatchtowerToken = Read-WatchtowerApiTokenFromEnvFile -TargetInstallDir $testInstallDir
 $allFilesText = ''
 if (Test-Path -LiteralPath $testInstallDir) {
-    Get-ChildItem -LiteralPath $testInstallDir -Recurse -File | ForEach-Object {
+    Get-ChildItem -LiteralPath $testInstallDir -Recurse -File -Force | ForEach-Object {
         $allFilesText += [System.IO.File]::ReadAllText($_.FullName)
     }
 }
 Write-Host '===JSON_RESULT_START==='
 [PSCustomObject]@{
-    ExitCode         = $exitCode
-    Events           = @($events)
-    CapturedPassword = $script:capturedEnvPw
-    ComposeFileCount = $script:capturedComposeFiles.Count
-    SavedComposeSha  = $savedComposeSha
-    OverrideLeftover = $overrideLeftover
-    PortOverrideYaml = $portOverrideYaml
-    SelectedPortFile = $selectedPortFile
-    PasswordOnDisk   = (($script:capturedEnvPw -ne '') -and $allFilesText.Contains($script:capturedEnvPw))
+    ExitCode           = $exitCode
+    Events             = @($events)
+    CapturedPassword   = $script:capturedEnvPw
+    ComposeFileCount   = $script:capturedComposeFiles.Count
+    SavedComposeSha    = $savedComposeSha
+    OverrideLeftover   = $overrideLeftover
+    PortOverrideYaml   = $portOverrideYaml
+    SelectedPortFile   = $selectedPortFile
+    EnvFileExists      = $dotEnvExists
+    EnvFileHasBom      = $dotEnvHasBom
+    EnvFileContent     = $dotEnvContent
+    EnvWatchtowerToken = $envWatchtowerToken
+    PasswordOnDisk     = (($script:capturedEnvPw -ne '') -and $allFilesText.Contains($script:capturedEnvPw))
 } | ConvertTo-Json -Compress
 `;
         const res = runPwsh(`$isResumedFlag = $false\n${script}`);
@@ -415,6 +437,14 @@ check('11. Dry-run [정상 신규 설치 x2]: preserves compose bytes, generates
         assert.equal(validatePasswordPolicy(pw).valid, true);
         assert.ok(run.consoleOut.includes(pw), 'Password must be shown once on console');
 
+        assert.equal(run.result.EnvFileExists, true, '.env must be created during installation');
+        assert.equal(run.result.EnvFileHasBom, false, '.env must not contain UTF-8 BOM');
+        const wtToken = run.result.EnvWatchtowerToken;
+        assert.match(wtToken, /^[0-9a-f]{64}$/, 'WATCHTOWER_API_TOKEN must be 64-char lowercase hex');
+        assert.equal(isPlaceholderWatchtowerToken(wtToken), false);
+        assert.equal(run.consoleOut.includes(wtToken), false, 'WATCHTOWER_API_TOKEN must never be printed to console');
+        assert.equal(JSON.stringify(run.result.Events).includes(wtToken), false, 'WATCHTOWER_API_TOKEN must never leak in events');
+
         for (let step = 1; step <= 7; step++) {
             assert.ok(run.consoleOut.includes(`[${step}/7 완료]`), `Missing [${step}/7 완료] confirmation`);
         }
@@ -424,6 +454,7 @@ check('11. Dry-run [정상 신규 설치 x2]: preserves compose bytes, generates
     }
 
     assert.notEqual(runA.result.CapturedPassword, runB.result.CapturedPassword, 'Each installation must generate a fresh random password');
+    assert.notEqual(runA.result.EnvWatchtowerToken, runB.result.EnvWatchtowerToken, 'Each installation must generate a fresh random Watchtower token');
 });
 
 check('12. Dry-run [재부팅 후 이어하기 및 기존 계정 보존 멱등성]: preserves existing Users.json without regenerating password', () => {
@@ -707,6 +738,119 @@ $mockSystem.TestPortInUse = $realAdapter.TestPortInUse
         if (boundByUs) {
             await new Promise((resolve) => dummyServer.close(resolve));
         }
+    }
+});
+
+check('18. Dry-run [업데이트 토큰 자동 생성·재설치 유지·비출력 및 --env-file 전달]: preserves existing WATCHTOWER_API_TOKEN across reinstalls, merges into existing .env, and never prints token even on failure', () => {
+    const reinstallDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-win-wt-token-reinstall-'));
+    try {
+        const firstInstall = runInstallerScenario('', { installDir: reinstallDir });
+        assert.equal(firstInstall.result.ExitCode, 0);
+        const initialToken = firstInstall.result.EnvWatchtowerToken;
+        assert.match(initialToken, /^[0-9a-f]{64}$/);
+        assert.equal(firstInstall.consoleOut.includes(initialToken), false);
+
+        fs.mkdirSync(path.join(reinstallDir, 'data'), { recursive: true });
+        fs.writeFileSync(
+            path.join(reinstallDir, 'data', 'Users.json'),
+            JSON.stringify([{ id: 'admin', username: 'admin' }]),
+            'utf8'
+        );
+
+        const secondInstall = runInstallerScenario(
+            `
+$mockSystem.IsReferralContainerRunning = { param($c) return $true }
+`,
+            { installDir: reinstallDir }
+        );
+        assert.equal(secondInstall.result.ExitCode, 0);
+        assert.equal(secondInstall.result.EnvWatchtowerToken, initialToken, 'Reinstall/update must preserve existing WATCHTOWER_API_TOKEN');
+        assert.equal(secondInstall.consoleOut.includes(initialToken), false, 'Reinstall must never print preserved token');
+
+        const pullFailureOnExisting = runInstallerScenario(
+            `
+$mockSystem.InvokeComposePull = {
+    param($c, $f)
+    $leaked = Read-WatchtowerApiTokenFromEnvFile -TargetInstallDir $testInstallDir
+    return @{ ExitCode = 1; Output = ("pull failed while reading WATCHTOWER_API_TOKEN=" + $leaked) }
+}
+`,
+            { installDir: reinstallDir }
+        );
+        assert.equal(pullFailureOnExisting.result.ExitCode, 13);
+        assert.equal(pullFailureOnExisting.result.EnvWatchtowerToken, initialToken);
+        assert.equal(pullFailureOnExisting.consoleOut.includes(initialToken), false, 'Failure output must redact token');
+        assert.ok(pullFailureOnExisting.consoleOut.includes('[REDACTED]'));
+    } finally {
+        fs.rmSync(reinstallDir, { recursive: true, force: true });
+    }
+
+    const existingCustomEnvDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-win-wt-token-custom-'));
+    try {
+        const presetToken = 'synthetic-existing-center-wt-token-keep-unchanged';
+        const presetEnv = [
+            'WATCHTOWER_NOTIFICATIONS_HOSTNAME=synthetic-center',
+            `WATCHTOWER_API_TOKEN=${presetToken}`,
+            '',
+        ].join('\r\n');
+        fs.writeFileSync(path.join(existingCustomEnvDir, '.env'), presetEnv, 'utf8');
+
+        const customRun = runInstallerScenario('', { installDir: existingCustomEnvDir });
+        assert.equal(customRun.result.ExitCode, 0);
+        assert.equal(customRun.result.EnvWatchtowerToken, presetToken);
+        assert.equal(fs.readFileSync(path.join(existingCustomEnvDir, '.env'), 'utf8'), presetEnv);
+        assert.equal(customRun.consoleOut.includes(presetToken), false);
+    } finally {
+        fs.rmSync(existingCustomEnvDir, { recursive: true, force: true });
+    }
+
+    const placeholderEnvDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-win-wt-token-placeholder-'));
+    try {
+        const beforeEnv = [
+            '# notification settings',
+            'WATCHTOWER_NOTIFICATIONS_HOSTNAME=synthetic-center',
+            'WATCHTOWER_API_TOKEN=여기에_생성한_토큰_입력',
+        ].join('\n');
+        fs.writeFileSync(path.join(placeholderEnvDir, '.env'), beforeEnv, 'utf8');
+
+        const replacedRun = runInstallerScenario('', { installDir: placeholderEnvDir });
+        assert.equal(replacedRun.result.ExitCode, 0);
+        assert.match(replacedRun.result.EnvWatchtowerToken, /^[0-9a-f]{64}$/);
+        assert.ok(replacedRun.result.EnvFileContent.includes('# notification settings'));
+        assert.ok(replacedRun.result.EnvFileContent.includes('WATCHTOWER_NOTIFICATIONS_HOSTNAME=synthetic-center'));
+        assert.equal(replacedRun.result.EnvFileContent.includes('여기에_생성한_토큰_입력'), false);
+        assert.equal(replacedRun.consoleOut.includes(replacedRun.result.EnvWatchtowerToken), false);
+    } finally {
+        fs.rmSync(placeholderEnvDir, { recursive: true, force: true });
+    }
+
+    const adapterEnvDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-win-wt-adapter-args-'));
+    try {
+        const envFile = path.join(adapterEnvDir, '.env');
+        const composeFile = path.join(adapterEnvDir, 'docker-compose.yml');
+        fs.writeFileSync(envFile, 'WATCHTOWER_API_TOKEN=synthetic-adapter-check-token\n', 'utf8');
+        fs.writeFileSync(composeFile, originalComposeBytes);
+
+        const adapterCheck = runPwsh(`
+. '${ps1Path.replace(/'/g, "''")}'
+$capturedCalls = New-Object System.Collections.Generic.List[object]
+function Invoke-NativeCommand {
+    param([string]$FilePath, [string[]]$Arguments)
+    $capturedCalls.Add([PSCustomObject]@{ FilePath = $FilePath; Arguments = @($Arguments) })
+    return @{ ExitCode = 0; Output = 'ok' }
+}
+$adapter = New-WindowsSystemAdapter
+[void](& $adapter.InvokeComposePull 'docker' '${composeFile.replace(/'/g, "''")}')
+[void](& $adapter.InvokeComposeUp 'docker' @('${composeFile.replace(/'/g, "''")}') '')
+$capturedCalls | ConvertTo-Json -Compress -Depth 4
+`);
+        assert.equal(adapterCheck.status, 0, adapterCheck.stderr);
+        const calls = JSON.parse(adapterCheck.stdout.trim());
+        assert.equal(calls.length, 2);
+        assert.deepEqual(calls[0].Arguments, ['compose', '--env-file', envFile, '-f', composeFile, 'pull']);
+        assert.deepEqual(calls[1].Arguments, ['compose', '--env-file', envFile, '-f', composeFile, 'up', '-d']);
+    } finally {
+        fs.rmSync(adapterEnvDir, { recursive: true, force: true });
     }
 });
 

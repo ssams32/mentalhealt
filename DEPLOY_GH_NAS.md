@@ -162,10 +162,17 @@ sudo docker ps
 ```
 
 ### 이미지 수동 업데이트 테스트
-업데이트가 즉시 반영되었는지 확인하려면 다음 명령어로 컨테이너를 다시 띄울 수 있습니다.
+관리자 화면(**관리자 페이지 → 시스템 업데이트**)에서 **[지금 업데이트 확인·적용]** 버튼을 사용하려면 `/volume2/docker/imhc/.env`(권한 `600`)에 랜덤 토큰을 한 번 추가한 뒤 컨테이너를 다시 적용합니다. (토큰이 없으면 보안상 Watchtower HTTP API는 열리지 않고 매일 자정 자동 업데이트만 동작합니다.)
 ```bash
 cd /volume2/docker/imhc
-sudo docker-compose pull && sudo docker-compose up -d
+sudo sh -c '(umask 077 && grep -q "^WATCHTOWER_API_TOKEN=." .env 2>/dev/null || printf "WATCHTOWER_API_TOKEN=%s\n" "$(openssl rand -hex 32)" >> .env)'
+sudo docker compose up -d
+```
+
+SSH 터미널에서 직접 이미지를 당겨 컨테이너를 다시 띄우려면 다음 명령어를 실행합니다.
+```bash
+cd /volume2/docker/imhc
+sudo docker compose pull && sudo docker compose up -d
 ```
 
 > [!CAUTION]

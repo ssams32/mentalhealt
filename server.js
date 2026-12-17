@@ -113,6 +113,7 @@ import {
 } from './shared/suicideAccess.js';
 import { createSuicideShareRouter } from './server/suicide-share/suicideShareRouter.js';
 import { syncWatchtowerNotifyEnvFile } from './server/settings/watchtowerNotify.js';
+import { createWatchtowerUpdateRouter } from './server/system/watchtowerUpdate.js';
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1150,6 +1151,7 @@ app.use('/api/case-meeting-reports', createCaseMeetingReports({ getData, persist
 // 백업 대상 지정/실행 (대상은 BACKUP_TARGET_N_* 환경변수로만 등록됨)
 const backupService = createBackupService({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, privateAudioDir });
 app.use('/api/backup', createBackupRouter({ backupService, requireAdmin }));
+app.use('/api/system/manual-update', createWatchtowerUpdateRouter({ requireAdmin }));
 
 // Stage 1: JSON 자산관리 API (기존 /api/pcassets와 별개 경로, 기존 라우트 미변경)
 const assetRouter = createAssetRouter({ requireAuth, requireAdmin, getData, persistData, photoStore: createPhotoStore(path.join(ATTACHMENTS_DIR, 'asset-photos')) });

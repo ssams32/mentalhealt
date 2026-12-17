@@ -145,7 +145,10 @@ describe('Bundle H: M-05 Docker/deploy config & bootstrap placeholder password r
         const compose = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
         assert.match(compose, /WATCHTOWER_SCHEDULE=0 0 0 \* \* \*/);
         assert.equal(compose.includes('WATCHTOWER_SCHEDULE="0 0 0 * * *"'), false);
-        assert.match(compose, /command:\s*referral-system-v3/);
+        assert.match(
+            compose,
+            /command:\s*\$\{WATCHTOWER_API_TOKEN:\+--http-api-update --http-api-periodic-polls\}\s+referral-system-v3/,
+        );
 
         const dockerignore = fs.readFileSync(path.join(rootDir, '.dockerignore'), 'utf8');
         const lines = dockerignore.split(/\r?\n/).map((l) => l.trim());

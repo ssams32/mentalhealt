@@ -9,6 +9,7 @@ import ExternalApiAdminPage from '../externalApi/ExternalApiAdminPage';
 import ActivityLogPanel from './ActivityLogPanel';
 import MailIntakePanel from './MailIntakePanel';
 import SystemNotifyEmailPanel from './SystemNotifyEmailPanel';
+import SystemManualUpdatePanel from './SystemManualUpdatePanel';
 import IntakeAssignmentSettingsPanel from './IntakeAssignmentSettingsPanel';
 import StaffBusinessSettingsPanel from './StaffBusinessSettingsPanel';
 import HomeScreenSettingsPanel from './HomeScreenSettingsPanel';
@@ -53,7 +54,7 @@ const USER_EXCEL_HEADERS: Record<string, string> = {
 };
 
 const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUser, onForceLogout, showToast, autoOpenChangePassword, onAutoOpenChangePasswordHandled }) => {
-    const [activeTab, setActiveTab] = useState<'users' | 'activity' | 'org' | 'externalApi' | 'mail'>('users');
+    const [activeTab, setActiveTab] = useState<'users' | 'activity' | 'org' | 'externalApi' | 'mail' | 'update'>('users');
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [editingUser, setEditingUser] = useState<User | null>(null);
@@ -499,7 +500,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
     return (
         <PageContainer
             title={currentUser.role === 'admin' ? '관리자 페이지' : '계정 관리'}
-            subtitle={currentUser.role === 'admin' ? "계정 관리, 홈페이지 API 관리, 기관 설정" : "시스템 사용자 목록 (관리자만 수정 가능)"}
+            subtitle={currentUser.role === 'admin' ? "계정 관리, 홈페이지 API 관리, 기관 설정, 시스템 업데이트" : "시스템 사용자 목록 (관리자만 수정 가능)"}
             headerContent={
                 <div className="flex items-center gap-3">
                     <button onClick={handleOpenChangePasswordModal} className="bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 px-[13px] py-[8px] rounded-xl font-bold text-sm shadow-sm transition flex items-center gap-2">
@@ -535,8 +536,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
                 </div>
             }
         >
-            {/* Tab Navigation */}
-            <div className="flex gap-1 mb-6 bg-white/50 p-1 rounded-2xl border border-slate-100 w-fit">
+            <div className="flex flex-wrap gap-1 mb-6 bg-white/50 p-1 rounded-2xl border border-slate-100 w-fit">
                 <button
                     onClick={() => setActiveTab('users')}
                     className={`px-[13px] py-[8px] rounded-xl text-sm font-bold transition-all ${activeTab === 'users' ? 'bg-white text-indigo-600 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}`}
@@ -565,6 +565,14 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
                         className={`px-[13px] py-[8px] rounded-xl text-sm font-bold transition-all ${activeTab === 'org' ? 'bg-white text-indigo-600 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}`}
                     >
                         기관 설정
+                    </button>
+                )}
+                {currentUser.role === 'admin' && (
+                    <button
+                        onClick={() => setActiveTab('update')}
+                        className={`px-[13px] py-[8px] rounded-xl text-sm font-bold transition-all ${activeTab === 'update' ? 'bg-white text-indigo-600 shadow-sm border border-slate-100' : 'text-slate-400 hover:text-slate-600'}`}
+                    >
+                        시스템 업데이트
                     </button>
                 )}
                 {currentUser.role === 'admin' && (
@@ -911,6 +919,8 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
                     <MailIntakePanel showToast={showToast} />
                     <SystemNotifyEmailPanel showToast={showToast} />
                 </div>
+            ) : activeTab === 'update' && currentUser.role === 'admin' ? (
+                <SystemManualUpdatePanel showToast={showToast} />
             ) : (
                 <ExternalApiAdminPage currentUser={currentUser} showToast={showToast} />
             )}

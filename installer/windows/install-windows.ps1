@@ -217,6 +217,167 @@ function New-RandomAdminInitPassword {
     }
 }
 
+function New-RandomWatchtowerApiToken {
+    param([int]$ByteLength = 32)
+    if ($ByteLength -lt 16) {
+        throw 'Watchtower API 토큰 길이는 16바이트 이상이어야 합니다.'
+    }
+    $buffer = New-Object byte[] $ByteLength
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $rng.GetBytes($buffer)
+        return ([BitConverter]::ToString($buffer)).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $rng.Dispose()
+    }
+}
+
+function Test-WatchtowerApiTokenPlaceholder {
+    param([AllowNull()][AllowEmptyString()][string]$Value = '')
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        return $true
+    }
+    $trimmed = $Value.Trim()
+    $lower = $trimmed.ToLowerInvariant()
+    if ($lower -in @('changeme', 'change_me', 'your-token')) {
+        return $true
+    }
+    if ($trimmed.StartsWith('여기에_') -or $trimmed.StartsWith('생성한_')) {
+        return $true
+    }
+    if ($trimmed -match '^<[^>]+>$') {
+        return $true
+    }
+    return $false
+}
+
+function Resolve-DotEnvAssignedValue {
+    param([AllowNull()][AllowEmptyString()][string]$RawAssigned = '')
+    if ($null -eq $RawAssigned) {
+        return ''
+    }
+    $trimmed = $RawAssigned.Trim()
+    if ($trimmed.Length -ge 2 -and $trimmed.StartsWith('"') -and $trimmed.EndsWith('"')) {
+        return $trimmed.Substring(1, $trimmed.Length - 2)
+    }
+    if ($trimmed.Length -ge 2 -and $trimmed.StartsWith("'") -and $trimmed.EndsWith("'")) {
+        return $trimmed.Substring(1, $trimmed.Length - 2)
+    }
+    return ([regex]::Replace($trimmed, '\s+#.*$', '')).Trim()
+}
+
+function Read-WatchtowerApiTokenFromEnvFile {
+    param([string]$TargetInstallDir)
+    $envPath = Join-Path $TargetInstallDir '.env'
+    if (-not (Test-Path -LiteralPath $envPath)) {
+        return ''
+    }
+    try {
+        $rawText = [System.IO.File]::ReadAllText($envPath, [System.Text.Encoding]::UTF8)
+        $cleanText = $rawText.TrimStart([char]0xFEFF)
+        $lines = @($cleanText -split '\r?\n')
+        $foundValue = ''
+        foreach ($line in $lines) {
+            if ($line -match '^\s*(?:export\s+)?WATCHTOWER_API_TOKEN\s*=\s*(.*)$') {
+                $foundValue = Resolve-DotEnvAssignedValue -RawAssigned $Matches[1]
+            }
+        }
+        if (Test-WatchtowerApiTokenPlaceholder -Value $foundValue) {
+            return ''
+        }
+        return $foundValue
+    } catch {
+        return ''
+    }
+}
+
+function Ensure-WatchtowerApiTokenEnv {
+    param([string]$TargetInstallDir)
+    $envPath = Join-Path $TargetInstallDir '.env'
+    $envTmpPath = Join-Path $TargetInstallDir '.env.tmp'
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+    if (-not (Test-Path -LiteralPath $envPath)) {
+        $generatedToken = New-RandomWatchtowerApiToken
+        [System.IO.File]::WriteAllText($envTmpPath, ("WATCHTOWER_API_TOKEN={0}`n" -f $generatedToken), $utf8NoBom)
+        Move-Item -LiteralPath $envTmpPath -Destination $envPath -Force
+        return @{ Created = $true; Preserved = $false }
+    }
+
+    $rawBytes = [System.IO.File]::ReadAllBytes($envPath)
+    $hasBom = ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF)
+    $rawText = [System.Text.Encoding]::UTF8.GetString($rawBytes)
+    $cleanText = $rawText.TrimStart([char]0xFEFF)
+    $newline = if ($cleanText.Contains("`r`n")) { "`r`n" } else { "`n" }
+
+    $splitLines = @($cleanText -split '\r?\n')
+    $endIdx = $splitLines.Count - 1
+    while ($endIdx -ge 0 -and $splitLines[$endIdx] -eq '') {
+        $endIdx--
+    }
+    $contentLines = New-Object System.Collections.Generic.List[string]
+    for ($i = 0; $i -le $endIdx; $i++) {
+        $contentLines.Add($splitLines[$i])
+    }
+
+    $lastTokenIdx = -1
+    $lastTokenVal = ''
+    for ($i = 0; $i -lt $contentLines.Count; $i++) {
+        if ($contentLines[$i] -match '^\s*(?:export\s+)?WATCHTOWER_API_TOKEN\s*=\s*(.*)$') {
+            $lastTokenIdx = $i
+            $lastTokenVal = Resolve-DotEnvAssignedValue -RawAssigned $Matches[1]
+        }
+    }
+
+    if ($lastTokenIdx -ge 0 -and (-not (Test-WatchtowerApiTokenPlaceholder -Value $lastTokenVal))) {
+        if ($hasBom) {
+            [System.IO.File]::WriteAllText($envTmpPath, $cleanText, $utf8NoBom)
+            Move-Item -LiteralPath $envTmpPath -Destination $envPath -Force
+        }
+        return @{ Created = $false; Preserved = $true }
+    }
+
+    $generatedToken = New-RandomWatchtowerApiToken
+    $updatedLines = New-Object System.Collections.Generic.List[string]
+    for ($i = 0; $i -lt $contentLines.Count; $i++) {
+        if ($i -eq $lastTokenIdx) {
+            $updatedLines.Add(("WATCHTOWER_API_TOKEN={0}" -f $generatedToken))
+        } else {
+            $updatedLines.Add($contentLines[$i])
+        }
+    }
+    if ($lastTokenIdx -lt 0) {
+        $updatedLines.Add(("WATCHTOWER_API_TOKEN={0}" -f $generatedToken))
+    }
+
+    $nextContent = ($updatedLines.ToArray() -join $newline) + $newline
+    [System.IO.File]::WriteAllText($envTmpPath, $nextContent, $utf8NoBom)
+    Move-Item -LiteralPath $envTmpPath -Destination $envPath -Force
+    return @{ Created = $false; Preserved = $false }
+}
+
+function Hide-SensitiveOutputSecrets {
+    param(
+        [AllowNull()][AllowEmptyString()][string]$Text = '',
+        [string]$TargetInstallDir = '',
+        [AllowNull()][AllowEmptyString()][string]$ExtraSecret = ''
+    )
+    if ([string]::IsNullOrEmpty($Text)) {
+        return ''
+    }
+    $sanitized = $Text
+    if (-not [string]::IsNullOrWhiteSpace($TargetInstallDir)) {
+        $savedToken = Read-WatchtowerApiTokenFromEnvFile -TargetInstallDir $TargetInstallDir
+        if (-not [string]::IsNullOrEmpty($savedToken)) {
+            $sanitized = $sanitized.Replace($savedToken, '[REDACTED]')
+        }
+    }
+    if (-not [string]::IsNullOrEmpty($ExtraSecret)) {
+        $sanitized = $sanitized.Replace($ExtraSecret, '[REDACTED]')
+    }
+    return $sanitized
+}
+
 function Test-ComposeBytesValid {
     param([byte[]]$Bytes)
     if ($null -eq $Bytes -or $Bytes.Length -lt 200) {
@@ -681,12 +842,30 @@ function New-WindowsSystemAdapter {
         }
         InvokeComposePull = {
             param([string]$DockerCli, [string]$ComposePath)
-            return (Invoke-NativeCommand -FilePath $DockerCli -Arguments @('compose', '-f', $ComposePath, 'pull'))
+            $composeDir = Split-Path -Parent $ComposePath
+            $envFilePath = if (-not [string]::IsNullOrWhiteSpace($composeDir)) { Join-Path $composeDir '.env' } else { '' }
+            $argsList = New-Object System.Collections.Generic.List[string]
+            $argsList.Add('compose')
+            if ((-not [string]::IsNullOrWhiteSpace($envFilePath)) -and (Test-Path -LiteralPath $envFilePath)) {
+                $argsList.Add('--env-file')
+                $argsList.Add($envFilePath)
+            }
+            $argsList.Add('-f')
+            $argsList.Add($ComposePath)
+            $argsList.Add('pull')
+            return (Invoke-NativeCommand -FilePath $DockerCli -Arguments $argsList.ToArray())
         }
         InvokeComposeUp = {
             param([string]$DockerCli, [string[]]$ComposeFiles, [string]$AdminInitPassword)
+            $primaryCompose = if ($null -ne $ComposeFiles -and $ComposeFiles.Count -gt 0) { $ComposeFiles[0] } else { '' }
+            $composeDir = if (-not [string]::IsNullOrWhiteSpace($primaryCompose)) { Split-Path -Parent $primaryCompose } else { '' }
+            $envFilePath = if (-not [string]::IsNullOrWhiteSpace($composeDir)) { Join-Path $composeDir '.env' } else { '' }
             $argsList = New-Object System.Collections.Generic.List[string]
             $argsList.Add('compose')
+            if ((-not [string]::IsNullOrWhiteSpace($envFilePath)) -and (Test-Path -LiteralPath $envFilePath)) {
+                $argsList.Add('--env-file')
+                $argsList.Add($envFilePath)
+            }
             foreach ($file in $ComposeFiles) {
                 $argsList.Add('-f')
                 $argsList.Add($file)
@@ -1051,13 +1230,16 @@ function Invoke-ReferralWindowsInstall {
         Write-StepConfirmed ("[5/7 완료] {0}번 통로 확인 완료, 보급용 설정 파일을 원본 그대로 저장했습니다 ({1})." -f $script:AppPort, $composeDestPath)
     }
 
+    [void](Ensure-WatchtowerApiTokenEnv -TargetInstallDir $TargetInstallDir)
+
     Write-StepHeader -StepNumber 6 -TotalSteps $totalSteps -Title '의뢰대장 프로그램 내려받기 및 실행'
     Write-Host '인터넷에서 의뢰대장 최신 프로그램(약 583MB)을 내려받습니다.' -ForegroundColor Cyan
     Write-Host '인터넷 속도에 따라 1~5분 정도 걸릴 수 있습니다. 멈춘 것이 아니니 창을 닫지 말고 기다려 주세요...' -ForegroundColor Yellow
 
     $pullResult = & $System.InvokeComposePull $dockerState.DockerCli $composeDestPath
     if ($pullResult.ExitCode -ne 0) {
-        $reason = Classify-DockerFailure -OutputText $pullResult.Output
+        $safePullOutput = Hide-SensitiveOutputSecrets -Text $pullResult.Output -TargetInstallDir $TargetInstallDir
+        $reason = Classify-DockerFailure -OutputText $safePullOutput
         if ($reason -eq 'disk') {
             Write-FailureGuide `
                 -Title '프로그램을 내려받는 중 컴퓨터 저장 공간이 부족해졌습니다.' `
@@ -1066,7 +1248,7 @@ function Invoke-ReferralWindowsInstall {
                     '휴지통을 비우고 다운로드 폴더의 큰 파일을 정리해 최소 5GB 이상 공간을 비웁니다.',
                     '공간을 비운 뒤 install-windows를 다시 관리자 권한으로 실행합니다.'
                 ) `
-                -TechnicalDetail $pullResult.Output
+                -TechnicalDetail $safePullOutput
             Wait-BeforeExit -System $System -SkipPause $SkipPause
             return 14
         }
@@ -1078,7 +1260,7 @@ function Invoke-ReferralWindowsInstall {
                     '바탕화면 또는 시작 메뉴에서 Docker Desktop을 다시 실행하고 시계 옆 고래 아이콘이 멈출 때까지 기다립니다.',
                     '그다음 install-windows를 다시 관리자 권한으로 실행합니다.'
                 ) `
-                -TechnicalDetail $pullResult.Output
+                -TechnicalDetail $safePullOutput
             Wait-BeforeExit -System $System -SkipPause $SkipPause
             return 11
         }
@@ -1089,7 +1271,7 @@ function Invoke-ReferralWindowsInstall {
                 '인터넷이 정상으로 연결되어 있는지 확인한 뒤 1~2분 후 install-windows를 다시 관리자 권한으로 실행합니다.',
                 '기관 보안망에서 외부 다운로드가 막혀 있다면 모바일 핫스팟 등으로 설치하거나 문의처로 연락해 주세요.'
             ) `
-            -TechnicalDetail $pullResult.Output
+            -TechnicalDetail $safePullOutput
         Wait-BeforeExit -System $System -SkipPause $SkipPause
         return 13
     }
@@ -1138,7 +1320,9 @@ function Invoke-ReferralWindowsInstall {
     }
 
     if ($upResult.ExitCode -ne 0) {
-        $upReason = Classify-DockerFailure -OutputText $upResult.Output
+        $safeUpOutput = Hide-SensitiveOutputSecrets -Text $upResult.Output -TargetInstallDir $TargetInstallDir -ExtraSecret $generatedPassword
+        $generatedPassword = ''
+        $upReason = Classify-DockerFailure -OutputText $safeUpOutput
         if ($upReason -eq 'port') {
             Write-FailureGuide `
                 -Title ("{0}번 접속 통로(포트)가 사용 중이라 의뢰대장을 켜지 못했습니다." -f $script:AppPort) `
@@ -1147,7 +1331,7 @@ function Invoke-ReferralWindowsInstall {
                     'install-windows를 다시 관리자 권한으로 실행하면 다른 빈 통로를 자동으로 찾아 설치합니다.',
                     '계속 같은 안내가 나오면 컴퓨터를 한 번 재부팅한 뒤 다시 실행하거나 화면 사진을 찍어 문의처로 보내주세요.'
                 ) `
-                -TechnicalDetail $upResult.Output
+                -TechnicalDetail $safeUpOutput
             Wait-BeforeExit -System $System -SkipPause $SkipPause
             return 12
         }
@@ -1158,7 +1342,7 @@ function Invoke-ReferralWindowsInstall {
                 -NextActions @(
                     '휴지통 비우기 및 불필요한 파일 정리로 5GB 이상 확보한 뒤 다시 실행해 주세요.'
                 ) `
-                -TechnicalDetail $upResult.Output
+                -TechnicalDetail $safeUpOutput
             Wait-BeforeExit -System $System -SkipPause $SkipPause
             return 14
         }
@@ -1169,7 +1353,7 @@ function Invoke-ReferralWindowsInstall {
                 -NextActions @(
                     'Docker Desktop을 다시 켜고 고래 아이콘이 준비된 뒤 install-windows를 다시 실행해 주세요.'
                 ) `
-                -TechnicalDetail $upResult.Output
+                -TechnicalDetail $safeUpOutput
             Wait-BeforeExit -System $System -SkipPause $SkipPause
             return 11
         }
@@ -1179,7 +1363,7 @@ function Invoke-ReferralWindowsInstall {
             -NextActions @(
                 '아래 [문의 시 함께 보내주실 화면 글자]를 사진으로 찍어 문의처로 보내주세요.'
             ) `
-            -TechnicalDetail $upResult.Output
+            -TechnicalDetail $safeUpOutput
         Wait-BeforeExit -System $System -SkipPause $SkipPause
         return 15
     }

@@ -1,7 +1,14 @@
 # 의뢰대장 보급용 docker-compose 파일 (Watchtower 포함)
-# 사용법: 1) 아래 ADMIN_INIT_PASSWORD 값을 원하는 초기 관리자 비밀번호로 바꾸세요.
-#         2) 이 파일이 있는 폴더에서  docker compose up -d  실행
-#         3) 브라우저에서 http://서버IP:3000 접속 → 초기 설정 마법사 진행
+# 사용법: 1) 아래 ADMIN_INIT_PASSWORD 값을 원하는 초기 관리자 비밀번호(영문+숫자 8자 이상)로 바꾸세요.
+#         2) 관리자 화면의 [수동 업데이트] 버튼을 쓰려면 이 파일과 같은 폴더의 .env 파일에
+#            WATCHTOWER_API_TOKEN 랜덤 토큰을 생성해 저장하세요 (Windows 원클릭 install-windows.bat 설치 시에는 자동 생성됨).
+#            - Linux / Synology NAS (SSH):
+#              (umask 077 && printf 'WATCHTOWER_API_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .env)
+#            - Windows PowerShell (수동 설치 시):
+#              $b=New-Object byte[] 32; $r=[Security.Cryptography.RandomNumberGenerator]::Create(); $r.GetBytes($b); $r.Dispose(); Add-Content -LiteralPath .\.env -Value ('WATCHTOWER_API_TOKEN=' + ([BitConverter]::ToString($b).Replace('-','').ToLowerInvariant())) -Encoding UTF8
+#            * 토큰이 없어도 매일 자정(00:00) 자동 업데이트는 정상 동작하며, 보안상 토큰 없이는 Watchtower HTTP API가 열리지 않습니다.
+#         3) 이 파일이 있는 폴더에서  docker compose up -d  실행
+#         4) 브라우저에서 http://서버IP:3000 접속 → 초기 설정 마법사 진행
 
 services:
   referral:
@@ -17,6 +24,9 @@ services:
       - ATTACHMENTS_DIR=/app/attachments
       - PRIVATE_AUDIO_DIR=/app/private-audio
       - TZ=Asia/Seoul
+      - WATCHTOWER_API_URL=${WATCHTOWER_API_URL:-http://watchtower:8080}
+      # [수동 업데이트 토큰] 같은 폴더의 .env에 WATCHTOWER_API_TOKEN=<랜덤 64자리 hex> 저장 (파일에 실제 토큰 직접 기재 금지)
+      - WATCHTOWER_API_TOKEN=${WATCHTOWER_API_TOKEN:-}
       # ★ 필수: 초기 관리자 비밀번호를 정해서 넣으세요. 이 값이 없으면 관리자 계정이 만들어지지 않습니다.
       #   첫 로그인 후에는 이 값을 지워도 됩니다.
       - ADMIN_INIT_PASSWORD=여기에_초기관리자_비밀번호_입력
@@ -60,6 +70,7 @@ services:
         required: false
     environment:
       - TZ=Asia/Seoul
+      - WATCHTOWER_HTTP_API_TOKEN=${WATCHTOWER_API_TOKEN:-}
       # [공통 선택 항목] 알림 제목에 표시할 센터 이름 및 요약 리포트 형식 사용
       # - WATCHTOWER_NOTIFICATIONS_HOSTNAME=${WATCHTOWER_NOTIFICATIONS_HOSTNAME:-우리센터-의뢰대장}
       # - WATCHTOWER_NOTIFICATION_REPORT=true
@@ -84,4 +95,5 @@ services:
     # --cleanup을 쓰지 않는다 (Watchtower에는 자동 롤백 기능이 없다).
     # 대신 한 달에 한 번 정도 아래 명령으로 30일 지난 이미지를 정리한다:
     #   sudo docker image prune -a --filter "until=720h" --force
-    command: --schedule "0 0 0 * * *" referral-system
+    # [보안] WATCHTOWER_API_TOKEN이 비어 있으면 --http-api-update를 켜지 않아 토큰 없는 HTTP API 개방을 막고 자정 예약 업데이트만 유지한다.
+    command: --schedule "0 0 0 * * *" ${WATCHTOWER_API_TOKEN:+--http-api-update --http-api-periodic-polls} referral-system
