@@ -7,12 +7,15 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { hashPassword } from '../server/auth/passwordHash.js';
 import { todayKst } from '../shared/referralDomain.js';
 import {
     applyAutomaticSuicideClosedDate,
     buildReferralTransferPrefillFromSuicide,
 } from '../shared/suicideAccess.js';
+import { transpileGraph } from './caseMeetingTranspile.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -916,6 +919,99 @@ describe('computeSuicideDashboardStats: 6 core suicide management metrics', () =
         } finally {
             await stopChild(child);
             fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it('SuicideStatsView renders Stitch layout elements with real computed numbers, overload range summaries, sparklines, flat trend bars, and separate 65+ counts without exposing client names', async () => {
+        const graph = transpileGraph(['components/reports/SuicideStatsView.tsx'], {}, 'suicide-stats-view-');
+        try {
+            const viewMod = await graph.importModule('components/reports/SuicideStatsView.mjs');
+            const SuicideStatsView = viewMod.default;
+            const { formatOverloadMonthsSummary } = viewMod;
+
+            assert.equal(formatOverloadMonthsSummary([]), '0개월');
+            assert.equal(formatOverloadMonthsSummary([5]), '1개월 (5월)');
+            assert.equal(
+                formatOverloadMonthsSummary([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+                '11개월 (2~12월)',
+            );
+            assert.equal(
+                formatOverloadMonthsSummary([11, 2, 3, 7, 12, 3]),
+                '5개월 (2~3, 7, 11~12월)',
+            );
+
+            const suicideAttempterReferrals = [
+                makeSa({ name: '사○○', assignee: '김○○', receiptDate: '2025-11-10', registrationStatus: '등록', age: 40, birthDate: '1986-01-10' }),
+                makeSa({ name: '아○○', assignee: '김○○', receiptDate: '2025-12-05', registrationStatus: '등록', age: 41, birthDate: '1985-01-10' }),
+                makeSa({ name: '자○○', assignee: '김○○', receiptDate: '2026-01-12', registrationStatus: '등록', infoTarget: '자살시도자', age: 68, birthDate: '1957-03-10' }),
+                makeSa({ name: '카○○', assignee: '김○○', receiptDate: '2026-02-14', registrationStatus: '기등록', infoTarget: '자살유족' }),
+                makeSa({ name: '타○○', assignee: '김○○', receiptDate: '2026-02-20', registrationStatus: '등록', infoTarget: '자살시도자가족' }),
+                makeSa({ name: '파○○', assignee: '김○○', receiptDate: '2026-04-08', registrationStatus: '등록', infoTarget: '자살시도자', age: 70, birthDate: '1955-08-01' }),
+                makeSa({ name: '하○○', assignee: '김○○', receiptDate: '2026-06-05', registrationStatus: '등록', infoTarget: '자살유족' }),
+                makeSa({ name: '거○○', assignee: '김○○', receiptDate: '2026-08-19', registrationStatus: '등록', infoTarget: '자살시도자', age: 66, birthDate: '1960-02-01' }),
+                makeSa({ name: '너○○', assignee: '김○○', receiptDate: '2026-11-04', registrationStatus: '등록', infoTarget: '자살시도자' }),
+                makeSa({ name: '더○○', assignee: '김○○', receiptDate: '2026-12-02', registrationStatus: '미등록', closedDate: undefined }),
+                makeSa({ name: '러○○', assignee: '김○○', receiptDate: '2026-02-01', registrationStatus: '종결', closedDate: '2026-12-01', interventionStatus: '퇴록(등록)' }),
+                makeSa({ name: '머○○', assignee: '박○○', receiptDate: '2025-12-01', registrationStatus: '기등록' }),
+                makeSa({ name: '노○○', assignee: '박○○', receiptDate: '2025-12-10', registrationStatus: '기등록' }),
+                makeSa({ name: '버○○', assignee: '박○○', receiptDate: '2026-01-15', registrationStatus: '기등록' }),
+                makeSa({ name: '서○○', assignee: '박○○', receiptDate: '2026-03-09', registrationStatus: '등록' }),
+                makeSa({ name: '어○○', assignee: '이○○', receiptDate: '2026-01-20', registrationStatus: '기등록' }),
+                makeSa({ name: '저○○', assignee: '이○○', receiptDate: '2026-05-11', registrationStatus: '등록' }),
+                makeSa({ name: '처○○', assignee: '최○○', receiptDate: '2026-01-22', registrationStatus: '기등록' }),
+                makeSa({ name: '커○○', assignee: '', receiptDate: '2026-02-18', registrationStatus: '미등록', closedDate: '2026-03-05' }),
+            ];
+
+            const referrals = [
+                makeReferral({
+                    name: '터○○',
+                    requestDate: '2026-02-10',
+                    suicideCategory: '시도자',
+                    suicideRiskLevel: '고',
+                    suicideLinkagePath: '병원 퇴원',
+                    actionResult: '등록관리(기등록 포함)',
+                    age: 67,
+                    birthDate: '1958-10-10',
+                }),
+                makeReferral({
+                    name: '퍼○○',
+                    requestDate: '2026-05-19',
+                    suicideCategory: '고위험군',
+                    suicideRiskLevel: '고',
+                    suicideLinkagePath: '병원 퇴원',
+                    actionResult: '지속상담',
+                    registrationStatus: '미등록',
+                    age: 45,
+                    birthDate: '1981-02-02',
+                }),
+            ];
+
+            const html = renderToStaticMarkup(
+                React.createElement(SuicideStatsView, {
+                    referrals,
+                    suicideAttempterReferrals,
+                    referenceDate: '2026-12-18',
+                }),
+            );
+
+            assert.equal(html.includes('data-testid="suicide-stats-view"'), true);
+            assert.equal(html.includes('data-testid="metric-card-1-overload-badge"'), true);
+            assert.equal(html.includes('과중 11건'), true);
+            assert.equal(html.includes('11개월 (2~12월)'), true);
+            assert.equal(html.includes('0개월'), true);
+            assert.equal(html.includes('9/1'), true);
+            assert.equal(html.includes('data-overloaded="true"'), true);
+            assert.equal(html.includes('data-testid="workload-row-sparkline"'), true);
+            assert.equal(html.includes('bg-[#B91C1C]'), true);
+            assert.equal(html.includes('data-testid="suicide-monthly-trends-chart"'), true);
+            assert.equal(html.includes('bg-[#B45309]'), true);
+            assert.equal(html.includes('bg-gradient'), false);
+            assert.match(html, /data-testid="metric-card-6-ledger-count"[^>]*>3<\/span>/);
+            assert.match(html, /data-testid="metric-card-6-referral-count"[^>]*>1<\/span>/);
+            assert.equal(html.includes('사○○'), false);
+            assert.equal(html.includes('터○○'), false);
+        } finally {
+            graph.cleanup();
         }
     });
 });

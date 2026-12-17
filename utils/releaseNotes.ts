@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.9';
+export const APP_VERSION = '3.4.10';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-18',
+        changes: [
+            '자살 통계 화면을 보기 쉽게 다시 디자인했습니다. 사례관리자별 표에서 과중인 달은 연한 빨간 칸으로 표시되고, 월평균 재적·과중 월 요약·연간 추이 그래프가 함께 나옵니다. 지표 카드 숫자도 크게 정리했습니다.',
+        ],
+    },
+    {
+        version: '3.4.9',
         date: '2026-12-17',
         changes: [
             '의뢰관리에서 아동청소년 팀을 골라도 담당 직원을 선택할 수 없던 문제를 고쳤습니다. 직원 소속 표기가 아동청소년팀 등으로 달라도 같은 팀으로 알아봅니다.',
