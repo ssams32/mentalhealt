@@ -48,8 +48,35 @@ export function renameTeamsIn(tables, renames, branchTeam) {
             const owningDept = table === 'VoiceCalls' && teamTo.has(row.owningDepartmentId)
                 ? teamTo.get(row.owningDepartmentId)
                 : row.owningDepartmentId;
+            let assignedBusinesses = row.assignedBusinesses;
+            let assignedBusinessesChanged = false;
+            if (table === 'Users' && Array.isArray(row.assignedBusinesses)) {
+                const seenBiz = new Set();
+                const remapped = [];
+                for (const biz of row.assignedBusinesses) {
+                    const nextBiz = teamTo.has(biz) ? teamTo.get(biz) : biz;
+                    if (nextBiz !== biz) assignedBusinessesChanged = true;
+                    if (typeof nextBiz === 'string' && nextBiz) {
+                        if (!seenBiz.has(nextBiz)) {
+                            seenBiz.add(nextBiz);
+                            remapped.push(nextBiz);
+                        }
+                    } else {
+                        remapped.push(nextBiz);
+                    }
+                }
+                if (assignedBusinessesChanged || remapped.length !== row.assignedBusinesses.length) {
+                    assignedBusinesses = remapped;
+                    assignedBusinessesChanged = true;
+                }
+            }
 
-            if (team === currentTeam && subTeam === row.subTeam && owningDept === row.owningDepartmentId) {
+            if (
+                team === currentTeam &&
+                subTeam === row.subTeam &&
+                owningDept === row.owningDepartmentId &&
+                !assignedBusinessesChanged
+            ) {
                 return row;
             }
             count += 1;
@@ -62,6 +89,9 @@ export function renameTeamsIn(tables, renames, branchTeam) {
             }
             if (table === 'VoiceCalls' && owningDept !== row.owningDepartmentId) {
                 updated.owningDepartmentId = owningDept;
+            }
+            if (table === 'Users' && assignedBusinessesChanged) {
+                updated.assignedBusinesses = assignedBusinesses;
             }
             return updated;
         });

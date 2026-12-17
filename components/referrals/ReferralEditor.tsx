@@ -19,7 +19,7 @@ import ToggleSwitch from '../common/ToggleSwitch';
 import FilePreviewModal from '../common/FilePreviewModal';
 import { apiClient } from '../../services/apiClient';
 import { todayKST } from '../../utils/date';
-import { filterStaffByTeam, matchConfiguredTeam, resolveAssigneeForTeam } from '../../utils/teamStaffFilter';
+import { filterStaffByTeam, formatStaffOptionLabel, matchConfiguredTeam, resolveAssigneeForTeam } from '../../utils/teamStaffFilter';
 import { isAllowedPreviewUrl, safeDecodeURIComponent } from '../../utils/previewUrlGuard';
 import { findSuspectedDuplicateMatches, getReferralKey, isPlaceholderRefNo, normalizeAge } from '../../utils/clientIdentity';
 import { normalizeReferralPath, toKstDateString } from '../../shared/referralDomain';
@@ -416,7 +416,12 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         if (onCancel) onCancel();
     };
 
-    const staffList = users.map(u => ({ name: u.name, team: u.team }));
+    const staffList = users.map(u => ({
+        id: u.id,
+        name: u.name,
+        team: u.team,
+        assignedBusinesses: u.assignedBusinesses,
+    }));
     const configuredTeams = getTeams();
     const matchedFormTeam = matchConfiguredTeam(formData.team, configuredTeams);
     const effectiveTeam = matchedFormTeam || configuredTeams[0] || formData.team || '';
@@ -1121,9 +1126,18 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 <label className={labelClass}>담당자 <span className="text-red-500">*</span></label>
                                 <select name="assignee" value={formData.assignee || ''} onChange={handleInputChange} className={inputClass} required>
                                     <option value="">담당자 선택</option>
-                                    {filteredStaffList.map(s => <option key={s.name} value={s.name}>{s.name}</option>)}
+                                    {filteredStaffList.map(s => (
+                                        <option key={s.id || s.name} value={s.name}>
+                                            {formatStaffOptionLabel(s)}
+                                        </option>
+                                    ))}
                                     {formData.assignee && !filteredStaffList.some(s => s.name === formData.assignee) && (
-                                        <option value={formData.assignee}>{formData.assignee}</option>
+                                        <option value={formData.assignee}>
+                                            {(() => {
+                                                const matched = staffList.find(s => s.name === formData.assignee);
+                                                return matched ? formatStaffOptionLabel(matched) : formData.assignee;
+                                            })()}
+                                        </option>
                                     )}
                                 </select>
                             </div>

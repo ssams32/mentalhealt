@@ -15,7 +15,7 @@ export interface Permission {
 
 export interface User {
     id: string;
-    username: string; // Added for compatibility
+    username: string;
     password?: string;
     name: string;
     role: Role;
@@ -23,7 +23,8 @@ export interface User {
     lastLogin: string;
     status: UserStatus;
     team: Team;
-    permissions?: Permission; // Optional for backward compatibility, defaults to role-based
+    assignedBusinesses?: string[];
+    permissions?: Permission;
     budgetEditor?: boolean;
 }
 

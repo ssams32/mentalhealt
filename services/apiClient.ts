@@ -360,6 +360,12 @@ class ApiClient {
             body: JSON.stringify({ granted })
         });
     }
+    async patchUserAssignedBusinesses(userId: string, assignedBusinesses: string[]): Promise<{ success: boolean; user: User }> {
+        return this.request<{ success: boolean; user: User }>(`/users/${encodeURIComponent(userId)}/assigned-businesses`, {
+            method: 'PATCH',
+            body: JSON.stringify({ assignedBusinesses })
+        });
+    }
 
     // Referrals
     async getReferrals(params?: { team?: string; closureStatus?: string; registrationStatus?: string; view?: string }): Promise<Referral[]> {

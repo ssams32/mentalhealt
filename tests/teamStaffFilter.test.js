@@ -25,6 +25,8 @@ const {
     filterStaffByTeam,
     resolveAssigneeForTeam,
     matchConfiguredTeam,
+    formatStaffOptionLabel,
+    normalizeAssignedBusinesses,
 } = await loadTsModule('../utils/teamStaffFilter.ts');
 
 describe('teamStaffFilter', () => {
@@ -155,6 +157,86 @@ describe('teamStaffFilter', () => {
             assert.equal(matchConfiguredTeam('증진팀', configuredTeams), '증진팀');
             assert.equal(matchConfiguredTeam('폐지된팀', configuredTeams), undefined);
             assert.equal(matchConfiguredTeam('', configuredTeams), undefined);
+        });
+    });
+
+    describe('cross-team assigned businesses (담당 사업 체크)', () => {
+        const configuredTeams = ['증진팀', '회복팀', '자살예방센터', '아동청소년', '남부분소'];
+        const staffWithBusinessChecks = [
+            { id: 'u1', name: '김○○', team: '증진팀', assignedBusinesses: ['아동청소년'] },
+            { id: 'u2', name: '이○○', team: '증진팀' },
+            { id: 'u3', name: '박○○', team: '회복팀', assignedBusinesses: [] },
+            { id: 'u4', name: '최○○', team: '자살예방센터' },
+            { id: 'u5', name: '조○○', team: '아동청소년' },
+            { id: 'u6', name: '한○○', team: '남부분소', assignedBusinesses: ['아동청소년'] },
+        ];
+
+        it('includes other-team staff checked for 아동청소년 while excluding unchecked other-team staff and keeping legacy staff behavior', () => {
+            assert.deepEqual(
+                filterStaffByTeam(staffWithBusinessChecks, '아동청소년', configuredTeams).map(s => s.name),
+                ['김○○', '조○○', '한○○']
+            );
+            assert.deepEqual(
+                filterStaffByTeam(staffWithBusinessChecks, '증진팀', configuredTeams).map(s => s.name),
+                ['김○○', '이○○']
+            );
+            assert.deepEqual(
+                filterStaffByTeam(staffWithBusinessChecks, '회복팀', configuredTeams).map(s => s.name),
+                ['박○○']
+            );
+            assert.deepEqual(
+                filterStaffByTeam(staffWithBusinessChecks, '남부분소', configuredTeams).map(s => s.name),
+                ['한○○']
+            );
+        });
+
+        it('preserves child/youth spelling variant matching and split-team boundaries for assignedBusinesses', () => {
+            const variantStaff = [
+                { name: '김○○', team: '증진팀', assignedBusinesses: ['아동청소년팀'] },
+                { name: '이○○', team: '남부분소', assignedBusinesses: ['아청팀'] },
+                { name: '박○○', team: '회복팀' },
+            ];
+            assert.deepEqual(
+                filterStaffByTeam(variantStaff, '아동청소년', configuredTeams).map(s => s.name),
+                ['김○○', '이○○']
+            );
+            assert.deepEqual(
+                filterStaffByTeam(variantStaff, '아동·청소년', ['증진팀', '아동·청소년']).map(s => s.name),
+                ['김○○', '이○○']
+            );
+
+            const splitTeams = ['아동팀', '청소년팀', '증진팀'];
+            const splitAssignedStaff = [
+                { name: '정○○', team: '증진팀', assignedBusinesses: ['아동팀'] },
+                { name: '윤○○', team: '청소년팀' },
+            ];
+            assert.deepEqual(
+                filterStaffByTeam(splitAssignedStaff, '아동팀', splitTeams).map(s => s.name),
+                ['정○○']
+            );
+            assert.deepEqual(
+                filterStaffByTeam(splitAssignedStaff, '청소년팀', splitTeams).map(s => s.name),
+                ['윤○○']
+            );
+        });
+
+        it('keeps cross-team assignee when switching to a checked business and clears when switching to an unchecked business', () => {
+            assert.equal(resolveAssigneeForTeam('김○○', '증진팀', staffWithBusinessChecks, configuredTeams), '김○○');
+            assert.equal(resolveAssigneeForTeam('김○○', '아동청소년', staffWithBusinessChecks, configuredTeams), '김○○');
+            assert.equal(resolveAssigneeForTeam('김○○', '회복팀', staffWithBusinessChecks, configuredTeams), '');
+            assert.equal(resolveAssigneeForTeam('이○○', '아동청소년', staffWithBusinessChecks, configuredTeams), '');
+        });
+
+        it('formats staff option labels with belonging team and normalizes assignedBusinesses safely', () => {
+            assert.equal(formatStaffOptionLabel({ name: '김○○', team: '증진팀' }), '김○○ (증진팀)');
+            assert.equal(formatStaffOptionLabel({ name: '한○○', team: ' 남부분소 ' }), '한○○ (남부분소)');
+            assert.equal(formatStaffOptionLabel({ name: '조○○', team: '' }), '조○○');
+            assert.equal(formatStaffOptionLabel({ name: '조○○' }), '조○○');
+            assert.deepEqual(normalizeAssignedBusinesses([' 아동청소년 ', '아동청소년', '', '남부분소']), [
+                '아동청소년',
+                '남부분소',
+            ]);
+            assert.deepEqual(normalizeAssignedBusinesses(undefined), []);
         });
     });
 });

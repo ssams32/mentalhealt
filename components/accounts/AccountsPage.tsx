@@ -10,6 +10,7 @@ import ActivityLogPanel from './ActivityLogPanel';
 import MailIntakePanel from './MailIntakePanel';
 import SystemNotifyEmailPanel from './SystemNotifyEmailPanel';
 import IntakeAssignmentSettingsPanel from './IntakeAssignmentSettingsPanel';
+import StaffBusinessSettingsPanel from './StaffBusinessSettingsPanel';
 import HomeScreenSettingsPanel from './HomeScreenSettingsPanel';
 import MhisTemplatesPanel from '../mhis/MhisTemplatesPanel';
 import { VOICE_CALLS_VISIBLE } from '../../constants';
@@ -901,6 +902,7 @@ const AccountsPage: React.FC<AccountsPageProps> = ({ users, setUsers, currentUse
                 <>
                     <HomeScreenSettingsPanel showToast={showToast} />
                     <IntakeAssignmentSettingsPanel users={users} showToast={showToast} />
+                    <StaffBusinessSettingsPanel users={users} setUsers={setUsers} showToast={showToast} />
                     <OrgSettingsPanel showToast={showToast} />
                     <MhisTemplatesPanel showToast={showToast} />
                 </>

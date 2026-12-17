@@ -1625,6 +1625,40 @@ app.post('/api/setup', optionalAuth, async (req, res) => {
 const ALLOWED_USER_ROLES = ['admin', 'staff', 'user', 'manager'];
 const normalizeUserRole = (role) => (!role || role === 'staff') ? 'user' : role;
 
+const getConfiguredTeamNameSet = (extraAllowed = []) => {
+    const names = new Set(
+        ((getOrgSettings()?.teams || [])).map(t => String(t?.name || '').trim()).filter(Boolean)
+    );
+    if (Array.isArray(extraAllowed)) {
+        for (const item of extraAllowed) {
+            const trimmed = typeof item === 'string' ? item.trim() : '';
+            if (trimmed) names.add(trimmed);
+        }
+    }
+    return names;
+};
+
+const parseAssignedBusinessesPayload = (raw, allowedTeams) => {
+    if (!Array.isArray(raw)) {
+        return { ok: false, error: '담당 사업 목록은 배열이어야 합니다.' };
+    }
+    const seen = new Set();
+    const assignedBusinesses = [];
+    for (const item of raw) {
+        if (typeof item !== 'string') {
+            return { ok: false, error: '담당 사업 이름은 문자열이어야 합니다.' };
+        }
+        const trimmed = item.trim();
+        if (!trimmed || seen.has(trimmed)) continue;
+        if (allowedTeams && allowedTeams.size > 0 && !allowedTeams.has(trimmed)) {
+            return { ok: false, error: '기관 설정에 등록된 팀/사업만 선택할 수 있습니다.' };
+        }
+        seen.add(trimmed);
+        assignedBusinesses.push(trimmed);
+    }
+    return { ok: true, assignedBusinesses };
+};
+
 app.get('/api/users', requireAuth, (req, res) => {
     const users = getData('Users', []);
     const safeUsers = users.map(({ password, ...u }) => ({
@@ -1654,8 +1688,17 @@ app.post('/api/users', requireAdmin, async (req, res) => {
     if (users.find(u => u.id === newUser.id)) {
         return res.status(400).json({ success: false, error: "Duplicate ID" });
     }
+    let normalizedAssigned;
+    if (newUser.assignedBusinesses !== undefined) {
+        const bizCheck = parseAssignedBusinessesPayload(newUser.assignedBusinesses, getConfiguredTeamNameSet());
+        if (!bizCheck.ok) {
+            return res.status(400).json({ success: false, error: bizCheck.error });
+        }
+        normalizedAssigned = bizCheck.assignedBusinesses;
+    }
     users.push(withHashedPassword({
         ...newUser,
+        ...(normalizedAssigned !== undefined ? { assignedBusinesses: normalizedAssigned } : {}),
         role: normalizeUserRole(newUser.role),
         status: newUser.status || 'active',
         createdDate: newUser.createdDate || todayKst()
@@ -1677,6 +1720,16 @@ app.put('/api/users', requireAdmin, async (req, res) => {
             }
             if (changes.role !== undefined) {
                 changes.role = normalizeUserRole(changes.role);
+            }
+            if (changes.assignedBusinesses !== undefined) {
+                const bizCheck = parseAssignedBusinessesPayload(
+                    changes.assignedBusinesses,
+                    getConfiguredTeamNameSet(prevUser.assignedBusinesses)
+                );
+                if (!bizCheck.ok) {
+                    return res.status(400).json({ success: false, error: bizCheck.error });
+                }
+                changes.assignedBusinesses = bizCheck.assignedBusinesses;
             }
             const merged = { ...prevUser, ...changes, id: prevUser.id, role: normalizeUserRole(changes.role !== undefined ? changes.role : prevUser.role) };
             if (isLastActiveAdmin(users, prevUser) && (merged.role !== 'admin' || (merged.status && merged.status !== 'active'))) {
@@ -1706,6 +1759,39 @@ app.put('/api/users', requireAdmin, async (req, res) => {
     } catch (err) {
         console.error('PUT /api/users error:', err);
         res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.patch('/api/users/:id/assigned-businesses', requireAdmin, async (req, res) => {
+    try {
+        const userId = req.params.id;
+        const users = getData('Users', []);
+        const index = users.findIndex(u => u && u.id === userId);
+        if (index === -1) {
+            return res.status(404).json({ success: false, error: '사용자를 찾을 수 없습니다.' });
+        }
+        const bizCheck = parseAssignedBusinessesPayload(req.body?.assignedBusinesses, getConfiguredTeamNameSet());
+        if (!bizCheck.ok) {
+            return res.status(400).json({ success: false, error: bizCheck.error });
+        }
+        const prevUser = users[index];
+        const updatedUser = {
+            ...prevUser,
+            assignedBusinesses: bizCheck.assignedBusinesses,
+        };
+        users[index] = updatedUser;
+        await persistData('Users', users);
+        const { password: _omit, ...safeUser } = updatedUser;
+        return res.json({
+            success: true,
+            user: {
+                ...safeUser,
+                role: normalizeUserRole(safeUser.role),
+            },
+        });
+    } catch (err) {
+        console.error('PATCH /api/users/:id/assigned-businesses error:', err);
+        return res.status(500).json({ success: false, error: '담당 사업 설정 저장 중 오류가 발생했습니다.' });
     }
 });
 
