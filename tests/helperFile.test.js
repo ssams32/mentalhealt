@@ -23,8 +23,10 @@ describe('the helper batch file', () => {
         assert.equal(scriptPart.split(MARKER).length, 2);
     });
 
-    it('still sends the specifications when the program list cannot be read', () => {
+    it('still sends the specifications when the program list cannot be read, and guards individual registry entries', () => {
         assert.match(scriptPart, /\$programs = @\(\)\r\n\s+try \{[\s\S]+?\} catch \{\r\n\s+Write-Host[^\r\n]+프로그램 목록/);
+        assert.match(scriptPart, /Get-ChildItem \$root -ErrorAction SilentlyContinue/);
+        assert.match(scriptPart, /if \(\$name\.Length -gt 200\) \{ \$name = \$name\.Substring\(0, 200\) \}/);
     });
 
     it('carries the centre address and the one-time code, and posts UTF-8 to the helper address', () => {

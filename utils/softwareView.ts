@@ -57,17 +57,34 @@ export function licenseState(license: SoftwareLicense, installed: number, today:
     return { installed, remaining, over: remaining !== null && remaining < 0, expiry, daysLeft };
 }
 
+export const softwareLabel = (license: Pick<SoftwareLicense, 'name' | 'version'>): string =>
+    [license.name, license.version].filter(Boolean).join(' ');
+
 export interface InstalledItem { installId: string; license: SoftwareLicense; }
-export interface PcRow<P extends { id: string; name: string }> { pc: P; byKind: Record<SoftwareKind, InstalledItem[]>; lacksAntivirus: boolean; }
+export interface PcRow<P extends { id: string; name: string; os?: string | null }> {
+    pc: P;
+    byKind: Record<SoftwareKind, InstalledItem[]>;
+    cells: Record<SoftwareKind, string>;
+    lacksAntivirus: boolean;
+}
 
 /** Each computer with what is installed on it, by kind; computers in name order. */
-export function pcRows<P extends { id: string; name: string }>(pcs: P[], licenses: SoftwareLicense[], installs: SoftwareInstall[]): PcRow<P>[] {
+export function pcRows<P extends { id: string; name: string; os?: string | null }>(pcs: P[], licenses: SoftwareLicense[], installs: SoftwareInstall[]): PcRow<P>[] {
     const licenseById = new Map(licenses.map(license => [license.id, license]));
     return [...pcs].sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true })).map(pc => {
         const items = installs.filter(install => install.pcId === pc.id && licenseById.has(install.licenseId))
             .map(install => ({ installId: install.id, license: licenseById.get(install.licenseId) as SoftwareLicense }));
         const byKind = Object.fromEntries(SOFTWARE_KINDS.map(kind => [kind, items.filter(item => item.license.kind === kind)])) as Record<SoftwareKind, InstalledItem[]>;
-        return { pc, byKind, lacksAntivirus: byKind.ANTIVIRUS.length === 0 };
+        const lacksAntivirus = byKind.ANTIVIRUS.length === 0;
+        const detectedOs = typeof pc.os === 'string' ? pc.os.trim() : '';
+        const cells = Object.fromEntries(SOFTWARE_KINDS.map(kind => {
+            const installedText = byKind[kind].map(item => softwareLabel(item.license)).join(', ');
+            if (installedText) return [kind, installedText];
+            if (kind === 'OS' && detectedOs) return [kind, detectedOs];
+            if (kind === 'ANTIVIRUS' && lacksAntivirus) return [kind, '없음'];
+            return [kind, '-'];
+        })) as Record<SoftwareKind, string>;
+        return { pc, byKind, cells, lacksAntivirus };
     });
 }
 
@@ -81,7 +98,7 @@ export function licenseForDetectedOs(detectedOs: string, licenses: SoftwareLicen
 }
 
 /** Everything that needs someone's attention on the given day. */
-export function softwareAlerts<P extends { id: string; name: string }>(pcs: P[], licenses: SoftwareLicense[], installs: SoftwareInstall[], today: string) {
+export function softwareAlerts<P extends { id: string; name: string; os?: string | null }>(pcs: P[], licenses: SoftwareLicense[], installs: SoftwareInstall[], today: string) {
     const states = licenses.map(license => ({ license, state: licenseState(license, installs.filter(install => install.licenseId === license.id).length, today) }));
     return {
         expired: states.filter(({ state }) => state.expiry === 'expired').map(({ license }) => license),

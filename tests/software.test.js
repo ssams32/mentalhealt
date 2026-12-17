@@ -380,4 +380,27 @@ describe('the helper file that reads a whole computer', () => {
         await api.call('admin', 'DELETE', `/pcs/${pcId}`);
         assert.deepEqual(api.tables.Software_PcPrograms, {});
     }));
+
+    it('links already-collected helper readings when matching licences are registered afterwards, and keeps specific helper OS on later browser self-report', withApi(async (api) => {
+        await api.helperReport(await api.helperToken(`name=${encodeURIComponent('김○○ PC')}`), READ);
+        const [savedPc] = api.tables.Software_Pcs;
+        assert.equal((api.tables.Software_Installs || []).length, 0);
+
+        const v3 = await api.call('admin', 'POST', '/licenses', { kind: 'ANTIVIRUS', name: 'V3' });
+        const hwp = await api.call('admin', 'POST', '/licenses', { kind: 'HWP', name: '한글', version: '2022' });
+        const office = await api.call('admin', 'POST', '/licenses', { kind: 'OFFICE', name: 'MS 오피스', version: '2019' });
+        assert.deepEqual([v3.json.linkedPcCount, hwp.json.linkedPcCount, office.json.linkedPcCount], [1, 1, 1]);
+        assert.deepEqual(
+            api.tables.Software_Installs.map(i => i.licenseId).sort(),
+            [v3.json.data.id, hwp.json.data.id, office.json.data.id].sort(),
+        );
+
+        await api.call('admin', 'POST', '/pcs/self-report', {
+            pcId: savedPc.id,
+            os: 'Windows 10 또는 11',
+            cpu: '논리 코어 12개',
+            graphics: 'Intel(R) UHD Graphics 730',
+        });
+        assert.equal(api.tables.Software_Pcs[0].os, 'Windows 11 Pro');
+    }));
 });

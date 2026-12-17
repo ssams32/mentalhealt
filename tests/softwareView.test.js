@@ -58,6 +58,27 @@ describe('what each computer has', () => {
     it('marks the computers that have no antivirus', () => {
         assert.deepEqual(rows.map(row => row.lacksAntivirus), [false, true, true]);
     });
+
+    it('shows pc.os in the OS table cell when no OS install exists, prefers the licence name when installed, and shows "-" when neither exists', () => {
+        const osLicense = license('w11', 'OS', '윈도우 11', { version: 'Pro' });
+        const v3License = license('v3', 'ANTIVIRUS', 'V3');
+        const tableRows = pcRows(
+            [
+                { id: 'p-auto', name: '김○○ PC', os: 'Windows 10 또는 11' },
+                { id: 'p-licensed', name: '박○○ PC', os: 'Windows 10 또는 11' },
+                { id: 'p-empty', name: '이○○ PC', os: '   ' },
+            ],
+            [osLicense, v3License],
+            [install('w11', 'p-licensed'), install('v3', 'p-licensed')],
+        );
+        const byId = new Map(tableRows.map(row => [row.pc.id, row]));
+        assert.equal(byId.get('p-auto').cells.OS, 'Windows 10 또는 11');
+        assert.equal(byId.get('p-auto').cells.ANTIVIRUS, '없음');
+        assert.equal(byId.get('p-auto').cells.HWP, '-');
+        assert.equal(byId.get('p-licensed').cells.OS, '윈도우 11 Pro');
+        assert.equal(byId.get('p-licensed').cells.ANTIVIRUS, 'V3');
+        assert.equal(byId.get('p-empty').cells.OS, '-');
+    });
 });
 
 describe('guessing which licence a detected system is', () => {

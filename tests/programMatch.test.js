@@ -43,4 +43,19 @@ describe('matching what a computer has to the licence ledger', () => {
         const ledger = [license('zoom', 'OTHER', '줌'), license('acrobat', 'OTHER', 'Adobe Acrobat', 'Pro')];
         assert.deepEqual(match(ledger, found(['Zoom Workplace', 'Adobe Acrobat Pro (64-bit)'])), ['acrobat', 'zoom']);
     });
+
+    it('matches Korean and English variants for Defender, V3 Lite, ALYac, Hangul NEO and M365', () => {
+        const ledger = [
+            license('def', 'ANTIVIRUS', '윈도우 디펜더'),
+            license('v3l', 'ANTIVIRUS', 'V3', '라이트'),
+            license('alyac', 'ANTIVIRUS', '이스트시큐리티 알약'),
+            license('neo', 'HWP', '한글', '네오'),
+            license('m365', 'OFFICE', 'MS 365'),
+        ];
+        const report = found(
+            ['한컴오피스 NEO', 'Microsoft 365 Apps for business - ko-kr'],
+            { antivirus: ['Microsoft Defender Antivirus', 'AhnLab V3 Lite', 'ALYac'] },
+        );
+        assert.deepEqual(match(ledger, report), ['alyac', 'def', 'm365', 'neo', 'v3l']);
+    });
 });

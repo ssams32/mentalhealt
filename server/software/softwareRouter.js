@@ -215,8 +215,21 @@ export function createSoftwareRouter({ requireAuth, getData, persistData, now = 
                 id: crypto.randomUUID(), seats: null, purchasedOn: null, expiresOn: null, version: null, vendor: null, notes: null, productKey: null,
                 ...changes, createdBy: req.auth.id, createdAt: nowIso(), updatedAt: nowIso(),
             };
-            await persistData(LICENSES_FILE, [...load(LICENSES_FILE), license]);
-            return res.status(201).json({ success: true, data: shownLicense(license, req) });
+            const allLicenses = [...load(LICENSES_FILE), license];
+            await persistData(LICENSES_FILE, allLicenses);
+            const savedPrograms = programLists();
+            const installs = load(INSTALLS_FILE);
+            const added = [];
+            for (const pc of load(PCS_FILE)) {
+                const report = savedPrograms[pc.id];
+                if (!report || !Array.isArray(report.programs)) continue;
+                const reading = { os: text(pc.os), antivirus: Array.isArray(report.antivirus) ? report.antivirus : [], programs: report.programs };
+                if (matchedLicenseIds(allLicenses, reading).includes(license.id) && !installs.some((i) => i.licenseId === license.id && i.pcId === pc.id)) {
+                    added.push({ id: crypto.randomUUID(), licenseId: license.id, pcId: pc.id, installedOn: null, notes: '도우미 파일이 찾아서 연결', createdBy: req.auth.id, createdAt: nowIso() });
+                }
+            }
+            if (added.length) await persistData(INSTALLS_FILE, [...installs, ...added]);
+            return res.status(201).json({ success: true, data: shownLicense(license, req), linkedPcCount: added.length });
         } catch (err) {
             return failed(res, 'SOFTWARE_LICENSE_CREATE_ERROR', err);
         }
@@ -297,8 +310,9 @@ export function createSoftwareRouter({ requireAuth, getData, persistData, now = 
                 pc = { id: crypto.randomUUID(), ...blankPc(), ...changes, userName: req.auth.name, createdBy: req.auth.id, createdAt: nowIso() };
                 pcs.push(pc);
             }
+            const keepSpecificWindowsOs = seen.os === 'Windows 10 또는 11' && pc.os && pc.os !== 'Windows 10 또는 11' && /^(windows|윈도[우즈]*)\s*1[01]\b/i.test(pc.os);
             Object.assign(pc, {
-                os: seen.os || pc.os, graphics: seen.graphics || pc.graphics, memory: seen.memory || pc.memory, cpu: pc.cpu || seen.cpu || null,
+                os: keepSpecificWindowsOs ? pc.os : (seen.os || pc.os), graphics: seen.graphics || pc.graphics, memory: seen.memory || pc.memory, cpu: pc.cpu || seen.cpu || null,
                 detectedAt: nowIso(), detectedBy: req.auth.name, updatedAt: nowIso(),
             });
             await persistData(PCS_FILE, pcs);
