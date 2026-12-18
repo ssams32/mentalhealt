@@ -15,7 +15,7 @@ export function isSuicidePreventionTeam(team) {
     return typeof team === 'string' && team.includes(SUICIDE_PREVENTION_TEAM_KEYWORD);
 }
 
-function isActiveStaffRecord(user) {
+export function isActiveStaffRecord(user) {
     if (!user || typeof user !== 'object' || Array.isArray(user)) {
         return false;
     }
@@ -28,6 +28,23 @@ function isActiveStaffRecord(user) {
         }
     }
     return true;
+}
+
+export function hasSuicidePreventionBusinessAssignment(assignedBusinesses) {
+    if (!Array.isArray(assignedBusinesses)) {
+        return false;
+    }
+    return assignedBusinesses.some((business) => isSuicidePreventionTeam(business));
+}
+
+export function isSuicideStatsTeamMember(user) {
+    if (!isActiveStaffRecord(user)) {
+        return false;
+    }
+    return (
+        isSuicidePreventionTeam(user.team) ||
+        hasSuicidePreventionBusinessAssignment(user.assignedBusinesses)
+    );
 }
 
 function hasSuicideAccessByScope(user, scope) {

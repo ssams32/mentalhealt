@@ -5,8 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import ts from 'typescript';
+import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { hashPassword } from '../server/auth/passwordHash.js';
@@ -14,28 +13,25 @@ import { todayKst } from '../shared/referralDomain.js';
 import {
     applyAutomaticSuicideClosedDate,
     buildReferralTransferPrefillFromSuicide,
+    hasSuicidePreventionBusinessAssignment,
+    isSuicideStatsTeamMember,
 } from '../shared/suicideAccess.js';
 import { transpileGraph } from './caseMeetingTranspile.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
 
-const statsSource = fs.readFileSync(path.join(repoRoot, 'utils/suicideStats.ts'), 'utf8');
-const { outputText } = ts.transpileModule(statsSource, {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
-});
-const tmpModuleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'suicide-stats-mod-'));
-const tmpModulePath = path.join(tmpModuleDir, 'suicideStats.mjs');
-fs.writeFileSync(tmpModulePath, outputText);
+const statsModGraph = transpileGraph(['utils/suicideStats.ts'], {}, 'suicide-stats-mod-');
 const {
     computeSuicideDashboardStats,
     hasSixMonthsElapsed,
     computeAgeAtDate,
     isActiveInSuicideCaseloadAtMonthEnd,
     isReferralServiceRegistered,
+    normalizeSuicideAssigneeName,
     resolveAvailableSuicideStatsYears,
-} = await import(pathToFileURL(tmpModulePath).href);
-fs.rmSync(tmpModuleDir, { recursive: true, force: true });
+} = await statsModGraph.importModule('utils/suicideStats.mjs');
+statsModGraph.cleanup();
 
 let saSeq = 0;
 function makeSa(overrides = {}) {
@@ -1010,6 +1006,269 @@ describe('computeSuicideDashboardStats: 6 core suicide management metrics', () =
             assert.match(html, /data-testid="metric-card-6-referral-count"[^>]*>1<\/span>/);
             assert.equal(html.includes('사○○'), false);
             assert.equal(html.includes('터○○'), false);
+            assert.equal(html.includes('data-testid="suicide-workload-users-fallback-notice"'), true);
+        } finally {
+            graph.cleanup();
+        }
+    });
+
+    it('filters caseload workload table, manager count, averages, and overload strictly to active suicide-team or suicide-business-checked staff, excludes non-suicide admins/managers/other-team staff with numeric-only notice, preserves unassigned & metrics 2~6, normalizes whitespace, avoids merging homonyms, and falls back when users is empty', async () => {
+        assert.equal(
+            isSuicideStatsTeamMember({ id: 'u1', name: '김○○', team: '자살예방센터', role: 'user', status: 'active' }),
+            true,
+        );
+        assert.equal(
+            isSuicideStatsTeamMember({ id: 'u2', name: '박○○', team: '자살예방팀', role: 'manager', status: 'active' }),
+            true,
+        );
+        assert.equal(
+            isSuicideStatsTeamMember({
+                id: 'u3',
+                name: '이○○',
+                team: '회복팀',
+                role: 'user',
+                status: 'active',
+                assignedBusinesses: ['자살예방센터'],
+            }),
+            true,
+        );
+        assert.equal(
+            isSuicideStatsTeamMember({ id: 'u4', name: '최○○', team: '회복팀', role: 'user', status: 'active' }),
+            false,
+        );
+        assert.equal(
+            isSuicideStatsTeamMember({ id: 'u5', name: '정○○', team: '증진팀', role: 'admin', status: 'active' }),
+            false,
+        );
+        assert.equal(
+            isSuicideStatsTeamMember({
+                id: 'u6',
+                name: '한○○',
+                team: '아동청소년',
+                role: 'manager',
+                status: 'active',
+                assignedBusinesses: ['회복팀'],
+            }),
+            false,
+        );
+        assert.equal(
+            isSuicideStatsTeamMember({
+                id: 'u7',
+                name: '오○○',
+                team: '자살예방센터',
+                role: 'user',
+                status: 'suspended',
+            }),
+            false,
+        );
+        assert.equal(hasSuicidePreventionBusinessAssignment(['회복팀', '자살예방사업팀']), true);
+        assert.equal(hasSuicidePreventionBusinessAssignment(['회복팀', '아동청소년']), false);
+        assert.equal(normalizeSuicideAssigneeName('  김 ○○ \u200B '), '김○○');
+
+        const users = [
+            { id: 'u-suicide-1', name: '김○○', team: '자살예방센터', role: 'user', status: 'active' },
+            {
+                id: 'u-biz-checked',
+                name: '박○○',
+                team: '회복팀',
+                role: 'user',
+                status: 'active',
+                assignedBusinesses: ['자살예방센터'],
+            },
+            { id: 'u-suicide-mgr', name: '유○○', team: '자살예방팀', role: 'manager', status: 'active' },
+            { id: 'u-other-staff', name: '최○○', team: '회복팀', role: 'user', status: 'active' },
+            { id: 'u-other-admin', name: '정○○', team: '증진팀', role: 'admin', status: 'active' },
+            { id: 'u-other-mgr', name: '한○○', team: '아동청소년', role: 'manager', status: 'active' },
+            { id: 'u-suspended', name: '오○○', team: '자살예방센터', role: 'user', status: 'suspended' },
+        ];
+
+        const suicideAttempters = [
+            makeSa({ name: '가○○', assignee: '김○○', receiptDate: '2026-01-05', registrationStatus: '등록', age: 68, birthDate: '1957-05-01' }),
+            makeSa({ name: '나○○', assignee: '  김○○  ', receiptDate: '2026-01-10', registrationStatus: '등록' }),
+            makeSa({ name: '다○○', assignee: '김 ○○', receiptDate: '2026-01-12', registrationStatus: '미등록' }),
+            makeSa({ name: '라○○', assignee: '김○○', receiptDate: '2026-01-15', registrationStatus: '등록' }),
+            makeSa({ name: '마○○', assignee: '박○○', receiptDate: '2026-01-08', registrationStatus: '등록' }),
+            makeSa({ name: '바○○', assignee: '유○○', receiptDate: '2026-01-20', registrationStatus: '기등록' }),
+            makeSa({ name: '사○○', assignee: '최○○', receiptDate: '2026-01-07', registrationStatus: '등록', infoTarget: '자살시도자', age: 70, birthDate: '1955-03-01' }),
+            makeSa({ name: '아○○', assignee: '최 ○○', receiptDate: '2026-02-03', registrationStatus: '미등록' }),
+            makeSa({ name: '자○○', assignee: '정○○', receiptDate: '2026-01-18', registrationStatus: '등록' }),
+            makeSa({ name: '차○○', assignee: '한○○', receiptDate: '2026-02-11', registrationStatus: '등록' }),
+            makeSa({ name: '카○○', assignee: '오○○', receiptDate: '2026-01-25', registrationStatus: '등록' }),
+            makeSa({ name: '타○○', assignee: '김○○외1', receiptDate: '2026-01-28', registrationStatus: '미등록' }),
+            makeSa({ name: '파○○', assignee: '', receiptDate: '2026-01-22', registrationStatus: '미등록' }),
+            makeSa({ name: '하○○', assignee: ' 미배정 ', receiptDate: '2026-02-14', registrationStatus: '확인중' }),
+        ];
+
+        const referrals = [
+            makeReferral({
+                requestDate: '2026-02-10',
+                suicideCategory: '시도자',
+                suicideRiskLevel: '고',
+                suicideLinkagePath: '병원 퇴원',
+                actionResult: '등록관리(기등록 포함)',
+                age: 67,
+                birthDate: '1958-04-01',
+            }),
+        ];
+
+        const filteredStats = computeSuicideDashboardStats({
+            suicideAttempters,
+            referrals,
+            users,
+            year: '2026',
+            referenceDate: '2026-08-01',
+            overloadMultiplier: 1.5,
+        });
+
+        assert.equal(filteredStats.workload.teamFilterApplied, true);
+        assert.equal(filteredStats.workload.managerCount, 3);
+        assert.deepEqual(
+            filteredStats.workload.rows.map((r) => r.assignee),
+            ['김○○', '박○○', '유○○', '미배정'],
+        );
+
+        const kimRow = filteredStats.workload.rows.find((r) => r.assignee === '김○○');
+        const parkRow = filteredStats.workload.rows.find((r) => r.assignee === '박○○');
+        const yooRow = filteredStats.workload.rows.find((r) => r.assignee === '유○○');
+        const unassignedRow = filteredStats.workload.rows.find((r) => r.isUnassigned);
+        assert.ok(kimRow && parkRow && yooRow && unassignedRow);
+
+        assert.equal(kimRow.months[0].total, 4);
+        assert.equal(kimRow.months[0].registered, 3);
+        assert.equal(kimRow.months[0].unregistered, 1);
+        assert.equal(parkRow.months[0].total, 1);
+        assert.equal(yooRow.months[0].total, 1);
+        assert.equal(filteredStats.workload.monthlySummaries[0].assignedTotal, 6);
+        assert.equal(filteredStats.workload.monthlySummaries[0].averagePerManager, 2);
+        assert.equal(filteredStats.workload.monthlySummaries[0].overloadThreshold, 3);
+        assert.equal(kimRow.months[0].isOverloaded, true);
+        assert.deepEqual(filteredStats.workload.overloadedManagers, ['김○○']);
+
+        assert.equal(unassignedRow.months[0].total, 1);
+        assert.equal(unassignedRow.months[1].total, 2);
+        assert.equal(filteredStats.workload.excludedNonTeamAssigneeCount, 5);
+        assert.equal(filteredStats.workload.excludedNonTeamCaseCount, 6);
+        assert.equal(filteredStats.workload.ambiguousHomonymAssigneeCount, 0);
+        assert.equal(filteredStats.workload.ambiguousHomonymCaseCount, 0);
+
+        const fallbackEmptyUsersStats = computeSuicideDashboardStats({
+            suicideAttempters,
+            referrals,
+            users: [],
+            year: '2026',
+            referenceDate: '2026-08-01',
+            overloadMultiplier: 1.5,
+        });
+
+        assert.equal(fallbackEmptyUsersStats.workload.teamFilterApplied, false);
+        assert.equal(fallbackEmptyUsersStats.workload.excludedNonTeamAssigneeCount, 0);
+        assert.equal(fallbackEmptyUsersStats.workload.excludedNonTeamCaseCount, 0);
+        assert.equal(
+            fallbackEmptyUsersStats.workload.rows.some((r) => r.assignee === '최○○'),
+            true,
+        );
+        assert.equal(
+            fallbackEmptyUsersStats.workload.rows.some((r) => r.assignee === '정○○'),
+            true,
+        );
+
+        assert.deepEqual(filteredStats.sixMonthRetention, fallbackEmptyUsersStats.sixMonthRetention);
+        assert.deepEqual(filteredStats.newRegistrations, fallbackEmptyUsersStats.newRegistrations);
+        assert.deepEqual(filteredStats.dischargedLinkages, fallbackEmptyUsersStats.dischargedLinkages);
+        assert.deepEqual(filteredStats.highRiskRegistration, fallbackEmptyUsersStats.highRiskRegistration);
+        assert.deepEqual(filteredStats.elderlyReferrals, fallbackEmptyUsersStats.elderlyReferrals);
+
+        const homonymUsers = [
+            ...users,
+            { id: 'u-homonym-a', name: '강○○', team: '자살예방센터', role: 'user', status: 'active' },
+            { id: 'u-homonym-b', name: '강○○', team: '회복팀', role: 'user', status: 'active' },
+            { id: 'u-inactive-same', name: '김○○', team: '회복팀', role: 'user', status: 'suspended' },
+        ];
+        const homonymStats = computeSuicideDashboardStats({
+            suicideAttempters: [
+                ...suicideAttempters,
+                makeSa({ name: '거○○', assignee: '강○○', receiptDate: '2026-01-19', registrationStatus: '등록' }),
+            ],
+            referrals,
+            users: homonymUsers,
+            year: '2026',
+            referenceDate: '2026-08-01',
+        });
+        assert.equal(
+            homonymStats.workload.rows.some((r) => r.assignee === '강○○'),
+            false,
+        );
+        assert.equal(
+            homonymStats.workload.rows.some((r) => r.assignee === '김○○'),
+            true,
+        );
+        assert.equal(homonymStats.workload.ambiguousHomonymAssigneeCount, 1);
+        assert.equal(homonymStats.workload.ambiguousHomonymCaseCount, 1);
+
+        const graph = transpileGraph(['components/reports/SuicideStatsView.tsx'], {}, 'suicide-stats-team-ui-');
+        try {
+            const viewMod = await graph.importModule('components/reports/SuicideStatsView.mjs');
+            const SuicideStatsView = viewMod.default;
+
+            const filteredHtml = renderToStaticMarkup(
+                React.createElement(SuicideStatsView, {
+                    referrals,
+                    suicideAttempterReferrals: suicideAttempters,
+                    users,
+                    referenceDate: '2026-08-01',
+                }),
+            );
+
+            assert.equal(filteredHtml.includes('김○○'), true);
+            assert.equal(filteredHtml.includes('박○○'), true);
+            assert.equal(filteredHtml.includes('유○○'), true);
+            assert.equal(filteredHtml.includes('미배정'), true);
+            assert.equal(filteredHtml.includes('최○○'), false);
+            assert.equal(filteredHtml.includes('최 ○○'), false);
+            assert.equal(filteredHtml.includes('정○○'), false);
+            assert.equal(filteredHtml.includes('한○○'), false);
+            assert.equal(filteredHtml.includes('오○○'), false);
+            assert.equal(filteredHtml.includes('김○○외1'), false);
+            assert.equal(filteredHtml.includes('data-testid="suicide-workload-excluded-notice"'), true);
+            assert.equal(
+                (filteredHtml.match(/data-testid="suicide-workload-excluded-notice"/g) || []).length,
+                1,
+            );
+            assert.equal(filteredHtml.includes('직원 5명의 관리 사례 6건'), true);
+            assert.equal(filteredHtml.includes('data-testid="suicide-workload-users-fallback-notice"'), false);
+
+            const fallbackHtml = renderToStaticMarkup(
+                React.createElement(SuicideStatsView, {
+                    referrals,
+                    suicideAttempterReferrals: suicideAttempters,
+                    users: [],
+                    referenceDate: '2026-08-01',
+                }),
+            );
+            assert.equal(fallbackHtml.includes('data-testid="suicide-workload-users-fallback-notice"'), true);
+            assert.equal(
+                (fallbackHtml.match(/data-testid="suicide-workload-users-fallback-notice"/g) || []).length,
+                1,
+            );
+            assert.equal(fallbackHtml.includes('최○○'), true);
+            assert.equal(fallbackHtml.includes('정○○'), true);
+
+            const homonymHtml = renderToStaticMarkup(
+                React.createElement(SuicideStatsView, {
+                    referrals,
+                    suicideAttempterReferrals: [
+                        ...suicideAttempters,
+                        makeSa({ name: '거○○', assignee: '강○○', receiptDate: '2026-01-19', registrationStatus: '등록' }),
+                    ],
+                    users: homonymUsers,
+                    referenceDate: '2026-08-01',
+                }),
+            );
+            assert.equal(
+                (homonymHtml.match(/data-testid="suicide-workload-homonym-notice"/g) || []).length,
+                1,
+            );
+            assert.equal(homonymHtml.includes('강○○'), false);
         } finally {
             graph.cleanup();
         }

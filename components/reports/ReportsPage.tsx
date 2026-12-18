@@ -1451,6 +1451,7 @@ export default function ReportsPage({
                     <SuicideStatsView
                         referrals={collapsedReferrals}
                         suicideAttempterReferrals={suicideAttempterReferrals}
+                        users={users}
                         anonymizeDestroyed={getOrgConfig()?.anonymizeDestroyedSuicide === true}
                     />
                 ) : activeTab === 'suicide' ? (

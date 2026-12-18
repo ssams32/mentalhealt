@@ -1,4 +1,9 @@
 import type { Referral, SuicideAttempterReferral } from '../types';
+import {
+    isActiveStaffRecord,
+    isSuicideStatsTeamMember,
+    type SuicideAccessCandidate,
+} from '../shared/suicideAccess';
 
 export const DEFAULT_OVERLOAD_MULTIPLIER = 1.5;
 
@@ -66,6 +71,11 @@ export interface SuicideWorkloadStats {
     avgMonthlyTotal: number;
     avgMonthlyPerManager: number;
     legacyClosedExcludedCount: number;
+    teamFilterApplied: boolean;
+    excludedNonTeamAssigneeCount: number;
+    excludedNonTeamCaseCount: number;
+    ambiguousHomonymAssigneeCount: number;
+    ambiguousHomonymCaseCount: number;
     overloadCellCount: number;
     overloadedManagers: string[];
     monthlySummaries: MonthlyWorkloadSummary[];
@@ -116,10 +126,93 @@ export interface SuicideDashboardStats {
 export interface ComputeSuicideDashboardStatsInput {
     suicideAttempters: readonly Partial<SuicideAttempterReferral>[];
     referrals: readonly Partial<Referral>[];
+    users?: readonly SuicideAccessCandidate[] | null;
     year?: string | number;
     referenceDate?: string;
     overloadMultiplier?: number;
     anonymizeDestroyed?: boolean;
+}
+
+export function normalizeSuicideAssigneeName(rawValue: unknown): string {
+    return String(rawValue ?? '')
+        .normalize('NFC')
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .replace(/\s+/g, '');
+}
+
+type WorkloadAssigneeResolution =
+    | { kind: 'included'; displayName: string }
+    | { kind: 'excluded_non_team' }
+    | { kind: 'ambiguous_homonym' };
+
+function buildWorkloadAssigneeResolver(users: readonly SuicideAccessCandidate[] | null | undefined): {
+    teamFilterApplied: boolean;
+    resolve: (normalizedAssignee: string) => WorkloadAssigneeResolution;
+} {
+    const hasNamedUsers =
+        Array.isArray(users) &&
+        users.some(
+            (u) => u && typeof u === 'object' && !Array.isArray(u) && normalizeSuicideAssigneeName(u.name) !== '',
+        );
+
+    if (!hasNamedUsers) {
+        return {
+            teamFilterApplied: false,
+            resolve: (normalizedAssignee) => ({ kind: 'included', displayName: normalizedAssignee }),
+        };
+    }
+
+    const activeByNormalizedName = new Map<
+        string,
+        Array<{ displayName: string; isSuicideTeam: boolean }>
+    >();
+    const seenUserIds = new Set<string>();
+
+    for (const user of users) {
+        if (!isActiveStaffRecord(user)) continue;
+        const userId = typeof user?.id === 'string' ? user.id.trim() : '';
+        if (userId) {
+            if (seenUserIds.has(userId)) continue;
+            seenUserIds.add(userId);
+        }
+        const normalizedName = normalizeSuicideAssigneeName(user?.name);
+        if (!normalizedName) continue;
+        const displayName = String(user?.name ?? '').trim();
+        const entry = {
+            displayName,
+            isSuicideTeam: isSuicideStatsTeamMember(user),
+        };
+        const list = activeByNormalizedName.get(normalizedName);
+        if (list) {
+            list.push(entry);
+        } else {
+            activeByNormalizedName.set(normalizedName, [entry]);
+        }
+    }
+
+    const resolutionByNormalizedName = new Map<string, WorkloadAssigneeResolution>();
+    for (const [normalizedName, entries] of activeByNormalizedName.entries()) {
+        if (entries.length === 1) {
+            if (entries[0].isSuicideTeam) {
+                resolutionByNormalizedName.set(normalizedName, {
+                    kind: 'included',
+                    displayName: entries[0].displayName,
+                });
+            } else {
+                resolutionByNormalizedName.set(normalizedName, { kind: 'excluded_non_team' });
+            }
+        } else if (entries.some((entry) => entry.isSuicideTeam)) {
+            resolutionByNormalizedName.set(normalizedName, { kind: 'ambiguous_homonym' });
+        } else {
+            resolutionByNormalizedName.set(normalizedName, { kind: 'excluded_non_team' });
+        }
+    }
+
+    return {
+        teamFilterApplied: true,
+        resolve: (normalizedAssignee: string) =>
+            resolutionByNormalizedName.get(normalizedAssignee) ?? { kind: 'excluded_non_team' },
+    };
 }
 
 function roundToOneDecimal(value: number): number {
@@ -477,6 +570,11 @@ export function computeSuicideDashboardStats(input: ComputeSuicideDashboardStats
     const managerMonthBuckets = new Map<string, Array<{ registered: number; unregistered: number }>>();
     const unassignedMonths = Array.from({ length: 12 }, () => ({ registered: 0, unregistered: 0 }));
     let legacyClosedExcludedCount = 0;
+    const { teamFilterApplied, resolve: resolveWorkloadAssignee } = buildWorkloadAssigneeResolver(input.users);
+    const excludedNonTeamAssignees = new Set<string>();
+    let excludedNonTeamCaseCount = 0;
+    const ambiguousHomonymAssignees = new Set<string>();
+    let ambiguousHomonymCaseCount = 0;
 
     const retentionCounts: Record<SuicideTargetGroupKey | 'total', { numerator: number; denominator: number }> = {
         total: { numerator: 0, denominator: 0 },
@@ -507,17 +605,43 @@ export function computeSuicideDashboardStats(input: ComputeSuicideDashboardStats
             } else {
                 const bucket = classifyManagedRegistrationBucket(record);
                 const rawAssignee = String(record.assignee ?? '').trim();
+                const normalizedAssignee = normalizeSuicideAssigneeName(rawAssignee);
+                const isUnassigned = !normalizedAssignee || normalizedAssignee === '미배정';
+                const resolution =
+                    !isUnassigned && teamFilterApplied
+                        ? resolveWorkloadAssignee(normalizedAssignee)
+                        : null;
+
+                let activeInEvaluatedYear = false;
                 for (let mIdx = 0; mIdx < evaluatedThroughMonth; mIdx += 1) {
                     if (!isActiveInSuicideCaseloadAtMonthEnd(record, monthEndDates[mIdx])) continue;
-                    if (!rawAssignee || rawAssignee === '미배정') {
+                    activeInEvaluatedYear = true;
+                    if (isUnassigned) {
                         unassignedMonths[mIdx][bucket] += 1;
-                    } else {
+                    } else if (!teamFilterApplied) {
                         let cells = managerMonthBuckets.get(rawAssignee);
                         if (!cells) {
                             cells = Array.from({ length: 12 }, () => ({ registered: 0, unregistered: 0 }));
                             managerMonthBuckets.set(rawAssignee, cells);
                         }
                         cells[mIdx][bucket] += 1;
+                    } else if (resolution && resolution.kind === 'included') {
+                        let cells = managerMonthBuckets.get(resolution.displayName);
+                        if (!cells) {
+                            cells = Array.from({ length: 12 }, () => ({ registered: 0, unregistered: 0 }));
+                            managerMonthBuckets.set(resolution.displayName, cells);
+                        }
+                        cells[mIdx][bucket] += 1;
+                    }
+                }
+
+                if (teamFilterApplied && !isUnassigned && activeInEvaluatedYear && resolution) {
+                    if (resolution.kind === 'excluded_non_team') {
+                        excludedNonTeamAssignees.add(normalizedAssignee);
+                        excludedNonTeamCaseCount += 1;
+                    } else if (resolution.kind === 'ambiguous_homonym') {
+                        ambiguousHomonymAssignees.add(normalizedAssignee);
+                        ambiguousHomonymCaseCount += 1;
                     }
                 }
             }
@@ -749,6 +873,11 @@ export function computeSuicideDashboardStats(input: ComputeSuicideDashboardStats
             avgMonthlyTotal,
             avgMonthlyPerManager,
             legacyClosedExcludedCount,
+            teamFilterApplied,
+            excludedNonTeamAssigneeCount: excludedNonTeamAssignees.size,
+            excludedNonTeamCaseCount,
+            ambiguousHomonymAssigneeCount: ambiguousHomonymAssignees.size,
+            ambiguousHomonymCaseCount,
             overloadCellCount,
             overloadedManagers: assignedRows
                 .filter((r) => overloadedManagerSet.has(r.assignee))

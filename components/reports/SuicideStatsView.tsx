@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import type { Referral, SuicideAttempterReferral } from '../../types';
+import type { Referral, SuicideAttempterReferral, User } from '../../types';
+import type { SuicideAccessCandidate } from '../../shared/suicideAccess';
 import {
     DEFAULT_OVERLOAD_MULTIPLIER,
     computeSuicideDashboardStats,
@@ -12,6 +13,7 @@ import { RotateCcw } from 'lucide-react';
 export interface SuicideStatsViewProps {
     referrals: Referral[];
     suicideAttempterReferrals: SuicideAttempterReferral[];
+    users?: readonly (User | SuicideAccessCandidate)[];
     anonymizeDestroyed?: boolean;
     referenceDate?: string;
 }
@@ -51,6 +53,7 @@ export function formatOverloadMonthsSummary(overloadMonths: readonly number[]): 
 const SuicideStatsView: React.FC<SuicideStatsViewProps> = ({
     referrals,
     suicideAttempterReferrals,
+    users,
     anonymizeDestroyed = false,
     referenceDate,
 }) => {
@@ -93,6 +96,7 @@ const SuicideStatsView: React.FC<SuicideStatsViewProps> = ({
             computeSuicideDashboardStats({
                 suicideAttempters: suicideAttempterReferrals,
                 referrals,
+                users,
                 year: effectiveYear,
                 referenceDate: resolvedReferenceDate,
                 overloadMultiplier: effectiveMultiplier,
@@ -101,6 +105,7 @@ const SuicideStatsView: React.FC<SuicideStatsViewProps> = ({
         [
             suicideAttempterReferrals,
             referrals,
+            users,
             effectiveYear,
             resolvedReferenceDate,
             effectiveMultiplier,
@@ -575,8 +580,10 @@ const SuicideStatsView: React.FC<SuicideStatsViewProps> = ({
                                         colSpan={16}
                                         className="py-12 text-center text-[#78716C] font-medium"
                                     >
-                                        {effectiveYear}년 집계 대상 자살시도자 대장 관리 데이터가
-                                        없습니다.
+                                        {workload.excludedNonTeamCaseCount > 0 ||
+                                        workload.ambiguousHomonymCaseCount > 0
+                                            ? `${effectiveYear}년 자살예방 담당 직원에게 배정된 재적 관리 데이터가 없습니다.`
+                                            : `${effectiveYear}년 집계 대상 자살시도자 대장 관리 데이터가 없습니다.`}
                                     </td>
                                 </tr>
                             ) : (
@@ -704,6 +711,35 @@ const SuicideStatsView: React.FC<SuicideStatsViewProps> = ({
                         </tbody>
                     </table>
                 </div>
+
+                {!workload.teamFilterApplied && (
+                    <p
+                        data-testid="suicide-workload-users-fallback-notice"
+                        className="text-xs text-[#92400E] bg-[#FEF3C7]/60 border border-[#FDE68A] rounded-lg px-3.5 py-2 font-medium"
+                    >
+                        직원 목록이 아직 불러와지지 않아 팀 구분 없이 대장 담당자 전체를 임시로 표시합니다.
+                    </p>
+                )}
+
+                {workload.teamFilterApplied && workload.excludedNonTeamCaseCount > 0 && (
+                    <p
+                        data-testid="suicide-workload-excluded-notice"
+                        className="text-xs text-[#57534E] bg-[#F7F4F0] border border-[#E5DDD5] rounded-lg px-3.5 py-2 font-medium"
+                    >
+                        자살예방 담당 외 직원 {workload.excludedNonTeamAssigneeCount}명의 관리 사례{' '}
+                        {workload.excludedNonTeamCaseCount}건은 표·담당자 수·평균·과중 판정에서 제외되었습니다.
+                    </p>
+                )}
+
+                {workload.teamFilterApplied && workload.ambiguousHomonymCaseCount > 0 && (
+                    <p
+                        data-testid="suicide-workload-homonym-notice"
+                        className="text-xs text-[#92400E] bg-[#FEF3C7]/60 border border-[#FDE68A] rounded-lg px-3.5 py-2 font-medium"
+                    >
+                        동명이인 구분이 필요한 담당자 {workload.ambiguousHomonymAssigneeCount}명의 사례{' '}
+                        {workload.ambiguousHomonymCaseCount}건은 임의 합산하지 않고 집계에서 제외했습니다.
+                    </p>
+                )}
             </div>
 
             <div className="bg-white rounded-xl border border-[#E2DAD0] shadow-[0_1px_2px_rgba(28,25,23,0.03)] p-6 space-y-5">

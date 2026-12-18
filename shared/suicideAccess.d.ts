@@ -7,12 +7,14 @@ export const INVALID_SUICIDE_ASSIGNEE_MESSAGE: string;
 export type SuicideAccessScope = 'suicide_team' | 'all_staff';
 
 export interface SuicideAccessCandidate {
+    id?: string;
     name?: string;
     team?: string;
     role?: string;
     status?: string;
     isSuspended?: boolean;
     isDeleted?: boolean;
+    assignedBusinesses?: readonly string[] | null;
 }
 
 export function normalizeSuicideAccessScope(value: unknown): SuicideAccessScope;
@@ -20,6 +22,12 @@ export function normalizeSuicideAccessScope(value: unknown): SuicideAccessScope;
 export function normalizeAnonymizeDestroyedSuicide(value: unknown): boolean;
 
 export function isSuicidePreventionTeam(team: unknown): boolean;
+
+export function isActiveStaffRecord(user: unknown): boolean;
+
+export function hasSuicidePreventionBusinessAssignment(assignedBusinesses: unknown): boolean;
+
+export function isSuicideStatsTeamMember(user: unknown): boolean;
 
 export function canBeSuicideAssignee(user: unknown, scope?: SuicideAccessScope | unknown): boolean;
 
