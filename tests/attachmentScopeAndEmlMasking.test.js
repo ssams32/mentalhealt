@@ -389,7 +389,13 @@ describe('#09 attachment view/download/delete team scope, suicide scope, destroy
                 assert.equal((await call(c, 'DELETE', '/api/deleteFile/2026-501/destroyed.pdf')).status, 403);
             }
 
-            const restoreSa = await call(saCookie, 'PATCH', '/api/suicideattempters/2026-501', {
+            const deniedStaffRestore = await call(saCookie, 'PATCH', '/api/suicideattempters/2026-501', {
+                processingStatus: '처리중',
+                version: 1,
+            });
+            assert.equal(deniedStaffRestore.status, 403);
+
+            const restoreSa = await call(adminCookie, 'PATCH', '/api/suicideattempters/2026-501', {
                 processingStatus: '처리중',
                 version: 1,
             });

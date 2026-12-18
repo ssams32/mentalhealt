@@ -25,7 +25,7 @@ export function downloadSuicideExcelWorkbook(options: {
         regions: options.regions,
         users: options.users,
         suicideAccessScope: options.suicideAccessScope,
-        anonymizeDestroyed: options.anonymizeDestroyed,
+        anonymizeDestroyed: options.anonymizeDestroyed ?? true,
         includeNotes,
     });
     const suffix = includeNotes ? '_메모비고포함' : '';
@@ -52,7 +52,7 @@ export function downloadSuicideSelectedColumnsExcel(options: {
         records: options.records,
         year: safeYear,
         hiddenColumns: options.hiddenColumns,
-        anonymizeDestroyed: options.anonymizeDestroyed,
+        anonymizeDestroyed: options.anonymizeDestroyed ?? true,
         includeNotes,
     });
     const suffix = includeNotes ? '_선택열_메모포함' : '_선택열';

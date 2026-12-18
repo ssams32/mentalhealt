@@ -66,6 +66,20 @@ export function maskDestroyedSuicideRecordForExport<T extends { processingStatus
     anonymizeEnabled?: boolean | unknown,
 ): T;
 
+export function canReverseDestroyedSuicideStatus(
+    prevRecord: { processingStatus?: string | null } | null | undefined,
+    nextProcessingStatus: unknown,
+    options?: { isAdmin?: boolean },
+): boolean;
+
+export const MIN_SUICIDE_SHARE_PASSWORD_LENGTH: number;
+export const MAX_SUICIDE_SHARE_PASSWORD_LENGTH: number;
+
+export function validateNewSuicideSharePassword(rawPassword: unknown): {
+    valid: boolean;
+    error?: string;
+};
+
 export function suicideShareTokenFromSearch(search: string | null | undefined): string | null;
 
 export function getTodayKstDateString(now?: Date): string;

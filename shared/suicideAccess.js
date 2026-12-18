@@ -179,8 +179,58 @@ export function maskDestroyedSuicideRecordForExport(record, anonymizeEnabled = f
         birthDate: '',
         phoneNumber: '',
         address: '',
+        requesterInfo: '',
+        remarks: '',
         notes: [],
     };
+}
+
+export function canReverseDestroyedSuicideStatus(
+    prevRecord,
+    nextProcessingStatus,
+    { isAdmin = false } = {},
+) {
+    const prevStatus = String(prevRecord?.processingStatus ?? '').trim();
+    if (prevStatus !== '개인정보파기') {
+        return true;
+    }
+    if (nextProcessingStatus === undefined) {
+        return true;
+    }
+    const nextStatus = String(nextProcessingStatus ?? '').trim();
+    if (nextStatus === '개인정보파기') {
+        return true;
+    }
+    return isAdmin === true;
+}
+
+export const MIN_SUICIDE_SHARE_PASSWORD_LENGTH = 8;
+export const MAX_SUICIDE_SHARE_PASSWORD_LENGTH = 128;
+
+export function validateNewSuicideSharePassword(rawPassword) {
+    if (typeof rawPassword !== 'string') {
+        return {
+            valid: false,
+            error: `공유 링크 비밀번호는 공백 제외 ${MIN_SUICIDE_SHARE_PASSWORD_LENGTH}자 이상 ${MAX_SUICIDE_SHARE_PASSWORD_LENGTH}자 이하로 설정해 주세요.`,
+        };
+    }
+    const trimmed = rawPassword.trim();
+    if (!trimmed) {
+        return {
+            valid: false,
+            error: `공백만으로 된 비밀번호는 사용할 수 없습니다. 공백 제외 ${MIN_SUICIDE_SHARE_PASSWORD_LENGTH}자 이상으로 설정해 주세요.`,
+        };
+    }
+    if (
+        trimmed.length < MIN_SUICIDE_SHARE_PASSWORD_LENGTH ||
+        rawPassword.length > MAX_SUICIDE_SHARE_PASSWORD_LENGTH
+    ) {
+        return {
+            valid: false,
+            error: `공유 링크 비밀번호는 공백 제외 ${MIN_SUICIDE_SHARE_PASSWORD_LENGTH}자 이상 ${MAX_SUICIDE_SHARE_PASSWORD_LENGTH}자 이하로 설정해 주세요.`,
+        };
+    }
+    return { valid: true };
 }
 
 export function suicideShareTokenFromSearch(search) {

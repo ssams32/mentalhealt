@@ -106,6 +106,7 @@ import { validateNotificationEmail } from './shared/notificationEmail.js';
 import {
     INVALID_SUICIDE_ASSIGNEE_MESSAGE,
     applyAutomaticSuicideClosedDate,
+    canReverseDestroyedSuicideStatus,
     canViewSuicideOverview,
     isEligibleSuicideAssigneeName,
     isLegacyPicNameRecord,
@@ -3937,7 +3938,7 @@ app.use(
         persistData,
         getOrgSettings,
         requireAuth,
-        canAccessSuicideScope,
+        requireAdmin,
         suicideRegistrationLock,
         activityLog,
     }),
@@ -5297,6 +5298,17 @@ const applySuicideAttempterMutation = async (req, res, next, targetUid, changes)
         }
         if (index === -1) {
             return res.status(404).json({ success: false, error: "Record not found" });
+        }
+        const isAdminActor = req.auth?.role === 'admin';
+        if (
+            Object.prototype.hasOwnProperty.call(changes, 'processingStatus') &&
+            !canReverseDestroyedSuicideStatus(current, changes.processingStatus, { isAdmin: isAdminActor })
+        ) {
+            return res.status(403).json({
+                success: false,
+                code: 'DESTROYED_STATUS_REVERSAL_FORBIDDEN',
+                error: '개인정보파기 상태 해제는 관리자만 수행할 수 있습니다.',
+            });
         }
         const expectedVersion = changes.version ?? req.headers['x-expected-version'];
         if (expectedVersion !== undefined && current.version !== undefined && Number(expectedVersion) !== Number(current.version)) {

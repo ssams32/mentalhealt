@@ -219,7 +219,7 @@ export function buildSuicideExcelBuffer({
     regions = SUICIDE_EXCEL_DEFAULT_REGIONS,
     users = [],
     suicideAccessScope = 'suicide_team',
-    anonymizeDestroyed = false,
+    anonymizeDestroyed = true,
     includeNotes = false,
     includeRequesterInfo,
     referenceDate = getTodayKstDateString(),
@@ -391,7 +391,8 @@ export function buildSuicideExcelBuffer({
         setCell(1, colRequesterInfo, { t: 's', v: '의뢰자 정보', s: STYLE_LEDGER_HEADER });
         yearFiltered.forEach((rawRecord, idx) => {
             const r = idx + 2;
-            const infoText = String(rawRecord?.requesterInfo ?? '').trim();
+            const rec = maskDestroyedSuicideRecordForExport(rawRecord, anonymizeDestroyed);
+            const infoText = String(rec?.requesterInfo ?? '').trim();
             setCell(r, colRequesterInfo, {
                 t: 's',
                 v: sanitizeExcelString(infoText),
@@ -410,13 +411,14 @@ export function buildSuicideExcelBuffer({
         setCell(1, colRemarks, { t: 's', v: '비고', s: STYLE_LEDGER_HEADER });
         yearFiltered.forEach((rawRecord, idx) => {
             const r = idx + 2;
+            const rec = maskDestroyedSuicideRecordForExport(rawRecord, anonymizeDestroyed);
             const memoText = formatSuicideNotesForExcel(rawRecord, anonymizeDestroyed);
             setCell(r, colNotes, {
                 t: 's',
                 v: sanitizeExcelString(memoText),
                 s: STYLE_NOTE_CELL,
             });
-            const remarksText = String(rawRecord?.remarks ?? '').trim();
+            const remarksText = String(rec?.remarks ?? '').trim();
             setCell(r, colRemarks, {
                 t: 's',
                 v: sanitizeExcelString(remarksText),
@@ -815,7 +817,7 @@ export function buildSuicideSelectedColumnsExcelBuffer({
     records = [],
     year = '2026',
     hiddenColumns = SUICIDE_DEFAULT_HIDDEN_COLUMNS,
-    anonymizeDestroyed = false,
+    anonymizeDestroyed = true,
     includeNotes = false,
     referenceDate = getTodayKstDateString(),
 } = {}) {

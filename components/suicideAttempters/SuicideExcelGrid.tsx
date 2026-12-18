@@ -116,6 +116,7 @@ export interface SuicideExcelGridProps {
     onChangeIncludeNotesInExcel?: (include: boolean) => void;
     showToast?: (msg: string) => void;
     isShareMode?: boolean;
+    isAdmin?: boolean;
     isFullscreen?: boolean;
     onToggleFullscreen?: () => void;
     hasBlockingModal?: boolean;
@@ -192,6 +193,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
     onChangeIncludeNotesInExcel,
     showToast,
     isShareMode = false,
+    isAdmin = false,
     isFullscreen = false,
     onToggleFullscreen,
     hasBlockingModal = false,
@@ -213,6 +215,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
     const [activeRowUid, setActiveRowUid] = useState<string | null>(null);
     const [memoDraftByUid, setMemoDraftByUid] = useState<Record<string, string>>({});
     const [editingMemoId, setEditingMemoId] = useState<string | null>(null);
+    const effectiveIsAdmin = !isShareMode && Boolean(isAdmin);
     const [editingMemoText, setEditingMemoText] = useState<string>('');
     const [isSavingMemo, setIsSavingMemo] = useState<boolean>(false);
     const [isHydratingMemo, setIsHydratingMemo] = useState<boolean>(false);
@@ -619,13 +622,22 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
             if (colIdx < 0 || colIdx >= visibleColumns.length) return;
             const { record, baseIndex } = visibleRows[rowIdx];
             const col = visibleColumns[colIdx];
-            if (!isCellEditable(record, col.key, anonymizeDestroyed)) {
+            if (!isCellEditable(record, col.key, anonymizeDestroyed, { isAdmin: effectiveIsAdmin })) {
                 if (col.key === 'disposalProof') {
                     showToast?.('처리구분이 개인정보파기인 행에서만 파기 증빙자료를 선택할 수 있습니다.');
+                } else if (
+                    col.key === 'processingStatus' &&
+                    String(record?.processingStatus ?? '').trim() === '개인정보파기'
+                ) {
+                    showToast?.(
+                        isShareMode
+                            ? '개인정보파기 처리된 기록의 처리구분은 공유 링크에서 되돌릴 수 없습니다.'
+                            : '개인정보파기 상태 해제는 관리자만 수행할 수 있습니다.',
+                    );
                 } else if (col.key === 'absenceIntervention') {
                     onOpenDetailModal?.(record);
                 } else if (shouldMaskDestroyedSuicideRecord(record, anonymizeDestroyed)) {
-                    showToast?.('개인정보파기 익명 처리된 항목의 인적사항은 편집할 수 없습니다.');
+                    showToast?.('개인정보파기 익명 처리된 항목의 인적사항·비고는 편집할 수 없습니다.');
                 } else if (col.key === 'age') {
                     showToast?.('연령은 생년월일 기준 오늘 만나이로 자동 계산됩니다.');
                 }
@@ -689,6 +701,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
 
             const patchOrErr = parseExcelCellInputToPatch(baseRecord, col.key, inputValue, {
                 anonymizeDestroyed,
+                isAdmin: effectiveIsAdmin,
                 eligibleAssignees: eligibleAssigneeNames,
             });
             if (!patchOrErr) {
@@ -706,7 +719,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
             try {
                 await onPatchRecord(baseRecord.uid, {
                     ...patchOrErr,
-                    version: baseRecord.version,
+                    version: baseRecord.version ?? 1,
                 });
                 setSyncState('saved');
                 setLastSavedLabel(`저장됨 (${new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`);
@@ -736,7 +749,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                 markRowSaving(baseRecord.uid, false);
             }
         },
-        [onEnsureFullRecord, anonymizeDestroyed, eligibleAssigneeNames, markRowSaving, onPatchRecord, showToast],
+        [onEnsureFullRecord, anonymizeDestroyed, effectiveIsAdmin, eligibleAssigneeNames, markRowSaving, onPatchRecord, showToast],
     );
 
     const commitDisposalProof = useCallback(
@@ -771,7 +784,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                     await onPatchRecord(baseRecord.uid, {
                         disposalProofMethods: normalizedMethods,
                         disposalProofOther: normalizedOther,
-                        version: baseRecord.version,
+                        version: baseRecord.version ?? 1,
                     });
                     setSyncState('saved');
                     setLastSavedLabel(
@@ -920,6 +933,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                     matrix,
                     columns: visibleColumns,
                     anonymizeDestroyed,
+                    isAdmin: effectiveIsAdmin,
                     eligibleAssignees: eligibleAssigneeNames,
                 });
 
@@ -939,7 +953,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                         try {
                             await onPatchRecord(item.uid, {
                                 ...item.patch,
-                                version: baseRec?.version,
+                                version: baseRec?.version ?? 1,
                             });
                             updatedCount += 1;
                         } finally {
@@ -999,6 +1013,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
             visibleColumns,
             onEnsureFullRecord,
             anonymizeDestroyed,
+            effectiveIsAdmin,
             eligibleAssigneeNames,
             showToast,
             markRowSaving,
@@ -1053,7 +1068,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                 e.preventDefault();
                 startEditing(rowIdx, colIdx);
             } else if (e.key === 'Delete' || e.key === 'Backspace') {
-                if (isCellEditable(record, col.key, anonymizeDestroyed)) {
+                if (isCellEditable(record, col.key, anonymizeDestroyed, { isAdmin: effectiveIsAdmin })) {
                     e.preventDefault();
                     executeCellSave(record, col, '');
                 }
@@ -1066,13 +1081,13 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                 col.kind !== 'multiselect' &&
                 col.kind !== 'readonly'
             ) {
-                if (isCellEditable(record, col.key, anonymizeDestroyed)) {
+                if (isCellEditable(record, col.key, anonymizeDestroyed, { isAdmin: effectiveIsAdmin })) {
                     e.preventDefault();
                     startEditing(rowIdx, colIdx, e.key);
                 }
             }
         },
-        [editingCell, visibleColumns, visibleRows, moveSelection, startEditing, anonymizeDestroyed, executeCellSave],
+        [editingCell, visibleColumns, visibleRows, moveSelection, startEditing, anonymizeDestroyed, effectiveIsAdmin, executeCellSave],
     );
 
     const handleManualRefresh = useCallback(async () => {
@@ -1109,7 +1124,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
         try {
             await onPatchRecord(uid, {
                 ...myPatch,
-                version: latestRecord.version,
+                version: latestRecord.version ?? 1,
             });
             setSyncState('saved');
             setLastSavedLabel('최신 버전 위에 내 변경 저장됨');
@@ -1159,7 +1174,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
             };
             await onPatchRecord(baseRecord.uid, {
                 notes: [...existingNotes, newNote],
-                version: baseRecord.version,
+                version: baseRecord.version ?? 1,
             });
             setMemoDraftByUid((prev) => ({ ...prev, [baseRecord.uid]: '' }));
             setSyncState('saved');
@@ -1178,6 +1193,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
             setIsSavingMemo(false);
         }
     }, [
+        isShareMode,
         activeRecord,
         isActiveMasked,
         isSavingMemo,
@@ -1191,7 +1207,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
     ]);
 
     const handleSaveEditedMemo = useCallback(async () => {
-        if (!activeRecord || isActiveMasked || !editingMemoId || isSavingMemo) return;
+        if (isShareMode || !activeRecord || isActiveMasked || !editingMemoId || isSavingMemo) return;
         const trimmed = editingMemoText.trim();
         if (!trimmed) {
             showToast?.('메모 내용을 입력해 주세요.');
@@ -1216,7 +1232,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
             );
             await onPatchRecord(baseRecord.uid, {
                 notes: nextNotes,
-                version: baseRecord.version,
+                version: baseRecord.version ?? 1,
             });
             setEditingMemoId(null);
             setEditingMemoText('');
@@ -1230,6 +1246,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
             setIsSavingMemo(false);
         }
     }, [
+        isShareMode,
         activeRecord,
         isActiveMasked,
         editingMemoId,
@@ -1836,7 +1853,9 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                                             selectedCell?.row === rowIdx && selectedCell?.col === colIdx;
                                         const isEditing =
                                             editingCell?.row === rowIdx && editingCell?.col === colIdx;
-                                        const editable = isCellEditable(record, col.key, anonymizeDestroyed);
+                                        const editable = isCellEditable(record, col.key, anonymizeDestroyed, {
+                                            isAdmin: effectiveIsAdmin,
+                                        });
                                         const displayVal = getExcelCellDisplayValue(
                                             record,
                                             col.key,
@@ -2354,8 +2373,9 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                                     개인정보파기 익명 처리로 상담 메모 숨김
                                 </div>
                                 <p className="text-[11px] text-[#5A6577] leading-relaxed">
-                                    원본 메모는 삭제되지 않고 가려져 있습니다. 표에서 처리구분을{' '}
-                                    <strong>서비스동의</strong> 또는 <strong>처리중</strong>으로 바꾸면 즉시 다시 표시됩니다.
+                                    {effectiveIsAdmin
+                                        ? '원본 메모는 삭제되지 않고 가려져 있습니다. 관리자는 표에서 처리구분을 변경해 파기 상태를 해제할 수 있습니다.'
+                                        : '개인정보파기 처리되어 상담 메모와 인적사항이 비공개 상태입니다. 파기 상태 해제는 내부 시스템에서 관리자만 수행할 수 있습니다.'}
                                 </p>
                             </div>
                         ) : (
@@ -2377,7 +2397,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                                     ) : (
                                         activeMemoList.map((note) => {
                                             const isEditingThisMemo = editingMemoId === note.id;
-                                            const canEditNote = note.id !== '__summary_preview__';
+                                            const canEditNote = !isShareMode && note.id !== '__summary_preview__';
                                             return (
                                                 <div
                                                     key={note.id}

@@ -19,6 +19,7 @@ import {
     SUICIDE_DEFAULT_ABSENCE_PERIOD_DAYS,
     SUICIDE_DEFAULT_ABSENCE_TARGET_COUNT,
     SUICIDE_DISPOSAL_PROOF_OPTIONS,
+    canReverseDestroyedSuicideStatus,
     computeSuicideAbsenceStatus,
     deriveAgeFromBirthDate,
     filterSuicideAssigneeUsers,
@@ -694,7 +695,16 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                         재단 보고 제외
                                     </span>
                                 </label>
-                                <input type="text" name="requesterInfo" value={formData.requesterInfo || ''} onChange={handleInputChange} className={inputClass} placeholder="예: 김○○ 010-0000-0000" />
+                                {isDestroyedMasked ? (
+                                    <div
+                                        data-testid="destroyed-requester-masked"
+                                        className="w-full p-4 rounded-2xl border-2 border-slate-200 bg-slate-100/80 text-slate-500 text-xs font-bold"
+                                    >
+                                        개인정보파기 상태 비공개
+                                    </div>
+                                ) : (
+                                    <input type="text" name="requesterInfo" value={formData.requesterInfo || ''} onChange={handleInputChange} className={inputClass} placeholder="예: 김○○ 010-0000-0000" />
+                                )}
                             </div>
 
                             <div className="col-span-12 md:col-span-3">
@@ -797,9 +807,35 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
 
                             <div className="col-span-12 md:col-span-4">
                                 <label className={labelClass}>서비스 동의여부 (처리구분)</label>
-                                <select name="processingStatus" value={formData.processingStatus || '처리중'} onChange={handleInputChange} className={`${inputClass} !bg-violet-50 !border-violet-200 !text-violet-900 !ring-violet-500/10`}>
-                                    {PROCESSING_STATUS_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
-                                </select>
+                                {(() => {
+                                    const canChangeProcessingStatus =
+                                        !isEditing ||
+                                        canReverseDestroyedSuicideStatus(referralData, '처리중', {
+                                            isAdmin: currentUser.role === 'admin',
+                                        });
+                                    return (
+                                        <select
+                                            name="processingStatus"
+                                            value={formData.processingStatus || '처리중'}
+                                            disabled={!canChangeProcessingStatus}
+                                            onChange={handleInputChange}
+                                            title={
+                                                canChangeProcessingStatus
+                                                    ? undefined
+                                                    : '개인정보파기 상태 해제는 관리자만 수행할 수 있습니다.'
+                                            }
+                                            className={`${inputClass} !bg-violet-50 !border-violet-200 !text-violet-900 !ring-violet-500/10 ${
+                                                canChangeProcessingStatus ? '' : 'opacity-60 cursor-not-allowed'
+                                            }`}
+                                        >
+                                            {PROCESSING_STATUS_OPTIONS.map((o) => (
+                                                <option key={o} value={o}>
+                                                    {o}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    );
+                                })()}
                             </div>
 
                             <div className={sectionHeaderClass}>
@@ -1026,14 +1062,23 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                             </div>
                             <div className="col-span-12 md:col-span-6">
                                 <label className={labelClass}>비고 (파기사유 기타 내용 등)</label>
-                                <input
-                                    type="text"
-                                    name="remarks"
-                                    value={formData.remarks || ''}
-                                    onChange={handleInputChange}
-                                    className={inputClass}
-                                    placeholder="예: 정신과 입원, 주소 오류 등"
-                                />
+                                {isDestroyedMasked ? (
+                                    <div
+                                        data-testid="destroyed-remarks-masked"
+                                        className="w-full p-4 rounded-2xl border-2 border-slate-200 bg-slate-100/80 text-slate-500 text-xs font-bold"
+                                    >
+                                        개인정보파기 상태로 비고는 표시되지 않습니다.
+                                    </div>
+                                ) : (
+                                    <input
+                                        type="text"
+                                        name="remarks"
+                                        value={formData.remarks || ''}
+                                        onChange={handleInputChange}
+                                        className={inputClass}
+                                        placeholder="예: 정신과 입원, 주소 오류 등"
+                                    />
+                                )}
                             </div>
 
                             <div className="hidden">

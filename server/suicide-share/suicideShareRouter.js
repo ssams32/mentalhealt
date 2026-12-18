@@ -6,6 +6,7 @@ import { createLoginThrottle } from '../auth/loginThrottle.js';
 import {
     INVALID_SUICIDE_ASSIGNEE_MESSAGE,
     applyAutomaticSuicideClosedDate,
+    canReverseDestroyedSuicideStatus,
     filterSuicideAssigneeUsers,
     getTodayKstDateString,
     isEligibleSuicideAssigneeName,
@@ -15,6 +16,7 @@ import {
     normalizeSuicideAccessScope,
     normalizeSuicideDisposalProofMethods,
     shouldMaskDestroyedSuicideRecord,
+    validateNewSuicideSharePassword,
 } from '../../shared/suicideAccess.js';
 import {
     buildRegionOptionList,
@@ -26,8 +28,7 @@ const SHARE_STORE_KEY = 'SuicideShareLink';
 const SHARE_SESSION_HEADER = 'x-suicide-share-session';
 const SHARE_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const MAX_SHARE_SESSIONS = 500;
-const MIN_SHARE_PASSWORD_LENGTH = 4;
-const MAX_SHARE_PASSWORD_LENGTH = 128;
+export const MAX_SHARE_NOTES = 2000;
 
 const ALLOWED_LEDGER_FIELDS = new Set([
     'sn',
@@ -58,7 +59,15 @@ const ALLOWED_LEDGER_FIELDS = new Set([
     'notes',
 ]);
 
-const DESTROYED_PII_FIELDS = new Set(['name', 'gender', 'birthDate', 'age', 'notes']);
+const DESTROYED_PII_FIELDS = new Set([
+    'name',
+    'gender',
+    'birthDate',
+    'age',
+    'requesterInfo',
+    'remarks',
+    'notes',
+]);
 
 const LEDGER_FIELD_LABELS = {
     sn: '고유번호',
@@ -89,22 +98,151 @@ const LEDGER_FIELD_LABELS = {
     notes: '상담메모',
 };
 
-function sanitizeShareNotesArray(rawNotes, fallbackAuthor = '팀즈 공유 링크') {
+function formatStoredNotesForShareResponse(rawNotes) {
     if (!Array.isArray(rawNotes)) return [];
     const out = [];
-    for (let i = 0; i < Math.min(rawNotes.length, 200); i++) {
+    for (let i = 0; i < rawNotes.length; i++) {
+        const item = rawNotes[i];
+        if (!item || typeof item !== 'object') continue;
+        out.push({
+            id: String(item.id ?? ''),
+            content: String(item.content ?? ''),
+            createdAt: String(item.createdAt ?? ''),
+            author: String(item.author ?? ''),
+        });
+    }
+    return out;
+}
+
+function sanitizeNewShareNotesArray(rawNotes, currentNow = Date.now(), fallbackAuthor = '팀즈 공유 링크') {
+    if (rawNotes === undefined || rawNotes === null) {
+        return { notes: [] };
+    }
+    if (!Array.isArray(rawNotes)) {
+        return {
+            status: 400,
+            code: 'INVALID_NOTES_PAYLOAD',
+            error: '상담 메모 형식이 올바르지 않습니다.',
+        };
+    }
+    if (rawNotes.length > MAX_SHARE_NOTES) {
+        return {
+            status: 400,
+            code: 'SHARE_NOTES_LIMIT_EXCEEDED',
+            error: `상담 메모는 최대 ${MAX_SHARE_NOTES}건까지 저장할 수 있습니다.`,
+        };
+    }
+    const out = [];
+    const seenIds = new Set();
+    for (let i = 0; i < rawNotes.length; i++) {
         const item = rawNotes[i];
         if (!item || typeof item !== 'object') continue;
         const content = String(item.content ?? '').trim();
         if (!content) continue;
+        const rawId = String(item.id || '').trim().slice(0, 80);
+        const finalId = rawId && !seenIds.has(rawId) ? rawId : `share_note_${currentNow}_${i}`;
+        seenIds.add(finalId);
         out.push({
-            id: String(item.id || `share_note_${Date.now()}_${i}`).slice(0, 80),
+            id: finalId,
             content: content.slice(0, 5000),
-            createdAt: String(item.createdAt || new Date().toLocaleString('ko-KR')).slice(0, 80),
+            createdAt: String(item.createdAt || new Date(currentNow).toLocaleString('ko-KR')).slice(0, 80),
             author: String(item.author || fallbackAuthor).trim().slice(0, 60) || fallbackAuthor,
         });
     }
-    return out;
+    return { notes: out };
+}
+
+function validateAndBuildAppendedShareNotes(
+    currentRawNotes,
+    incomingRawNotes,
+    currentNow = Date.now(),
+    fallbackAuthor = '팀즈 공유 링크',
+) {
+    if (!Array.isArray(incomingRawNotes)) {
+        return {
+            status: 400,
+            code: 'INVALID_NOTES_PAYLOAD',
+            error: '상담 메모 형식이 올바르지 않습니다.',
+        };
+    }
+    if (incomingRawNotes.length > MAX_SHARE_NOTES) {
+        return {
+            status: 400,
+            code: 'SHARE_NOTES_LIMIT_EXCEEDED',
+            error: `상담 메모는 최대 ${MAX_SHARE_NOTES}건까지 저장할 수 있습니다.`,
+        };
+    }
+    const currentNotes = Array.isArray(currentRawNotes)
+        ? currentRawNotes.filter((item) => item && typeof item === 'object')
+        : [];
+    if (incomingRawNotes.length < currentNotes.length) {
+        return {
+            status: 403,
+            code: 'SHARE_NOTE_DELETE_FORBIDDEN',
+            error: '공유 링크에서는 기존 상담 메모를 삭제할 수 없습니다.',
+        };
+    }
+    for (let i = 0; i < currentNotes.length; i++) {
+        const prev = currentNotes[i];
+        const next = incomingRawNotes[i];
+        if (
+            !next ||
+            typeof next !== 'object' ||
+            String(next.id ?? '') !== String(prev.id ?? '') ||
+            String(next.content ?? '') !== String(prev.content ?? '') ||
+            String(next.author ?? '') !== String(prev.author ?? '') ||
+            String(next.createdAt ?? '') !== String(prev.createdAt ?? '')
+        ) {
+            return {
+                status: 403,
+                code: 'SHARE_NOTE_IMMUTABLE',
+                error: '공유 링크에서는 기존 상담 메모를 수정할 수 없으며 새 메모 추가만 가능합니다.',
+            };
+        }
+    }
+    if (incomingRawNotes.length === currentNotes.length) {
+        return { changed: false, notes: currentNotes };
+    }
+    const existingIds = new Set(currentNotes.map((n) => String(n.id ?? '')).filter(Boolean));
+    const appended = [];
+    for (let i = currentNotes.length; i < incomingRawNotes.length; i++) {
+        const item = incomingRawNotes[i];
+        if (!item || typeof item !== 'object') {
+            return {
+                status: 400,
+                code: 'INVALID_NOTES_PAYLOAD',
+                error: '추가할 상담 메모 형식이 올바르지 않습니다.',
+            };
+        }
+        const content = String(item.content ?? '').trim();
+        if (!content) {
+            return {
+                status: 400,
+                code: 'INVALID_NOTES_PAYLOAD',
+                error: '상담 메모 내용을 입력해 주세요.',
+            };
+        }
+        const candidateId = String(item.id || '').trim().slice(0, 80);
+        if (candidateId && existingIds.has(candidateId)) {
+            return {
+                status: 400,
+                code: 'DUPLICATE_SHARE_NOTE_ID',
+                error: '기존 상담 메모와 동일한 ID로 추가할 수 없습니다.',
+            };
+        }
+        const finalId = candidateId || `share_note_${currentNow}_${i}`;
+        existingIds.add(finalId);
+        appended.push({
+            id: finalId,
+            content: content.slice(0, 5000),
+            createdAt: String(item.createdAt || new Date(currentNow).toLocaleString('ko-KR')).slice(0, 80),
+            author: String(item.author || fallbackAuthor).trim().slice(0, 60) || fallbackAuthor,
+        });
+    }
+    return {
+        changed: appended.length > 0,
+        notes: [...currentNotes, ...appended],
+    };
 }
 
 function timingSafeStringMatch(a, b) {
@@ -160,7 +298,7 @@ export function sanitizeRecordForShareResponse(record, anonymizeEnabled = false)
         remarks: masked.remarks || '',
         version: masked.version ?? 1,
         updatedAt: masked.updatedAt || '',
-        notes: sanitizeShareNotesArray(masked.notes),
+        notes: formatStoredNotesForShareResponse(masked.notes),
         attachments: [],
     };
 }
@@ -170,13 +308,18 @@ export function createSuicideShareRouter({
     persistData,
     getOrgSettings,
     requireAuth,
-    canAccessSuicideScope,
+    requireAdmin,
     suicideRegistrationLock,
     activityLog,
     now = () => Date.now(),
     throttleOptions = {},
 }) {
     const router = wrapAsyncTarget(express.Router());
+    const adminAuthMiddleware = typeof requireAdmin === 'function' ? requireAdmin : requireAuth;
+    const lockMiddleware =
+        typeof suicideRegistrationLock === 'function'
+            ? suicideRegistrationLock
+            : (_req, _res, next) => next();
     const shareSessions = new Map();
     const shareThrottle = createLoginThrottle(now, {
         maxFailures: 5,
@@ -299,12 +442,12 @@ export function createSuicideShareRouter({
         return isEligibleSuicideAssigneeName(trimmed, getData('Users', []), scope);
     };
 
-    router.get('/admin', requireAuth, (req, res) => {
-        if (!canAccessSuicideScope(req)) {
+    router.get('/admin', adminAuthMiddleware, (req, res) => {
+        if (!req.auth || req.auth.role !== 'admin') {
             return res.status(403).json({
                 success: false,
-                code: 'SUICIDE_ACCESS_DENIED',
-                error: '자살시도자 공유 링크 설정에 접근할 권한이 없습니다.',
+                code: 'ADMIN_REQUIRED',
+                error: '팀즈 공유 링크 설정은 관리자만 접근할 수 있습니다.',
             });
         }
         const config = readConfig();
@@ -320,12 +463,12 @@ export function createSuicideShareRouter({
         });
     });
 
-    router.put('/admin', requireAuth, async (req, res) => {
-        if (!canAccessSuicideScope(req)) {
+    router.put('/admin', adminAuthMiddleware, async (req, res) => {
+        if (!req.auth || req.auth.role !== 'admin') {
             return res.status(403).json({
                 success: false,
-                code: 'SUICIDE_ACCESS_DENIED',
-                error: '자살시도자 공유 링크를 설정할 권한이 없습니다.',
+                code: 'ADMIN_REQUIRED',
+                error: '팀즈 공유 링크 설정은 관리자만 변경할 수 있습니다.',
             });
         }
         const current = readConfig();
@@ -334,16 +477,23 @@ export function createSuicideShareRouter({
         const regenerateToken = body.regenerateToken === true;
 
         let nextPasswordHash = current.passwordHash;
-        if (body.password !== undefined && body.password !== null && String(body.password) !== '') {
-            const plain = String(body.password);
-            if (plain.length < MIN_SHARE_PASSWORD_LENGTH || plain.length > MAX_SHARE_PASSWORD_LENGTH) {
+        if (body.password !== undefined && body.password !== null && body.password !== '') {
+            if (typeof body.password !== 'string') {
                 return res.status(400).json({
                     success: false,
                     code: 'INVALID_SHARE_PASSWORD',
-                    error: `공유 링크 비밀번호는 ${MIN_SHARE_PASSWORD_LENGTH}자 이상 ${MAX_SHARE_PASSWORD_LENGTH}자 이하로 설정해 주세요.`,
+                    error: '공유 링크 비밀번호 형식이 올바르지 않습니다.',
                 });
             }
-            nextPasswordHash = hashPassword(plain);
+            const pwCheck = validateNewSuicideSharePassword(body.password);
+            if (!pwCheck.valid) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'INVALID_SHARE_PASSWORD',
+                    error: pwCheck.error,
+                });
+            }
+            nextPasswordHash = hashPassword(body.password);
         }
 
         if (nextEnabled && !nextPasswordHash) {
@@ -409,13 +559,16 @@ export function createSuicideShareRouter({
             ]);
         }
 
+        const nextIsExpired = Boolean(
+            updatedConfig.expiresAt && now() >= Date.parse(updatedConfig.expiresAt),
+        );
         return res.json({
             success: true,
-            enabled: updatedConfig.enabled,
+            enabled: updatedConfig.enabled && !nextIsExpired,
             hasPassword: Boolean(updatedConfig.passwordHash),
             token: updatedConfig.token,
             expiresAt: updatedConfig.expiresAt,
-            isExpired: false,
+            isExpired: nextIsExpired,
             updatedAt: updatedConfig.updatedAt,
         });
     });
@@ -564,7 +717,7 @@ export function createSuicideShareRouter({
     router.post(
         '/public/:token/records',
         requireActiveShareSession,
-        suicideRegistrationLock,
+        lockMiddleware,
         async (req, res) => {
             const rawBody = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
             const cleaned = {};
@@ -634,6 +787,14 @@ export function createSuicideShareRouter({
                     error: rawAcqCheck.error,
                 });
             }
+            const notesCheck = sanitizeNewShareNotesArray(cleaned.notes, now());
+            if (notesCheck.error) {
+                return res.status(notesCheck.status || 400).json({
+                    success: false,
+                    code: notesCheck.code,
+                    error: notesCheck.error,
+                });
+            }
             const normalizedBirth = rawBirthCheck.formatted || '';
             const derivedNewAge = deriveAgeFromBirthDate(normalizedBirth, todayStr);
             const newRecord = applyAutomaticSuicideClosedDate(
@@ -677,7 +838,7 @@ export function createSuicideShareRouter({
                         ? { disposalProofOther: String(cleaned.disposalProofOther).trim() }
                         : {}),
                     remarks: String(cleaned.remarks ?? ''),
-                    notes: sanitizeShareNotesArray(cleaned.notes),
+                    notes: notesCheck.notes,
                     attachments: [],
                     version: 1,
                     updatedAt: nowIso,
@@ -709,88 +870,113 @@ export function createSuicideShareRouter({
         },
     );
 
-    router.patch('/public/:token/records/:uid', requireActiveShareSession, async (req, res) => {
-        const targetUid = String(req.params.uid || '').trim();
-        const rawBody = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
-        if (!targetUid || !rawBody) {
-            return res.status(400).json({
-                success: false,
-                code: 'INVALID_PATCH_PAYLOAD',
-                error: '수정할 자살시도자 항목이 올바르지 않습니다.',
-            });
-        }
-
-        const records = [...getData('SuicideAttempters', [])];
-        const index = records.findIndex((r) => r && r.uid === targetUid);
-        if (index === -1) {
-            return res.status(404).json({
-                success: false,
-                code: 'RECORD_NOT_FOUND',
-                error: '해당 자살시도자 기록을 찾을 수 없습니다.',
-            });
-        }
-
-        const current = migrateLegacySuicidePicFields(records[index]);
-        const anonymizeDestroyed = normalizeAnonymizeDestroyedSuicide(getOrgSettings()?.anonymizeDestroyedSuicide);
-
-        if (
-            Object.prototype.hasOwnProperty.call(rawBody, 'assignee') &&
-            !isAllowedAssignee(rawBody.assignee, current.assignee)
-        ) {
-            return res.status(400).json({
-                success: false,
-                code: 'INVALID_SUICIDE_ASSIGNEE',
-                error: INVALID_SUICIDE_ASSIGNEE_MESSAGE,
-            });
-        }
-
-        const expectedVersion = rawBody.version ?? req.headers['x-expected-version'];
-        if (
-            expectedVersion !== undefined &&
-            current.version !== undefined &&
-            Number(expectedVersion) !== Number(current.version)
-        ) {
-            return res.status(409).json({
-                success: false,
-                code: 'VERSION_CONFLICT',
-                error: '다른 직원이 먼저 이 행을 수정했습니다. 최신 내용을 확인한 뒤 다시 저장해 주세요.',
-                currentVersion: current.version,
-                latestRecord: sanitizeRecordForShareResponse(current, anonymizeDestroyed),
-            });
-        }
-
-        const isCurrentlyMasked = shouldMaskDestroyedSuicideRecord(current, anonymizeDestroyed);
-        const changedFieldLabels = [];
-        const allowedPatch = {};
-
-        for (const [k, v] of Object.entries(rawBody)) {
-            if (!ALLOWED_LEDGER_FIELDS.has(k) || v === undefined) continue;
-            if (isCurrentlyMasked && DESTROYED_PII_FIELDS.has(k)) {
-                continue;
+    router.patch(
+        '/public/:token/records/:uid',
+        requireActiveShareSession,
+        lockMiddleware,
+        async (req, res) => {
+            const targetUid = String(req.params.uid || '').trim();
+            const rawBody = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
+            if (!targetUid || !rawBody) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'INVALID_PATCH_PAYLOAD',
+                    error: '수정할 자살시도자 항목이 올바르지 않습니다.',
+                });
             }
-            if (k === 'notes') {
-                if (!Array.isArray(v)) {
-                    return res.status(400).json({
-                        success: false,
-                        code: 'INVALID_NOTES_PAYLOAD',
-                        error: '상담 메모 형식이 올바르지 않습니다.',
-                    });
-                }
-                const currentNotes = Array.isArray(current.notes) ? current.notes : [];
-                const sanitizedNotes = sanitizeShareNotesArray(v);
-                if (sanitizedNotes.length < currentNotes.length) {
-                    return res.status(400).json({
-                        success: false,
-                        code: 'SHARE_NOTE_DELETE_FORBIDDEN',
-                        error: '공유 링크에서는 기존 상담 메모를 삭제할 수 없습니다.',
-                    });
-                }
-                if (JSON.stringify(currentNotes) !== JSON.stringify(sanitizedNotes)) {
-                    allowedPatch.notes = sanitizedNotes;
-                    changedFieldLabels.push(LEDGER_FIELD_LABELS.notes);
-                }
-                continue;
+
+            const rawExpectedVersion = rawBody.version ?? req.headers['x-expected-version'];
+            if (
+                rawExpectedVersion === undefined ||
+                rawExpectedVersion === null ||
+                String(rawExpectedVersion).trim() === ''
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'VERSION_REQUIRED',
+                    error: '동시 수정 충돌 방지를 위해 version 정보가 필요합니다.',
+                });
             }
+            const parsedExpectedVersion = Number(rawExpectedVersion);
+            if (!Number.isInteger(parsedExpectedVersion) || parsedExpectedVersion < 1) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'INVALID_VERSION',
+                    error: '유효하지 않은 version 값입니다.',
+                });
+            }
+
+            const records = [...getData('SuicideAttempters', [])];
+            const index = records.findIndex((r) => r && r.uid === targetUid);
+            if (index === -1) {
+                return res.status(404).json({
+                    success: false,
+                    code: 'RECORD_NOT_FOUND',
+                    error: '해당 자살시도자 기록을 찾을 수 없습니다.',
+                });
+            }
+
+            const current = migrateLegacySuicidePicFields(records[index]);
+            const anonymizeDestroyed = normalizeAnonymizeDestroyedSuicide(getOrgSettings()?.anonymizeDestroyedSuicide);
+
+            const currentVersion = Number(current.version) || 1;
+            if (parsedExpectedVersion !== currentVersion) {
+                return res.status(409).json({
+                    success: false,
+                    code: 'VERSION_CONFLICT',
+                    error: '다른 직원이 먼저 이 행을 수정했습니다. 최신 내용을 확인한 뒤 다시 저장해 주세요.',
+                    currentVersion,
+                    latestRecord: sanitizeRecordForShareResponse(current, anonymizeDestroyed),
+                });
+            }
+
+            if (
+                Object.prototype.hasOwnProperty.call(rawBody, 'processingStatus') &&
+                !canReverseDestroyedSuicideStatus(current, rawBody.processingStatus, { isAdmin: false })
+            ) {
+                return res.status(403).json({
+                    success: false,
+                    code: 'DESTROYED_STATUS_REVERSAL_FORBIDDEN',
+                    error: '개인정보파기 처리된 기록의 처리구분은 공유 링크에서 되돌릴 수 없습니다.',
+                });
+            }
+
+            if (
+                Object.prototype.hasOwnProperty.call(rawBody, 'assignee') &&
+                !isAllowedAssignee(rawBody.assignee, current.assignee)
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'INVALID_SUICIDE_ASSIGNEE',
+                    error: INVALID_SUICIDE_ASSIGNEE_MESSAGE,
+                });
+            }
+
+            const isCurrentlyMasked = shouldMaskDestroyedSuicideRecord(current, anonymizeDestroyed);
+            const changedFieldLabels = [];
+            const allowedPatch = {};
+            const currentNow = now();
+
+            for (const [k, v] of Object.entries(rawBody)) {
+                if (!ALLOWED_LEDGER_FIELDS.has(k) || v === undefined) continue;
+                if (isCurrentlyMasked && DESTROYED_PII_FIELDS.has(k)) {
+                    continue;
+                }
+                if (k === 'notes') {
+                    const notesResult = validateAndBuildAppendedShareNotes(current.notes, v, currentNow);
+                    if (notesResult.error) {
+                        return res.status(notesResult.status || 400).json({
+                            success: false,
+                            code: notesResult.code,
+                            error: notesResult.error,
+                        });
+                    }
+                    if (notesResult.changed) {
+                        allowedPatch.notes = notesResult.notes;
+                        changedFieldLabels.push(LEDGER_FIELD_LABELS.notes);
+                    }
+                    continue;
+                }
             if (k === 'age') {
                 const nextAge = v === '' || v === null ? 0 : Number(v);
                 if (!Number.isFinite(nextAge) || nextAge < 0 || nextAge > 130) {
@@ -807,7 +993,7 @@ export function createSuicideShareRouter({
                 continue;
             }
             if (k === 'birthDate' || k === 'privacyAcquisitionDate' || k === 'receiptDate' || k === 'absenceStartDate') {
-                const todayStr = new Date(now()).toISOString().slice(0, 10);
+                const todayStr = getTodayKstDateString(new Date(currentNow));
                 const checked = validateAndFormatExcelDateInput(v, {
                     fieldLabel: LEDGER_FIELD_LABELS[k] || k,
                     disallowFutureDate: k === 'birthDate' ? todayStr : '',
@@ -929,7 +1115,8 @@ export function createSuicideShareRouter({
             success: true,
             record: sanitizeRecordForShareResponse(updated, anonymizeDestroyed),
         });
-    });
+        },
+    );
 
     return router;
 }

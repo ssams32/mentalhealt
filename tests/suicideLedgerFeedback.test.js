@@ -439,7 +439,10 @@ describe('자살시도자 관리 직원 요청 5건 회귀 검증', () => {
         );
         assert.equal(formatSuicideDisposalProof(activeRow), '');
 
-        const undoPatch = parseExcelCellInputToPatch(destroyedRow, 'processingStatus', '서비스동의');
+        assert.equal(parseExcelCellInputToPatch(destroyedRow, 'processingStatus', '서비스동의'), null);
+        const undoPatch = parseExcelCellInputToPatch(destroyedRow, 'processingStatus', '서비스동의', {
+            isAdmin: true,
+        });
         assert.deepEqual(undoPatch, {
             processingStatus: '서비스동의',
             disposalReason: '',

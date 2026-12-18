@@ -10,6 +10,7 @@ import * as orgConfig from '../../services/orgConfig';
 import { buildNextSuicideAttempterNotes, resolveNoteSyncStatus } from '../../utils/suicideAttempterNoteDraft';
 import { isSummarySuicideReferral } from '../../utils/clientIdentity';
 import {
+    canReverseDestroyedSuicideStatus,
     computeSuicideAbsenceStatus,
     filterSuicideAssigneeUsers,
     formatSuicideDisposalProof,
@@ -249,7 +250,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                 const showPic = !hiddenColumns.includes('pic');
                 const agencyMetaParts = [
                     showRequestAgency && item.requestAgency ? item.requestAgency : '',
-                    showRequesterInfo && item.requesterInfo ? item.requesterInfo : '',
+                    !isMasked && showRequesterInfo && item.requesterInfo ? item.requesterInfo : '',
                     showPic && item.pic ? `PIC ${item.pic}` : '',
                 ].filter(Boolean);
                 const absenceStatus = computeSuicideAbsenceStatus(item);
@@ -370,14 +371,37 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
 
                             <div className="w-[420px] flex items-center px-4 border-l border-slate-50 shrink-0">
                                 <div className="grid grid-cols-3 grid-rows-2 gap-1.5 w-full">
-                                    <select
-                                        value={item.processingStatus}
-                                        onChange={(e) => { e.stopPropagation(); handleFieldChange(item.uid, 'processingStatus', e.target.value); }}
-                                        className={`w-full pl-2 pr-6 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer shadow-sm appearance-none ${getStatusColor('processingStatus', item.processingStatus)}`}
-                                        title="서비스 동의 (처리구분)"
-                                    >
-                                        {PROCESSING_STATUS_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
-                                    </select>
+                                    {(() => {
+                                        const canChangeProcessingStatus = canReverseDestroyedSuicideStatus(
+                                            item,
+                                            '처리중',
+                                            { isAdmin: currentUser?.role === 'admin' },
+                                        );
+                                        return (
+                                            <select
+                                                value={item.processingStatus}
+                                                disabled={!canChangeProcessingStatus}
+                                                onChange={(e) => {
+                                                    e.stopPropagation();
+                                                    handleFieldChange(item.uid, 'processingStatus', e.target.value);
+                                                }}
+                                                className={`w-full pl-2 pr-6 py-1.5 rounded-lg border text-[10px] font-bold shadow-sm appearance-none ${getStatusColor('processingStatus', item.processingStatus)} ${
+                                                    canChangeProcessingStatus ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                                                }`}
+                                                title={
+                                                    canChangeProcessingStatus
+                                                        ? '서비스 동의 (처리구분)'
+                                                        : '개인정보파기 상태 해제는 관리자만 수행할 수 있습니다'
+                                                }
+                                            >
+                                                {PROCESSING_STATUS_OPTIONS.map((o) => (
+                                                    <option key={o} value={o}>
+                                                        {o}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        );
+                                    })()}
 
                                     <select
                                         value={item.registrationStatus}

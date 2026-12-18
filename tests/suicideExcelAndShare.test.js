@@ -502,19 +502,31 @@ describe('Suicide Excel Grid Domain, Monthly Stats, and Excel Formula Workbook',
         );
         assert.equal(getExcelCellDisplayValue(baseRow, 'age', 0, true, '2026-12-14'), '');
         assert.equal(
+            getExcelCellDisplayValue(baseRow, 'requesterInfo', 0, true, '2026-12-14'),
+            '',
+            'requesterInfo must be masked on destroyed rows when anonymizeDestroyed is true',
+        );
+        assert.equal(
             getExcelCellDisplayValue(baseRow, 'remarks', 0, true, '2026-12-14'),
-            '정신과 입원',
-            'remarks (비고) must stay visible on destroyed rows for 기타 disposal details',
+            '',
+            'remarks (비고) must be masked on destroyed rows when anonymizeDestroyed is true',
         );
         const remarksOnDestroyedPatch = parseExcelCellInputToPatch(baseRow, 'remarks', '정신과 입원 · 주소 오류', {
             anonymizeDestroyed: true,
             referenceDate: '2026-12-14',
         });
-        assert.deepEqual(remarksOnDestroyedPatch, { remarks: '정신과 입원 · 주소 오류' });
+        assert.equal(remarksOnDestroyedPatch, null);
         assert.equal(buildReferralTransferPrefillFromSuicide(baseRow, { anonymizeDestroyed: true }), null);
+
+        const nonAdminUndoPatch = parseExcelCellInputToPatch(baseRow, 'processingStatus', '서비스동의', {
+            anonymizeDestroyed: true,
+            referenceDate: '2026-12-14',
+        });
+        assert.equal(nonAdminUndoPatch, null);
 
         const undoPatch = parseExcelCellInputToPatch(baseRow, 'processingStatus', '서비스동의', {
             anonymizeDestroyed: true,
+            isAdmin: true,
             referenceDate: '2026-12-14',
         });
         assert.deepEqual(undoPatch, {
@@ -656,9 +668,14 @@ describe('Suicide Excel Grid Domain, Monthly Stats, and Excel Formula Workbook',
             'Destroyed record memo must stay hidden in Excel export even when includeNotes is true',
         );
         assert.equal(
-            withNotesWs[XLSX.utils.encode_cell({ r: 3, c: remarksColIdx })]?.v,
+            withNotesWs[XLSX.utils.encode_cell({ r: 2, c: remarksColIdx })]?.v,
             '정신과 입원',
-            'Destroyed record remarks (비고) must be exported together when includeNotes is true',
+            'Active record remarks (비고) must be exported when includeNotes is true',
+        );
+        assert.equal(
+            withNotesWs[XLSX.utils.encode_cell({ r: 3, c: remarksColIdx })]?.v,
+            '',
+            'Destroyed record remarks (비고) must stay masked in Excel export when anonymizeDestroyed is true',
         );
     });
 });
@@ -849,13 +866,18 @@ describe('Suicide Excel Cell Save, Conflict Prevention, and Teams Share Link Ser
                 headers: { Cookie: otherCookie },
             });
             assert.equal(deniedShareAdmin.status, 403);
+            const deniedSaStaffShareAdmin = await fetch(`${baseUrl}/api/suicide-share/admin`, {
+                headers: { Cookie: saCookie },
+            });
+            assert.equal(deniedSaStaffShareAdmin.status, 403);
 
+            const adminCookie = await loginCookie(baseUrl, 'admin_user', staffPass);
             const sharePlainPw = 'TeamsShare#26';
             const enableRes = await fetch(`${baseUrl}/api/suicide-share/admin`, {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
-                    Cookie: saCookie,
+                    Cookie: adminCookie,
                 },
                 body: JSON.stringify({
                     enabled: true,
@@ -927,6 +949,8 @@ describe('Suicide Excel Cell Save, Conflict Prevention, and Teams Share Link Ser
             assert.equal(destroyedInBootstrap.gender, '');
             assert.equal(destroyedInBootstrap.birthDate, '');
             assert.equal(destroyedInBootstrap.age, '');
+            assert.equal(destroyedInBootstrap.requesterInfo, '');
+            assert.equal(destroyedInBootstrap.remarks, '');
             assert.deepEqual(destroyedInBootstrap.notes, []);
 
             const sharePatchDestroyed = await fetch(
@@ -949,13 +973,12 @@ describe('Suicide Excel Cell Save, Conflict Prevention, and Teams Share Link Ser
             assert.equal(sharePatchDestroyed.status, 200);
             const sharePatchDestroyedJson = await sharePatchDestroyed.json();
             assert.equal(sharePatchDestroyedJson.record.disposalReason, '기타');
-            assert.equal(sharePatchDestroyedJson.record.remarks, '정신과 입원');
+            assert.equal(sharePatchDestroyedJson.record.remarks, '');
             const diskAfterDestroyedPatch = JSON.parse(
                 fs.readFileSync(path.join(dataDir, 'SuicideAttempters.json'), 'utf8'),
             );
             const rawDestroyedOnDisk = diskAfterDestroyedPatch.find((r) => r.uid === '2026-002');
             assert.equal(rawDestroyedOnDisk.region, '부발');
-            assert.equal(rawDestroyedOnDisk.remarks, '정신과 입원');
             assert.equal(rawDestroyedOnDisk.name, '이○○');
             assert.equal(rawDestroyedOnDisk.notes.length, 1);
 
@@ -974,19 +997,12 @@ describe('Suicide Excel Cell Save, Conflict Prevention, and Teams Share Link Ser
                     }),
                 },
             );
-            assert.equal(shareUndoDestroyRes.status, 200);
+            assert.equal(shareUndoDestroyRes.status, 403);
             const shareUndoDestroyJson = await shareUndoDestroyRes.json();
-            assert.equal(shareUndoDestroyJson.record.processingStatus, '서비스동의');
-            assert.equal(shareUndoDestroyJson.record.disposalReason, '');
-            assert.equal(shareUndoDestroyJson.record.name, '이○○');
-            assert.equal(shareUndoDestroyJson.record.gender, '여성');
-            assert.equal(shareUndoDestroyJson.record.birthDate, '1984-07-19');
-            assert.equal(shareUndoDestroyJson.record.requesterInfo, '정○○ 010-2222-3333');
-            assert.equal(shareUndoDestroyJson.record.notes.length, 1);
-            assert.equal(shareUndoDestroyJson.record.notes[0].content, '비공개 파기 건 메모');
+            assert.equal(shareUndoDestroyJson.code, 'DESTROYED_STATUS_REVERSAL_FORBIDDEN');
 
             const shareBadBirthRes = await fetch(
-                `${baseUrl}/api/suicide-share/public/${shareToken}/records/2026-002`,
+                `${baseUrl}/api/suicide-share/public/${shareToken}/records/2026-001`,
                 {
                     method: 'PATCH',
                     headers: {
@@ -995,7 +1011,7 @@ describe('Suicide Excel Cell Save, Conflict Prevention, and Teams Share Link Ser
                     },
                     body: JSON.stringify({
                         birthDate: '19841399',
-                        version: 3,
+                        version: 2,
                     }),
                 },
             );
@@ -1060,9 +1076,8 @@ describe('Suicide Excel Cell Save, Conflict Prevention, and Teams Share Link Ser
             const shareCreatedJson = await shareCreate.json();
             assert.equal(shareCreatedJson.record.uid, '2026-003');
             assert.equal(shareCreatedJson.record.pic, '26-30403');
-            assert.equal(shareCreatedJson.record.remarks, '주소 오류');
+            assert.equal(shareCreatedJson.record.remarks, '');
 
-            const adminCookie = await loginCookie(baseUrl, 'admin_user', staffPass);
             const actRes = await fetch(`${baseUrl}/api/activity?q=${encodeURIComponent('링크 접근')}`, {
                 headers: { Cookie: adminCookie },
             });
@@ -1092,7 +1107,7 @@ describe('Suicide Excel Cell Save, Conflict Prevention, and Teams Share Link Ser
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
-                    Cookie: saCookie,
+                    Cookie: adminCookie,
                 },
                 body: JSON.stringify({ enabled: false }),
             });
@@ -1110,7 +1125,7 @@ describe('Suicide Excel Cell Save, Conflict Prevention, and Teams Share Link Ser
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
-                    Cookie: saCookie,
+                    Cookie: adminCookie,
                 },
                 body: JSON.stringify({ enabled: true, regenerateToken: true, expiresInDays: 7 }),
             });

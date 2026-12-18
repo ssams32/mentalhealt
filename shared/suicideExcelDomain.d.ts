@@ -10,6 +10,7 @@ export {
     SUICIDE_DEFAULT_ABSENCE_PERIOD_DAYS,
     SUICIDE_DEFAULT_ABSENCE_TARGET_COUNT,
     SUICIDE_DISPOSAL_PROOF_OPTIONS,
+    canReverseDestroyedSuicideStatus,
     computeSuicideAbsenceStatus,
     formatSuicideDisposalProof,
     normalizeSuicideDisposalProofMethods,
@@ -135,6 +136,7 @@ export function isCellEditable(
     record: Record<string, any> | null | undefined,
     columnKey: SuicideExcelColumnKey,
     anonymizeDestroyed?: boolean,
+    options?: { isAdmin?: boolean },
 ): boolean;
 
 export function parseExcelCellInputToPatch(
@@ -143,6 +145,7 @@ export function parseExcelCellInputToPatch(
     rawInput: unknown,
     options?: {
         anonymizeDestroyed?: boolean;
+        isAdmin?: boolean;
         referenceDate?: string;
         referenceYear?: number;
         eligibleAssignees?: ReadonlyArray<string | { name?: string }>;
@@ -158,6 +161,7 @@ export function buildMultiCellPastePatches(input: {
     matrix: string[][];
     columns?: readonly SuicideExcelColumnDef[];
     anonymizeDestroyed?: boolean;
+    isAdmin?: boolean;
     eligibleAssignees?: ReadonlyArray<string | { name?: string }>;
     referenceDate?: string;
 }): {

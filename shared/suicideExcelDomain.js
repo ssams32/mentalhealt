@@ -3,6 +3,7 @@ import {
     SUICIDE_DEFAULT_ABSENCE_TARGET_COUNT,
     SUICIDE_DISPOSAL_PROOF_OPTIONS,
     buildReferralTransferPrefillFromSuicide,
+    canReverseDestroyedSuicideStatus,
     computeSuicideAbsenceStatus,
     deriveAgeFromBirthDate,
     filterSuicideAssigneeUsers,
@@ -25,6 +26,7 @@ export {
     SUICIDE_DEFAULT_ABSENCE_TARGET_COUNT,
     SUICIDE_DISPOSAL_PROOF_OPTIONS,
     buildReferralTransferPrefillFromSuicide,
+    canReverseDestroyedSuicideStatus,
     computeSuicideAbsenceStatus,
     deriveAgeFromBirthDate,
     formatSuicideDisposalProof,
@@ -386,7 +388,7 @@ export function getExcelCellDisplayValue(
         case 'requestAgency':
             return String(record.requestAgency || '');
         case 'requesterInfo':
-            return String(record.requesterInfo || '');
+            return masked ? '' : String(record.requesterInfo || '');
         case 'privacyAcquisitionDate':
             return String(record.privacyAcquisitionDate || '');
         case 'receiptDate':
@@ -427,13 +429,13 @@ export function getExcelCellDisplayValue(
         case 'disposalProof':
             return formatSuicideDisposalProof(record);
         case 'remarks':
-            return String(record.remarks || '');
+            return masked ? '' : String(record.remarks || '');
         default:
             return '';
     }
 }
 
-export function isCellEditable(record, columnKey, anonymizeDestroyed = false) {
+export function isCellEditable(record, columnKey, anonymizeDestroyed = false, options = {}) {
     if (
         columnKey === 'rowNumber' ||
         columnKey === 'month' ||
@@ -445,8 +447,22 @@ export function isCellEditable(record, columnKey, anonymizeDestroyed = false) {
     if (columnKey === 'disposalProof') {
         return String(record?.processingStatus ?? '').trim() === '개인정보파기';
     }
+    if (
+        columnKey === 'processingStatus' &&
+        !canReverseDestroyedSuicideStatus(record, '', { isAdmin: options?.isAdmin === true })
+    ) {
+        return false;
+    }
     const masked = shouldMaskDestroyedSuicideRecord(record, anonymizeDestroyed);
-    if (masked && (columnKey === 'name' || columnKey === 'gender' || columnKey === 'birthDate' || columnKey === 'age')) {
+    if (
+        masked &&
+        (columnKey === 'name' ||
+            columnKey === 'gender' ||
+            columnKey === 'birthDate' ||
+            columnKey === 'age' ||
+            columnKey === 'requesterInfo' ||
+            columnKey === 'remarks')
+    ) {
         return false;
     }
     return true;
@@ -456,7 +472,7 @@ export function parseExcelCellInputToPatch(rawRecord, columnKey, rawInput, optio
     const record = migrateLegacySuicidePicFields(rawRecord);
     const hadLegacyPic = Boolean(rawRecord && isLegacyPicNameRecord(rawRecord.pic));
     const anonymizeDestroyed = normalizeAnonymizeDestroyedSuicide(options.anonymizeDestroyed);
-    if (!isCellEditable(record, columnKey, anonymizeDestroyed)) {
+    if (!isCellEditable(record, columnKey, anonymizeDestroyed, options)) {
         return null;
     }
     const text = String(rawInput ?? '').trim();
@@ -684,6 +700,7 @@ export function buildMultiCellPastePatches({
     matrix,
     columns = SUICIDE_EXCEL_COLUMNS,
     anonymizeDestroyed = false,
+    isAdmin = false,
     eligibleAssignees = [],
     referenceDate = getTodayKstDateString(),
 }) {
@@ -738,6 +755,7 @@ export function buildMultiCellPastePatches({
             const cellVal = rowCells[cOffset];
             const result = parseExcelCellInputToPatch(workingRecord, col.key, cellVal, {
                 anonymizeDestroyed: isExisting ? anonymizeDestroyed : false,
+                isAdmin: isExisting ? Boolean(isAdmin) : true,
                 eligibleAssignees,
                 referenceDate,
             });

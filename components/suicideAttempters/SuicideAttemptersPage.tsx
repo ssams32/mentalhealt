@@ -174,6 +174,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
     const [selectedReferralForAttachment, setSelectedReferralForAttachment] = useState<SuicideAttempterReferral | null>(
         null,
     );
+    const isAdmin = currentUser.role === 'admin';
     const [isShareModalOpen, setIsShareModalOpen] = useState(false);
     const [shareEnabled, setShareEnabled] = useState(false);
     const [includeNotesInExcel, setIncludeNotesInExcel] = useState(false);
@@ -217,12 +218,13 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
     }, [availableYears, selectedStatsYear]);
 
     useEffect(() => {
+        if (!isAdmin) return;
         if (!apiClient.isAvailable() || typeof apiClient.getSuicideShareAdmin !== 'function') return;
         apiClient
             .getSuicideShareAdmin()
             .then((res) => setShareEnabled(Boolean(res?.enabled)))
             .catch(() => {});
-    }, []);
+    }, [isAdmin]);
 
     const allReferralsRef = useRef<SuicideAttempterReferral[]>(normalizedAllReferrals);
     useEffect(() => {
@@ -348,8 +350,8 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     Boolean(item.sn && item.sn.toLowerCase().includes(lowerSearch)) ||
                     Boolean(item.uid && item.uid.toLowerCase().includes(lowerSearch)) ||
                     Boolean(item.pic && item.pic.toLowerCase().includes(lowerSearch)) ||
-                    Boolean(item.requesterInfo && item.requesterInfo.toLowerCase().includes(lowerSearch)) ||
-                    Boolean(item.remarks && item.remarks.toLowerCase().includes(lowerSearch));
+                    (!isMasked && Boolean(item.requesterInfo && item.requesterInfo.toLowerCase().includes(lowerSearch))) ||
+                    (!isMasked && Boolean(item.remarks && item.remarks.toLowerCase().includes(lowerSearch)));
                 const matchesSearch = !lowerSearch
                     ? true
                     : isMasked
@@ -953,24 +955,26 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                 </button>
             </div>
 
-            <button
-                type="button"
-                data-testid="suicide-share-open-btn"
-                onClick={() => setIsShareModalOpen(true)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
-                    shareEnabled
-                        ? 'border-[#1D5C4B] bg-[#E7F4EE] text-[#14533E] hover:bg-[#D5ECDF]'
-                        : 'border-[#C8D0DC] bg-white text-[#182230] hover:bg-[#F7F8FA]'
-                }`}
-            >
-                <span
-                    className={`inline-block w-2 h-2 rounded-full ${
-                        shareEnabled ? 'bg-[#1D5C4B]' : 'bg-[#98A2B3]'
+            {isAdmin && (
+                <button
+                    type="button"
+                    data-testid="suicide-share-open-btn"
+                    onClick={() => setIsShareModalOpen(true)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+                        shareEnabled
+                            ? 'border-[#1D5C4B] bg-[#E7F4EE] text-[#14533E] hover:bg-[#D5ECDF]'
+                            : 'border-[#C8D0DC] bg-white text-[#182230] hover:bg-[#F7F8FA]'
                     }`}
-                />
-                <Link2 size={14} />
-                <span>팀즈 링크 공유</span>
-            </button>
+                >
+                    <span
+                        className={`inline-block w-2 h-2 rounded-full ${
+                            shareEnabled ? 'bg-[#1D5C4B]' : 'bg-[#98A2B3]'
+                        }`}
+                    />
+                    <Link2 size={14} />
+                    <span>팀즈 링크 공유</span>
+                </button>
+            )}
         </div>
     );
 
@@ -1171,6 +1175,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                         onOpenAttachments={handleOpenAttachments}
                         onTransferToReferral={onTransferToReferral ? handleTransferToReferralResolved : undefined}
                         currentUserName={currentUser.name}
+                        isAdmin={isAdmin}
                         includeNotesInExcel={includeNotesInExcel}
                         onChangeIncludeNotesInExcel={setIncludeNotesInExcel}
                         showToast={showToast}
@@ -1455,12 +1460,14 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                 />
             )}
 
-            <SuicideShareModal
-                isOpen={isShareModalOpen}
-                onClose={() => setIsShareModalOpen(false)}
-                showToast={showToast}
-                onShareStateChanged={setShareEnabled}
-            />
+            {isAdmin && (
+                <SuicideShareModal
+                    isOpen={isShareModalOpen}
+                    onClose={() => setIsShareModalOpen(false)}
+                    showToast={showToast}
+                    onShareStateChanged={setShareEnabled}
+                />
+            )}
         </PageContainer>
     );
 };

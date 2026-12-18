@@ -1,6 +1,76 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link2, Copy, Check, RefreshCw, ShieldAlert, X, Lock, Power } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
+import {
+    MIN_SUICIDE_SHARE_PASSWORD_LENGTH,
+    validateNewSuicideSharePassword,
+} from '../../shared/suicideAccess';
+
+export const INITIAL_SUICIDE_SHARE_EXPIRY_CHOICE = 'keep';
+
+export function formatSuicideShareKeepExpiryLabel(expiresAt: string | null, isExpired = false): string {
+    if (!expiresAt) {
+        return '현재 설정 유지 (직접 끌 때까지 유효)';
+    }
+    return isExpired
+        ? `현재 설정 유지 (만료됨: ${new Date(expiresAt).toLocaleString('ko-KR')})`
+        : `현재 설정 유지 (만료 예정: ${new Date(expiresAt).toLocaleString('ko-KR')})`;
+}
+
+export function buildSuicideShareAdminSaveAction(input: {
+    nextEnabled: boolean;
+    regenerateToken?: boolean;
+    hasPassword: boolean;
+    passwordInput: string;
+    expiryChoice: string;
+}):
+    | { ok: false; error: string; payload?: undefined }
+    | {
+          ok: true;
+          error?: undefined;
+          payload: {
+              enabled: boolean;
+              password?: string;
+              regenerateToken?: boolean;
+              expiresInDays?: number | null;
+          };
+      } {
+    const hasNewPasswordAttempt = input.passwordInput.length > 0;
+    if (hasNewPasswordAttempt) {
+        const pwCheck = validateNewSuicideSharePassword(input.passwordInput);
+        if (!pwCheck.valid) {
+            return {
+                ok: false,
+                error:
+                    pwCheck.error ||
+                    `공유 링크 비밀번호는 공백 제외 ${MIN_SUICIDE_SHARE_PASSWORD_LENGTH}자 이상이어야 합니다.`,
+            };
+        }
+    } else if (input.nextEnabled && !input.hasPassword) {
+        return {
+            ok: false,
+            error: `공유 링크를 켜려면 비밀번호(공백 제외 ${MIN_SUICIDE_SHARE_PASSWORD_LENGTH}자 이상)를 입력해 주세요.`,
+        };
+    }
+
+    const payload: {
+        enabled: boolean;
+        password?: string;
+        regenerateToken?: boolean;
+        expiresInDays?: number | null;
+    } = {
+        enabled: input.nextEnabled,
+        regenerateToken: Boolean(input.regenerateToken),
+    };
+    if (hasNewPasswordAttempt) {
+        payload.password = input.passwordInput.trim();
+    }
+    if (input.expiryChoice !== 'keep') {
+        const days = Number(input.expiryChoice);
+        payload.expiresInDays = days > 0 ? days : null;
+    }
+    return { ok: true, payload };
+}
 
 export interface SuicideShareModalProps {
     isOpen: boolean;
@@ -21,8 +91,9 @@ const SuicideShareModal: React.FC<SuicideShareModalProps> = ({
     const [hasPassword, setHasPassword] = useState<boolean>(false);
     const [token, setToken] = useState<string | null>(null);
     const [expiresAt, setExpiresAt] = useState<string | null>(null);
+    const [isExpired, setIsExpired] = useState<boolean>(false);
     const [passwordInput, setPasswordInput] = useState<string>('');
-    const [expiryChoice, setExpiryChoice] = useState<string>('0');
+    const [expiryChoice, setExpiryChoice] = useState<string>(INITIAL_SUICIDE_SHARE_EXPIRY_CHOICE);
     const [copied, setCopied] = useState<boolean>(false);
     const [errorMsg, setErrorMsg] = useState<string>('');
 
@@ -35,6 +106,8 @@ const SuicideShareModal: React.FC<SuicideShareModalProps> = ({
             setHasPassword(Boolean(res.hasPassword));
             setToken(res.token || null);
             setExpiresAt(res.expiresAt || null);
+            setIsExpired(Boolean(res.isExpired));
+            setExpiryChoice(INITIAL_SUICIDE_SHARE_EXPIRY_CHOICE);
             onShareStateChanged?.(Boolean(res.enabled));
         } catch (err: any) {
             setErrorMsg(err?.message || '공유 링크 설정을 불러오지 못했습니다.');
@@ -46,6 +119,7 @@ const SuicideShareModal: React.FC<SuicideShareModalProps> = ({
     useEffect(() => {
         if (isOpen) {
             setPasswordInput('');
+            setExpiryChoice(INITIAL_SUICIDE_SHARE_EXPIRY_CHOICE);
             setCopied(false);
             loadStatus();
         }
@@ -58,37 +132,31 @@ const SuicideShareModal: React.FC<SuicideShareModalProps> = ({
             ? `${window.location.origin}${window.location.pathname}?suicideShare=${encodeURIComponent(token)}`
             : '';
 
+    const currentExpiryKeepLabel = formatSuicideShareKeepExpiryLabel(expiresAt, isExpired);
+
     const handleSaveSettings = async (nextEnabled: boolean, regenerateToken = false) => {
         setErrorMsg('');
-        if (nextEnabled && !hasPassword && !passwordInput.trim()) {
-            setErrorMsg('공유 링크를 켜려면 비밀번호(4자 이상)를 입력해 주세요.');
+        const action = buildSuicideShareAdminSaveAction({
+            nextEnabled,
+            regenerateToken,
+            hasPassword,
+            passwordInput,
+            expiryChoice,
+        });
+        if (!action.ok || !action.payload) {
+            setErrorMsg(action.error || '공유 링크 설정 값을 확인해 주세요.');
             return;
         }
         setSaving(true);
         try {
-            const payload: {
-                enabled: boolean;
-                password?: string;
-                regenerateToken?: boolean;
-                expiresInDays?: number | null;
-            } = {
-                enabled: nextEnabled,
-                regenerateToken,
-            };
-            if (passwordInput.trim()) {
-                payload.password = passwordInput.trim();
-            }
-            if (expiryChoice !== 'keep') {
-                const days = Number(expiryChoice);
-                payload.expiresInDays = days > 0 ? days : null;
-            }
-            const res = await apiClient.updateSuicideShareAdmin(payload);
+            const res = await apiClient.updateSuicideShareAdmin(action.payload);
             setEnabled(Boolean(res.enabled));
             setHasPassword(Boolean(res.hasPassword));
             setToken(res.token || null);
             setExpiresAt(res.expiresAt || null);
+            setIsExpired(Boolean(res.isExpired));
             setPasswordInput('');
-            setExpiryChoice('keep');
+            setExpiryChoice(INITIAL_SUICIDE_SHARE_EXPIRY_CHOICE);
             onShareStateChanged?.(Boolean(res.enabled));
             showToast(
                 regenerateToken
@@ -199,7 +267,10 @@ const SuicideShareModal: React.FC<SuicideShareModalProps> = ({
                             <div className="space-y-1.5">
                                 <label className="block text-xs font-bold text-[#182230]">
                                     <Lock size={12} className="inline mr-1" />
-                                    공유 링크 비밀번호 {hasPassword ? '(설정됨 — 변경 시에만 새 비밀번호 입력)' : '(필수 · 4자 이상)'}
+                                    공유 링크 비밀번호{' '}
+                                    {hasPassword
+                                        ? `(설정됨 — 기존 비밀번호 유지, 변경 시에만 공백 제외 ${MIN_SUICIDE_SHARE_PASSWORD_LENGTH}자 이상 입력)`
+                                        : `(필수 · 공백 제외 ${MIN_SUICIDE_SHARE_PASSWORD_LENGTH}자 이상)`}
                                 </label>
                                 <div className="flex items-center gap-2">
                                     <input
@@ -207,17 +278,21 @@ const SuicideShareModal: React.FC<SuicideShareModalProps> = ({
                                         data-testid="share-password-input"
                                         value={passwordInput}
                                         onChange={(e) => setPasswordInput(e.target.value)}
-                                        placeholder={hasPassword ? '새 비밀번호 입력 시 즉시 변경됩니다' : '팀즈 공유용 비밀번호 입력 (4자 이상)'}
+                                        placeholder={
+                                            hasPassword
+                                                ? '비워 두면 기존 비밀번호가 그대로 유지됩니다'
+                                                : `팀즈 공유용 비밀번호 입력 (공백 제외 ${MIN_SUICIDE_SHARE_PASSWORD_LENGTH}자 이상)`
+                                        }
                                         className="flex-1 px-3 py-2 rounded-lg border border-[#C8D0DC] text-sm text-[#182230] focus:outline-none focus:border-[#1D5C4B]"
                                     />
                                     <button
                                         type="button"
                                         data-testid="share-save-password-btn"
-                                        disabled={saving || (!passwordInput.trim() && expiryChoice === 'keep')}
+                                        disabled={saving || (passwordInput.length === 0 && expiryChoice === 'keep')}
                                         onClick={() => handleSaveSettings(enabled || Boolean(passwordInput.trim()), false)}
                                         className="px-3.5 py-2 rounded-lg bg-[#182230] hover:bg-[#2A374B] text-white text-xs font-bold disabled:opacity-40"
                                     >
-                                        {enabled ? '비밀번호 저장' : '저장 후 켜기'}
+                                        {enabled ? (passwordInput.length > 0 ? '비밀번호 저장' : '유효 기간 저장') : '저장 후 켜기'}
                                     </button>
                                 </div>
                             </div>
@@ -225,11 +300,12 @@ const SuicideShareModal: React.FC<SuicideShareModalProps> = ({
                             <div className="space-y-1.5">
                                 <label className="block text-xs font-bold text-[#182230]">링크 유효 기간</label>
                                 <select
+                                    data-testid="share-expiry-select"
                                     value={expiryChoice}
                                     onChange={(e) => setExpiryChoice(e.target.value)}
                                     className="w-full px-3 py-2 rounded-lg border border-[#C8D0DC] bg-white text-xs font-semibold text-[#182230]"
                                 >
-                                    <option value="keep">현재 설정 유지</option>
+                                    <option value="keep">{currentExpiryKeepLabel}</option>
                                     <option value="0">제한 없음 (직접 끌 때까지)</option>
                                     <option value="7">7일 후 자동 만료</option>
                                     <option value="30">30일 후 자동 만료</option>

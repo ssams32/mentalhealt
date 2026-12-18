@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Lock, Download, Table2, BarChart3, Search, LogOut, ShieldAlert, Loader2 } from 'lucide-react';
 import type { SuicideAttempterReferral } from '../../types';
 import { apiClient } from '../../services/apiClient';
@@ -48,6 +48,10 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
 
     const [loadingLedger, setLoadingLedger] = useState<boolean>(false);
     const [records, setRecords] = useState<SuicideAttempterReferral[]>([]);
+    const recordsRef = useRef<SuicideAttempterReferral[]>([]);
+    useEffect(() => {
+        recordsRef.current = records;
+    }, [records]);
     const [eligibleUsers, setEligibleUsers] = useState<Array<{ name: string; team: string }>>([]);
     const [regions, setRegions] = useState<string[]>([]);
     const [suicideAccessScope, setSuicideAccessScope] = useState<SuicideAccessScope>('suicide_team');
@@ -101,6 +105,7 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
     const handleLockSession = useCallback((reason?: string) => {
         safeSessionStorage.removeItem(sessionStorageKeyForToken(token));
         setShareSessionToken(null);
+        recordsRef.current = [];
         setRecords([]);
         setPassword('');
         if (reason) setAuthError(reason);
@@ -111,11 +116,11 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
             if (!silent) setLoadingLedger(true);
             try {
                 const res = await apiClient.getSuicideShareBootstrap(token, sid);
-                setRecords(
-                    [...(res.records || [])]
-                        .map((r) => migrateLegacySuicidePicFields(r))
-                        .sort((a, b) => new Date(b.receiptDate || 0).getTime() - new Date(a.receiptDate || 0).getTime()),
-                );
+                const sortedRecords = [...(res.records || [])]
+                    .map((r) => migrateLegacySuicidePicFields(r))
+                    .sort((a, b) => new Date(b.receiptDate || 0).getTime() - new Date(a.receiptDate || 0).getTime());
+                recordsRef.current = sortedRecords;
+                setRecords(sortedRecords);
                 setEligibleUsers(res.eligibleUsers || []);
                 setRegions(res.regions || []);
                 setSuicideAccessScope(res.suicideAccessScope || 'suicide_team');
@@ -184,8 +189,8 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
                 Boolean(item.sn && item.sn.toLowerCase().includes(needle)) ||
                 item.uid.toLowerCase().includes(needle) ||
                 Boolean(item.pic && item.pic.toLowerCase().includes(needle)) ||
-                Boolean(item.requesterInfo && item.requesterInfo.toLowerCase().includes(needle)) ||
-                Boolean(item.remarks && item.remarks.toLowerCase().includes(needle));
+                (!masked && Boolean(item.requesterInfo && item.requesterInfo.toLowerCase().includes(needle))) ||
+                (!masked && Boolean(item.remarks && item.remarks.toLowerCase().includes(needle)));
             const matchesSearch = !needle
                 ? true
                 : masked
@@ -201,8 +206,12 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
         async (uid: string, patch: Partial<SuicideAttempterReferral>): Promise<SuicideAttempterReferral> => {
             if (!shareSessionToken) throw new Error('공유 세션이 없습니다.');
             try {
-                const res = await apiClient.patchSuicideShareRecord(token, shareSessionToken, uid, patch);
-                const saved = res.record;
+                const current = recordsRef.current.find((r) => r.uid === uid);
+                const patchWithVersion: Partial<SuicideAttempterReferral> =
+                    patch.version !== undefined ? patch : { ...patch, version: current?.version ?? 1 };
+                const res = await apiClient.patchSuicideShareRecord(token, shareSessionToken, uid, patchWithVersion);
+                const saved = migrateLegacySuicidePicFields(res.record);
+                recordsRef.current = recordsRef.current.map((r) => (r.uid === uid ? saved : r));
                 setRecords((prev) => prev.map((r) => (r.uid === uid ? saved : r)));
                 return saved;
             } catch (err: any) {
@@ -223,7 +232,8 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
             if (!shareSessionToken) throw new Error('공유 세션이 없습니다.');
             try {
                 const res = await apiClient.createSuicideShareRecord(token, shareSessionToken, newRec);
-                const saved = res.record;
+                const saved = migrateLegacySuicidePicFields(res.record);
+                recordsRef.current = [saved, ...recordsRef.current];
                 setRecords((prev) => [saved, ...prev]);
                 return saved;
             } catch (err: any) {
@@ -244,8 +254,10 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
             if (!shareSessionToken) return null;
             const res = await apiClient.getSuicideShareRecord(token, shareSessionToken, uid);
             if (res?.record) {
-                setRecords((prev) => prev.map((r) => (r.uid === uid ? res.record : r)));
-                return res.record;
+                const full = migrateLegacySuicidePicFields(res.record);
+                recordsRef.current = recordsRef.current.map((r) => (r.uid === uid ? full : r));
+                setRecords((prev) => prev.map((r) => (r.uid === uid ? full : r)));
+                return full;
             }
             return null;
         },
@@ -575,11 +587,15 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
                             onPatchRecord={handlePatchRecord}
                             onCreateRecord={handleCreateRecord}
                             onEnsureFullRecord={handleEnsureFullRecord}
-                            onReplaceLocalRecord={(latest) =>
+                            onReplaceLocalRecord={(latest) => {
+                                const normalized = migrateLegacySuicidePicFields(latest);
+                                recordsRef.current = recordsRef.current.map((r) =>
+                                    r.uid === latest.uid ? normalized : r,
+                                );
                                 setRecords((prev) =>
-                                    prev.map((r) => (r.uid === latest.uid ? migrateLegacySuicidePicFields(latest) : r)),
-                                )
-                            }
+                                    prev.map((r) => (r.uid === latest.uid ? normalized : r)),
+                                );
+                            }}
                             onRefreshRecords={() => loadBootstrap(shareSessionToken, true)}
                             showToast={showToast}
                             isShareMode={true}
