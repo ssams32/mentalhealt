@@ -5,8 +5,11 @@ import {
     maskDestroyedSuicideRecordForExport,
     migrateLegacySuicidePicFields,
     normalizeSuicideAccessScope,
+    resolveSuicideDisplayCode,
+    shouldMaskDestroyedSuicideRecord,
 } from './suicideAccess.js';
 import {
+    SUICIDE_DEFAULT_HIDDEN_COLUMNS,
     SUICIDE_EXCEL_AGENCIES,
     SUICIDE_OFFICIAL_EXCEL_COLUMNS,
     SUICIDE_EXCEL_DEFAULT_REGIONS,
@@ -22,7 +25,9 @@ import {
     deriveMonthFromDate,
     deriveYearFromDate,
     formatSuicideNotesForExcel,
+    getExcelCellDisplayValue,
     getTodayKstDateString,
+    resolveVisibleSuicideColumns,
     toExcelGenderDisplay,
     toExcelInfoTargetDisplay,
     toExcelInterventionDisplay,
@@ -270,7 +275,7 @@ export function buildSuicideExcelBuffer({
         const monthVal = deriveMonthFromDate(rec.receiptDate || rec.privacyAcquisitionDate);
 
         setCell(r, 0, { t: 'n', f: 'ROW()-2', v: idx + 1, s: STYLE_LEDGER_CELL });
-        setCell(r, 1, { t: 's', v: sanitizeExcelString(rec.sn || rec.uid || ''), s: STYLE_LEDGER_CELL });
+        setCell(r, 1, { t: 's', v: sanitizeExcelString(resolveSuicideDisplayCode(rec)), s: STYLE_LEDGER_CELL });
         setCell(r, 2, { t: 's', v: sanitizeExcelString(rec.requestAgency || ''), s: STYLE_LEDGER_CELL });
         setCell(r, 3, { t: 's', v: sanitizeExcelString(rec.privacyAcquisitionDate || ''), s: STYLE_LEDGER_CELL });
         setCell(r, 4, { t: 's', v: sanitizeExcelString(rec.receiptDate || ''), s: STYLE_LEDGER_CELL });
@@ -804,4 +809,99 @@ export function buildSuicideExcelBuffer({
     }
 
     return injectWorksheetFreezeAndValidations(new Uint8Array(rawArrayBuf), validations);
+}
+
+export function buildSuicideSelectedColumnsExcelBuffer({
+    records = [],
+    year = '2026',
+    hiddenColumns = SUICIDE_DEFAULT_HIDDEN_COLUMNS,
+    anonymizeDestroyed = false,
+    includeNotes = false,
+    referenceDate = getTodayKstDateString(),
+} = {}) {
+    const safeYear = String(year || '2026').trim() || '2026';
+    const sheetName = `${safeYear}년 자살시도자 선택열`;
+    const visibleCols = resolveVisibleSuicideColumns(hiddenColumns);
+    const normalizedRecords = (Array.isArray(records) ? records : [])
+        .filter((r) => r && typeof r === 'object')
+        .map((r) => migrateLegacySuicidePicFields(r));
+
+    const exportCols = [
+        ...visibleCols.map((c) => ({ key: c.key, label: c.label, widthCh: c.widthCh })),
+        ...(includeNotes ? [{ key: '__notes__', label: '상담 메모', widthCh: 44 }] : []),
+    ];
+
+    const ws = {};
+    const merges = [];
+    const setCell = (r, c, cellObj) => {
+        ws[cellAddr(r, c)] = cellObj;
+    };
+
+    const totalColCount = Math.max(1, exportCols.length);
+    setCell(0, 0, {
+        t: 's',
+        v: `${safeYear}년 자살시도자 의뢰대장 (선택 열 출력 · ${normalizedRecords.length}건)`,
+        s: STYLE_TITLE,
+    });
+    for (let c = 1; c < totalColCount; c++) {
+        setCell(0, c, { t: 's', v: '', s: STYLE_TITLE });
+    }
+    if (totalColCount > 1) {
+        merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: totalColCount - 1 } });
+    }
+
+    exportCols.forEach((col, cIdx) => {
+        setCell(1, cIdx, { t: 's', v: col.label, s: STYLE_LEDGER_HEADER });
+    });
+
+    normalizedRecords.forEach((rawRecord, rowIdx) => {
+        const r = rowIdx + 2;
+        const isMasked = shouldMaskDestroyedSuicideRecord(rawRecord, anonymizeDestroyed);
+        const effectiveRec = maskDestroyedSuicideRecordForExport(rawRecord, anonymizeDestroyed);
+        exportCols.forEach((col, cIdx) => {
+            if (col.key === '__notes__') {
+                const memoText = formatSuicideNotesForExcel(rawRecord, anonymizeDestroyed);
+                setCell(r, cIdx, {
+                    t: 's',
+                    v: sanitizeExcelString(memoText),
+                    s: STYLE_NOTE_CELL,
+                });
+                return;
+            }
+            if (isMasked && col.key === 'name') {
+                setCell(r, cIdx, { t: 's', v: '', s: STYLE_LEDGER_CELL });
+                return;
+            }
+            const rawVal = getExcelCellDisplayValue(
+                effectiveRec,
+                col.key,
+                rowIdx,
+                anonymizeDestroyed,
+                referenceDate,
+            );
+            const cellStyle =
+                col.key === 'remarks' ||
+                col.key === 'requesterInfo' ||
+                col.key === 'absenceIntervention' ||
+                col.key === 'disposalProof'
+                    ? STYLE_NOTE_CELL
+                    : STYLE_LEDGER_CELL;
+            if ((col.key === 'age' || col.key === 'month') && rawVal !== '' && Number.isFinite(Number(rawVal))) {
+                setCell(r, cIdx, { t: 'n', v: Number(rawVal), s: STYLE_LEDGER_CELL });
+            } else {
+                setCell(r, cIdx, { t: 's', v: sanitizeExcelString(rawVal), s: cellStyle });
+            }
+        });
+    });
+
+    const lastRow0 = Math.max(1, normalizedRecords.length + 1);
+    ws['!ref'] = `A1:${colLetter(totalColCount - 1)}${lastRow0 + 1}`;
+    ws['!merges'] = merges;
+    ws['!cols'] = exportCols.map((c) => ({ wch: c.widthCh }));
+    ws['!rows'] = [{ hpt: 28 }, { hpt: 26 }];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    const rawArrayBuf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    return injectWorksheetFreezeAndValidations(new Uint8Array(rawArrayBuf), []);
 }

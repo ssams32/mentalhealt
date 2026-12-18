@@ -1,8 +1,9 @@
 
 import { User, Referral, SuicideAttempterReferral, PageConfig, Team, Staff, SuicideCategory, SuicideRiskLevel, SuicideLinkagePath } from './types';
 import { REFERRAL_PATH_OPTIONS } from './shared/referralDomain';
+import { SUICIDE_DISPOSAL_PROOF_OPTIONS } from './shared/suicideAccess';
 
-export { REFERRAL_PATH_OPTIONS };
+export { REFERRAL_PATH_OPTIONS, SUICIDE_DISPOSAL_PROOF_OPTIONS };
 
 export const initialUsers: User[] = [];
 
@@ -141,5 +142,7 @@ export const SA_EXCEL_HEADERS: Record<keyof Omit<SuicideAttempterReferral, 'deta
     interventionStatus: '개입현황', registrationStatus: '등록여부',
     team: '담당팀', assignee: '담당자', notes: '최근 노트', attachments: '첨부파일 수',
     phoneNumber: '전화번호', address: '주소', privacyAcquisitionDate: '개인정보동의일', nextContactDate: '다음 연락일', closedDate: '종결일자',
+    absenceStartDate: '부재시작일', absenceTargetCount: '부재목표회차', absenceCompletedCount: '부재완료회차', absencePeriodDays: '부재기간일수',
+    disposalProofMethods: '파기증빙수단', disposalProofOther: '파기증빙기타',
     suicideRiskLevel: '자살위험도', suicideLinkagePath: '자살연계경로'
 };

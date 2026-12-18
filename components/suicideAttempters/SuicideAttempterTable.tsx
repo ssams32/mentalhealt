@@ -10,10 +10,13 @@ import * as orgConfig from '../../services/orgConfig';
 import { buildNextSuicideAttempterNotes, resolveNoteSyncStatus } from '../../utils/suicideAttempterNoteDraft';
 import { isSummarySuicideReferral } from '../../utils/clientIdentity';
 import {
+    computeSuicideAbsenceStatus,
     filterSuicideAssigneeUsers,
+    formatSuicideDisposalProof,
     migrateLegacySuicidePicFields,
     normalizeAnonymizeDestroyedSuicide,
     normalizeSuicideAccessScope,
+    resolveSuicideDisplayCode,
     shouldMaskDestroyedSuicideRecord,
     SuicideAccessScope,
 } from '../../shared/suicideAccess';
@@ -39,6 +42,7 @@ interface SuicideAttempterTableProps {
     onTransferToReferral?: (sa: SuicideAttempterReferral) => void;
     onEnsureFullRecord?: (uid: string) => Promise<SuicideAttempterReferral | null>;
     isFullscreen?: boolean;
+    hiddenColumns?: readonly string[];
 }
 
 const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo(({
@@ -57,6 +61,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     onTransferToReferral,
     onEnsureFullRecord,
     isFullscreen = false,
+    hiddenColumns = ['requestAgency', 'requesterInfo'],
 }) => {
     const rawOrgCfg = typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig() : undefined;
     const effectiveScope = normalizeSuicideAccessScope(suicideAccessScope ?? rawOrgCfg?.suicideAccessScope);
@@ -238,10 +243,18 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                 const isSelected = selectedIds.has(item.uid);
                 const isDuplicate = duplicates.has(item.uid);
                 const isMasked = shouldMaskDestroyedSuicideRecord(item, effectiveAnonymize);
+                const displayCode = resolveSuicideDisplayCode(item);
+                const showRequestAgency = !hiddenColumns.includes('requestAgency');
+                const showRequesterInfo = !hiddenColumns.includes('requesterInfo');
+                const showPic = !hiddenColumns.includes('pic');
                 const agencyMetaParts = [
-                    item.requesterInfo ? item.requesterInfo : '',
-                    item.pic ? `PIC ${item.pic}` : '',
+                    showRequestAgency && item.requestAgency ? item.requestAgency : '',
+                    showRequesterInfo && item.requesterInfo ? item.requesterInfo : '',
+                    showPic && item.pic ? `PIC ${item.pic}` : '',
                 ].filter(Boolean);
+                const absenceStatus = computeSuicideAbsenceStatus(item);
+                const disposalProofText = formatSuicideDisposalProof(item);
+                const trimmedRegion = String(item.region ?? '').trim();
 
                 return (
                     <div
@@ -260,15 +273,15 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                             <div className="w-[240px] px-5 flex flex-col justify-center gap-1 shrink-0">
                                 <div className="flex flex-col gap-0.5">
                                     <div className="flex items-center gap-1.5 h-5">
-                                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-tight shrink-0">SN:</span>
+                                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-tight shrink-0">고유번호:</span>
                                         <input
                                             type="text"
-                                            value={item.sn ?? ''}
+                                            value={String(item.sn ?? '').trim() ? (item.sn ?? '') : (item.uid ?? '')}
                                             placeholder={item.uid}
                                             onChange={(e) => { e.stopPropagation(); handleFieldChange(item.uid, 'sn', e.target.value); }}
-                                            className="w-20 h-5 bg-transparent border-none rounded text-[10px] font-bold text-slate-400 focus:ring-1 focus:ring-indigo-400 focus:bg-white transition-all uppercase px-1 -ml-1 cursor-text"
+                                            className="w-24 h-5 bg-transparent border-none rounded text-[10px] font-bold text-slate-500 focus:ring-1 focus:ring-indigo-400 focus:bg-white transition-all uppercase px-1 -ml-1 cursor-text"
                                             onClick={(e) => e.stopPropagation()}
-                                            title="연번 수정"
+                                            title="고유번호 수정 (비우면 의뢰번호 표시)"
                                         />
                                     </div>
                                     {isMasked ? (
@@ -277,7 +290,7 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                                 data-testid="destroyed-card-sn"
                                                 className="text-[15px] font-extrabold tracking-tight text-slate-600 truncate"
                                             >
-                                                {item.sn || item.uid}
+                                                {displayCode}
                                             </h3>
                                             <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-lg whitespace-nowrap">
                                                 익명 처리됨
@@ -303,18 +316,45 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                         <span>{item.phoneNumber || '연락처 미상'}</span>
                                     </div>
                                 )}
-                                <div className="flex items-center gap-2 text-[11px] text-slate-400 font-medium">
-                                    <Building2 size={10} className="text-slate-300" />
-                                    <span className="truncate max-w-[180px]">
-                                        {item.requestAgency || '기관미상'} |{' '}
-                                        {agencyMetaParts.length > 0 ? agencyMetaParts.join(' · ') : '의뢰자·PIC 미기입'}
-                                    </span>
-                                </div>
-                                <div className="flex items-center gap-2 mt-1">
-                                    <div className="text-[10px] text-indigo-600 font-bold flex items-center gap-1 bg-indigo-50 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">
-                                        <MapPin size={9} />
-                                        <span className="whitespace-nowrap">{item.region || '지역미상'}</span>
+                                {agencyMetaParts.length > 0 && (
+                                    <div className="flex items-center gap-2 text-[11px] text-slate-400 font-medium">
+                                        <Building2 size={10} className="text-slate-300" />
+                                        <span className="truncate max-w-[180px]">
+                                            {agencyMetaParts.join(' · ')}
+                                        </span>
                                     </div>
+                                )}
+                                {absenceStatus.hasAbsenceTracking && (
+                                    <div
+                                        data-testid={`card-absence-badge-${item.uid}`}
+                                        className={`text-[10px] font-bold px-2 py-0.5 rounded w-fit truncate max-w-[200px] ${
+                                            absenceStatus.status === 'completed'
+                                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                : absenceStatus.status === 'overdue'
+                                                  ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                                  : 'bg-amber-50 text-amber-700 border border-amber-200'
+                                        }`}
+                                        title={absenceStatus.summaryText}
+                                    >
+                                        부재개입 {absenceStatus.summaryText}
+                                    </div>
+                                )}
+                                {disposalProofText && (
+                                    <div
+                                        data-testid={`card-disposal-proof-${item.uid}`}
+                                        className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600 w-fit truncate max-w-[200px]"
+                                        title={`파기 증빙: ${disposalProofText}`}
+                                    >
+                                        증빙: {disposalProofText}
+                                    </div>
+                                )}
+                                <div className="flex items-center gap-2 mt-1">
+                                    {trimmedRegion && (
+                                        <div className="text-[10px] text-indigo-600 font-bold flex items-center gap-1 bg-indigo-50 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">
+                                            <MapPin size={9} />
+                                            <span className="whitespace-nowrap">{trimmedRegion}</span>
+                                        </div>
+                                    )}
                                     <button
                                         onClick={(e) => {
                                             e.stopPropagation();
@@ -325,14 +365,11 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                     >
                                         상세보기
                                     </button>
-
                                 </div>
                             </div>
 
-                            {/* 2. 2x3 HYPER-CONTROL MATRIX (MIDDLE) - V15.0 Expanded */}
                             <div className="w-[420px] flex items-center px-4 border-l border-slate-50 shrink-0">
                                 <div className="grid grid-cols-3 grid-rows-2 gap-1.5 w-full">
-                                    {/* Row 1 */}
                                     <select
                                         value={item.processingStatus}
                                         onChange={(e) => { e.stopPropagation(); handleFieldChange(item.uid, 'processingStatus', e.target.value); }}
@@ -513,8 +550,6 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                     );
                                 })()}
                             </div>
-
-                            {/* Removed Old Centered Ghost History Snippet (V14.0 Moving to Left Panel) */}
                         </div>
 
                         {onTransferToReferral && !isMasked && (

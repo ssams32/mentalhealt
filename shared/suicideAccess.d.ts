@@ -95,3 +95,36 @@ export function applyAutomaticSuicideClosedDate<T extends Record<string, any> | 
     nextRecord: T,
     todayYmd?: string,
 ): T;
+
+export function resolveSuicideDisplayCode(record: Record<string, any> | null | undefined): string;
+
+export const SUICIDE_DISPOSAL_PROOF_OPTIONS: readonly string[];
+
+export function normalizeSuicideDisposalProofMethods(rawValue: unknown): string[];
+
+export function formatSuicideDisposalProof(record: Record<string, any> | null | undefined): string;
+
+export const SUICIDE_DEFAULT_ABSENCE_TARGET_COUNT: number;
+export const SUICIDE_DEFAULT_ABSENCE_PERIOD_DAYS: number;
+
+export type SuicideAbsenceTrackingState = 'none' | 'active' | 'completed' | 'overdue';
+
+export interface SuicideAbsenceStatusResult {
+    hasAbsenceTracking: boolean;
+    startDate: string;
+    targetCount: number;
+    completedCount: number;
+    periodDays: number;
+    progressText: string;
+    elapsedDays: number | null;
+    remainingDays: number | null;
+    dDayText: string;
+    status: SuicideAbsenceTrackingState;
+    statusLabel: '' | '진행중' | '완료' | '기간 지남';
+    summaryText: string;
+}
+
+export function computeSuicideAbsenceStatus(
+    record: Record<string, any> | null | undefined,
+    referenceDate?: string | Date,
+): SuicideAbsenceStatusResult;

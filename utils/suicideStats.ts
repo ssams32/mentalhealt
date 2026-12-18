@@ -1,6 +1,8 @@
 import type { Referral, SuicideAttempterReferral } from '../types';
+import { getClientCompositeKey } from './clientIdentity';
 import {
     isActiveStaffRecord,
+    isSuicidePreventionTeam,
     isSuicideStatsTeamMember,
     type SuicideAccessCandidate,
 } from '../shared/suicideAccess';
@@ -414,15 +416,6 @@ export function classifyManagedRegistrationBucket(
     return 'unregistered';
 }
 
-export function isNewSuicideRegistration(
-    record: Pick<Partial<SuicideAttempterReferral>, 'registrationStatus' | 'processingStatus'> | null | undefined,
-): boolean {
-    if (!record) return false;
-    const reg = String(record.registrationStatus ?? '').trim();
-    const proc = String(record.processingStatus ?? '').trim();
-    return reg === '등록' && proc !== '개인정보파기';
-}
-
 export function isSuicideDesignatedReferral(
     referral: Pick<Partial<Referral>, 'suicideCategory'> | null | undefined,
 ): boolean {
@@ -432,6 +425,13 @@ export function isSuicideDesignatedReferral(
         referral.suicideCategory === '유족' ||
         referral.suicideCategory === '고위험군'
     );
+}
+
+export function isSuicideTargetReferral(
+    referral: Pick<Partial<Referral>, 'team' | 'suicideCategory'> | null | undefined,
+): boolean {
+    if (!referral) return false;
+    return isSuicidePreventionTeam(referral.team) || isSuicideDesignatedReferral(referral);
 }
 
 export function isReferralServiceRegistered(
@@ -483,22 +483,18 @@ function deduplicateReferralsForStats(referrals: readonly Partial<Referral>[]): 
 
     const winnerByComposite = new Map<string, number>();
     idDeduped.forEach((record, index) => {
-        const name = String(record.name ?? '').replace(/\s+/g, '');
-        const age = parseFallbackNumericAge(record.age);
-        const phone = String(record.phone ?? '').replace(/[^0-9]/g, '');
+        const clientKey = getClientCompositeKey(record);
         const date = parseYmdDate(record.requestDate)?.formatted || '';
-        if (!name || age === null || !phone || !date) return;
-        const compositeKey = `${name}|${age}|${phone}|${date}`;
+        if (!clientKey || !date) return;
+        const compositeKey = `${clientKey}|${date}`;
         winnerByComposite.set(compositeKey, index);
     });
 
     return idDeduped.filter((record, index) => {
-        const name = String(record.name ?? '').replace(/\s+/g, '');
-        const age = parseFallbackNumericAge(record.age);
-        const phone = String(record.phone ?? '').replace(/[^0-9]/g, '');
+        const clientKey = getClientCompositeKey(record);
         const date = parseYmdDate(record.requestDate)?.formatted || '';
-        if (!name || age === null || !phone || !date) return true;
-        const compositeKey = `${name}|${age}|${phone}|${date}`;
+        if (!clientKey || !date) return true;
+        const compositeKey = `${clientKey}|${date}`;
         return winnerByComposite.get(compositeKey) === index;
     });
 }
@@ -524,7 +520,7 @@ export function resolveAvailableSuicideStatsYears(input: {
         }
     }
     for (const ref of input.referrals || []) {
-        if (!isSuicideDesignatedReferral(ref)) continue;
+        if (!isSuicideTargetReferral(ref)) continue;
         const parsed = parseYmdDate(ref.requestDate);
         if (parsed) {
             years.add(String(parsed.year));
@@ -583,9 +579,6 @@ export function computeSuicideDashboardStats(input: ComputeSuicideDashboardStats
         bereaved: { numerator: 0, denominator: 0 },
         unknown: { numerator: 0, denominator: 0 },
     };
-
-    const newRegMonthly = Array.from({ length: 12 }, () => 0);
-    let newRegTotal = 0;
 
     const elderlyLedgerMonthly = Array.from({ length: 12 }, () => 0);
     let elderlyLedgerCount = 0;
@@ -659,11 +652,6 @@ export function computeSuicideDashboardStats(input: ComputeSuicideDashboardStats
                 retentionCounts.total.numerator += 1;
                 retentionCounts[targetKey].numerator += 1;
             }
-        }
-
-        if (isNewSuicideRegistration(record)) {
-            newRegMonthly[monthIndex] += 1;
-            newRegTotal += 1;
         }
 
         const isDestroyedMasked = anonymizeDestroyed && proc === '개인정보파기';
@@ -806,6 +794,10 @@ export function computeSuicideDashboardStats(input: ComputeSuicideDashboardStats
               : 12;
     const snapshotSummary = monthlySummaries[Math.max(0, Math.min(11, snapshotMonth - 1))];
 
+    const newRegMonthly = Array.from({ length: 12 }, () => 0);
+    let newRegTotal = 0;
+    const earliestNewRegByPerson = new Map<string, ParsedYmdDate>();
+
     const dischargedMonthly = Array.from({ length: 12 }, () => 0);
     let dischargedTotal = 0;
     let dischargedAttempterCount = 0;
@@ -813,17 +805,32 @@ export function computeSuicideDashboardStats(input: ComputeSuicideDashboardStats
 
     let highRiskDenominator = 0;
     let highRiskNumerator = 0;
+    const highRiskRegisteredByPerson = new Map<string, boolean>();
 
     const elderlyReferralMonthly = Array.from({ length: 12 }, () => 0);
     let elderlyReferralCount = 0;
 
     for (const referral of safeReferrals) {
-        if (!isSuicideDesignatedReferral(referral)) continue;
+        if (!isSuicideTargetReferral(referral)) continue;
         const reqDate = parseYmdDate(referral.requestDate);
         if (!reqDate || String(reqDate.year) !== resolvedYear) continue;
         const monthIndex = reqDate.month - 1;
+        const personKey = getClientCompositeKey(referral);
+        const serviceRegistered = isReferralServiceRegistered(referral);
 
-        if (referral.suicideLinkagePath === '병원 퇴원') {
+        if (serviceRegistered) {
+            if (personKey) {
+                const existingEarliest = earliestNewRegByPerson.get(personKey);
+                if (!existingEarliest || reqDate.formatted < existingEarliest.formatted) {
+                    earliestNewRegByPerson.set(personKey, reqDate);
+                }
+            } else {
+                newRegMonthly[monthIndex] += 1;
+                newRegTotal += 1;
+            }
+        }
+
+        if (isSuicideDesignatedReferral(referral) && referral.suicideLinkagePath === '병원 퇴원') {
             dischargedMonthly[monthIndex] += 1;
             dischargedTotal += 1;
             if (referral.suicideCategory === '시도자') {
@@ -834,9 +841,14 @@ export function computeSuicideDashboardStats(input: ComputeSuicideDashboardStats
         }
 
         if (referral.suicideRiskLevel === '고') {
-            highRiskDenominator += 1;
-            if (isReferralServiceRegistered(referral)) {
-                highRiskNumerator += 1;
+            if (personKey) {
+                const prevRegistered = highRiskRegisteredByPerson.get(personKey) ?? false;
+                highRiskRegisteredByPerson.set(personKey, prevRegistered || serviceRegistered);
+            } else {
+                highRiskDenominator += 1;
+                if (serviceRegistered) {
+                    highRiskNumerator += 1;
+                }
             }
         }
 
@@ -844,6 +856,18 @@ export function computeSuicideDashboardStats(input: ComputeSuicideDashboardStats
         if (ageAtRequest !== null && ageAtRequest >= 65) {
             elderlyReferralMonthly[monthIndex] += 1;
             elderlyReferralCount += 1;
+        }
+    }
+
+    for (const earliestDate of earliestNewRegByPerson.values()) {
+        newRegMonthly[earliestDate.month - 1] += 1;
+        newRegTotal += 1;
+    }
+
+    for (const isRegistered of highRiskRegisteredByPerson.values()) {
+        highRiskDenominator += 1;
+        if (isRegistered) {
+            highRiskNumerator += 1;
         }
     }
 

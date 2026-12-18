@@ -23,13 +23,17 @@ import {
     Maximize2,
     Minimize2,
     RefreshCw,
+    Clock,
 } from 'lucide-react';
 import { INFO_TARGET_OPTIONS, PROCESSING_STATUS_OPTIONS } from '../../constants';
 import { getOrgConfig, getRegions, getTeams } from '../../services/orgConfig';
+import { safeLocalStorage } from '../../utils/safeLocalStorage';
 import {
+    computeSuicideAbsenceStatus,
     migrateLegacySuicidePicFields,
     normalizeAnonymizeDestroyedSuicide,
     normalizeSuicideAccessScope,
+    resolveSuicideDisplayCode,
     shouldMaskDestroyedSuicideRecord,
 } from '../../shared/suicideAccess';
 import {
@@ -40,13 +44,20 @@ import {
 import {
     SUICIDE_AGE_FILTER_LABELS,
     SUICIDE_EMPTY_FILTER_LABEL,
+    SUICIDE_HIDDEN_COLUMNS_STORAGE_KEY,
     classifySuicideAgeBand,
     computeConsentSummary,
     deriveYearMonthFromDate,
+    normalizeSuicideHiddenColumns,
+    parseStoredSuicideHiddenColumns,
     resolveAvailableSuicideYears,
     resolveSuicideGridEscapeAction,
+    type SuicideExcelColumnKey,
 } from '../../shared/suicideExcelDomain';
-import { downloadSuicideExcelWorkbook } from '../../utils/suicideExcelDownload';
+import {
+    downloadSuicideExcelWorkbook,
+    downloadSuicideSelectedColumnsExcel,
+} from '../../utils/suicideExcelDownload';
 import _ from 'lodash';
 
 export type SuicideLedgerViewMode = 'excel' | 'stats' | 'cards';
@@ -138,7 +149,17 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
     const [regionFilter, setRegionFilter] = useState('all');
     const [assigneeFilter, setAssigneeFilter] = useState('all');
     const [processingStatusFilter, setProcessingStatusFilter] = useState('all');
+    const [absenceFilter, setAbsenceFilter] = useState<'all' | 'tracking' | 'active' | 'overdue' | 'completed'>('all');
     const [showFilters, setShowFilters] = useState(false);
+    const [hiddenColumns, setHiddenColumns] = useState<SuicideExcelColumnKey[]>(() =>
+        parseStoredSuicideHiddenColumns(safeLocalStorage.getItem(SUICIDE_HIDDEN_COLUMNS_STORAGE_KEY)),
+    );
+
+    const handleChangeHiddenColumns = useCallback((nextHidden: SuicideExcelColumnKey[]) => {
+        const normalized = normalizeSuicideHiddenColumns(nextHidden);
+        setHiddenColumns(normalized);
+        safeLocalStorage.setItem(SUICIDE_HIDDEN_COLUMNS_STORAGE_KEY, JSON.stringify(normalized));
+    }, []);
 
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
     const [modalInitialData, setModalInitialData] = useState<
@@ -364,6 +385,12 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                           : itemYearMonth === yearMonthFilter;
                 const itemAgeBand = classifySuicideAgeBand(item, anonymizeDestroyed).label;
                 const matchesAgeBand = ageBandFilter === 'all' || itemAgeBand === ageBandFilter;
+                let matchesAbsence = true;
+                if (absenceFilter !== 'all') {
+                    const abs = computeSuicideAbsenceStatus(item);
+                    if (absenceFilter === 'tracking') matchesAbsence = abs.hasAbsenceTracking;
+                    else matchesAbsence = abs.status === absenceFilter;
+                }
                 return (
                     matchesSearch &&
                     matchesAgency &&
@@ -373,7 +400,8 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     matchesStatus &&
                     matchesDate &&
                     matchesYearMonth &&
-                    matchesAgeBand
+                    matchesAgeBand &&
+                    matchesAbsence
                 );
             })
             .sort((a, b) => new Date(b.receiptDate).getTime() - new Date(a.receiptDate).getTime());
@@ -385,12 +413,18 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
         regionFilter,
         assigneeFilter,
         processingStatusFilter,
+        absenceFilter,
         startDate,
         endDate,
         yearMonthFilter,
         ageBandFilter,
         anonymizeDestroyed,
     ]);
+
+    const absenceTrackingCount = useMemo(
+        () => normalizedAllReferrals.filter((r) => computeSuicideAbsenceStatus(r).hasAbsenceTracking).length,
+        [normalizedAllReferrals],
+    );
 
     const consentSummary = useMemo(() => computeConsentSummary(filteredReferrals), [filteredReferrals]);
 
@@ -620,6 +654,37 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
         showToast,
     ]);
 
+    const handleExportSelectedExcel = useCallback(() => {
+        const exportYear = selectedStatsYear || availableYears[0] || '2026';
+        downloadSuicideSelectedColumnsExcel({
+            records: filteredReferrals,
+            year: exportYear,
+            hiddenColumns,
+            anonymizeDestroyed,
+            includeNotes: includeNotesInExcel,
+        });
+        showToast(
+            `${exportYear}년 자살시도자 대장 선택 열 엑셀(${filteredReferrals.length}건)을 내려받았습니다.`,
+        );
+        if (apiClient.isAvailable() && typeof apiClient.logActivity === 'function') {
+            apiClient
+                .logActivity(
+                    '자살시도자',
+                    '선택 열 엑셀 다운로드',
+                    `${exportYear}년 선택 열 출력 (${filteredReferrals.length}건${includeNotesInExcel ? ', 메모 포함' : ''})`,
+                )
+                .catch(() => {});
+        }
+    }, [
+        selectedStatsYear,
+        availableYears,
+        filteredReferrals,
+        hiddenColumns,
+        anonymizeDestroyed,
+        includeNotesInExcel,
+        showToast,
+    ]);
+
     const dockedStatsElement = (
         <SuicideMonthlyStatsTab
             variant="docked"
@@ -649,7 +714,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                       : showFilters
                         ? 'grid'
                         : 'hidden'
-            } grid-cols-2 md:grid-cols-3 lg:grid-cols-9 gap-2 p-2.5 bg-white rounded-lg border border-[#C8D0DC]`}
+            } grid-cols-2 md:grid-cols-3 lg:grid-cols-10 gap-2 p-2.5 bg-white rounded-lg border border-[#C8D0DC]`}
         >
             <div className="flex flex-col gap-1 col-span-2 md:col-span-1">
                 <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">대상자 검색</label>
@@ -799,6 +864,23 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     ))}
                 </select>
             </div>
+
+            <div className="flex flex-col gap-1 col-span-1">
+                <label className="text-[11px] font-bold text-[#5A6577] ml-0.5">부재 개입</label>
+                <select
+                    aria-label="부재 개입 필터"
+                    data-testid="detail-filter-absence"
+                    value={absenceFilter}
+                    onChange={(e) => setAbsenceFilter(e.target.value as any)}
+                    className="w-full bg-[#F7F8FA] border border-[#C8D0DC] text-[#182230] text-xs font-semibold rounded-md px-2 py-1.5 outline-none"
+                >
+                    <option value="all">전체 대상</option>
+                    <option value="tracking">부재 개입 전체</option>
+                    <option value="active">개입 진행중</option>
+                    <option value="overdue">개입 기간 지남</option>
+                    <option value="completed">개입 회차 완료</option>
+                </select>
+            </div>
         </div>
     );
 
@@ -851,12 +933,23 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                 </label>
                 <button
                     type="button"
+                    data-testid="suicide-selected-excel-export-btn"
+                    onClick={handleExportSelectedExcel}
+                    title="표에서 켠 열(의뢰기관·의뢰자 정보 숨김/표시 선택 반영)만 엑셀로 내려받습니다"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#F7F8FA] text-xs font-bold text-[#14533E] border-r border-[#E5E9F0] transition-colors"
+                >
+                    <Download size={14} />
+                    <span>선택 열 내려받기</span>
+                </button>
+                <button
+                    type="button"
                     data-testid="suicide-excel-export-btn"
                     onClick={handleExportOfficialExcel}
+                    title="공식 제12조 2 양식(A~R 고정 열 + 월별 통계 수식) 그대로 내려받습니다"
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#F7F8FA] text-xs font-bold text-[#182230] transition-colors"
                 >
                     <Download size={14} />
-                    <span>엑셀 양식 내려받기</span>
+                    <span>공식 양식 내려받기</span>
                 </button>
             </div>
 
@@ -990,6 +1083,33 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                             {viewMode !== 'stats' && (
                                 <button
                                     type="button"
+                                    data-testid="quick-absence-filter-btn"
+                                    aria-pressed={absenceFilter !== 'all'}
+                                    onClick={() =>
+                                        setAbsenceFilter((prev) => (prev === 'all' ? 'tracking' : 'all'))
+                                    }
+                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-xs transition-colors border ${
+                                        absenceFilter !== 'all'
+                                            ? 'bg-[#1D5C4B] text-white border-[#1D5C4B]'
+                                            : 'bg-white text-[#182230] border-[#C8D0DC] hover:bg-[#F7F8FA]'
+                                    }`}
+                                >
+                                    <Clock size={13} />
+                                    <span>부재 개입 대상</span>
+                                    <span
+                                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                                            absenceFilter !== 'all'
+                                                ? 'bg-white text-[#14533E]'
+                                                : 'bg-[#E7F4EE] text-[#14533E]'
+                                        }`}
+                                    >
+                                        {absenceTrackingCount}
+                                    </span>
+                                </button>
+                            )}
+                            {viewMode !== 'stats' && (
+                                <button
+                                    type="button"
                                     onClick={() => setShowFilters(!showFilters)}
                                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-xs transition-colors border ${
                                         showFilters
@@ -1065,6 +1185,9 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                             consentRate: consentSummary.rate,
                         }}
                         onExportExcel={handleExportOfficialExcel}
+                        onExportSelectedExcel={handleExportSelectedExcel}
+                        hiddenColumns={hiddenColumns}
+                        onChangeHiddenColumns={handleChangeHiddenColumns}
                         onSwitchToStats={() => {
                             setPageFullscreen(false);
                             setViewMode('stats');
@@ -1114,6 +1237,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                             anonymizeDestroyed={anonymizeDestroyed}
                             onTransferToReferral={onTransferToReferral ? handleTransferToReferralResolved : undefined}
                             onEnsureFullRecord={ensureFullSuicideRecord}
+                            hiddenColumns={hiddenColumns}
                         />
                     </div>
 
@@ -1245,6 +1369,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                             onTransferToReferral={onTransferToReferral ? handleTransferToReferralResolved : undefined}
                             onEnsureFullRecord={ensureFullSuicideRecord}
                             isFullscreen={true}
+                            hiddenColumns={hiddenColumns}
                         />
                     </div>
                 </div>
@@ -1324,7 +1449,7 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     folderType="suicideAttempter"
                     referralName={
                         shouldMaskDestroyedSuicideRecord(selectedReferralForAttachment, anonymizeDestroyed)
-                            ? selectedReferralForAttachment.sn || selectedReferralForAttachment.uid
+                            ? resolveSuicideDisplayCode(selectedReferralForAttachment)
                             : selectedReferralForAttachment.name
                     }
                 />

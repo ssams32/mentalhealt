@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Lock, Download, Table2, BarChart3, Search, LogOut, ShieldAlert, Loader2 } from 'lucide-react';
 import type { SuicideAttempterReferral } from '../../types';
 import { apiClient } from '../../services/apiClient';
-import { safeSessionStorage } from '../../utils/safeLocalStorage';
+import { safeLocalStorage, safeSessionStorage } from '../../utils/safeLocalStorage';
 import {
     migrateLegacySuicidePicFields,
     shouldMaskDestroyedSuicideRecord,
@@ -10,10 +10,17 @@ import {
     type SuicideAccessScope,
 } from '../../shared/suicideAccess';
 import {
+    SUICIDE_HIDDEN_COLUMNS_STORAGE_KEY,
     computeConsentSummary,
+    normalizeSuicideHiddenColumns,
+    parseStoredSuicideHiddenColumns,
     resolveAvailableSuicideYears,
+    type SuicideExcelColumnKey,
 } from '../../shared/suicideExcelDomain';
-import { downloadSuicideExcelWorkbook } from '../../utils/suicideExcelDownload';
+import {
+    downloadSuicideExcelWorkbook,
+    downloadSuicideSelectedColumnsExcel,
+} from '../../utils/suicideExcelDownload';
 import SuicideExcelGrid from './SuicideExcelGrid';
 import SuicideMonthlyStatsTab from './SuicideMonthlyStatsTab';
 import Toast from '../common/Toast';
@@ -54,7 +61,16 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
     const [statusFilter, setStatusFilter] = useState<string>('all');
     const [selectedYear, setSelectedYear] = useState<string>('2026');
     const [includeNotesInExcel, setIncludeNotesInExcel] = useState<boolean>(false);
+    const [hiddenColumns, setHiddenColumns] = useState<SuicideExcelColumnKey[]>(() =>
+        parseStoredSuicideHiddenColumns(safeLocalStorage.getItem(SUICIDE_HIDDEN_COLUMNS_STORAGE_KEY)),
+    );
     const [toastMessage, setToastMessage] = useState<string>('');
+
+    const handleChangeHiddenColumns = useCallback((nextHidden: SuicideExcelColumnKey[]) => {
+        const normalized = normalizeSuicideHiddenColumns(nextHidden);
+        setHiddenColumns(normalized);
+        safeLocalStorage.setItem(SUICIDE_HIDDEN_COLUMNS_STORAGE_KEY, JSON.stringify(normalized));
+    }, []);
 
     const showToast = useCallback((msg: string) => {
         setToastMessage(msg);
@@ -258,6 +274,19 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
         );
     }, [records, selectedYear, regions, eligibleUsers, suicideAccessScope, anonymizeDestroyed, includeNotesInExcel, showToast]);
 
+    const handleDownloadSelectedExcel = useCallback(() => {
+        downloadSuicideSelectedColumnsExcel({
+            records: filteredRecords,
+            year: selectedYear,
+            hiddenColumns,
+            anonymizeDestroyed,
+            includeNotes: includeNotesInExcel,
+        });
+        showToast(
+            `${selectedYear}년 자살시도자 대장 선택 열 엑셀(${filteredRecords.length}건)을 내려받았습니다.`,
+        );
+    }, [filteredRecords, selectedYear, hiddenColumns, anonymizeDestroyed, includeNotesInExcel, showToast]);
+
     if (checkingStatus) {
         return (
             <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
@@ -434,11 +463,19 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
                             </label>
                             <button
                                 type="button"
+                                onClick={handleDownloadSelectedExcel}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#F7F8FA] text-xs font-bold text-[#14533E] border-r border-[#E5E9F0]"
+                            >
+                                <Download size={14} />
+                                <span>선택 열 내려받기</span>
+                            </button>
+                            <button
+                                type="button"
                                 onClick={handleDownloadExcel}
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#F7F8FA] text-xs font-bold text-[#182230]"
                             >
                                 <Download size={14} />
-                                <span>엑셀 양식 내려받기</span>
+                                <span>공식 양식 내려받기</span>
                             </button>
                         </div>
 
@@ -558,6 +595,9 @@ const SuicideSharePage: React.FC<SuicideSharePageProps> = ({ token }) => {
                                 consentRate: consentSummary.rate,
                             }}
                             onExportExcel={handleDownloadExcel}
+                            onExportSelectedExcel={handleDownloadSelectedExcel}
+                            hiddenColumns={hiddenColumns}
+                            onChangeHiddenColumns={handleChangeHiddenColumns}
                             onSwitchToStats={() => {
                                 setIsFullscreen(false);
                                 setActiveView('stats');

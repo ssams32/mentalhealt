@@ -370,6 +370,10 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
             value = Array.isArray(saRow.attachments) && saRow.attachments.length > 0
               ? saRow.attachments.length
               : (saRow.attachmentCount ?? 0);
+          } else if (key === "disposalProofMethods") {
+            value = Array.isArray(saRow.disposalProofMethods)
+              ? saRow.disposalProofMethods.join(", ")
+              : "";
           }
         } else {
           const rRow = row as Referral;

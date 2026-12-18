@@ -1064,7 +1064,7 @@ function App() {
                 .join(' '),
             pic: cleanStr(item.pic),
             assignee: resolvedAssignee,
-            region: cleanStr(item.region) || getRegions()[0],
+            region: cleanStr(item.region),
             processingStatus: '처리중',
             interventionStatus: '일반상담(미등록)',
             registrationStatus: '미등록',

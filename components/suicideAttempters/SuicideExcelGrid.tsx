@@ -24,19 +24,27 @@ import {
     PanelRightOpen,
     Pencil,
     Send,
+    Columns3,
 } from 'lucide-react';
 import type { ReferralNote, SuicideAttempterReferral, User } from '../../types';
 import { isSummarySuicideReferral } from '../../utils/clientIdentity';
 import { todayKST } from '../../utils/date';
 import { safeLocalStorage } from '../../utils/safeLocalStorage';
 import {
+    SUICIDE_DISPOSAL_PROOF_OPTIONS,
+    computeSuicideAbsenceStatus,
     filterSuicideAssigneeUsers,
+    normalizeSuicideDisposalProofMethods,
+    resolveSuicideDisplayCode,
     shouldMaskDestroyedSuicideRecord,
     type SuicideAccessCandidate,
     type SuicideAccessScope,
 } from '../../shared/suicideAccess';
 import {
+    SUICIDE_DEFAULT_HIDDEN_COLUMNS,
     SUICIDE_EXCEL_COLUMNS,
+    SUICIDE_HIDDEN_COLUMNS_STORAGE_KEY,
+    SUICIDE_LOCKED_VISIBLE_COLUMNS,
     SUICIDE_MASKED_NAME_LABEL,
     buildMultiCellPastePatches,
     buildRegionOptionList,
@@ -47,9 +55,12 @@ import {
     getSuicideColumnFilterGroupMeta,
     isCellEditable,
     isSuicideColumnFilterActive,
+    normalizeSuicideHiddenColumns,
     parseExcelCellInputToPatch,
+    parseStoredSuicideHiddenColumns,
     parseTsvClipboard,
     resolveSuicideGridEscapeAction,
+    resolveVisibleSuicideColumns,
     type SuicideColumnFilterMap,
     type SuicideColumnFilterRule,
     type SuicideExcelColumnDef,
@@ -110,6 +121,9 @@ export interface SuicideExcelGridProps {
     hasBlockingModal?: boolean;
     fullscreenMeta?: SuicideExcelFullscreenMeta;
     onExportExcel?: () => void;
+    onExportSelectedExcel?: () => void;
+    hiddenColumns?: SuicideExcelColumnKey[];
+    onChangeHiddenColumns?: (nextHidden: SuicideExcelColumnKey[]) => void;
     onSwitchToStats?: () => void;
     onLockShareSession?: () => void;
     dockedStatsSlot?: React.ReactNode;
@@ -183,6 +197,9 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
     hasBlockingModal = false,
     fullscreenMeta,
     onExportExcel,
+    onExportSelectedExcel,
+    hiddenColumns: controlledHiddenColumns,
+    onChangeHiddenColumns,
     onSwitchToStats,
     onLockShareSession,
     dockedStatsSlot,
@@ -212,6 +229,59 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
     const [openFilterCol, setOpenFilterCol] = useState<SuicideExcelColumnKey | null>(null);
     const [filterPopoverPos, setFilterPopoverPos] = useState<{ top: number; left: number } | null>(null);
     const [lastFocusedColIdx, setLastFocusedColIdx] = useState<number>(0);
+    const [localHiddenColumns, setLocalHiddenColumns] = useState<SuicideExcelColumnKey[]>(() =>
+        parseStoredSuicideHiddenColumns(safeLocalStorage.getItem(SUICIDE_HIDDEN_COLUMNS_STORAGE_KEY)),
+    );
+    const [isColumnPickerOpen, setIsColumnPickerOpen] = useState<boolean>(false);
+    const [columnPickerPos, setColumnPickerPos] = useState<{ top: number; left: number } | null>(null);
+    const [draftProofMethods, setDraftProofMethods] = useState<string[]>([]);
+    const [draftProofOther, setDraftProofOther] = useState<string>('');
+    const [proofPopoverPos, setProofPopoverPos] = useState<{ top: number; left: number } | null>(null);
+
+    const effectiveHiddenColumns = controlledHiddenColumns ?? localHiddenColumns;
+    const visibleColumns = useMemo(
+        () => resolveVisibleSuicideColumns(effectiveHiddenColumns),
+        [effectiveHiddenColumns],
+    );
+
+    const updateHiddenColumns = useCallback(
+        (nextRaw: SuicideExcelColumnKey[]) => {
+            const normalized = normalizeSuicideHiddenColumns(nextRaw);
+            safeLocalStorage.setItem(SUICIDE_HIDDEN_COLUMNS_STORAGE_KEY, JSON.stringify(normalized));
+            if (onChangeHiddenColumns) {
+                onChangeHiddenColumns(normalized);
+            } else {
+                setLocalHiddenColumns(normalized);
+            }
+            setEditingCell(null);
+            setSelectedCell(null);
+        },
+        [onChangeHiddenColumns],
+    );
+
+    const handleToggleColumnVisibility = useCallback(
+        (colKey: SuicideExcelColumnKey) => {
+            if (SUICIDE_LOCKED_VISIBLE_COLUMNS.includes(colKey)) return;
+            const currentSet = new Set(effectiveHiddenColumns);
+            if (currentSet.has(colKey)) {
+                currentSet.delete(colKey);
+            } else {
+                currentSet.add(colKey);
+            }
+            if (openFilterCol === colKey && currentSet.has(colKey)) {
+                setOpenFilterCol(null);
+            }
+            updateHiddenColumns(Array.from(currentSet));
+        },
+        [effectiveHiddenColumns, openFilterCol, updateHiddenColumns],
+    );
+
+    const handleResetColumnVisibility = useCallback(() => {
+        updateHiddenColumns([...SUICIDE_DEFAULT_HIDDEN_COLUMNS]);
+    }, [updateHiddenColumns]);
+
+    const columnPickerRef = useRef<HTMLDivElement | null>(null);
+    const columnPickerBtnRef = useRef<HTMLButtonElement | null>(null);
 
     const gridContainerRef = useRef<HTMLDivElement | null>(null);
     const activeInputRef = useRef<HTMLInputElement | null>(null);
@@ -442,9 +512,14 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
     }, [openFilterCol, updateFilterPopoverPosition]);
 
     useEffect(() => {
-        if (!openFilterCol && !isFullscreen) return;
+        if (!openFilterCol && !isColumnPickerOpen && !isFullscreen) return;
         const handleEscapeKey = (ev: KeyboardEvent) => {
             if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+            if (isColumnPickerOpen) {
+                ev.preventDefault();
+                setIsColumnPickerOpen(false);
+                return;
+            }
             const action = resolveSuicideGridEscapeAction({
                 hasOpenFilter: Boolean(openFilterCol),
                 isEditingCell: Boolean(editingCell),
@@ -464,7 +539,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
         return () => {
             document.removeEventListener('keydown', handleEscapeKey);
         };
-    }, [openFilterCol, isFullscreen, editingCell, conflict, hasBlockingModal, onToggleFullscreen]);
+    }, [openFilterCol, isColumnPickerOpen, isFullscreen, editingCell, conflict, hasBlockingModal, onToggleFullscreen]);
 
     const applyColumnFilterRule = useCallback(
         (colKey: SuicideExcelColumnKey, updater: (prev: SuicideColumnFilterRule) => SuicideColumnFilterRule | null) => {
@@ -508,14 +583,48 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
         return collectSuicideColumnFilterOptions(records, openFilterCol, columnFilters, anonymizeDestroyed);
     }, [openFilterCol, records, columnFilters, anonymizeDestroyed]);
 
+    const updateColumnPickerPosition = useCallback(() => {
+        const btn = columnPickerBtnRef.current;
+        if (!btn || typeof window === 'undefined') return;
+        const rect = btn.getBoundingClientRect();
+        const width = 256;
+        const clampedLeft = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+        setColumnPickerPos({ top: rect.bottom + 6, left: clampedLeft });
+    }, []);
+
+    useEffect(() => {
+        if (!isColumnPickerOpen) return;
+        updateColumnPickerPosition();
+        const handleOutside = (ev: MouseEvent) => {
+            const target = ev.target as Node | null;
+            if (!target) return;
+            if (columnPickerRef.current?.contains(target)) return;
+            if (columnPickerBtnRef.current?.contains(target)) return;
+            setIsColumnPickerOpen(false);
+        };
+        const handleReposition = () => updateColumnPickerPosition();
+        document.addEventListener('mousedown', handleOutside);
+        window.addEventListener('resize', handleReposition);
+        window.addEventListener('scroll', handleReposition, true);
+        return () => {
+            document.removeEventListener('mousedown', handleOutside);
+            window.removeEventListener('resize', handleReposition);
+            window.removeEventListener('scroll', handleReposition, true);
+        };
+    }, [isColumnPickerOpen, updateColumnPickerPosition]);
+
     const startEditing = useCallback(
         (rowIdx: number, colIdx: number, initialOverride?: string) => {
             if (rowIdx < 0 || rowIdx >= visibleRows.length) return;
-            if (colIdx < 0 || colIdx >= SUICIDE_EXCEL_COLUMNS.length) return;
+            if (colIdx < 0 || colIdx >= visibleColumns.length) return;
             const { record, baseIndex } = visibleRows[rowIdx];
-            const col = SUICIDE_EXCEL_COLUMNS[colIdx];
+            const col = visibleColumns[colIdx];
             if (!isCellEditable(record, col.key, anonymizeDestroyed)) {
-                if (shouldMaskDestroyedSuicideRecord(record, anonymizeDestroyed)) {
+                if (col.key === 'disposalProof') {
+                    showToast?.('처리구분이 개인정보파기인 행에서만 파기 증빙자료를 선택할 수 있습니다.');
+                } else if (col.key === 'absenceIntervention') {
+                    onOpenDetailModal?.(record);
+                } else if (shouldMaskDestroyedSuicideRecord(record, anonymizeDestroyed)) {
                     showToast?.('개인정보파기 익명 처리된 항목의 인적사항은 편집할 수 없습니다.');
                 } else if (col.key === 'age') {
                     showToast?.('연령은 생년월일 기준 오늘 만나이로 자동 계산됩니다.');
@@ -529,13 +638,25 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
             setSelectedCell({ row: rowIdx, col: colIdx });
             setEditingCell({ row: rowIdx, col: colIdx });
             setDraftValue(currentVal);
-            if (col.kind === 'select') {
+            if (col.kind === 'multiselect' && col.key === 'disposalProof') {
+                setDraftProofMethods(normalizeSuicideDisposalProofMethods(record.disposalProofMethods));
+                setDraftProofOther(String(record.disposalProofOther ?? ''));
+                const cellEl = cellRefs.current.get(`${rowIdx}:${colIdx}`);
+                if (cellEl && typeof window !== 'undefined') {
+                    const rect = cellEl.getBoundingClientRect();
+                    const width = 240;
+                    const clampedLeft = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+                    setProofPopoverPos({ top: rect.bottom + 4, left: clampedLeft });
+                } else {
+                    setProofPopoverPos(null);
+                }
+            } else if (col.kind === 'select') {
                 const opts = getOptionsForColumn(col, record);
                 const foundIdx = opts.indexOf(currentVal);
                 setDropdownHighlightIdx(foundIdx >= 0 ? foundIdx : 0);
             }
         },
-        [visibleRows, anonymizeDestroyed, getOptionsForColumn, showToast],
+        [visibleRows, visibleColumns, anonymizeDestroyed, getOptionsForColumn, showToast, onOpenDetailModal],
     );
 
     const cancelEditing = useCallback(
@@ -599,7 +720,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                     };
                     setConflict({
                         uid: baseRecord.uid,
-                        rowCode: String(baseRecord.sn || baseRecord.uid),
+                        rowCode: resolveSuicideDisplayCode(baseRecord),
                         columnKey: col.key,
                         columnLabel: col.label,
                         myInput: inputValue,
@@ -618,25 +739,81 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
         [onEnsureFullRecord, anonymizeDestroyed, eligibleAssigneeNames, markRowSaving, onPatchRecord, showToast],
     );
 
+    const commitDisposalProof = useCallback(
+        async (record: SuicideAttempterReferral, methods: string[], otherText: string, restoreCoord?: CellCoord) => {
+            if (committingRef.current) return;
+            committingRef.current = true;
+            setEditingCell(null);
+            try {
+                let baseRecord = record;
+                if (isSummarySuicideReferral(baseRecord) && onEnsureFullRecord) {
+                    const hydrated = await onEnsureFullRecord(baseRecord.uid);
+                    if (!hydrated) {
+                        setSyncState('error');
+                        return;
+                    }
+                    baseRecord = hydrated;
+                }
+                const normalizedMethods = normalizeSuicideDisposalProofMethods(methods);
+                const normalizedOther = normalizedMethods.includes('기타') ? otherText.trim() : '';
+                const prevMethods = normalizeSuicideDisposalProofMethods(baseRecord.disposalProofMethods);
+                const prevOther = String(baseRecord.disposalProofOther ?? '').trim();
+                if (
+                    JSON.stringify(prevMethods) === JSON.stringify(normalizedMethods) &&
+                    prevOther === normalizedOther
+                ) {
+                    if (restoreCoord) focusCellElement(restoreCoord);
+                    return;
+                }
+                setSyncState('saving');
+                markRowSaving(baseRecord.uid, true);
+                try {
+                    await onPatchRecord(baseRecord.uid, {
+                        disposalProofMethods: normalizedMethods,
+                        disposalProofOther: normalizedOther,
+                        version: baseRecord.version,
+                    });
+                    setSyncState('saved');
+                    setLastSavedLabel(
+                        `저장됨 (${new Date().toLocaleTimeString('ko-KR', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            second: '2-digit',
+                        })})`,
+                    );
+                } catch (err: any) {
+                    setSyncState('error');
+                    showToast?.(`파기 증빙자료 저장 실패: ${err?.message || '서버 오류'}`);
+                } finally {
+                    markRowSaving(baseRecord.uid, false);
+                }
+                if (restoreCoord) focusCellElement(restoreCoord);
+            } finally {
+                committingRef.current = false;
+            }
+        },
+        [onEnsureFullRecord, markRowSaving, onPatchRecord, showToast, focusCellElement],
+    );
+
     const moveSelection = useCallback(
         (fromRow: number, fromCol: number, dRow: number, dCol: number) => {
-            if (visibleRows.length === 0) return;
+            if (visibleRows.length === 0 || visibleColumns.length === 0) return;
             let nextRow = fromRow + dRow;
             let nextCol = fromCol + dCol;
-            if (nextCol >= SUICIDE_EXCEL_COLUMNS.length) {
+            if (nextCol >= visibleColumns.length) {
                 nextCol = 0;
                 nextRow += 1;
             } else if (nextCol < 0) {
-                nextCol = SUICIDE_EXCEL_COLUMNS.length - 1;
+                nextCol = visibleColumns.length - 1;
                 nextRow -= 1;
             }
             nextRow = Math.max(0, Math.min(visibleRows.length - 1, nextRow));
-            nextCol = Math.max(0, Math.min(SUICIDE_EXCEL_COLUMNS.length - 1, nextCol));
+            nextCol = Math.max(0, Math.min(visibleColumns.length - 1, nextCol));
             const nextCoord = { row: nextRow, col: nextCol };
             setSelectedCell(nextCoord);
             focusCellElement(nextCoord);
         },
-        [visibleRows.length, focusCellElement],
+        [visibleRows.length, visibleColumns.length, focusCellElement],
     );
 
     const commitEditing = useCallback(
@@ -644,7 +821,11 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
             if (!editingCell || committingRef.current) return;
             const { row, col } = editingCell;
             const record = visibleRows[row]?.record;
-            const colDef = SUICIDE_EXCEL_COLUMNS[col];
+            const colDef = visibleColumns[col];
+            if (colDef?.kind === 'multiselect') {
+                setEditingCell(null);
+                return;
+            }
             const valToSave = overrideValue !== undefined ? overrideValue : draftValue;
             committingRef.current = true;
             setEditingCell(null);
@@ -661,7 +842,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                 committingRef.current = false;
             }
         },
-        [editingCell, visibleRows, draftValue, executeCellSave, moveSelection, focusCellElement],
+        [editingCell, visibleRows, visibleColumns, draftValue, executeCellSave, moveSelection, focusCellElement],
     );
 
     const handleAddNewRow = useCallback(async () => {
@@ -671,8 +852,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
         try {
             const today = todayKST();
             const newUid = nextSuicideAttempterUid(uidPoolRecords, today.slice(0, 4));
-            const defaultRegion = regionOptions[0] || '창전';
-            const nameColIdx = Math.max(0, SUICIDE_EXCEL_COLUMNS.findIndex((c) => c.key === 'name'));
+            const nameColIdx = Math.max(0, visibleColumns.findIndex((c) => c.key === 'name'));
             const blankRecord: SuicideAttempterReferral = {
                 uid: newUid,
                 sn: newUid,
@@ -690,7 +870,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                 disposalReason: '',
                 interventionStatus: '일반상담(미등록)',
                 registrationStatus: '미등록',
-                region: defaultRegion,
+                region: '',
                 assignee: eligibleAssigneeNames[0] || '',
                 remarks: '',
                 notes: [],
@@ -712,7 +892,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
         } finally {
             setIsAddingRow(false);
         }
-    }, [isAddingRow, uidPoolRecords, regionOptions, eligibleAssigneeNames, onCreateRecord, focusCellElement, showToast]);
+    }, [isAddingRow, uidPoolRecords, visibleColumns, eligibleAssigneeNames, onCreateRecord, focusCellElement, showToast]);
 
     const applyMultiCellPaste = useCallback(
         async (clipboardText: string, anchor: CellCoord) => {
@@ -738,6 +918,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                     startRowIndex: anchor.row,
                     startColumnIndex: anchor.col,
                     matrix,
+                    columns: visibleColumns,
                     anonymizeDestroyed,
                     eligibleAssignees: eligibleAssigneeNames,
                 });
@@ -786,7 +967,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                             disposalReason: (draftNew.disposalReason as any) || '',
                             interventionStatus: (draftNew.interventionStatus as any) || '일반상담(미등록)',
                             registrationStatus: (draftNew.registrationStatus as any) || '미등록',
-                            region: String(draftNew.region || regionOptions[0] || ''),
+                            region: String(draftNew.region || ''),
                             assignee: String(draftNew.assignee || ''),
                             remarks: String(draftNew.remarks || ''),
                             notes: [],
@@ -815,13 +996,13 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
         [
             visibleRecords,
             uidPoolRecords,
+            visibleColumns,
             onEnsureFullRecord,
             anonymizeDestroyed,
             eligibleAssigneeNames,
             showToast,
             markRowSaving,
             onPatchRecord,
-            regionOptions,
             onCreateRecord,
         ],
     );
@@ -846,7 +1027,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
             if (editingCell && editingCell.row === rowIdx && editingCell.col === colIdx) {
                 return;
             }
-            const col = SUICIDE_EXCEL_COLUMNS[colIdx];
+            const col = visibleColumns[colIdx];
             const record = visibleRows[rowIdx]?.record;
             if (!col || !record) return;
 
@@ -868,7 +1049,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
             } else if (e.key === 'Enter' || e.key === 'F2') {
                 e.preventDefault();
                 startEditing(rowIdx, colIdx);
-            } else if (e.key === ' ' && col.kind === 'select') {
+            } else if (e.key === ' ' && (col.kind === 'select' || col.kind === 'multiselect')) {
                 e.preventDefault();
                 startEditing(rowIdx, colIdx);
             } else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -882,6 +1063,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                 !e.metaKey &&
                 !e.altKey &&
                 col.kind !== 'select' &&
+                col.kind !== 'multiselect' &&
                 col.kind !== 'readonly'
             ) {
                 if (isCellEditable(record, col.key, anonymizeDestroyed)) {
@@ -890,7 +1072,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                 }
             }
         },
-        [editingCell, visibleRows, moveSelection, startEditing, anonymizeDestroyed, executeCellSave],
+        [editingCell, visibleColumns, visibleRows, moveSelection, startEditing, anonymizeDestroyed, executeCellSave],
     );
 
     const handleManualRefresh = useCallback(async () => {
@@ -981,7 +1163,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
             });
             setMemoDraftByUid((prev) => ({ ...prev, [baseRecord.uid]: '' }));
             setSyncState('saved');
-            setLastSavedLabel(`상담 메모 저장됨 (${baseRecord.sn || baseRecord.uid})`);
+            setLastSavedLabel(`상담 메모 저장됨 (${resolveSuicideDisplayCode(baseRecord)})`);
             showToast?.('상담 메모가 저장되었습니다.');
         } catch (err: any) {
             if (err?.status === 409 || err?.code === 'VERSION_CONFLICT') {
@@ -1039,7 +1221,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
             setEditingMemoId(null);
             setEditingMemoText('');
             setSyncState('saved');
-            setLastSavedLabel(`상담 메모 수정됨 (${baseRecord.sn || baseRecord.uid})`);
+            setLastSavedLabel(`상담 메모 수정됨 (${resolveSuicideDisplayCode(baseRecord)})`);
         } catch (err: any) {
             setSyncState('error');
             showToast?.(`상담 메모 수정 실패: ${err?.message || '서버 오류'}`);
@@ -1153,7 +1335,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                                     ? '의뢰대장으로 작성할 행을 먼저 선택해 주세요'
                                     : isActiveMasked
                                       ? '개인정보파기 익명 처리된 건은 의뢰대장으로 작성할 수 없습니다'
-                                      : `선택한 행(${activeRecord.name || activeRecord.sn || activeRecord.uid}) 정보로 의뢰대장 바로 작성`
+                                      : `선택한 행(${activeRecord.name || resolveSuicideDisplayCode(activeRecord)}) 정보로 의뢰대장 바로 작성`
                             }
                             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[#182230] bg-[#182230] hover:bg-[#2A374B] text-white font-semibold text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                         >
@@ -1208,11 +1390,92 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                         ))}
                     </div>
 
-                    {!isFullscreen && activeFilterCols.length === 0 && (
-                        <span className="hidden 2xl:inline text-[11px] text-[#5A6577]">
-                            클릭·Enter로 편집 · 방향키·Tab 이동 · Esc 취소 · 헤더 깔때기로 열별 필터
-                        </span>
-                    )}
+                    <div className="relative">
+                        <button
+                            ref={columnPickerBtnRef}
+                            type="button"
+                            data-testid="excel-column-visibility-btn"
+                            aria-expanded={isColumnPickerOpen}
+                            onClick={() => {
+                                updateColumnPickerPosition();
+                                setIsColumnPickerOpen((prev) => !prev);
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold transition-colors ${
+                                isColumnPickerOpen
+                                    ? 'bg-[#182230] border-[#182230] text-white'
+                                    : 'bg-white border-[#C8D0DC] text-[#182230] hover:bg-[#F7F8FA]'
+                            }`}
+                            title="표에 표시할 열(의뢰기관·의뢰자 정보 등)을 켜고 끕니다. 선택은 브라우저에 저장됩니다."
+                        >
+                            <Columns3 size={13} />
+                            <span>열 표시</span>
+                            <span className="px-1.5 py-0.2 rounded bg-[#E7F4EE] text-[#14533E] text-[10px] font-bold">
+                                {visibleColumns.length}/{SUICIDE_EXCEL_COLUMNS.length}
+                            </span>
+                        </button>
+
+                        {isColumnPickerOpen && columnPickerPos && (
+                            <div
+                                ref={columnPickerRef}
+                                role="dialog"
+                                aria-label="표 열 표시 설정"
+                                data-testid="excel-column-visibility-popover"
+                                style={{
+                                    position: 'fixed',
+                                    top: columnPickerPos.top,
+                                    left: columnPickerPos.left,
+                                    width: 256,
+                                }}
+                                className="z-[70] bg-white border-2 border-[#182230] rounded-xl shadow-2xl overflow-hidden text-xs text-[#182230]"
+                            >
+                                <div className="flex items-center justify-between px-3 py-2 bg-[#182230] text-white">
+                                    <span className="font-bold">표시할 열 선택</span>
+                                    <button
+                                        type="button"
+                                        data-testid="column-visibility-reset-btn"
+                                        onClick={handleResetColumnVisibility}
+                                        className="px-1.5 py-0.5 rounded bg-[#1D5C4B] hover:bg-[#16493B] text-[11px] font-semibold text-white"
+                                    >
+                                        기본값
+                                    </button>
+                                </div>
+                                <div className="max-h-72 overflow-y-auto divide-y divide-[#F1F3F6] py-1">
+                                    {SUICIDE_EXCEL_COLUMNS.map((col) => {
+                                        const isLocked = SUICIDE_LOCKED_VISIBLE_COLUMNS.includes(col.key);
+                                        const isVisible = !effectiveHiddenColumns.includes(col.key);
+                                        return (
+                                            <label
+                                                key={col.key}
+                                                data-testid={`column-toggle-label-${col.key}`}
+                                                className={`flex items-center justify-between gap-2 px-3 py-1.5 select-none ${
+                                                    isLocked
+                                                        ? 'opacity-60 cursor-not-allowed bg-[#F7F8FA]'
+                                                        : 'cursor-pointer hover:bg-[#F7F8FA]'
+                                                }`}
+                                            >
+                                                <span className="inline-flex items-center gap-2 min-w-0">
+                                                    <input
+                                                        type="checkbox"
+                                                        data-testid={`column-toggle-${col.key}`}
+                                                        checked={isVisible}
+                                                        disabled={isLocked}
+                                                        onChange={() => handleToggleColumnVisibility(col.key)}
+                                                        className="w-3.5 h-3.5 rounded border-[#C8D0DC] text-[#1D5C4B] focus:ring-[#1D5C4B]"
+                                                    />
+                                                    <span className="font-semibold truncate">{col.label}</span>
+                                                </span>
+                                                {isLocked ? (
+                                                    <span className="text-[10px] font-bold text-[#667085]">고정</span>
+                                                ) : SUICIDE_DEFAULT_HIDDEN_COLUMNS.includes(col.key) ? (
+                                                    <span className="text-[10px] font-semibold text-[#9A5B00]">기본 숨김</span>
+                                                ) : null}
+                                            </label>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+                    </div>
 
                     {activeFilterCols.length > 0 && (
                         <div
@@ -1361,6 +1624,17 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                                     <span>메모·비고 포함</span>
                                 </label>
                             )}
+                            {onExportSelectedExcel && (
+                                <button
+                                    type="button"
+                                    data-testid="excel-fullscreen-selected-export-btn"
+                                    onClick={onExportSelectedExcel}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-[#F7F8FA] text-xs font-semibold text-[#14533E] border-r border-[#E5E9F0]"
+                                >
+                                    <Download size={13} />
+                                    <span>선택 열 내려받기</span>
+                                </button>
+                            )}
                             <button
                                 type="button"
                                 data-testid="excel-fullscreen-export-btn"
@@ -1368,7 +1642,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                                 className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-[#F7F8FA] text-xs font-semibold text-[#182230]"
                             >
                                 <Download size={13} />
-                                <span>엑셀 내려받기</span>
+                                <span>공식 양식 내려받기</span>
                             </button>
                         </div>
                     )}
@@ -1431,7 +1705,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                     >
                         <thead>
                             <tr>
-                                {SUICIDE_EXCEL_COLUMNS.map((col, headerColIdx) => {
+                                {visibleColumns.map((col, headerColIdx) => {
                                     const isSticky = col.stickyLeft !== undefined;
                                     const isFilterActive = isSuicideColumnFilterActive(columnFilters[col.key]);
                                     const isPopoverOpen = openFilterCol === col.key;
@@ -1517,7 +1791,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                         {visibleRows.length === 0 && (
                             <tr>
                                 <td
-                                    colSpan={SUICIDE_EXCEL_COLUMNS.length + (hasExtraActionCol ? 1 : 0)}
+                                    colSpan={visibleColumns.length + (hasExtraActionCol ? 1 : 0)}
                                     className="py-12 text-center text-sm text-[#5A6577] border-b border-[#C8D0DC]"
                                 >
                                     {activeFilterCols.length > 0 && records.length > 0 ? (
@@ -1557,7 +1831,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
 
                             return (
                                 <tr key={record.uid} data-testid={`excel-row-${record.uid}`} className={rowBaseBg}>
-                                    {SUICIDE_EXCEL_COLUMNS.map((col, colIdx) => {
+                                    {visibleColumns.map((col, colIdx) => {
                                         const isSelected =
                                             selectedCell?.row === rowIdx && selectedCell?.col === colIdx;
                                         const isEditing =
@@ -1610,13 +1884,17 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                                                             commitEditing();
                                                         }
                                                         setSelectedCell({ row: rowIdx, col: colIdx });
-                                                        if (col.kind === 'select' && editable) {
+                                                        if ((col.kind === 'select' || col.kind === 'multiselect') && editable) {
                                                             startEditing(rowIdx, colIdx);
                                                         }
                                                     }
                                                 }}
                                                 onDoubleClick={() => {
-                                                    if (editable) startEditing(rowIdx, colIdx);
+                                                    if (col.key === 'absenceIntervention') {
+                                                        onOpenDetailModal?.(record);
+                                                    } else if (editable) {
+                                                        startEditing(rowIdx, colIdx);
+                                                    }
                                                 }}
                                                 onKeyDown={(e) => handleCellKeyDown(e, rowIdx, colIdx)}
                                                 className={`${
@@ -1632,7 +1910,105 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                                                 } ${toneClass} ${editable ? 'cursor-cell' : 'cursor-default'}`}
                                             >
                                                 {isEditing ? (
-                                                    col.kind === 'select' ? (
+                                                    col.kind === 'multiselect' && col.key === 'disposalProof' ? (
+                                                        <div
+                                                            data-testid="multiselect-editor-disposalProof"
+                                                            className="relative w-full h-full flex items-center"
+                                                            onClick={(e) => e.stopPropagation()}
+                                                            onKeyDown={(e) => {
+                                                                if (e.key === 'Escape') {
+                                                                    e.preventDefault();
+                                                                    e.stopPropagation();
+                                                                    cancelEditing({ row: rowIdx, col: colIdx });
+                                                                }
+                                                            }}
+                                                        >
+                                                            <span className="truncate text-xs font-semibold text-[#14533E]">
+                                                                {draftProofMethods.length > 0
+                                                                    ? draftProofMethods.join(', ')
+                                                                    : '증빙수단 선택 중...'}
+                                                            </span>
+                                                            <div
+                                                                style={
+                                                                    proofPopoverPos
+                                                                        ? {
+                                                                              position: 'fixed',
+                                                                              top: proofPopoverPos.top,
+                                                                              left: proofPopoverPos.left,
+                                                                              width: 240,
+                                                                          }
+                                                                        : undefined
+                                                                }
+                                                                className={`${
+                                                                    proofPopoverPos ? 'z-[75]' : 'absolute left-[-8px] top-full mt-0.5 w-60 z-50'
+                                                                } bg-white border-2 border-[#1D5C4B] rounded-lg shadow-xl p-2.5 space-y-2 text-left`}
+                                                            >
+                                                                <div className="text-[11px] font-bold text-[#182230] border-b border-[#E5E9F0] pb-1">
+                                                                    파기 증빙자료 (다중 선택)
+                                                                </div>
+                                                                <div className="grid grid-cols-2 gap-1.5">
+                                                                    {SUICIDE_DISPOSAL_PROOF_OPTIONS.map((opt) => {
+                                                                        const checked = draftProofMethods.includes(opt);
+                                                                        return (
+                                                                            <label
+                                                                                key={opt}
+                                                                                className="inline-flex items-center gap-1.5 text-xs text-[#182230] cursor-pointer select-none"
+                                                                            >
+                                                                                <input
+                                                                                    type="checkbox"
+                                                                                    data-testid={`grid-proof-opt-${opt}`}
+                                                                                    checked={checked}
+                                                                                    onChange={() => {
+                                                                                        setDraftProofMethods((prev) =>
+                                                                                            prev.includes(opt)
+                                                                                                ? prev.filter((x) => x !== opt)
+                                                                                                : [...prev, opt],
+                                                                                        );
+                                                                                    }}
+                                                                                    className="w-3.5 h-3.5 rounded border-[#C8D0DC] text-[#1D5C4B] focus:ring-[#1D5C4B]"
+                                                                                />
+                                                                                <span>{opt}</span>
+                                                                            </label>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                                {draftProofMethods.includes('기타') && (
+                                                                    <input
+                                                                        type="text"
+                                                                        data-testid="grid-proof-other-input"
+                                                                        value={draftProofOther}
+                                                                        onChange={(e) => setDraftProofOther(e.target.value)}
+                                                                        placeholder="기타 증빙 내용 입력"
+                                                                        className="w-full px-2 py-1 rounded border border-[#C8D0DC] text-xs text-[#182230] focus:outline-none focus:border-[#1D5C4B]"
+                                                                    />
+                                                                )}
+                                                                <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-[#E5E9F0]">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => cancelEditing({ row: rowIdx, col: colIdx })}
+                                                                        className="px-2 py-1 rounded border border-[#C8D0DC] bg-white text-[11px] font-semibold text-[#5A6577]"
+                                                                    >
+                                                                        취소
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        data-testid="grid-proof-save-btn"
+                                                                        onClick={() =>
+                                                                            commitDisposalProof(
+                                                                                record,
+                                                                                draftProofMethods,
+                                                                                draftProofOther,
+                                                                                { row: rowIdx, col: colIdx },
+                                                                            )
+                                                                        }
+                                                                        className="px-2.5 py-1 rounded bg-[#1D5C4B] text-white text-[11px] font-bold"
+                                                                    >
+                                                                        적용
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    ) : col.kind === 'select' ? (
                                                         <div
                                                             data-testid={`dropdown-editor-${col.key}`}
                                                             className="relative w-full h-full flex items-center"
@@ -1799,6 +2175,29 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                                                                     <Lock size={11} className="text-[#475467] shrink-0" />
                                                                     <span>{SUICIDE_MASKED_NAME_LABEL}</span>
                                                                 </span>
+                                                            ) : col.key === 'absenceIntervention' ? (
+                                                                (() => {
+                                                                    const abs = computeSuicideAbsenceStatus(record);
+                                                                    if (!abs.hasAbsenceTracking) return '';
+                                                                    const badgeClass =
+                                                                        abs.status === 'completed'
+                                                                            ? 'bg-[#E7F4EE] border-[#B7DEC9] text-[#14533E]'
+                                                                            : abs.status === 'overdue'
+                                                                              ? 'bg-[#FDF0EE] border-[#F1B5AD] text-[#B42318]'
+                                                                              : 'bg-[#FEF6E7] border-[#F3D08E] text-[#9A5B00]';
+                                                                    return (
+                                                                        <span
+                                                                            data-testid={`absence-cell-badge-${record.uid}`}
+                                                                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-bold whitespace-nowrap ${badgeClass}`}
+                                                                            title={abs.summaryText}
+                                                                        >
+                                                                            <span>{abs.summaryText}</span>
+                                                                        </span>
+                                                                    );
+                                                                })()
+                                                            ) : col.key === 'disposalProof' &&
+                                                              record.processingStatus !== '개인정보파기' ? (
+                                                                <span className="text-[#98A2B3] text-[11px]">-</span>
                                                             ) : col.key === 'remarks' &&
                                                               !displayVal &&
                                                               record.disposalReason === '기타' ? (
@@ -1809,7 +2208,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                                                                 displayVal
                                                             )}
                                                         </span>
-                                                        {col.kind === 'select' && editable && (
+                                                        {(col.kind === 'select' || col.kind === 'multiselect') && editable && (
                                                             <ChevronDown
                                                                 size={12}
                                                                 className="text-[#8A94A6] shrink-0 opacity-70"
@@ -1904,7 +2303,7 @@ const SuicideExcelGrid: React.FC<SuicideExcelGridProps> = ({
                                 {activeRecord ? (
                                     <div className="text-[11px] text-[#5A6577] truncate mt-0.5">
                                         <span className="font-semibold text-[#182230]">
-                                            {activeRecord.sn || activeRecord.uid}
+                                            {resolveSuicideDisplayCode(activeRecord)}
                                         </span>
                                         <span> · </span>
                                         <span>

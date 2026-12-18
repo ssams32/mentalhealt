@@ -427,3 +427,190 @@ export function applyAutomaticSuicideClosedDate(
 
     return result;
 }
+
+export function resolveSuicideDisplayCode(record) {
+    if (!record || typeof record !== 'object') return '';
+    const sn = String(record.sn ?? '').trim();
+    if (sn) return sn;
+    return String(record.uid ?? '').trim();
+}
+
+export const SUICIDE_DISPOSAL_PROOF_OPTIONS = [
+    '전화 확인',
+    '문자·메신저',
+    '우편',
+    '방문',
+    '공문',
+    '기타',
+];
+
+export function normalizeSuicideDisposalProofMethods(rawValue) {
+    if (!Array.isArray(rawValue)) return [];
+    const seen = new Set();
+    const extras = [];
+    for (const entry of rawValue) {
+        const text = String(entry ?? '').trim();
+        if (!text || seen.has(text)) continue;
+        seen.add(text);
+        if (!SUICIDE_DISPOSAL_PROOF_OPTIONS.includes(text)) {
+            extras.push(text);
+        }
+    }
+    const orderedKnown = SUICIDE_DISPOSAL_PROOF_OPTIONS.filter((opt) => seen.has(opt));
+    return [...orderedKnown, ...extras];
+}
+
+export function formatSuicideDisposalProof(record) {
+    if (!record || typeof record !== 'object') return '';
+    if (String(record.processingStatus ?? '').trim() !== '개인정보파기') {
+        return '';
+    }
+    const methods = normalizeSuicideDisposalProofMethods(record.disposalProofMethods);
+    if (methods.length === 0) return '';
+    const otherText = String(record.disposalProofOther ?? '').trim();
+    return methods
+        .map((m) => (m === '기타' && otherText ? `기타(${otherText})` : m))
+        .join(', ');
+}
+
+export const SUICIDE_DEFAULT_ABSENCE_TARGET_COUNT = 12;
+export const SUICIDE_DEFAULT_ABSENCE_PERIOD_DAYS = 30;
+
+function normalizePositiveIntOrFallback(rawValue, fallback) {
+    if (rawValue === undefined || rawValue === null || rawValue === '') return fallback;
+    const num = Number(rawValue);
+    if (!Number.isFinite(num) || num < 1) return fallback;
+    return Math.trunc(num);
+}
+
+function normalizeNonNegativeInt(rawValue, fallback = 0) {
+    if (rawValue === undefined || rawValue === null || rawValue === '') return fallback;
+    const num = Number(rawValue);
+    if (!Number.isFinite(num) || num < 0) return fallback;
+    return Math.trunc(num);
+}
+
+export function computeSuicideAbsenceStatus(
+    record,
+    referenceDate = getTodayKstDateString(),
+) {
+    const targetCount = normalizePositiveIntOrFallback(
+        record?.absenceTargetCount,
+        SUICIDE_DEFAULT_ABSENCE_TARGET_COUNT,
+    );
+    const completedCount = normalizeNonNegativeInt(record?.absenceCompletedCount, 0);
+    const periodDays = normalizePositiveIntOrFallback(
+        record?.absencePeriodDays,
+        SUICIDE_DEFAULT_ABSENCE_PERIOD_DAYS,
+    );
+    const rawStartText = String(record?.absenceStartDate ?? '').trim();
+    const parsedStart = parseStrictBirthDateYMD(rawStartText);
+    const startDate = parsedStart ? parsedStart.formatted : '';
+    const hasAbsenceTracking = Boolean(startDate) || completedCount > 0;
+    const progressText = `${completedCount}/${targetCount}`;
+
+    if (!hasAbsenceTracking) {
+        return {
+            hasAbsenceTracking: false,
+            startDate: '',
+            targetCount,
+            completedCount,
+            periodDays,
+            progressText,
+            elapsedDays: null,
+            remainingDays: null,
+            dDayText: '',
+            status: 'none',
+            statusLabel: '',
+            summaryText: '',
+        };
+    }
+
+    const isCompleted = completedCount >= targetCount;
+    const refInput =
+        referenceDate instanceof Date
+            ? getTodayKstDateString(referenceDate)
+            : String(referenceDate || getTodayKstDateString());
+    const parsedRef = parseStrictBirthDateYMD(refInput);
+
+    let elapsedDays = null;
+    let remainingDays = null;
+    let dDayText = '';
+
+    if (parsedStart && parsedRef) {
+        const startUtcMs = Date.UTC(parsedStart.year, parsedStart.month - 1, parsedStart.day);
+        const refUtcMs = Date.UTC(parsedRef.year, parsedRef.month - 1, parsedRef.day);
+        const rawDiffDays = Math.floor((refUtcMs - startUtcMs) / 86_400_000);
+        elapsedDays = Math.max(0, rawDiffDays);
+        remainingDays = periodDays - rawDiffDays;
+        if (remainingDays > 0) {
+            dDayText = `D-${remainingDays}`;
+        } else if (remainingDays === 0) {
+            dDayText = 'D-Day';
+        } else {
+            dDayText = `D+${Math.abs(remainingDays)}`;
+        }
+    }
+
+    if (isCompleted) {
+        const summaryText =
+            elapsedDays !== null
+                ? `${progressText} · 완료 (${elapsedDays}일 경과)`
+                : `${progressText} · 완료`;
+        return {
+            hasAbsenceTracking: true,
+            startDate,
+            targetCount,
+            completedCount,
+            periodDays,
+            progressText,
+            elapsedDays,
+            remainingDays,
+            dDayText,
+            status: 'completed',
+            statusLabel: '완료',
+            summaryText,
+        };
+    }
+
+    if (remainingDays !== null && remainingDays < 0) {
+        const summaryText = `${progressText} · ${elapsedDays}일 경과 · ${dDayText} (기간 지남)`;
+        return {
+            hasAbsenceTracking: true,
+            startDate,
+            targetCount,
+            completedCount,
+            periodDays,
+            progressText,
+            elapsedDays,
+            remainingDays,
+            dDayText,
+            status: 'overdue',
+            statusLabel: '기간 지남',
+            summaryText,
+        };
+    }
+
+    let summaryText = `${progressText}회`;
+    if (elapsedDays !== null && remainingDays !== null) {
+        const remainLabel = remainingDays === 0 ? '오늘 마감' : `${remainingDays}일 남음`;
+        summaryText = `${progressText} · ${elapsedDays}일 경과 · ${dDayText} (${remainLabel})`;
+    } else {
+        summaryText = progressText;
+    }
+
+    return {
+        hasAbsenceTracking: true,
+        startDate,
+        targetCount,
+        completedCount,
+        periodDays,
+        progressText,
+        elapsedDays,
+        remainingDays,
+        dDayText,
+        status: 'active',
+        statusLabel: '진행중',
+        summaryText,
+    };
+}

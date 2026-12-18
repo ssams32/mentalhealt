@@ -16,6 +16,10 @@ import * as orgConfig from '../../services/orgConfig';
 import DocumentAttachmentModal from '../common/document-modal/DocumentAttachmentModal';
 import { todayKST } from '../../utils/date';
 import {
+    SUICIDE_DEFAULT_ABSENCE_PERIOD_DAYS,
+    SUICIDE_DEFAULT_ABSENCE_TARGET_COUNT,
+    SUICIDE_DISPOSAL_PROOF_OPTIONS,
+    computeSuicideAbsenceStatus,
     deriveAgeFromBirthDate,
     filterSuicideAssigneeUsers,
     filterSuicideAssigneesByTeam,
@@ -24,7 +28,9 @@ import {
     migrateLegacySuicidePicFields,
     normalizeAnonymizeDestroyedSuicide,
     normalizeSuicideAccessScope,
+    normalizeSuicideDisposalProofMethods,
     parseStrictBirthDateYMD,
+    resolveSuicideDisplayCode,
     shouldMaskDestroyedSuicideRecord,
     SuicideAccessScope,
 } from '../../shared/suicideAccess';
@@ -142,7 +148,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                 receiptDate: todayKST(),
                 privacyAcquisitionDate: todayKST(),
                 gender: '기타',
-                region: regions[0] || '',
+                region: '',
                 processingStatus: '처리중',
                 interventionStatus: '일반상담(미등록)',
                 registrationStatus: '미등록',
@@ -216,7 +222,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                 sn: '',
                 receiptDate: todayKST(),
                 gender: '기타',
-                region: regions[0] || '',
+                region: '',
                 team: '',
                 assignee: '',
                 processingStatus: '처리중',
@@ -229,7 +235,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
             genderCustom: false,
             agencyCustom: false,
         };
-    }, [isOpen, isEditing, referralData, initialData, allReferrals, users, effectiveScope, eligibleUsers, regions]);
+    }, [isOpen, isEditing, referralData, initialData, allReferrals, users, effectiveScope, eligibleUsers]);
 
     const [formData, setFormData] = useState<Partial<SuicideAttempterReferral>>(() => computeInitialState().data);
     const [error, setError] = useState('');
@@ -285,7 +291,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                 setIsGenderCustom(false);
                 setFormData(prev => ({ ...prev, gender: value }));
             }
-        } else if (name === 'requestAgencyDropdown') { // Changed name from 'requestAgency'
+        } else if (name === 'requestAgencyDropdown') {
             if (value === 'direct_input') {
                 setIsRequestAgencyCustom(true);
                 setFormData(prev => ({ ...prev, requestAgency: '' }));
@@ -293,6 +299,17 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                 setIsRequestAgencyCustom(false);
                 setFormData(prev => ({ ...prev, requestAgency: value }));
             }
+        } else if (
+            name === 'absenceCompletedCount' ||
+            name === 'absenceTargetCount' ||
+            name === 'absencePeriodDays'
+        ) {
+            const minVal = name === 'absenceCompletedCount' ? 0 : 1;
+            const parsed =
+                value === ''
+                    ? undefined
+                    : Math.max(minVal, Math.trunc(Number(value) || 0));
+            setFormData(prev => ({ ...prev, [name]: parsed }));
         } else if (name === 'birthDate') {
             const trimmed = value.trim();
             const parsedBirth = parseEightDigitBirthDate(trimmed);
@@ -391,10 +408,27 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
             }
         }
 
+        const isDestroyedStatus = formData.processingStatus === '개인정보파기';
+        const normalizedProofMethods = isDestroyedStatus
+            ? normalizeSuicideDisposalProofMethods(formData.disposalProofMethods)
+            : [];
+        const normalizedProofOther =
+            isDestroyedStatus && normalizedProofMethods.includes('기타')
+                ? String(formData.disposalProofOther ?? '').trim()
+                : '';
+
         const finalFormData = {
             ...formData,
             uid: resolvedUid,
             ...(!isMaskedNow ? { birthDate: normalizedBirthDate, age: normalizedAge } : {}),
+            ...(isDestroyedStatus ||
+            (Array.isArray(formData.disposalProofMethods) && formData.disposalProofMethods.length > 0) ||
+            Boolean(String(formData.disposalProofOther ?? '').trim())
+                ? {
+                      disposalProofMethods: normalizedProofMethods,
+                      disposalProofOther: normalizedProofOther,
+                  }
+                : {}),
         };
         if (!isMaskedNow && currentNote.trim()) {
             const newNote: ReferralNote = {
@@ -443,7 +477,31 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
         setFormData(prev => ({ ...prev, attachments: updatedAttachments }));
     }, []);
 
-    // Note Action Handlers
+    const handleToggleDisposalProofMethod = (method: string) => {
+        setFormData(prev => {
+            const current = normalizeSuicideDisposalProofMethods(prev.disposalProofMethods);
+            const exists = current.includes(method);
+            const next = exists
+                ? current.filter(item => item !== method)
+                : normalizeSuicideDisposalProofMethods([...current, method]);
+            return {
+                ...prev,
+                disposalProofMethods: next,
+                ...(next.includes('기타') ? {} : { disposalProofOther: '' }),
+            };
+        });
+    };
+
+    const handleStepAbsenceCompleted = (delta: number) => {
+        setFormData(prev => {
+            const current = Number.isFinite(Number(prev.absenceCompletedCount))
+                ? Math.max(0, Math.trunc(Number(prev.absenceCompletedCount)))
+                : 0;
+            const next = Math.max(0, current + delta);
+            return { ...prev, absenceCompletedCount: next };
+        });
+    };
+
     const handleEditStart = (note: ReferralNote) => {
         setEditingNoteId(note.id);
         setEditedNoteContent(note.content);
@@ -505,7 +563,6 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                         </div>
                         <div className="flex items-center justify-between md:justify-end gap-2 md:gap-3 w-full md:w-auto">
                             <div className="flex flex-wrap items-center gap-1.5 md:gap-2 bg-slate-50 p-1 rounded-2xl border border-slate-200/50 shadow-sm md:mr-2">
-                                {/* Action Buttons Anchored to Header - V15.1 */}
                                 <button
                                     type="button"
                                     onClick={() => setIsAttachmentModalOpen(true)}
@@ -555,15 +612,23 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
 
                         <div className="grid grid-cols-12 gap-x-5 gap-y-6">
 
-                            {/* SECTION 1: IDENTITY */}
                             <div className={sectionHeaderClass}>
                                 <span className={`${sectionTitleClass} bg-blue-600 text-white border-blue-800`}><CircleUserIcon className="inline-block w-[1em] h-[1em] mr-2" /> 대상자 인적사항</span>
                                 <div className="h-0.5 flex-1 bg-gradient-to-r from-blue-100 to-transparent rounded-full"></div>
                             </div>
 
                             <div className="col-span-12 md:col-span-2">
-                                <label className={labelClass}>연번 (수동번호)</label>
-                                <input type="text" name="sn" value={formData.sn || ''} onChange={handleInputChange} className={`${inputClass} !bg-slate-100 !border-slate-300 focus:!bg-white focus:!border-indigo-500`} placeholder="예: 24-001" />
+                                <label className={labelClass}>고유번호</label>
+                                <input
+                                    type="text"
+                                    name="sn"
+                                    data-testid="sa-modal-code-input"
+                                    value={formData.sn || ''}
+                                    onChange={handleInputChange}
+                                    className={`${inputClass} !bg-slate-100 !border-slate-300 focus:!bg-white focus:!border-indigo-500`}
+                                    placeholder={formData.uid || '예: 2026-001'}
+                                    title="비워 두면 자동 부여된 의뢰번호가 고유번호로 표시됩니다"
+                                />
                             </div>
                             {isDestroyedMasked ? (
                                 <div
@@ -697,15 +762,26 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                 })()}
                             </div>
 
-                            {/* SECTION 3: LOCATION & STATUS */}
                             <div className={sectionHeaderClass}>
                                 <span className={`${sectionTitleClass} bg-indigo-600 text-white border-indigo-800`}><MapPinnedIcon className="inline-block w-[1em] h-[1em] mr-2" /> 거주지 및 서비스 상태</span>
                                 <div className="h-0.5 flex-1 bg-gradient-to-r from-indigo-100 to-transparent rounded-full"></div>
                             </div>
                             <div className="col-span-12 md:col-span-4">
                                 <label className={labelClass}>주소(읍면동)</label>
-                                <select name="region" value={formData.region || regions[0] || ''} onChange={handleInputChange} className={inputClass}>
-                                    {regions.length > 0 ? regions.map(r => <option key={r} value={r}>{r}</option>) : <option value="">미지정</option>}
+                                <select
+                                    name="region"
+                                    data-testid="sa-modal-region-select"
+                                    value={formData.region ?? ''}
+                                    onChange={handleInputChange}
+                                    className={inputClass}
+                                >
+                                    <option value=""></option>
+                                    {Boolean(formData.region && !regions.includes(formData.region)) && (
+                                        <option value={formData.region}>{formData.region}</option>
+                                    )}
+                                    {regions.map(r => (
+                                        <option key={r} value={r}>{r}</option>
+                                    ))}
                                 </select>
                             </div>
 
@@ -726,7 +802,6 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                 </select>
                             </div>
 
-                            {/* SECTION 4: PATH & FOLLOW-UP */}
                             <div className={sectionHeaderClass}>
                                 <span className={`${sectionTitleClass} bg-slate-700 text-white border-slate-900`}><ListIcon className="inline-block w-[1em] h-[1em] mr-2" /> 개입 경로 및 사후 상태</span>
                                 <div className="h-0.5 flex-1 bg-gradient-to-r from-slate-200 to-transparent rounded-full"></div>
@@ -751,6 +826,174 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                     {DISPOSAL_REASON_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
                                 </select>
                             </div>
+
+                            {formData.processingStatus === '개인정보파기' && (() => {
+                                const selectedProofMethods = normalizeSuicideDisposalProofMethods(
+                                    formData.disposalProofMethods,
+                                );
+                                const hasOtherProof = selectedProofMethods.includes('기타');
+                                return (
+                                    <div
+                                        data-testid="modal-disposal-proof-section"
+                                        className="col-span-12 p-4 rounded-2xl border-2 border-slate-200 bg-white space-y-3"
+                                    >
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <label className="text-[11px] font-black text-slate-600 uppercase tracking-widest">
+                                                파기 증빙자료 (다중 선택)
+                                            </label>
+                                            <span className="text-[11px] font-bold text-slate-400">
+                                                처리구분이 개인정보파기일 때만 표시됩니다
+                                            </span>
+                                        </div>
+                                        <div className="flex flex-wrap gap-2.5">
+                                            {SUICIDE_DISPOSAL_PROOF_OPTIONS.map((opt) => {
+                                                const checked = selectedProofMethods.includes(opt);
+                                                return (
+                                                    <label
+                                                        key={opt}
+                                                        data-testid={`modal-proof-label-${opt}`}
+                                                        className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border-2 text-xs font-bold cursor-pointer select-none transition-all ${
+                                                            checked
+                                                                ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                                                                : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+                                                        }`}
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            data-testid={`modal-proof-checkbox-${opt}`}
+                                                            checked={checked}
+                                                            onChange={() => handleToggleDisposalProofMethod(opt)}
+                                                            className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                                                        />
+                                                        <span>{opt}</span>
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                        {hasOtherProof && (
+                                            <div>
+                                                <input
+                                                    type="text"
+                                                    name="disposalProofOther"
+                                                    data-testid="modal-proof-other-input"
+                                                    value={formData.disposalProofOther || ''}
+                                                    onChange={handleInputChange}
+                                                    placeholder="기타 증빙수단을 직접 입력하세요 (예: 녹취 파일 보관)"
+                                                    className={inputClass}
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })()}
+
+                            {(() => {
+                                const absenceStatus = computeSuicideAbsenceStatus(formData);
+                                const completedCount = Number.isFinite(Number(formData.absenceCompletedCount))
+                                    ? Math.max(0, Math.trunc(Number(formData.absenceCompletedCount)))
+                                    : 0;
+                                const statusBadgeTone =
+                                    absenceStatus.status === 'completed'
+                                        ? 'bg-emerald-100 border-emerald-300 text-emerald-900'
+                                        : absenceStatus.status === 'overdue'
+                                          ? 'bg-rose-100 border-rose-300 text-rose-900'
+                                          : absenceStatus.status === 'active'
+                                            ? 'bg-amber-100 border-amber-300 text-amber-900'
+                                            : 'bg-slate-100 border-slate-200 text-slate-600';
+                                return (
+                                    <div
+                                        data-testid="modal-absence-intervention-section"
+                                        className="col-span-12 p-4 rounded-2xl border-2 border-amber-200/80 bg-amber-50/40 space-y-3"
+                                    >
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <span className="text-xs font-black text-slate-800">
+                                                부재자 개입 관리 (기본 30일 · 주 3회 · 총 12회)
+                                            </span>
+                                            <span
+                                                data-testid="modal-absence-status-summary"
+                                                className={`px-3 py-1 rounded-full border text-xs font-bold ${statusBadgeTone}`}
+                                            >
+                                                {absenceStatus.hasAbsenceTracking
+                                                    ? absenceStatus.summaryText
+                                                    : '미진행 (부재 시작일 또는 완료 회차 입력 시 집계)'}
+                                            </span>
+                                        </div>
+                                        <div className="grid grid-cols-12 gap-3">
+                                            <div className="col-span-12 md:col-span-3">
+                                                <label className={labelClass}>부재 시작일</label>
+                                                <input
+                                                    type="date"
+                                                    name="absenceStartDate"
+                                                    data-testid="modal-absence-start-date"
+                                                    value={formData.absenceStartDate || ''}
+                                                    onChange={handleInputChange}
+                                                    className={inputClass}
+                                                />
+                                            </div>
+                                            <div className="col-span-12 md:col-span-3">
+                                                <label className={labelClass}>완료 회차</label>
+                                                <div className="flex items-center gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        data-testid="modal-absence-dec-btn"
+                                                        disabled={completedCount <= 0}
+                                                        onClick={() => handleStepAbsenceCompleted(-1)}
+                                                        className="w-11 h-12 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-100 font-black text-base text-slate-700 disabled:opacity-40 shrink-0"
+                                                        aria-label="완료 회차 1 내리기"
+                                                    >
+                                                        -
+                                                    </button>
+                                                    <input
+                                                        type="number"
+                                                        name="absenceCompletedCount"
+                                                        data-testid="modal-absence-completed-input"
+                                                        min={0}
+                                                        max={999}
+                                                        value={completedCount}
+                                                        onChange={handleInputChange}
+                                                        className={`${inputClass} !p-3 text-center`}
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        data-testid="modal-absence-inc-btn"
+                                                        onClick={() => handleStepAbsenceCompleted(1)}
+                                                        className="w-11 h-12 rounded-xl border-2 border-indigo-200 bg-indigo-50 hover:bg-indigo-100 font-black text-base text-indigo-700 shrink-0"
+                                                        aria-label="완료 회차 1 올리기"
+                                                    >
+                                                        +
+                                                    </button>
+                                                </div>
+                                            </div>
+                                            <div className="col-span-6 md:col-span-3">
+                                                <label className={labelClass}>목표 회차 (기본 12)</label>
+                                                <input
+                                                    type="number"
+                                                    name="absenceTargetCount"
+                                                    data-testid="modal-absence-target-input"
+                                                    min={1}
+                                                    max={365}
+                                                    value={formData.absenceTargetCount ?? SUICIDE_DEFAULT_ABSENCE_TARGET_COUNT}
+                                                    onChange={handleInputChange}
+                                                    className={inputClass}
+                                                />
+                                            </div>
+                                            <div className="col-span-6 md:col-span-3">
+                                                <label className={labelClass}>기간 일수 (기본 30일)</label>
+                                                <input
+                                                    type="number"
+                                                    name="absencePeriodDays"
+                                                    data-testid="modal-absence-period-input"
+                                                    min={1}
+                                                    max={3650}
+                                                    value={formData.absencePeriodDays ?? SUICIDE_DEFAULT_ABSENCE_PERIOD_DAYS}
+                                                    onChange={handleInputChange}
+                                                    className={inputClass}
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })()}
                             <div className="col-span-12 md:col-span-3">
                                 <label htmlFor="sa-suicide-risk-level" className={labelClass}>위험도 (선택)</label>
                                 <select
@@ -800,7 +1043,6 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                                 <select name="assignee" value={formData.assignee} onChange={() => { }}></select>
                             </div>
 
-                            {/* SECTION 5: NOTES */}
                             <div className={sectionHeaderClass}>
                                 <span className={`${sectionTitleClass} bg-amber-500 text-white border-amber-700`}><SquarePenIcon className="inline-block w-[1em] h-[1em] mr-2" /> 상담/개입내역 기록</span>
                                 <div className="h-0.5 flex-1 bg-gradient-to-r from-amber-100 to-transparent rounded-full"></div>
@@ -863,7 +1105,6 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
 
                         </div>
 
-                        {/* SECTION 6: ATTACHMENTS (V15.1 Minimalist) */}
                         <div className="col-span-12 mt-6">
                             <div className={`${sectionHeaderClass} bg-slate-50/50 p-4 rounded-2xl border border-slate-100`}>
                                 <div className="flex items-center gap-3">
@@ -899,7 +1140,7 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                              initialNotes={isDestroyedMasked ? [] : (formData.notes || [])}
                             onUpdateNotes={(updated) => setFormData(prev => ({ ...prev, notes: updated }))}
                             folderType="suicideAttempter"
-                            referralName={isDestroyedMasked ? (formData.sn || formData.uid) : formData.name}
+                            referralName={isDestroyedMasked ? resolveSuicideDisplayCode(formData) : formData.name}
                         />
                     )}
                 </div>

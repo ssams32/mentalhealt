@@ -1,7 +1,12 @@
 import {
+    SUICIDE_DEFAULT_ABSENCE_PERIOD_DAYS,
+    SUICIDE_DEFAULT_ABSENCE_TARGET_COUNT,
+    SUICIDE_DISPOSAL_PROOF_OPTIONS,
     buildReferralTransferPrefillFromSuicide,
+    computeSuicideAbsenceStatus,
     deriveAgeFromBirthDate,
     filterSuicideAssigneeUsers,
+    formatSuicideDisposalProof,
     fromExcelGenderInput,
     getTodayKstDateString,
     isLegacyPicNameRecord,
@@ -9,18 +14,27 @@ import {
     migrateLegacySuicidePicFields,
     normalizeAnonymizeDestroyedSuicide,
     normalizeSuicideAccessScope,
+    normalizeSuicideDisposalProofMethods,
     parseStrictBirthDateYMD,
+    resolveSuicideDisplayCode,
     shouldMaskDestroyedSuicideRecord,
 } from './suicideAccess.js';
 
 export {
+    SUICIDE_DEFAULT_ABSENCE_PERIOD_DAYS,
+    SUICIDE_DEFAULT_ABSENCE_TARGET_COUNT,
+    SUICIDE_DISPOSAL_PROOF_OPTIONS,
     buildReferralTransferPrefillFromSuicide,
+    computeSuicideAbsenceStatus,
     deriveAgeFromBirthDate,
+    formatSuicideDisposalProof,
     fromExcelGenderInput,
     getTodayKstDateString,
     isLegacyPicNameRecord,
     migrateLegacySuicidePicFields,
+    normalizeSuicideDisposalProofMethods,
     parseStrictBirthDateYMD,
+    resolveSuicideDisplayCode,
 };
 
 export const SUICIDE_EXCEL_AGENCIES = ['경찰', '소방'];
@@ -31,10 +45,7 @@ export const SUICIDE_EXCEL_DISPOSAL_REASONS = ['서비스거부', '연락처오�
 export const SUICIDE_EXCEL_INTERVENTIONS = ['일반상담', '등록(자살위기지원서비스)'];
 export const SUICIDE_EXCEL_REGISTRATIONS = ['등록', '미등록', '확인중', '기등록', '종결'];
 export const SUICIDE_MASKED_NAME_LABEL = '개인정보파기 · 익명 처리됨';
-export const SUICIDE_EXCEL_DEFAULT_REGIONS = [
-    '호법', '마장', '중리', '관고', '대월', '백사', '창전', '신둔',
-    '부발', '모가', '증포', '아미(부발)', '장호원', '율면', '설성', '기타',
-];
+export const SUICIDE_EXCEL_DEFAULT_REGIONS = ['기타'];
 export const SUICIDE_EXCEL_AGE_BANDS = [
     { key: 'underTen', label: '10세 미만', min: 0, max: 9 },
     { key: 'tens', label: '10대', min: 10, max: 19 },
@@ -79,10 +90,84 @@ export const SUICIDE_EXCEL_COLUMNS = [
     { key: 'disposalReason', excelCol: 'N', label: '파기사유', widthCh: 19.0, px: 108, kind: 'select', options: SUICIDE_EXCEL_DISPOSAL_REASONS },
     { key: 'interventionStatus', excelCol: 'O', label: '개입현황', widthCh: 30.0, px: 152, kind: 'select', options: SUICIDE_EXCEL_INTERVENTIONS },
     { key: 'registrationStatus', excelCol: 'P', label: '등록여부', widthCh: 16.3, px: 82, kind: 'select', options: SUICIDE_EXCEL_REGISTRATIONS },
-    { key: 'region', excelCol: 'Q', label: '지역', widthCh: 12.8, px: 80, kind: 'select', options: SUICIDE_EXCEL_DEFAULT_REGIONS },
+    { key: 'region', excelCol: 'Q', label: '지역', widthCh: 12.8, px: 80, kind: 'select', options: [] },
     { key: 'assignee', excelCol: 'R', label: '담당자', widthCh: 12.8, px: 80, kind: 'select', options: [] },
+    {
+        key: 'absenceIntervention',
+        excelCol: '',
+        label: '부재 개입',
+        subLabel: '재단 보고 제외',
+        reportExcluded: true,
+        widthCh: 26.0,
+        px: 196,
+        kind: 'readonly',
+    },
+    {
+        key: 'disposalProof',
+        excelCol: '',
+        label: '파기 증빙자료',
+        subLabel: '재단 보고 제외',
+        reportExcluded: true,
+        widthCh: 24.0,
+        px: 168,
+        kind: 'multiselect',
+        options: [...SUICIDE_DISPOSAL_PROOF_OPTIONS],
+    },
     { key: 'remarks', excelCol: '', label: '비고', widthCh: 28.0, px: 152, kind: 'text', placeholder: '예: 정신과 입원, 주소 오류' },
 ];
+
+export const SUICIDE_HIDDEN_COLUMNS_STORAGE_KEY = 'imhc_sa_hidden_columns_v1';
+export const SUICIDE_DEFAULT_HIDDEN_COLUMNS = ['requestAgency', 'requesterInfo'];
+export const SUICIDE_LOCKED_VISIBLE_COLUMNS = ['code', 'name'];
+
+export function normalizeSuicideHiddenColumns(rawHidden) {
+    if (!Array.isArray(rawHidden)) {
+        return [...SUICIDE_DEFAULT_HIDDEN_COLUMNS];
+    }
+    const validKeys = new Set(SUICIDE_EXCEL_COLUMNS.map((c) => c.key));
+    const locked = new Set(SUICIDE_LOCKED_VISIBLE_COLUMNS);
+    const seen = new Set();
+    const result = [];
+    for (const entry of rawHidden) {
+        const key = String(entry ?? '').trim();
+        if (validKeys.has(key) && !locked.has(key) && !seen.has(key)) {
+            seen.add(key);
+            result.push(key);
+        }
+    }
+    return result;
+}
+
+export function parseStoredSuicideHiddenColumns(rawJson) {
+    if (typeof rawJson !== 'string' || !rawJson.trim()) {
+        return [...SUICIDE_DEFAULT_HIDDEN_COLUMNS];
+    }
+    try {
+        const parsed = JSON.parse(rawJson);
+        if (!Array.isArray(parsed)) {
+            return [...SUICIDE_DEFAULT_HIDDEN_COLUMNS];
+        }
+        return normalizeSuicideHiddenColumns(parsed);
+    } catch {
+        return [...SUICIDE_DEFAULT_HIDDEN_COLUMNS];
+    }
+}
+
+export function resolveVisibleSuicideColumns(hiddenColumns = SUICIDE_DEFAULT_HIDDEN_COLUMNS) {
+    const hiddenSet = new Set(normalizeSuicideHiddenColumns(hiddenColumns));
+    let stickyOffset = 0;
+    const visible = [];
+    for (const col of SUICIDE_EXCEL_COLUMNS) {
+        if (hiddenSet.has(col.key)) continue;
+        if (col.stickyLeft !== undefined) {
+            visible.push({ ...col, stickyLeft: stickyOffset });
+            stickyOffset += col.px;
+        } else {
+            visible.push(col);
+        }
+    }
+    return visible;
+}
 
 export const SUICIDE_OFFICIAL_EXCEL_COLUMNS = [
     { key: 'rowNumber', excelCol: 'A', label: '번호', widthCh: 7.9, px: 62, kind: 'readonly' },
@@ -268,17 +353,18 @@ export function toExcelProcessingDisplay(rawStatus) {
 }
 
 export function buildRegionOptionList(configuredRegions = []) {
-    const merged = [...SUICIDE_EXCEL_DEFAULT_REGIONS];
-    const seen = new Set(merged);
+    const merged = [];
+    const seen = new Set();
     if (Array.isArray(configuredRegions)) {
         for (const region of configuredRegions) {
             const trimmed = String(region ?? '').trim();
-            if (trimmed && !seen.has(trimmed)) {
+            if (trimmed && trimmed !== '기타' && !seen.has(trimmed)) {
                 seen.add(trimmed);
                 merged.push(trimmed);
             }
         }
     }
+    merged.push('기타');
     return merged;
 }
 
@@ -296,7 +382,7 @@ export function getExcelCellDisplayValue(
         case 'rowNumber':
             return String(rowIndex + 1);
         case 'code':
-            return String(record.sn || record.uid || '');
+            return resolveSuicideDisplayCode(record);
         case 'requestAgency':
             return String(record.requestAgency || '');
         case 'requesterInfo':
@@ -336,6 +422,10 @@ export function getExcelCellDisplayValue(
             return String(record.region || '');
         case 'assignee':
             return String(record.assignee || '');
+        case 'absenceIntervention':
+            return computeSuicideAbsenceStatus(record, referenceDate).summaryText;
+        case 'disposalProof':
+            return formatSuicideDisposalProof(record);
         case 'remarks':
             return String(record.remarks || '');
         default:
@@ -344,7 +434,17 @@ export function getExcelCellDisplayValue(
 }
 
 export function isCellEditable(record, columnKey, anonymizeDestroyed = false) {
-    if (columnKey === 'rowNumber' || columnKey === 'month' || columnKey === 'age') return false;
+    if (
+        columnKey === 'rowNumber' ||
+        columnKey === 'month' ||
+        columnKey === 'age' ||
+        columnKey === 'absenceIntervention'
+    ) {
+        return false;
+    }
+    if (columnKey === 'disposalProof') {
+        return String(record?.processingStatus ?? '').trim() === '개인정보파기';
+    }
     const masked = shouldMaskDestroyedSuicideRecord(record, anonymizeDestroyed);
     if (masked && (columnKey === 'name' || columnKey === 'gender' || columnKey === 'birthDate' || columnKey === 'age')) {
         return false;
@@ -430,7 +530,58 @@ export function parseExcelCellInputToPatch(rawRecord, columnKey, rawInput, optio
             if (text !== '개인정보파기' && text !== '거부' && String(record?.disposalReason || '').trim()) {
                 patch.disposalReason = '';
             }
+            if (text !== '개인정보파기') {
+                if (Array.isArray(record?.disposalProofMethods) && record.disposalProofMethods.length > 0) {
+                    patch.disposalProofMethods = [];
+                }
+                if (String(record?.disposalProofOther || '').trim()) {
+                    patch.disposalProofOther = '';
+                }
+            }
             return patch;
+        }
+        case 'disposalProof': {
+            if (String(record?.processingStatus || '') !== '개인정보파기') return null;
+            if (!text) {
+                const hadMethods = Array.isArray(record?.disposalProofMethods) && record.disposalProofMethods.length > 0;
+                const hadOther = Boolean(String(record?.disposalProofOther || '').trim());
+                if (!hadMethods && !hadOther) return null;
+                return {
+                    disposalProofMethods: [],
+                    ...(hadOther ? { disposalProofOther: '' } : {}),
+                };
+            }
+            const tokens = text
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean);
+            let nextOther = String(record?.disposalProofOther || '').trim();
+            const parsedMethods = [];
+            for (const tok of tokens) {
+                const otherMatch = tok.match(/^기타\s*\((.*)\)$/);
+                if (otherMatch) {
+                    parsedMethods.push('기타');
+                    nextOther = otherMatch[1].trim();
+                } else {
+                    parsedMethods.push(tok);
+                }
+            }
+            const normalizedMethods = normalizeSuicideDisposalProofMethods(parsedMethods);
+            if (!normalizedMethods.includes('기타')) {
+                nextOther = '';
+            }
+            const prevMethods = normalizeSuicideDisposalProofMethods(record?.disposalProofMethods);
+            const prevOther = String(record?.disposalProofOther || '').trim();
+            if (
+                JSON.stringify(prevMethods) === JSON.stringify(normalizedMethods) &&
+                prevOther === nextOther
+            ) {
+                return null;
+            }
+            return {
+                disposalProofMethods: normalizedMethods,
+                disposalProofOther: nextOther,
+            };
         }
         case 'disposalReason':
             return text === String(record?.disposalReason || '') ? null : { disposalReason: text };
@@ -486,11 +637,11 @@ function isMonthLikeCell(val) {
     return /^\d{1,2}$/.test(text) && Number(text) >= 1 && Number(text) <= 12;
 }
 
-function resolvePasteColumnSequence(matrix, startColumnIndex) {
-    if (startColumnIndex < 0 || startColumnIndex >= SUICIDE_EXCEL_COLUMNS.length) {
+function resolvePasteColumnSequence(matrix, startColumnIndex, activeColumns = SUICIDE_EXCEL_COLUMNS) {
+    if (!Array.isArray(activeColumns) || startColumnIndex < 0 || startColumnIndex >= activeColumns.length) {
         return [];
     }
-    const startCol = SUICIDE_EXCEL_COLUMNS[startColumnIndex];
+    const startCol = activeColumns[startColumnIndex];
     for (const rowCells of matrix) {
         if (!Array.isArray(rowCells) || rowCells.length < 4) continue;
         if (startCol.key === 'code') {
@@ -523,7 +674,7 @@ function resolvePasteColumnSequence(matrix, startColumnIndex) {
             }
         }
     }
-    return SUICIDE_EXCEL_COLUMNS.slice(startColumnIndex);
+    return activeColumns.slice(startColumnIndex);
 }
 
 export function buildMultiCellPastePatches({
@@ -531,6 +682,7 @@ export function buildMultiCellPastePatches({
     startRowIndex,
     startColumnIndex,
     matrix,
+    columns = SUICIDE_EXCEL_COLUMNS,
     anonymizeDestroyed = false,
     eligibleAssignees = [],
     referenceDate = getTodayKstDateString(),
@@ -541,7 +693,7 @@ export function buildMultiCellPastePatches({
     const rowPatches = [];
     const newRows = [];
     const errors = [];
-    const targetColumns = resolvePasteColumnSequence(matrix, startColumnIndex);
+    const targetColumns = resolvePasteColumnSequence(matrix, startColumnIndex, columns);
     if (targetColumns.length === 0) {
         return { rowPatches: [], newRows: [], errors: [] };
     }
@@ -570,7 +722,7 @@ export function buildMultiCellPastePatches({
                   disposalReason: '',
                   interventionStatus: '일반상담(미등록)',
                   registrationStatus: '미등록',
-                  region: SUICIDE_EXCEL_DEFAULT_REGIONS[0],
+                  region: '',
                   assignee: '',
                   remarks: '',
               };
@@ -643,6 +795,9 @@ export function getSuicideColumnFilterGroupMeta(columnKey) {
     if (columnKey === 'age') {
         return { grouped: true, kind: 'age-band', badge: '연령대 묶음' };
     }
+    if (columnKey === 'absenceIntervention') {
+        return { grouped: true, kind: 'absence-status', badge: '상태 묶음' };
+    }
     return { grouped: false, kind: 'exact', badge: '' };
 }
 
@@ -665,6 +820,9 @@ export function getSuicideColumnFilterValue(
     }
     if (columnKey === 'age') {
         return classifySuicideAgeBand(rawRecord, anonymizeDestroyed, referenceDate).label;
+    }
+    if (columnKey === 'absenceIntervention') {
+        return computeSuicideAbsenceStatus(rawRecord, referenceDate).statusLabel;
     }
     return getExcelCellDisplayValue(rawRecord, columnKey, rowIndex, anonymizeDestroyed, referenceDate);
 }

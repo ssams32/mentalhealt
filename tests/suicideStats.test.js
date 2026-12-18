@@ -28,6 +28,7 @@ const {
     computeAgeAtDate,
     isActiveInSuicideCaseloadAtMonthEnd,
     isReferralServiceRegistered,
+    isSuicideTargetReferral,
     normalizeSuicideAssigneeName,
     resolveAvailableSuicideStatsYears,
 } = await statsModGraph.importModule('utils/suicideStats.mjs');
@@ -404,8 +405,8 @@ describe('computeSuicideDashboardStats: 6 core suicide management metrics', () =
         });
     });
 
-    it('Metric 3: counts only registrationStatus="등록" by receipt month and excludes 기등록/기등록자/미등록/확인중/종결/개인정보파기', () => {
-        const records = [
+    it('Metric 3: ignores suicide ledger registrationStatus="등록" when not registered in referrals, counts only registered suicide-target referrals by requestDate month, and deduplicates same client', () => {
+        const ledgerRecords = [
             makeSa({ receiptDate: '2026-03-01', registrationStatus: '등록', processingStatus: '서비스동의' }),
             makeSa({ receiptDate: '2026-03-15', registrationStatus: '기등록', processingStatus: '서비스동의' }),
             makeSa({ receiptDate: '2026-03-20', registrationStatus: '기등록자', processingStatus: '서비스동의' }),
@@ -416,9 +417,78 @@ describe('computeSuicideDashboardStats: 6 core suicide management metrics', () =
             makeSa({ receiptDate: '', privacyAcquisitionDate: '2026-07-09', registrationStatus: '등록', processingStatus: '서비스동의' }),
         ];
 
-        const stats = computeSuicideDashboardStats({
-            suicideAttempters: records,
+        const ledgerOnlyStats = computeSuicideDashboardStats({
+            suicideAttempters: ledgerRecords,
             referrals: [],
+            year: '2026',
+            referenceDate: '2026-12-17',
+        });
+
+        assert.equal(ledgerOnlyStats.newRegistrations.total, 0);
+        assert.deepEqual(ledgerOnlyStats.newRegistrations.monthly, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        const referrals = [
+            makeReferral({
+                name: '김○○',
+                age: 34,
+                phone: '010-1111-2222',
+                requestDate: '2026-08-20',
+                team: '자살예방센터',
+                suicideCategory: undefined,
+                actionResult: '등록관리(기등록 포함)',
+            }),
+            makeReferral({
+                name: '김 ○○',
+                age: 34,
+                phone: '010 1111 2222',
+                requestDate: '2026-03-12',
+                team: '자살예방팀',
+                suicideCategory: undefined,
+                actionResult: '등록관리(기등록 포함)',
+            }),
+            makeReferral({
+                name: '박○○',
+                age: 48,
+                phone: '010-2222-3333',
+                requestDate: '2026-04-05',
+                team: '자살예방센터',
+                suicideCategory: undefined,
+                actionResult: '지속상담',
+                registrationStatus: '확인중',
+            }),
+            makeReferral({
+                name: '이○○',
+                age: 52,
+                phone: '010-3333-4444',
+                requestDate: '2026-07-09',
+                team: '회복팀',
+                suicideCategory: '시도자',
+                actionResult: '지속상담',
+                registrationStatus: '등록',
+            }),
+            makeReferral({
+                name: '최○○',
+                age: 29,
+                phone: '010-4444-5555',
+                requestDate: '2026-07-15',
+                team: '회복팀',
+                suicideCategory: undefined,
+                actionResult: '등록관리(기등록 포함)',
+            }),
+            makeReferral({
+                name: '정○○',
+                age: 39,
+                phone: '010-5555-6666',
+                requestDate: '2026-07-18',
+                team: '자살예방센터',
+                actionResult: '등록관리(기등록 포함)',
+                isUnregistered: true,
+            }),
+        ];
+
+        const stats = computeSuicideDashboardStats({
+            suicideAttempters: ledgerRecords,
+            referrals,
             year: '2026',
             referenceDate: '2026-12-17',
         });
@@ -427,9 +497,10 @@ describe('computeSuicideDashboardStats: 6 core suicide management metrics', () =
         assert.equal(stats.newRegistrations.monthly[2], 1);
         assert.equal(stats.newRegistrations.monthly[3], 0);
         assert.equal(stats.newRegistrations.monthly[6], 1);
+        assert.equal(stats.newRegistrations.monthly[7], 0);
     });
 
-    it('Metrics 4 & 5: counts hospital-discharge linkages and high-risk service registration rate from suicide-designated referrals only', () => {
+    it('Metrics 4 & 5: keeps hospital-discharge linkages on suicide-designated referrals while computing high-risk service registration rate across suicide-target referrals', () => {
         const referrals = [
             makeReferral({
                 requestDate: '2026-02-10',
@@ -478,6 +549,7 @@ describe('computeSuicideDashboardStats: 6 core suicide management metrics', () =
             }),
             makeReferral({
                 requestDate: '2026-09-12',
+                team: '자살예방센터',
                 suicideCategory: '해당없음',
                 suicideRiskLevel: '고',
                 suicideLinkagePath: '병원 퇴원',
@@ -485,6 +557,7 @@ describe('computeSuicideDashboardStats: 6 core suicide management metrics', () =
             }),
             makeReferral({
                 requestDate: '2026-09-15',
+                team: '회복팀',
                 suicideCategory: undefined,
                 suicideRiskLevel: '고',
                 suicideLinkagePath: '병원 퇴원',
@@ -513,9 +586,9 @@ describe('computeSuicideDashboardStats: 6 core suicide management metrics', () =
         assert.equal(stats.dischargedLinkages.monthly[5], 1);
 
         assert.deepEqual(stats.highRiskRegistration, {
-            numerator: 2,
-            denominator: 5,
-            rate: 40,
+            numerator: 3,
+            denominator: 6,
+            rate: 50,
         });
     });
 
@@ -542,7 +615,13 @@ describe('computeSuicideDashboardStats: 6 core suicide management metrics', () =
             makeReferral({ requestDate: '2026-06-15', birthDate: '1961-06-16', age: 65, suicideCategory: '시도자' }),
             makeReferral({ requestDate: '2026-11-01', birthDate: '', age: 65, suicideCategory: '유족' }),
             makeReferral({ requestDate: '2026-11-02', birthDate: '', age: 64, suicideCategory: '고위험군' }),
-            makeReferral({ requestDate: '2026-11-03', birthDate: '', age: 72, suicideCategory: '해당없음' }),
+            makeReferral({
+                requestDate: '2026-11-03',
+                birthDate: '',
+                age: 72,
+                team: '회복팀',
+                suicideCategory: '해당없음',
+            }),
         ];
 
         const statsMasked = computeSuicideDashboardStats({
@@ -566,6 +645,360 @@ describe('computeSuicideDashboardStats: 6 core suicide management metrics', () =
             defaultYear: '2026',
         });
         assert.deepEqual(years, ['2026', '2025']);
+    });
+
+    it('Metric 6 referral target filter: counts 65+ referrals when team includes 자살예방 (even without suicideCategory) or when suicideCategory is designated (regardless of team), excludes other-team undesignated 65+ referrals, leaves metrics 1~5 and ledger 65+ untouched, and keeps card 6 and trend table in sync', async () => {
+        assert.equal(isSuicideTargetReferral({ team: '자살예방팀', suicideCategory: undefined }), true);
+        assert.equal(isSuicideTargetReferral({ team: '자살예방센터', suicideCategory: '해당없음' }), true);
+        assert.equal(isSuicideTargetReferral({ team: '자살예방사업팀', suicideCategory: undefined }), true);
+        assert.equal(isSuicideTargetReferral({ team: '회복팀', suicideCategory: undefined }), false);
+        assert.equal(isSuicideTargetReferral({ team: '증진팀', suicideCategory: '해당없음' }), false);
+        assert.equal(isSuicideTargetReferral({ team: '회복팀', suicideCategory: '시도자' }), true);
+        assert.equal(isSuicideTargetReferral({ team: '증진팀', suicideCategory: '유족' }), true);
+        assert.equal(isSuicideTargetReferral({ team: '', suicideCategory: '고위험군' }), true);
+
+        const suicideAttempters = [
+            makeSa({ receiptDate: '2026-03-12', birthDate: '1958-01-10', age: 68, registrationStatus: '등록' }),
+        ];
+
+        const referrals = [
+            makeReferral({
+                requestDate: '2026-01-14',
+                birthDate: '1959-05-01',
+                age: 66,
+                team: '자살예방센터',
+                suicideCategory: undefined,
+                suicideRiskLevel: '고',
+                suicideLinkagePath: '병원 퇴원',
+                actionResult: '등록관리(기등록 포함)',
+            }),
+            makeReferral({
+                requestDate: '2026-03-20',
+                birthDate: '1961-03-20',
+                age: 65,
+                team: '자살예방팀',
+                suicideCategory: '해당없음',
+            }),
+            makeReferral({
+                requestDate: '2026-04-08',
+                birthDate: '',
+                age: 74,
+                team: '자살예방사업팀',
+                suicideCategory: undefined,
+            }),
+            makeReferral({
+                requestDate: '2026-03-20',
+                birthDate: '1961-03-21',
+                age: 65,
+                team: '자살예방센터',
+                suicideCategory: undefined,
+            }),
+            makeReferral({
+                requestDate: '2026-05-11',
+                birthDate: '1954-02-10',
+                age: 72,
+                team: '회복팀',
+                suicideCategory: undefined,
+            }),
+            makeReferral({
+                requestDate: '2026-05-19',
+                birthDate: '',
+                age: 70,
+                team: '증진팀',
+                suicideCategory: '해당없음',
+            }),
+            makeReferral({
+                requestDate: '2026-07-03',
+                birthDate: '1956-06-01',
+                age: 70,
+                team: '회복팀',
+                suicideCategory: '시도자',
+                suicideLinkagePath: '병원 퇴원',
+                suicideRiskLevel: '고',
+                actionResult: '등록관리(기등록 포함)',
+            }),
+            makeReferral({
+                requestDate: '2026-09-15',
+                birthDate: '',
+                age: 68,
+                team: '아동청소년',
+                suicideCategory: '유족',
+            }),
+            makeReferral({
+                requestDate: '2026-09-22',
+                birthDate: '1955-01-01',
+                age: 71,
+                team: '자살예방센터',
+                suicideCategory: '고위험군',
+            }),
+        ];
+
+        const stats = computeSuicideDashboardStats({
+            suicideAttempters,
+            referrals,
+            year: '2026',
+            referenceDate: '2026-12-18',
+        });
+
+        assert.equal(stats.elderlyReferrals.suicideLedgerCount, 1);
+        assert.deepEqual(stats.elderlyReferrals.suicideLedgerMonthly, [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert.equal(stats.elderlyReferrals.referralCount, 6);
+        assert.deepEqual(stats.elderlyReferrals.referralMonthly, [1, 0, 1, 1, 0, 0, 1, 0, 2, 0, 0, 0]);
+
+        assert.equal(stats.dischargedLinkages.total, 1);
+        assert.deepEqual(stats.highRiskRegistration, {
+            numerator: 2,
+            denominator: 2,
+            rate: 100,
+        });
+
+        const yearsWithTeamOnly2024 = resolveAvailableSuicideStatsYears({
+            suicideAttempters: [],
+            referrals: [
+                makeReferral({
+                    requestDate: '2024-08-10',
+                    age: 69,
+                    team: '자살예방팀',
+                    suicideCategory: undefined,
+                }),
+                makeReferral({
+                    requestDate: '2023-05-10',
+                    age: 75,
+                    team: '회복팀',
+                    suicideCategory: undefined,
+                }),
+            ],
+            defaultYear: '2026',
+        });
+        assert.deepEqual(yearsWithTeamOnly2024, ['2026', '2024']);
+
+        const graph = transpileGraph(['components/reports/SuicideStatsView.tsx'], {}, 'suicide-stats-elderly-ref-');
+        try {
+            const viewMod = await graph.importModule('components/reports/SuicideStatsView.mjs');
+            const SuicideStatsView = viewMod.default;
+            const html = renderToStaticMarkup(
+                React.createElement(SuicideStatsView, {
+                    referrals,
+                    suicideAttempterReferrals: suicideAttempters,
+                    referenceDate: '2026-12-18',
+                }),
+            );
+
+            assert.match(html, /data-testid="metric-card-6-ledger-count"[^>]*>1<\/span>/);
+            assert.match(html, /data-testid="metric-card-6-referral-count"[^>]*>6<\/span>/);
+            assert.equal(html.includes('65세 이상 · 의뢰관리 (합계 6건)'), true);
+            assert.match(
+                html,
+                /65세 이상 의뢰 \(의뢰관리\)<\/td>(?:<td[^>]*>\d+<\/td>){12}<td[^>]*>6건<\/td>/,
+            );
+            assert.equal(html.includes('의뢰관리는 자살예방 팀 또는 자살 구분 지정'), true);
+        } finally {
+            graph.cleanup();
+        }
+    });
+
+    it('Metrics 3 & 5 regression: counts actual referral new registrations & high-risk registration rate with person deduplication, unkeyed record fallback, empty-risk exclusion, and synced UI captions', async () => {
+        const ledgerRegisteredNotInReferrals = makeSa({
+            name: '가○○',
+            age: 31,
+            phoneNumber: '010-9000-0001',
+            receiptDate: '2026-01-10',
+            registrationStatus: '등록',
+            suicideRiskLevel: '고',
+        });
+        const ledgerTransferredHighRisk = makeSa({
+            name: '나○○',
+            birthDate: '1985-04-10',
+            age: 41,
+            phoneNumber: '010-9000-0002',
+            receiptDate: '2026-02-01',
+            registrationStatus: '미등록',
+            suicideRiskLevel: '고',
+        });
+
+        const transferredPrefill = buildReferralTransferPrefillFromSuicide(ledgerTransferredHighRisk, {
+            today: '2026-02-05',
+            authorName: '김○○',
+            defaultTeam: '자살예방센터',
+        });
+
+        const referrals = [
+            makeReferral({
+                ...transferredPrefill,
+                suicideCategory: undefined,
+                actionResult: '등록관리(기등록 포함)',
+                registrationStatus: '확인중',
+            }),
+            makeReferral({
+                name: '다○○',
+                age: 36,
+                phone: '010-9000-0003',
+                requestDate: '2026-03-11',
+                team: '자살예방팀',
+                suicideCategory: undefined,
+                suicideRiskLevel: '고',
+                actionResult: '처리중',
+                registrationStatus: '확인중',
+            }),
+            makeReferral({
+                name: '다○○',
+                age: 36,
+                phone: '010-9000-0003',
+                requestDate: '2026-05-19',
+                team: '자살예방팀',
+                suicideCategory: undefined,
+                suicideRiskLevel: '고',
+                actionResult: '등록관리(기등록 포함)',
+                registrationStatus: '확인중',
+            }),
+            makeReferral({
+                name: '라○○',
+                age: 28,
+                phone: '010-9000-0004',
+                requestDate: '2026-09-02',
+                team: '자살예방센터',
+                suicideCategory: undefined,
+                suicideRiskLevel: '고',
+                actionResult: '등록관리(기등록 포함)',
+            }),
+            makeReferral({
+                name: '라○○',
+                age: 28,
+                phone: '010-9000-0004',
+                requestDate: '2026-04-14',
+                team: '자살예방센터',
+                suicideCategory: undefined,
+                suicideRiskLevel: '고',
+                actionResult: '등록관리(기등록 포함)',
+            }),
+            makeReferral({
+                name: '마○○',
+                age: 50,
+                phone: '010-9000-0005',
+                requestDate: '2026-06-08',
+                team: '자살예방센터',
+                suicideCategory: undefined,
+                suicideRiskLevel: '고',
+                actionResult: '지속상담',
+                registrationStatus: '확인중',
+            }),
+            makeReferral({
+                name: '마○○',
+                age: 50,
+                phone: '010-9000-0005',
+                requestDate: '2026-07-08',
+                team: '자살예방센터',
+                suicideCategory: undefined,
+                suicideRiskLevel: '고',
+                actionResult: '서비스연계',
+                registrationStatus: '미등록',
+            }),
+            makeReferral({
+                name: '바○○',
+                age: 44,
+                phone: '010-9000-0006',
+                requestDate: '2026-08-12',
+                team: '자살예방센터',
+                suicideCategory: undefined,
+                suicideRiskLevel: undefined,
+                actionResult: '등록관리(기등록 포함)',
+            }),
+            makeReferral({
+                name: '사○○',
+                age: 39,
+                phone: '010-9000-0007',
+                requestDate: '2026-08-25',
+                team: '자살예방팀',
+                suicideCategory: undefined,
+                suicideRiskLevel: '미평가',
+                actionResult: '등록관리(기등록 포함)',
+            }),
+            makeReferral({
+                name: '아○○',
+                age: 45,
+                phone: '',
+                requestDate: '2026-10-03',
+                team: '자살예방센터',
+                suicideCategory: undefined,
+                suicideRiskLevel: '고',
+                actionResult: '등록관리(기등록 포함)',
+            }),
+            makeReferral({
+                name: '아○○',
+                age: 45,
+                phone: '',
+                requestDate: '2026-10-18',
+                team: '자살예방센터',
+                suicideCategory: undefined,
+                suicideRiskLevel: '고',
+                actionResult: '지속상담',
+            }),
+            makeReferral({
+                name: '자○○',
+                age: 33,
+                phone: '010-9000-0009',
+                requestDate: '2026-11-05',
+                team: '자살예방센터',
+                suicideCategory: undefined,
+                suicideRiskLevel: undefined,
+                actionResult: '지속상담',
+                registrationStatus: '확인중',
+            }),
+            makeReferral({
+                name: '차○○',
+                age: 37,
+                phone: '010-9000-0010',
+                requestDate: '2026-11-12',
+                team: '회복팀',
+                suicideCategory: undefined,
+                suicideRiskLevel: '고',
+                actionResult: '등록관리(기등록 포함)',
+            }),
+        ];
+
+        const stats = computeSuicideDashboardStats({
+            suicideAttempters: [ledgerRegisteredNotInReferrals, ledgerTransferredHighRisk],
+            referrals,
+            year: '2026',
+            referenceDate: '2026-12-18',
+        });
+
+        assert.equal(stats.newRegistrations.total, 6);
+        assert.deepEqual(stats.newRegistrations.monthly, [0, 1, 0, 1, 1, 0, 0, 2, 0, 1, 0, 0]);
+
+        assert.deepEqual(stats.highRiskRegistration, {
+            numerator: 4,
+            denominator: 6,
+            rate: 66.7,
+        });
+
+        const graph = transpileGraph(['components/reports/SuicideStatsView.tsx'], {}, 'suicide-stats-newreg-ui-');
+        try {
+            const viewMod = await graph.importModule('components/reports/SuicideStatsView.mjs');
+            const SuicideStatsView = viewMod.default;
+            const html = renderToStaticMarkup(
+                React.createElement(SuicideStatsView, {
+                    referrals,
+                    suicideAttempterReferrals: [ledgerRegisteredNotInReferrals, ledgerTransferredHighRisk],
+                    referenceDate: '2026-12-18',
+                }),
+            );
+
+            assert.match(html, /data-testid="metric-card-3-new-reg"[\s\S]*?>6명<\/span>/);
+            assert.equal(html.includes('1Q 1 · 2Q 2 · 3Q 2 · 4Q 1'), true);
+            assert.equal(html.includes('신규 등록 · 의뢰관리 (합계 6명)'), true);
+            assert.equal(html.includes('신규 등록 (대장)'), false);
+            assert.match(
+                html,
+                /신규 등록 \(의뢰관리\)<\/td>(?:<td[^>]*>\d+<\/td>){12}<td[^>]*>6명<\/td>/,
+            );
+            assert.equal(html.includes('별도 등록일 필드 없어 의뢰일 기준'), true);
+            assert.match(html, /data-testid="metric-card-5-high-risk"[\s\S]*?>66\.7%<\/span>/);
+            assert.equal(html.includes('4/6건'), true);
+            assert.equal(html.includes('위험도 미입력·미평가 분모 제외'), true);
+        } finally {
+            graph.cleanup();
+        }
     });
 
     it('automatically records closedDate on transition to 종결, preserves it on unrelated edits, and clears it on revert across POST/PATCH/PUT and share endpoints', async () => {

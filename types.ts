@@ -298,14 +298,18 @@ export interface SuicideAttempterReferral {
     region: string;
     team?: string;
     assignee: string;
-    // 첨부파일 배열 추가
     attachments: Attachment[];
-    // diagnosisName?: string; // Removed per user request
     phoneNumber?: string;
     address?: string;
     privacyAcquisitionDate?: string;
     nextContactDate?: string;
     closedDate?: string;
+    absenceStartDate?: string;
+    absenceTargetCount?: number;
+    absenceCompletedCount?: number;
+    absencePeriodDays?: number;
+    disposalProofMethods?: string[];
+    disposalProofOther?: string;
     suicideRiskLevel?: SuicideRiskLevel;
     suicideLinkagePath?: SuicideLinkagePath;
     version?: number;

@@ -13,6 +13,7 @@ import {
     migrateLegacySuicidePicFields,
     normalizeAnonymizeDestroyedSuicide,
     normalizeSuicideAccessScope,
+    normalizeSuicideDisposalProofMethods,
     shouldMaskDestroyedSuicideRecord,
 } from '../../shared/suicideAccess.js';
 import {
@@ -47,6 +48,12 @@ const ALLOWED_LEDGER_FIELDS = new Set([
     'region',
     'team',
     'assignee',
+    'absenceStartDate',
+    'absenceTargetCount',
+    'absenceCompletedCount',
+    'absencePeriodDays',
+    'disposalProofMethods',
+    'disposalProofOther',
     'remarks',
     'notes',
 ]);
@@ -72,6 +79,12 @@ const LEDGER_FIELD_LABELS = {
     region: '지역',
     team: '담당팀',
     assignee: '담당자',
+    absenceStartDate: '부재 시작일',
+    absenceTargetCount: '부재 목표 회차',
+    absenceCompletedCount: '부재 완료 회차',
+    absencePeriodDays: '부재 기간 일수',
+    disposalProofMethods: '파기 증빙자료',
+    disposalProofOther: '파기 증빙 기타',
     remarks: '비고',
     notes: '상담메모',
 };
@@ -136,6 +149,14 @@ export function sanitizeRecordForShareResponse(record, anonymizeEnabled = false)
         region: masked.region || '',
         team: masked.team || '',
         assignee: masked.assignee || '',
+        ...(typeof masked.absenceStartDate === 'string' ? { absenceStartDate: masked.absenceStartDate } : {}),
+        ...(typeof masked.absenceTargetCount === 'number' ? { absenceTargetCount: masked.absenceTargetCount } : {}),
+        ...(typeof masked.absenceCompletedCount === 'number' ? { absenceCompletedCount: masked.absenceCompletedCount } : {}),
+        ...(typeof masked.absencePeriodDays === 'number' ? { absencePeriodDays: masked.absencePeriodDays } : {}),
+        ...(Array.isArray(masked.disposalProofMethods)
+            ? { disposalProofMethods: normalizeSuicideDisposalProofMethods(masked.disposalProofMethods) }
+            : {}),
+        ...(typeof masked.disposalProofOther === 'string' ? { disposalProofOther: masked.disposalProofOther } : {}),
         remarks: masked.remarks || '',
         version: masked.version ?? 1,
         updatedAt: masked.updatedAt || '',
@@ -637,6 +658,24 @@ export function createSuicideShareRouter({
                     region: String(cleaned.region ?? ''),
                     team: String(cleaned.team ?? ''),
                     assignee: String(cleaned.assignee ?? ''),
+                    ...(typeof cleaned.absenceStartDate === 'string' && cleaned.absenceStartDate.trim()
+                        ? { absenceStartDate: String(cleaned.absenceStartDate).trim() }
+                        : {}),
+                    ...(Number.isFinite(Number(cleaned.absenceTargetCount)) && Number(cleaned.absenceTargetCount) >= 1
+                        ? { absenceTargetCount: Math.trunc(Number(cleaned.absenceTargetCount)) }
+                        : {}),
+                    ...(Number.isFinite(Number(cleaned.absenceCompletedCount)) && Number(cleaned.absenceCompletedCount) >= 0
+                        ? { absenceCompletedCount: Math.trunc(Number(cleaned.absenceCompletedCount)) }
+                        : {}),
+                    ...(Number.isFinite(Number(cleaned.absencePeriodDays)) && Number(cleaned.absencePeriodDays) >= 1
+                        ? { absencePeriodDays: Math.trunc(Number(cleaned.absencePeriodDays)) }
+                        : {}),
+                    ...(Array.isArray(cleaned.disposalProofMethods)
+                        ? { disposalProofMethods: normalizeSuicideDisposalProofMethods(cleaned.disposalProofMethods) }
+                        : {}),
+                    ...(typeof cleaned.disposalProofOther === 'string' && cleaned.disposalProofOther.trim()
+                        ? { disposalProofOther: String(cleaned.disposalProofOther).trim() }
+                        : {}),
                     remarks: String(cleaned.remarks ?? ''),
                     notes: sanitizeShareNotesArray(cleaned.notes),
                     attachments: [],
@@ -767,7 +806,7 @@ export function createSuicideShareRouter({
                 }
                 continue;
             }
-            if (k === 'birthDate' || k === 'privacyAcquisitionDate' || k === 'receiptDate') {
+            if (k === 'birthDate' || k === 'privacyAcquisitionDate' || k === 'receiptDate' || k === 'absenceStartDate') {
                 const todayStr = new Date(now()).toISOString().slice(0, 10);
                 const checked = validateAndFormatExcelDateInput(v, {
                     fieldLabel: LEDGER_FIELD_LABELS[k] || k,
@@ -794,20 +833,65 @@ export function createSuicideShareRouter({
                 }
                 continue;
             }
+            if (k === 'absenceTargetCount' || k === 'absencePeriodDays' || k === 'absenceCompletedCount') {
+                const minVal = k === 'absenceCompletedCount' ? 0 : 1;
+                const nextNum = Number(v);
+                if (!Number.isFinite(nextNum) || nextNum < minVal || nextNum > 3650) {
+                    return res.status(400).json({
+                        success: false,
+                        code: 'INVALID_ABSENCE_COUNT',
+                        error: `${LEDGER_FIELD_LABELS[k] || k} 값이 올바르지 않습니다.`,
+                    });
+                }
+                const truncated = Math.trunc(nextNum);
+                if (Number(current[k]) !== truncated) {
+                    allowedPatch[k] = truncated;
+                    changedFieldLabels.push(LEDGER_FIELD_LABELS[k] || k);
+                }
+                continue;
+            }
+            if (k === 'disposalProofMethods') {
+                if (!Array.isArray(v)) {
+                    return res.status(400).json({
+                        success: false,
+                        code: 'INVALID_DISPOSAL_PROOF',
+                        error: '파기 증빙자료 형식이 올바르지 않습니다.',
+                    });
+                }
+                const normalizedMethods = normalizeSuicideDisposalProofMethods(v);
+                const prevMethods = normalizeSuicideDisposalProofMethods(current.disposalProofMethods);
+                if (JSON.stringify(prevMethods) !== JSON.stringify(normalizedMethods)) {
+                    allowedPatch.disposalProofMethods = normalizedMethods;
+                    changedFieldLabels.push(LEDGER_FIELD_LABELS.disposalProofMethods);
+                }
+                continue;
+            }
             const nextStr = String(v ?? '');
             if (String(current[k] ?? '') !== nextStr) {
                 allowedPatch[k] = nextStr;
                 changedFieldLabels.push(LEDGER_FIELD_LABELS[k] || k);
             }
-            if (
-                k === 'processingStatus' &&
-                nextStr &&
-                nextStr !== '개인정보파기' &&
-                nextStr !== '거부' &&
-                !Object.prototype.hasOwnProperty.call(rawBody, 'disposalReason') &&
-                String(current.disposalReason || '').trim()
-            ) {
-                allowedPatch.disposalReason = '';
+            if (k === 'processingStatus' && nextStr && nextStr !== '개인정보파기') {
+                if (
+                    nextStr !== '거부' &&
+                    !Object.prototype.hasOwnProperty.call(rawBody, 'disposalReason') &&
+                    String(current.disposalReason || '').trim()
+                ) {
+                    allowedPatch.disposalReason = '';
+                }
+                if (
+                    !Object.prototype.hasOwnProperty.call(rawBody, 'disposalProofMethods') &&
+                    Array.isArray(current.disposalProofMethods) &&
+                    current.disposalProofMethods.length > 0
+                ) {
+                    allowedPatch.disposalProofMethods = [];
+                }
+                if (
+                    !Object.prototype.hasOwnProperty.call(rawBody, 'disposalProofOther') &&
+                    String(current.disposalProofOther || '').trim()
+                ) {
+                    allowedPatch.disposalProofOther = '';
+                }
             }
         }
 

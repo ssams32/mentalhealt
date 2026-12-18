@@ -160,8 +160,8 @@ const SuicideStatsView: React.FC<SuicideStatsViewProps> = ({
         () => [
             {
                 key: 'newRegistrations',
-                legendLabel: `신규 등록 · 대장 (합계 ${newRegistrations.total}명)`,
-                tableLabel: '신규 등록 (대장)',
+                legendLabel: `신규 등록 · 의뢰관리 (합계 ${newRegistrations.total}명)`,
+                tableLabel: '신규 등록 (의뢰관리)',
                 unit: '명',
                 total: newRegistrations.total,
                 monthly: newRegistrations.monthly,
@@ -412,7 +412,8 @@ const SuicideStatsView: React.FC<SuicideStatsViewProps> = ({
                     </div>
 
                     <p className="mt-4 pt-3 border-t border-[#EFEAE4] text-[11.5px] text-[#6B6560] leading-snug">
-                        출처: 자살시도자 대장 | 산정: 해당 연도 신규 등록 합계 (기등록·파기 제외)
+                        출처: 의뢰관리 | 산정: 자살예방 팀 또는 자살 구분 의뢰 중 서비스 등록자
+                        (별도 등록일 필드 없어 의뢰일 기준, 동일인 중복 제외)
                     </p>
                 </div>
 
@@ -469,7 +470,8 @@ const SuicideStatsView: React.FC<SuicideStatsViewProps> = ({
                     </div>
 
                     <p className="mt-5 pt-3 border-t border-[#EFEAE4] text-[11.5px] text-[#6B6560] leading-snug">
-                        출처: 의뢰관리 | 산정: 고위험군 연계 의뢰 중 실제 서비스 등록 비율
+                        출처: 의뢰관리 | 산정: 자살예방 팀 또는 자살 구분 의뢰 중 위험도 &apos;고&apos;
+                        대상 서비스 등록 비율 (위험도 미입력·미평가 분모 제외, 동일인 중복 제외)
                     </p>
                 </div>
 
@@ -515,8 +517,8 @@ const SuicideStatsView: React.FC<SuicideStatsViewProps> = ({
                     </div>
 
                     <p className="mt-5 pt-3 border-t border-[#EFEAE4] text-[11.5px] text-[#6B6560] leading-snug">
-                        출처: 자살시도자 대장 · 의뢰관리 분리 | 산정: 접수일 기준 만 65세 이상
-                        (합산 제외)
+                        출처: 자살시도자 대장 · 의뢰관리 분리 | 산정: 접수·의뢰일 기준 만 65세 이상
+                        (의뢰관리는 자살예방 팀 또는 자살 구분 지정, 합산 제외)
                     </p>
                 </div>
             </div>

@@ -1,5 +1,21 @@
 import type { Referral, SuicideAttempterReferral } from '../types';
-import type { SuicideAccessCandidate, SuicideAccessScope } from './suicideAccess';
+import type {
+    SuicideAbsenceStatusResult,
+    SuicideAbsenceTrackingState,
+    SuicideAccessCandidate,
+    SuicideAccessScope,
+} from './suicideAccess';
+
+export {
+    SUICIDE_DEFAULT_ABSENCE_PERIOD_DAYS,
+    SUICIDE_DEFAULT_ABSENCE_TARGET_COUNT,
+    SUICIDE_DISPOSAL_PROOF_OPTIONS,
+    computeSuicideAbsenceStatus,
+    formatSuicideDisposalProof,
+    normalizeSuicideDisposalProofMethods,
+    resolveSuicideDisplayCode,
+} from './suicideAccess';
+export type { SuicideAbsenceStatusResult, SuicideAbsenceTrackingState };
 
 export const SUICIDE_EXCEL_AGENCIES: string[];
 export const SUICIDE_EXCEL_GENDERS: string[];
@@ -42,6 +58,8 @@ export type SuicideExcelColumnKey =
     | 'registrationStatus'
     | 'region'
     | 'assignee'
+    | 'absenceIntervention'
+    | 'disposalProof'
     | 'remarks';
 
 export interface SuicideExcelColumnDef {
@@ -52,7 +70,7 @@ export interface SuicideExcelColumnDef {
     reportExcluded?: boolean;
     widthCh: number;
     px: number;
-    kind: 'readonly' | 'text' | 'select' | 'date' | 'date_text' | 'number';
+    kind: 'readonly' | 'text' | 'select' | 'multiselect' | 'date' | 'date_text' | 'number';
     options?: string[];
     stickyLeft?: number;
     pii?: boolean;
@@ -61,6 +79,15 @@ export interface SuicideExcelColumnDef {
 
 export const SUICIDE_EXCEL_COLUMNS: SuicideExcelColumnDef[];
 export const SUICIDE_OFFICIAL_EXCEL_COLUMNS: SuicideExcelColumnDef[];
+export const SUICIDE_HIDDEN_COLUMNS_STORAGE_KEY: string;
+export const SUICIDE_DEFAULT_HIDDEN_COLUMNS: SuicideExcelColumnKey[];
+export const SUICIDE_LOCKED_VISIBLE_COLUMNS: SuicideExcelColumnKey[];
+
+export function normalizeSuicideHiddenColumns(rawHidden?: unknown): SuicideExcelColumnKey[];
+export function parseStoredSuicideHiddenColumns(rawJson?: string | null): SuicideExcelColumnKey[];
+export function resolveVisibleSuicideColumns(
+    hiddenColumns?: readonly SuicideExcelColumnKey[] | null,
+): SuicideExcelColumnDef[];
 
 export function getTodayKstDateString(now?: Date): string;
 export function parseStrictBirthDateYMD(rawValue: unknown): {
@@ -129,6 +156,7 @@ export function buildMultiCellPastePatches(input: {
     startRowIndex: number;
     startColumnIndex: number;
     matrix: string[][];
+    columns?: readonly SuicideExcelColumnDef[];
     anonymizeDestroyed?: boolean;
     eligibleAssignees?: ReadonlyArray<string | { name?: string }>;
     referenceDate?: string;
@@ -160,7 +188,7 @@ export interface SuicideColumnFilterOption {
 
 export function getSuicideColumnFilterGroupMeta(columnKey: SuicideExcelColumnKey): {
     grouped: boolean;
-    kind: 'year-month' | 'age-band' | 'exact';
+    kind: 'year-month' | 'age-band' | 'absence-status' | 'exact';
     badge: string;
 };
 export function getSuicideColumnFilterValue(
