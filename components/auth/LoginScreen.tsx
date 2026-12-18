@@ -1577,7 +1577,7 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
 
       <div className="mh-editorial-meta" aria-hidden="true">
         <span className="mh-meta-line" />
-        <span>정신건강전문요원 임상 의뢰·사례 통합 기록 체계</span>
+        <span>정신건강복지센터 의뢰·사례 통합 기록 체계</span>
       </div>
 
       <main className="mh-login-card" aria-labelledby="mh-login-heading">
