@@ -572,6 +572,9 @@ describe('ReportsPage Excel download buttons & CaseMeetingDocument parity', () =
             assert.equal(alerts.length, 1);
             assert.ok(alerts[0].textContent.includes('내보낼 데이터가 없습니다.'));
 
+            assert.ok(dashboardMonthMatrix.length > 1, 'dashboard region-month table must still render on ReportsPage');
+            assert.ok(dashboardAgeNovMatrix.length > 1, 'dashboard region-age table must still render on ReportsPage');
+
             const viewHost = dom.doc.createElement('div');
             dom.doc.body.appendChild(viewHost);
             viewRoot = createRoot(viewHost);
@@ -589,31 +592,17 @@ describe('ReportsPage Excel download buttons & CaseMeetingDocument parity', () =
                 await Promise.resolve();
             });
 
-            const allTables = dom.doc.body.getElementsByTagName('table');
-            const docMonthTables = allTables.filter(t => t.getAttribute('aria-label') === '지역 / 월별 추이 분석');
-            const docAgeTables = allTables.filter(t => t.getAttribute('aria-label') === '지역 / 연령별 현황');
-            assert.equal(docMonthTables.length, 2, 'expected region-month table in both editable dialog and print portal');
-            assert.equal(docAgeTables.length, 2, 'expected region-age table in both editable dialog and print portal');
-
-            for (const docMonthTable of docMonthTables) {
-                const docMonthMatrix = extractTableMatrix(docMonthTable);
-                assert.deepEqual(docMonthMatrix[0], dashboardMonthMatrix[0], 'month headers must match');
-                assert.deepEqual(
-                    docMonthMatrix.slice(1, -1),
-                    dashboardMonthMatrix.slice(1, -1),
-                    'every region row and 01..12 + total counts must match dashboard region-month table',
-                );
-                assert.deepEqual(
-                    docMonthMatrix[docMonthMatrix.length - 1].slice(1),
-                    dashboardMonthMatrix[dashboardMonthMatrix.length - 1].slice(1),
-                    'grand total row numbers must match dashboard region-month table',
-                );
-            }
-
-            for (const docAgeTable of docAgeTables) {
-                const docAgeMatrix = extractTableMatrix(docAgeTable);
-                assert.deepEqual(docAgeMatrix, dashboardAgeNovMatrix, 'region-age table must match dashboard cell-for-cell');
-            }
+            const caseMeetingTables = viewHost.getElementsByTagName('table');
+            assert.equal(
+                caseMeetingTables.filter(t => t.getAttribute('aria-label') === '지역 / 월별 추이 분석').length,
+                0,
+                'region-month table must be omitted from CaseMeetingReportView',
+            );
+            assert.equal(
+                caseMeetingTables.filter(t => t.getAttribute('aria-label') === '지역 / 연령별 현황').length,
+                0,
+                'region-age table must be omitted from CaseMeetingReportView',
+            );
 
             const computed = buildCaseMeetingReport({
                 referrals: FAKE_REFERRALS,
@@ -623,12 +612,10 @@ describe('ReportsPage Excel download buttons & CaseMeetingDocument parity', () =
                 month: '2026-11',
                 grouping: { teams: [], subTeamParent: '', subTeamReports: {} },
             });
-            const regionTables = buildCaseMeetingRegionTables({ referrals: FAKE_REFERRALS, month: '2026-11' });
             const staticHtml = renderToStaticMarkup(
                 React.createElement(CaseMeetingDocument, {
                     centerName: '가짜정신건강복지센터',
                     computed,
-                    regionTables,
                     input: {
                         overview: { regularMeetings: '', advisoryMeetings: '', place: '', attendees: '', method: '' },
                         caseManagement: {
@@ -647,10 +634,11 @@ describe('ReportsPage Excel download buttons & CaseMeetingDocument parity', () =
                 }),
             );
             const idx7 = staticHtml.indexOf('7. 응급개입 현황');
-            const idxRegionMonth = staticHtml.indexOf('지역 / 월별 추이 분석 (2026년)');
-            const idxRegionAge = staticHtml.indexOf('지역 / 연령별 현황 (11월)');
+            const idxDeptLedger = staticHtml.indexOf('부서별 등록 · 퇴록 · 당반기말 현원 실적 (11월)');
             const idxCharts = staticHtml.indexOf('분포 그래프');
-            assert.ok(idx7 > 0 && idxRegionMonth > idx7 && idxRegionAge > idxRegionMonth && idxCharts > idxRegionAge);
+            assert.ok(idx7 > 0 && idxDeptLedger > idx7 && idxCharts > idxDeptLedger);
+            assert.equal(staticHtml.includes('지역 / 월별 추이 분석'), false);
+            assert.equal(staticHtml.includes('지역 / 연령별 현황'), false);
         } finally {
             if (root || viewRoot) {
                 await act(async () => {

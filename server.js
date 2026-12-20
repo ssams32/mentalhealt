@@ -4441,28 +4441,119 @@ app.get('/api/analysis/isp-achievement-yearly', requireAuth, (req, res) => {
     res.json(response);
 });
 
+function normalizeProjectedStaffName(raw) {
+    return String(raw ?? '').normalize('NFC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, '');
+}
+
+function maskProjectedMemberName(raw) {
+    const chars = [...String(raw ?? '').trim()];
+    return chars.length < 2 ? chars.join('') : [chars[0], '0', ...chars.slice(2)].join('');
+}
+
+function toProjectedDateKey(value) {
+    if (value instanceof Date) {
+        return Number.isNaN(value.getTime()) ? '' : new Date(value.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    }
+    const text = String(value ?? '').trim();
+    const compact = text.match(/^(\d{4})(\d{2})(\d{2})$/);
+    const m = compact || text.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+    return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
+}
+
+function toProjectedAge(raw) {
+    if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim() === '')) return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.floor(n);
+}
+
+function buildProjectedSessionHints(filtered) {
+    const briefingMembers = Array.isArray(filtered.briefingMembers) ? filtered.briefingMembers : [];
+    const registrations = Array.isArray(filtered.registrations) ? filtered.registrations : [];
+    if (briefingMembers.length === 0) return new Map();
+
+    const programByCounselorAndMasked = new Map();
+    const uniqueProgramByMasked = new Map();
+    for (const reg of registrations) {
+        if (!reg) continue;
+        const prog = String(reg.program ?? '').trim();
+        const masked = maskProjectedMemberName(reg.name ?? '');
+        const normAssignee = normalizeProjectedStaffName(reg.assignee ?? '');
+        if (!prog || !masked) continue;
+        if (normAssignee) {
+            programByCounselorAndMasked.set(`${normAssignee}::${masked}`, prog);
+        }
+        if (!uniqueProgramByMasked.has(masked)) {
+            uniqueProgramByMasked.set(masked, prog);
+        } else if (uniqueProgramByMasked.get(masked) !== prog) {
+            uniqueProgramByMasked.set(masked, null);
+        }
+    }
+
+    const hintsByKey = new Map();
+    for (const member of briefingMembers) {
+        if (!member) continue;
+        const masked = maskProjectedMemberName(member.memberName ?? member.name ?? member.normalizedName ?? '');
+        const normMain = normalizeProjectedStaffName(member.mainCounselor ?? '');
+        const age = toProjectedAge(member.age);
+        for (const s of Array.isArray(member.sessions) ? member.sessions : []) {
+            if (!s || (s.category !== 'individual' && s.category !== 'resource')) continue;
+            const normCounselor = normalizeProjectedStaffName(s.counselor || member.mainCounselor || '');
+            const dateKey = toProjectedDateKey(s.date);
+            if (!normCounselor || !dateKey) continue;
+            const prog = (masked && programByCounselorAndMasked.get(`${normCounselor}::${masked}`))
+                || (normMain && masked && programByCounselorAndMasked.get(`${normMain}::${masked}`))
+                || (masked && uniqueProgramByMasked.get(masked))
+                || '';
+            if (!prog && age === null) continue;
+            const key = `${normCounselor}|${dateKey}|${s.category}|${s.type}`;
+            const queue = hintsByKey.get(key) || [];
+            queue.push({
+                ...(prog ? { program: prog } : {}),
+                ...(age !== null ? { age } : {}),
+            });
+            hintsByKey.set(key, queue);
+        }
+    }
+    return hintsByKey;
+}
+
 function projectCaseMeetingAnalysis(filtered) {
     if (!filtered || typeof filtered !== 'object') return null;
     const caseMeeting = filtered.caseMeeting || null;
-    const needsLegacyCounselorFallback = Boolean(
-        caseMeeting &&
-        caseMeeting.contactsByAssignee === undefined &&
-        caseMeeting.contacts &&
-        Object.keys(caseMeeting.contacts).length > 0
-    );
+    const sessionHints = buildProjectedSessionHints(filtered);
     return {
         registrations: Array.isArray(filtered.registrations) ? filtered.registrations : [],
         caseMeeting,
-        counselorPerformance: needsLegacyCounselorFallback && Array.isArray(filtered.counselorPerformance)
-            ? filtered.counselorPerformance.map(c => ({
-                counselorName: c?.counselorName || '',
-                department: c?.department || '',
-                allSessions: Array.isArray(c?.allSessions)
-                    ? c.allSessions
-                        .filter(s => s && (s.category === 'individual' || s.category === 'resource'))
-                        .map(s => ({ date: s.date, type: s.type, category: s.category }))
-                    : [],
-            }))
+        counselorPerformance: Array.isArray(filtered.counselorPerformance)
+            ? filtered.counselorPerformance.map(c => {
+                const normCounselor = normalizeProjectedStaffName(c?.counselorName || '');
+                return {
+                    counselorName: c?.counselorName || '',
+                    department: c?.department || '',
+                    allSessions: Array.isArray(c?.allSessions)
+                        ? c.allSessions
+                            .filter(s => s && s.category !== 'general')
+                            .map(s => {
+                                const hasDirectHint = s.program !== undefined || s.age !== undefined || s.subTeam !== undefined;
+                                let hint = null;
+                                if (!hasDirectHint && sessionHints.size > 0) {
+                                    const key = `${normCounselor}|${toProjectedDateKey(s.date)}|${s.category || 'individual'}|${s.type}`;
+                                    const queue = sessionHints.get(key);
+                                    if (queue && queue.length > 0) hint = queue.shift();
+                                }
+                                return {
+                                    date: s.date,
+                                    type: s.type,
+                                    ...(s.category ? { category: s.category } : {}),
+                                    ...(s.program ? { program: s.program } : (hint?.program ? { program: hint.program } : {})),
+                                    ...(s.age !== undefined ? { age: s.age } : (hint?.age !== undefined ? { age: hint.age } : {})),
+                                    ...(s.subTeam ? { subTeam: s.subTeam } : {}),
+                                };
+                            })
+                        : [],
+                };
+            })
             : [],
     };
 }

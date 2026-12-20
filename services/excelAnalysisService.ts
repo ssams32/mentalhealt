@@ -925,7 +925,6 @@ export const analyzeAllFiles = async (
         });
     });
 
-    // 등퇴록대장 파싱 (선택): 복수 파일·복수 시트 + 제목 기반 + 재등록 회원 제외 해제
     const deregisteredRegNos: string[] = [];
     const registrations: ReturnType<typeof parseRegistrationSheet> = [];
     const ledgerFiles = multiFiles['4.등퇴록대장'];
@@ -934,6 +933,13 @@ export const analyzeAllFiles = async (
         const latestRegDateByRegNo = new Map<string, string>();
         const activeRosterRegNos = new Set<string>();
         const latestIspDateByRegNo = new Map<string, string>();
+        const ispAssigneeByRegNo = new Map<string, { date: string; assignee: string }>();
+        const briefingAssigneeByRegNo = new Map<string, string>();
+        const regMetaByRegNo = new Map<string, { date: string; assignee: string; program: string }>();
+        const deregMetaByRegNo = new Map<string, { date: string; assignee: string; program: string }>();
+        const regAssigneeByMaskedBirth = new Map<string, string | null>();
+        const pendingRosters: { regNo: string; entry: ReturnType<typeof parseMemberSheet>[number] }[] = [];
+        const pendingDischarges: { regNo: string; entry: ReturnType<typeof parseMemberSheet>[number] }[] = [];
 
         ispPlans.forEach(plan => {
             if (!plan.normalizedRegistrationNo || !plan.establishedDate) return;
@@ -941,7 +947,60 @@ export const analyzeAllFiles = async (
             if (!prev || plan.establishedDate > prev) {
                 latestIspDateByRegNo.set(plan.normalizedRegistrationNo, plan.establishedDate);
             }
+            const assignee = String(plan.registrant ?? '').trim();
+            if (assignee) {
+                const prevIsp = ispAssigneeByRegNo.get(plan.normalizedRegistrationNo);
+                if (!prevIsp || plan.establishedDate >= prevIsp.date) {
+                    ispAssigneeByRegNo.set(plan.normalizedRegistrationNo, { date: plan.establishedDate, assignee });
+                }
+            }
         });
+
+        briefingMembers.forEach(member => {
+            const regNo = member.normalizedRegistrationNo || normalizeMemberRegistrationNo(member.registrationNo);
+            const counselor = String(member.mainCounselor ?? '').trim();
+            if (regNo && counselor && !briefingAssigneeByRegNo.has(regNo)) {
+                briefingAssigneeByRegNo.set(regNo, counselor);
+            }
+        });
+
+        const extractSheetRegNosByDataRow = (sheetRows: unknown[][], requireDateTitle: string | null): string[] => {
+            const headerLimit = Math.min(10, sheetRows.length);
+            const titlesOf = (row: unknown[]) => row.map(cell => String(cell ?? '').replace(/\s/g, ''));
+            const findIdx = (titles: string[], candidates: string[]) =>
+                candidates.map(c => titles.findIndex(t => t.includes(c))).find(idx => idx >= 0) ?? -1;
+            let headerIdx = -1;
+            let nameIdx = -1;
+            let dateIdx = -1;
+            let regNoIdx = -1;
+            for (let i = 0; i < headerLimit; i += 1) {
+                const titles = titlesOf(sheetRows[i] || []);
+                const nIdx = findIdx(titles, ['회원명']);
+                const dIdx = requireDateTitle ? findIdx(titles, [requireDateTitle]) : -1;
+                const hasOther = findIdx(titles, ['생년월일', '성별', '사업구분', '등록처리자', '퇴록처리자', '담당자', '사례관리자', '상담자']) >= 0;
+                if (nIdx >= 0 && (requireDateTitle ? dIdx >= 0 : hasOther)) {
+                    headerIdx = i;
+                    nameIdx = nIdx;
+                    dateIdx = dIdx;
+                    regNoIdx = findIdx(titles, ['회원등록번호', '등록번호', '회원번호']);
+                    break;
+                }
+            }
+            if (headerIdx < 0) return [];
+            const out: string[] = [];
+            for (const row of sheetRows.slice(headerIdx + 1)) {
+                if (!row) continue;
+                const nameVal = nameIdx >= 0 ? String(row[nameIdx] ?? '').trim() : '';
+                if (!nameVal) continue;
+                if (requireDateTitle) {
+                    const dateVal = dateIdx >= 0 ? parseExcelDateKey(row[dateIdx]) : null;
+                    if (!dateVal) continue;
+                }
+                const regNo = regNoIdx >= 0 ? normalizeMemberRegistrationNo(row[regNoIdx]) : '';
+                out.push(regNo);
+            }
+            return out;
+        };
 
         for (const ledger of ledgerFiles) {
             const deregSheets = await readExcelMatchingSheets(ledger, { header: 'A', defval: '' }, ['퇴록_리스트', '퇴록']);
@@ -964,7 +1023,12 @@ export const analyzeAllFiles = async (
             });
 
             const workbook = XLSX.read(await readFileBuffer(ledger), { type: 'array' });
+            const regSheetsAoa: unknown[][][] = [];
+            const rosterSheetsAoa: unknown[][][] = [];
+            const deregSheetsAoa: unknown[][][] = [];
+
             for (const sheetName of workbook.SheetNames) {
+                const isSummarySheet = sheetName.includes('합계');
                 if (sheetName.includes('기준일') || sheetName.includes('회원수')) {
                     const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 'A', defval: '' }) as any[];
                     const cols = resolveColumnsByTitles(rows, ROSTER_TITLES, ['registrationNo'], 15);
@@ -973,6 +1037,10 @@ export const analyzeAllFiles = async (
                             const no = normalizeMemberRegistrationNo(row[cols.registrationNo!]);
                             if (no) activeRosterRegNos.add(no);
                         });
+                    }
+                    if (!isSummarySheet) {
+                        const aoa = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: '' }) as unknown[][];
+                        rosterSheetsAoa.push(aoa);
                     }
                 } else if (sheetName.includes('등록') && !sheetName.includes('퇴록')) {
                     const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 'A', defval: '' }) as any[];
@@ -988,18 +1056,105 @@ export const analyzeAllFiles = async (
                             }
                         });
                     }
+                    if (!isSummarySheet && (sheetName.includes('등록_리스트') || sheetName.includes('등록리스트'))) {
+                        const aoa = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: '' }) as unknown[][];
+                        regSheetsAoa.push(aoa);
+                    }
+                } else if (sheetName.includes('퇴록') && !isSummarySheet && (sheetName.includes('퇴록_리스트') || sheetName.includes('퇴록리스트'))) {
+                    const aoa = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: '' }) as unknown[][];
+                    deregSheetsAoa.push(aoa);
                 }
             }
 
-            registrations.push(...parseRegistrationSheet(await readSheetRows(ledger, '등록_리스트')));
-            caseMeeting.roster.push(
-                ...parseMemberSheet(await readSheetRows(ledger, '기준일 회원수_리스트'), null)
-                    .map(({ program, birthDate, gender }) => ({ program, birthDate, gender }))
-            );
-            caseMeeting.discharges.push(
-                ...parseMemberSheet(await readSheetRows(ledger, '퇴록_리스트'), '퇴록일')
-                    .map(({ assignee, program, date }) => ({ assignee, program, date }))
-            );
+            for (const regRows of regSheetsAoa) {
+                const parsedRegs = parseRegistrationSheet(regRows);
+                const regNosForRegs = extractSheetRegNosByDataRow(regRows, '등록일');
+                parsedRegs.forEach((entry, idx) => {
+                    registrations.push(entry);
+                    const regNo = regNosForRegs[idx] || '';
+                    if (regNo) {
+                        const prev = regMetaByRegNo.get(regNo);
+                        if (!prev || entry.registeredDate >= prev.date) {
+                            regMetaByRegNo.set(regNo, {
+                                date: entry.registeredDate,
+                                assignee: entry.assignee || prev?.assignee || '',
+                                program: entry.program || prev?.program || '',
+                            });
+                        }
+                    }
+                    if (entry.name && entry.birthDate && entry.assignee) {
+                        const mbKey = `${entry.name}|${entry.birthDate}`;
+                        if (!regAssigneeByMaskedBirth.has(mbKey)) {
+                            regAssigneeByMaskedBirth.set(mbKey, entry.assignee);
+                        } else if (regAssigneeByMaskedBirth.get(mbKey) !== entry.assignee) {
+                            regAssigneeByMaskedBirth.set(mbKey, null);
+                        }
+                    }
+                });
+            }
+
+            for (const rosterRows of rosterSheetsAoa) {
+                const parsedRosters = parseMemberSheet(rosterRows, null);
+                const regNosForRosters = extractSheetRegNosByDataRow(rosterRows, null);
+                parsedRosters.forEach((entry, idx) => {
+                    pendingRosters.push({ regNo: regNosForRosters[idx] || '', entry });
+                });
+            }
+
+            for (const deregRows of deregSheetsAoa) {
+                const parsedDischarges = parseMemberSheet(deregRows, '퇴록일');
+                const regNosForDischarges = extractSheetRegNosByDataRow(deregRows, '퇴록일');
+                parsedDischarges.forEach((entry, idx) => {
+                    const regNo = regNosForDischarges[idx] || '';
+                    if (regNo) {
+                        const prev = deregMetaByRegNo.get(regNo);
+                        if (!prev || entry.date >= prev.date) {
+                            deregMetaByRegNo.set(regNo, {
+                                date: entry.date,
+                                assignee: entry.assignee || prev?.assignee || '',
+                                program: entry.program || prev?.program || '',
+                            });
+                        }
+                    }
+                    pendingDischarges.push({ regNo, entry });
+                });
+            }
+        }
+
+        for (const { regNo, entry } of pendingRosters) {
+            const assignee = entry.assignee
+                || (regNo
+                    ? (regMetaByRegNo.get(regNo)?.assignee
+                        || ispAssigneeByRegNo.get(regNo)?.assignee
+                        || briefingAssigneeByRegNo.get(regNo)
+                        || deregMetaByRegNo.get(regNo)?.assignee
+                        || '')
+                    : '')
+                || (entry.name && entry.birthDate ? (regAssigneeByMaskedBirth.get(`${entry.name}|${entry.birthDate}`) || '') : '');
+            const program = entry.program
+                || (regNo ? (regMetaByRegNo.get(regNo)?.program || deregMetaByRegNo.get(regNo)?.program || '') : '');
+            caseMeeting.roster.push({
+                assignee,
+                program,
+                birthDate: entry.birthDate,
+                gender: entry.gender,
+            });
+        }
+
+        for (const { regNo, entry } of pendingDischarges) {
+            const assignee = entry.assignee
+                || (regNo
+                    ? (regMetaByRegNo.get(regNo)?.assignee
+                        || ispAssigneeByRegNo.get(regNo)?.assignee
+                        || briefingAssigneeByRegNo.get(regNo)
+                        || '')
+                    : '');
+            const program = entry.program || (regNo ? (regMetaByRegNo.get(regNo)?.program || '') : '');
+            caseMeeting.discharges.push({
+                assignee,
+                program,
+                date: entry.date,
+            });
         }
 
         latestDeregDateByRegNo.forEach((deregDate, regNo) => {

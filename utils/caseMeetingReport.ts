@@ -1,10 +1,13 @@
 import type {
-    CaseGroup, CaseManagementNumbers, CaseMeetingSource, ContactMethod, ContactsByAssignee, CounselorPerformance,
+    BriefingMember, CaseGroup, CaseManagementNumbers, CaseMeetingSource, ContactMethod, ContactsByAssignee, CounselorPerformance,
     ExcelEmergency, MemberSheetEntry, Referral, RegistrationEntry, SuicideAttempterReferral,
 } from '../types';
 
 export const PROGRAMS = ['회복', '청년', '아동/청소년', '자살'] as const;
 export type Program = typeof PROGRAMS[number];
+export const UNCLASSIFIED_AREA = '미분류';
+export const CASE_AREAS = [...PROGRAMS, UNCLASSIFIED_AREA] as const;
+export type CaseArea = typeof CASE_AREAS[number];
 
 export const CHILD_ADOLESCENT_MAX_AGE = 18;
 export const AGE_BANDS = ['10대', '20대', '30대', '40대', '50세~64세', '노인(65세 이상)'];
@@ -60,6 +63,57 @@ export interface TeamCaseManagementSummary {
     total: TeamCaseManagementRow;
 }
 
+export interface DepartmentLedgerRow {
+    team: string;
+    isUnassigned?: boolean;
+    isUnclassified?: boolean;
+    registered: number | null;
+    cumulativeRegistered: number | null;
+    discharged: number | null;
+    cumulativeDischarged: number | null;
+    activeHeadcount: number | null;
+}
+
+export interface TeamAreaLedgerTable {
+    team: string;
+    rows: DepartmentLedgerRow[];
+    total: DepartmentLedgerRow;
+}
+
+export interface DepartmentLedgerSummary {
+    rows: DepartmentLedgerRow[];
+    total: DepartmentLedgerRow;
+    areaTables: TeamAreaLedgerTable[];
+}
+
+export interface DepartmentCounselingRow {
+    team: string;
+    isUnassigned?: boolean;
+    isUnclassified?: boolean;
+    individual: number | null;
+    resource: number | null;
+    total: number;
+    phone: number;
+    online: number;
+    visit: number;
+    walkIn: number;
+    other: number;
+}
+
+export interface TeamAreaCounselingTable {
+    team: string;
+    hasCategoryBreakdown: boolean;
+    rows: DepartmentCounselingRow[];
+    total: DepartmentCounselingRow;
+}
+
+export interface DepartmentCounselingSummary {
+    hasCategoryBreakdown: boolean;
+    rows: DepartmentCounselingRow[];
+    total: DepartmentCounselingRow;
+    areaTables: TeamAreaCounselingTable[];
+}
+
 export interface EmergencyCandidate {
     key: string;
     origin: string;
@@ -86,7 +140,10 @@ export interface CaseMeetingReport {
  * Programme a referral is counted under in the case-meeting report: the report group of its team, or of its
  * sub-team when the team is the one with sub-teams; BY_AGE splits at CHILD_ADOLESCENT_MAX_AGE into 아동/청소년 and 청년.
  */
-export function programOf(referral: Pick<Referral, 'team' | 'subTeam' | 'age'>, grouping: ReportGrouping): Program | null {
+export function programOf(
+    referral: { team?: string; subTeam?: string; age?: number | string | null },
+    grouping: ReportGrouping,
+): Program | null {
     const group = grouping.subTeamParent && referral.team === grouping.subTeamParent
         ? grouping.subTeamReports[referral.subTeam || '']
         : grouping.teams.find(team => team.name === referral.team)?.report;
@@ -131,7 +188,7 @@ export function parseMemberSheet(rows: unknown[][], dateTitle: string | null): M
     const columnTitles: [keyof MemberSheetEntry, string[]][] = [
         ['name', ['회원명']],
         ['date', dateTitle ? [dateTitle] : []],
-        ['assignee', ['등록처리자', '퇴록처리자', '담당자', '사례관리자']],
+        ['assignee', ['등록처리자', '퇴록처리자', '담당자', '사례관리자', '상담자']],
         ['gender', ['성별']],
         ['program', ['사업구분']],
         ['birthDate', ['생년월일']],
@@ -143,7 +200,7 @@ export function parseMemberSheet(rows: unknown[][], dateTitle: string | null): M
         return [field, hit ?? -1];
     })) as Record<keyof MemberSheetEntry, number>;
     const isHeader = (columns: Record<keyof MemberSheetEntry, number>) => columns.name >= 0
-        && (dateTitle ? columns.date >= 0 : columns.birthDate >= 0 || columns.gender >= 0 || columns.program >= 0);
+        && (dateTitle ? columns.date >= 0 : columns.birthDate >= 0 || columns.gender >= 0 || columns.program >= 0 || columns.assignee >= 0);
 
     const headerIndex = rows.slice(0, HEADER_SEARCH_ROWS).findIndex(row => isHeader(columnsOf(titlesOf(row || []))));
     if (headerIndex < 0) return [];
@@ -443,7 +500,7 @@ function sessionTypeToContactMethod(type: string): ContactMethod | null {
 
 function resolveMonthAssigneeContacts(
     source: CaseMeetingSource | null | undefined,
-    counselorPerformance: readonly Pick<CounselorPerformance, 'counselorName' | 'allSessions'>[],
+    counselorPerformance: readonly { counselorName: string; allSessions?: readonly { date: string; type: string; category?: string }[] }[],
     month: string,
 ): Record<string, Partial<Record<ContactMethod, number>>> | null {
     if (!source) return null;
@@ -488,7 +545,7 @@ export function buildTeamCaseManagementSummary({
 }: {
     source: CaseMeetingSource | null | undefined;
     registrations: readonly Pick<RegistrationEntry, 'assignee' | 'gender' | 'registeredDate'>[];
-    counselorPerformance?: readonly Pick<CounselorPerformance, 'counselorName' | 'allSessions'>[];
+    counselorPerformance?: readonly { counselorName: string; allSessions?: readonly { date: string; type: string; category?: string }[] }[];
     month: string;
     teams: readonly string[];
     users?: readonly StaffTeamMember[];
@@ -612,4 +669,767 @@ export function buildTeamCaseManagementSummary({
     };
 
     return { rows, total };
+}
+
+function toFiniteNonNegativeAge(raw: unknown): number | null {
+    if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim() === '')) return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.floor(n);
+}
+
+function listOrderedTeams(teams: readonly string[]): string[] {
+    const ordered: string[] = [];
+    for (const raw of teams) {
+        const name = String(raw ?? '').trim();
+        if (name && name !== UNASSIGNED_TEAM && !ordered.includes(name)) ordered.push(name);
+    }
+    return ordered;
+}
+
+function monthBounds(month: string): {
+    yearFrom: string;
+    from: string;
+    to: string;
+    inPeriod: (value: unknown) => boolean;
+    inYearToDate: (value: unknown) => boolean;
+} {
+    const [year, monthNumber] = month.split('-').map(Number);
+    const yearFrom = `${String(year).padStart(4, '0')}-01-01`;
+    const from = `${month}-01`;
+    const to = `${month}-${String(new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()).padStart(2, '0')}`;
+    const inPeriod = (value: unknown) => {
+        const key = toDateKey(value);
+        return Boolean(key && key >= from && key <= to);
+    };
+    const inYearToDate = (value: unknown) => {
+        const key = toDateKey(value);
+        return Boolean(key && key >= yearFrom && key <= to);
+    };
+    return { yearFrom, from, to, inPeriod, inYearToDate };
+}
+
+export function resolveSubTeamForAssignee(
+    assignee: string | null | undefined,
+    {
+        teams,
+        users = [],
+        extraStaff = [],
+        subTeamParent = '',
+        subTeams = [],
+    }: StaffTeamLookup,
+): string {
+    const trimmed = String(assignee ?? '').trim();
+    const parentTrimmed = String(subTeamParent ?? '').trim();
+    if (!trimmed || !parentTrimmed) return '';
+    const validTeams = new Set(teams.map(t => String(t ?? '').trim()).filter(Boolean));
+    if (!validTeams.has(parentTrimmed)) return '';
+    const validSubTeams = new Set(subTeams.map(t => String(t ?? '').trim()).filter(Boolean));
+    if (validSubTeams.size === 0) return '';
+
+    const normalized = normalizeStaffName(trimmed);
+    const matchByName = <T extends StaffTeamMember>(list: readonly T[]): T[] => {
+        const exact = list.filter(s => s && typeof s.name === 'string' && s.name.trim() === trimmed);
+        if (exact.length > 0) return exact;
+        if (!normalized) return [];
+        return list.filter(s => s && typeof s.name === 'string' && normalizeStaffName(s.name) === normalized);
+    };
+
+    const extraMatches = matchByName(extraStaff);
+    if (extraMatches.length > 0) {
+        const candidate = String(extraMatches[extraMatches.length - 1]?.team ?? '').trim();
+        return validSubTeams.has(candidate) ? candidate : '';
+    }
+
+    const userMatches = matchByName(users);
+    if (userMatches.length > 0) {
+        const active = userMatches.filter(u => (u.status || 'active') === 'active');
+        const pool = active.length > 0 ? active : userMatches;
+        const candidate = String(pool[0]?.team ?? '').trim();
+        return validSubTeams.has(candidate) ? candidate : '';
+    }
+
+    return '';
+}
+
+export function classifyProgramText(rawProgram: string | null | undefined, age: number | null = null): Program | null {
+    const compact = String(rawProgram ?? '').replace(/\s+/g, '');
+    if (!compact) return null;
+    if (/자살|생명존중/.test(compact)) return '자살';
+    if (/아동|청소년|아청/.test(compact)) return '아동/청소년';
+    if (/청년|초발/.test(compact)) return '청년';
+    if (/회복|중증|만성|재활/.test(compact)) return '회복';
+    if (/성인/.test(compact)) {
+        if (age !== null && age > 0 && age <= CHILD_ADOLESCENT_MAX_AGE) return '아동/청소년';
+        if (age !== null && age > CHILD_ADOLESCENT_MAX_AGE && age <= 34) return '청년';
+        return '회복';
+    }
+    return null;
+}
+
+export function classifyCaseArea({
+    team,
+    subTeam = '',
+    program = '',
+    age = null,
+    assignee = '',
+    grouping,
+    staffLookup,
+}: {
+    team: string;
+    subTeam?: string | null;
+    program?: string | null;
+    age?: number | null;
+    assignee?: string | null;
+    grouping?: ReportGrouping;
+    staffLookup?: StaffTeamLookup;
+}): CaseArea {
+    const trimmedProgram = String(program ?? '').trim();
+    const isGenericAdult = /^성인/.test(trimmedProgram.replace(/\s+/g, ''));
+    if (trimmedProgram && !isGenericAdult) {
+        const fromProgram = classifyProgramText(trimmedProgram, age);
+        if (fromProgram) return fromProgram;
+        if (!String(subTeam ?? '').trim()) return UNCLASSIFIED_AREA;
+    }
+
+    const effectiveSubTeam = String(subTeam ?? '').trim()
+        || (staffLookup ? resolveSubTeamForAssignee(assignee, staffLookup) : '');
+    if (effectiveSubTeam) {
+        if (grouping) {
+            const fromGrouping = programOf(
+                { team, subTeam: effectiveSubTeam, age: age ?? 0 },
+                grouping,
+            );
+            if (fromGrouping) return fromGrouping;
+        }
+        const fromSubTeamName = classifyProgramText(effectiveSubTeam, age);
+        if (fromSubTeamName) return fromSubTeamName;
+    }
+
+    if (trimmedProgram) {
+        const fromAdult = classifyProgramText(trimmedProgram, age);
+        if (fromAdult) return fromAdult;
+    }
+
+    if (grouping && team && team !== UNASSIGNED_TEAM) {
+        const fromTeamReport = programOf({ team, subTeam: '', age: age ?? 0 }, grouping);
+        if (fromTeamReport) return fromTeamReport;
+    }
+
+    return UNCLASSIFIED_AREA;
+}
+
+function resolveEffectiveGrouping(
+    orderedTeams: readonly string[],
+    subTeamParent: string,
+    subTeams: readonly string[],
+    grouping?: ReportGrouping,
+): ReportGrouping {
+    if (grouping) {
+        return {
+            teams: grouping.teams,
+            subTeamParent: grouping.subTeamParent || String(subTeamParent ?? '').trim(),
+            subTeamReports: grouping.subTeamReports || {},
+        };
+    }
+    const subTeamReports: Record<string, ReportGroup> = {};
+    for (const rawSub of subTeams) {
+        const name = String(rawSub ?? '').trim();
+        const inferred = classifyProgramText(name);
+        if (name && inferred) subTeamReports[name] = inferred;
+    }
+    return {
+        teams: orderedTeams.map(name => ({ name, report: '' as ReportGroup })),
+        subTeamParent: String(subTeamParent ?? '').trim(),
+        subTeamReports,
+    };
+}
+
+function resolveTargetMultiAreaTeams(
+    orderedTeams: readonly string[],
+    subTeamParent: string,
+    distinctAreasByTeam: Map<string, Set<Program>>,
+    multiAreaTeams?: readonly string[],
+): string[] {
+    if (Array.isArray(multiAreaTeams)) {
+        const explicit = new Set(multiAreaTeams.map(t => String(t ?? '').trim()).filter(Boolean));
+        return orderedTeams.filter(team => explicit.has(team));
+    }
+    const parentTrimmed = String(subTeamParent ?? '').trim();
+    return orderedTeams.filter(team =>
+        (Boolean(parentTrimmed) && team === parentTrimmed)
+        || (distinctAreasByTeam.get(team)?.size ?? 0) >= 2,
+    );
+}
+
+function buildReferralAreaHints(
+    referrals: readonly Partial<Referral>[],
+    grouping: ReportGrouping,
+): {
+    byAssigneeAndMasked: Map<string, Program>;
+    uniqueByMasked: Map<string, Program | null>;
+} {
+    const byAssigneeAndMasked = new Map<string, Program>();
+    const uniqueByMasked = new Map<string, Program | null>();
+    for (const r of referrals) {
+        if (!r || !r.team) continue;
+        const masked = maskName(String(r.name ?? ''));
+        if (!masked) continue;
+        const prog = programOf(
+            { team: String(r.team), subTeam: r.subTeam, age: Number(r.age) || 0 },
+            grouping,
+        );
+        if (!prog) continue;
+        const normAssignee = normalizeStaffName(String(r.assignee ?? ''));
+        if (normAssignee) {
+            byAssigneeAndMasked.set(`${normAssignee}::${masked}`, prog);
+        }
+        if (!uniqueByMasked.has(masked)) {
+            uniqueByMasked.set(masked, prog);
+        } else if (uniqueByMasked.get(masked) !== prog) {
+            uniqueByMasked.set(masked, null);
+        }
+    }
+    return { byAssigneeAndMasked, uniqueByMasked };
+}
+
+export function buildDepartmentLedgerSummary({
+    month,
+    teams,
+    users = [],
+    extraStaff = [],
+    subTeamParent = '',
+    subTeams = [],
+    grouping,
+    registrations = [],
+    source = null,
+    referrals = [],
+    multiAreaTeams,
+}: {
+    month: string;
+    teams: readonly string[];
+    users?: readonly StaffTeamMember[];
+    extraStaff?: readonly StaffTeamMember[];
+    subTeamParent?: string;
+    subTeams?: readonly string[];
+    grouping?: ReportGrouping;
+    registrations?: readonly Partial<RegistrationEntry>[];
+    source?: CaseMeetingSource | null;
+    referrals?: readonly Partial<Referral>[];
+    multiAreaTeams?: readonly string[];
+}): DepartmentLedgerSummary {
+    const { to, inPeriod, inYearToDate } = monthBounds(month);
+    const orderedTeams = listOrderedTeams(teams);
+    const effectiveParent = grouping?.subTeamParent || subTeamParent;
+    const effectiveGrouping = resolveEffectiveGrouping(orderedTeams, effectiveParent, subTeams, grouping);
+    const staffLookup: StaffTeamLookup = {
+        teams: orderedTeams,
+        users,
+        extraStaff,
+        subTeamParent: effectiveGrouping.subTeamParent,
+        subTeams,
+    };
+    const referralHints = referrals.length > 0
+        ? buildReferralAreaHints(referrals, effectiveGrouping)
+        : null;
+
+    const hasRegistrations = registrations.length > 0;
+    const hasDischarges = Boolean(
+        source && source.discharges.length > 0 && source.discharges.some(d => d && typeof d.assignee === 'string'),
+    );
+    const hasActiveHeadcount = Boolean(
+        source && source.roster.length > 0 && source.roster.some(r => r && typeof r.assignee === 'string'),
+    );
+
+    interface MutableLedgerCounts {
+        registered: number;
+        cumulativeRegistered: number;
+        discharged: number;
+        cumulativeDischarged: number;
+        activeHeadcount: number;
+    }
+
+    const createAreaMap = () =>
+        new Map<CaseArea, MutableLedgerCounts>(
+            CASE_AREAS.map(area => [area, {
+                registered: 0,
+                cumulativeRegistered: 0,
+                discharged: 0,
+                cumulativeDischarged: 0,
+                activeHeadcount: 0,
+            }]),
+        );
+
+    const areaBucketsByTeam = new Map<string, Map<CaseArea, MutableLedgerCounts>>(
+        [...orderedTeams, UNASSIGNED_TEAM].map(team => [team, createAreaMap()]),
+    );
+    const distinctProgramsByTeam = new Map<string, Set<Program>>(
+        orderedTeams.map(team => [team, new Set<Program>()]),
+    );
+
+    const recordItem = (
+        assignee: string | undefined,
+        rawProgram: string | undefined,
+        age: number | null,
+        maskedName: string,
+        fields: readonly (keyof MutableLedgerCounts)[],
+    ) => {
+        const team = resolveTeamForAssignee(assignee, staffLookup);
+        const normAssignee = normalizeStaffName(String(assignee ?? ''));
+        const referralProg = !String(rawProgram ?? '').trim() && referralHints && maskedName
+            ? (referralHints.byAssigneeAndMasked.get(`${normAssignee}::${maskedName}`)
+                || referralHints.uniqueByMasked.get(maskedName)
+                || '')
+            : '';
+        const area = classifyCaseArea({
+            team,
+            program: String(rawProgram ?? '').trim() || referralProg,
+            age,
+            assignee,
+            grouping: effectiveGrouping,
+            staffLookup,
+        });
+        const teamMap = areaBucketsByTeam.get(team) || areaBucketsByTeam.get(UNASSIGNED_TEAM)!;
+        const areaCounts = teamMap.get(area)!;
+        for (const field of fields) {
+            areaCounts[field] += 1;
+        }
+        if (area !== UNCLASSIFIED_AREA && distinctProgramsByTeam.has(team)) {
+            distinctProgramsByTeam.get(team)!.add(area);
+        }
+    };
+
+    if (hasRegistrations) {
+        for (const entry of registrations) {
+            if (!entry || !inYearToDate(entry.registeredDate)) continue;
+            const birth = toDateKey(entry.birthDate);
+            const regDate = toDateKey(entry.registeredDate);
+            const age = birth && regDate ? ageOn(birth, regDate) : null;
+            const fields: (keyof MutableLedgerCounts)[] = inPeriod(entry.registeredDate)
+                ? ['registered', 'cumulativeRegistered']
+                : ['cumulativeRegistered'];
+            recordItem(entry.assignee, entry.program, age, maskName(String(entry.name ?? '')), fields);
+        }
+    }
+
+    if (hasDischarges && source) {
+        for (const discharge of source.discharges) {
+            if (!discharge || !inYearToDate(discharge.date)) continue;
+            const fields: (keyof MutableLedgerCounts)[] = inPeriod(discharge.date)
+                ? ['discharged', 'cumulativeDischarged']
+                : ['cumulativeDischarged'];
+            recordItem(discharge.assignee, discharge.program, null, '', fields);
+        }
+    }
+
+    if (hasActiveHeadcount && source) {
+        for (const member of source.roster) {
+            if (!member) continue;
+            const birth = toDateKey(member.birthDate);
+            const age = birth ? ageOn(birth, to) : null;
+            recordItem(member.assignee, member.program, age, '', ['activeHeadcount']);
+        }
+    }
+
+    const toLedgerRow = (
+        label: string,
+        counts: MutableLedgerCounts,
+        flags?: { isUnassigned?: boolean; isUnclassified?: boolean },
+    ): DepartmentLedgerRow => ({
+        team: label,
+        ...(flags?.isUnassigned ? { isUnassigned: true } : {}),
+        ...(flags?.isUnclassified ? { isUnclassified: true } : {}),
+        registered: hasRegistrations ? counts.registered : null,
+        cumulativeRegistered: hasRegistrations ? counts.cumulativeRegistered : null,
+        discharged: hasDischarges ? counts.discharged : null,
+        cumulativeDischarged: hasDischarges ? counts.cumulativeDischarged : null,
+        activeHeadcount: hasActiveHeadcount ? counts.activeHeadcount : null,
+    });
+
+    const sumAreaMap = (areaMap: Map<CaseArea, MutableLedgerCounts>): MutableLedgerCounts => {
+        const acc: MutableLedgerCounts = {
+            registered: 0,
+            cumulativeRegistered: 0,
+            discharged: 0,
+            cumulativeDischarged: 0,
+            activeHeadcount: 0,
+        };
+        for (const counts of areaMap.values()) {
+            acc.registered += counts.registered;
+            acc.cumulativeRegistered += counts.cumulativeRegistered;
+            acc.discharged += counts.discharged;
+            acc.cumulativeDischarged += counts.cumulativeDischarged;
+            acc.activeHeadcount += counts.activeHeadcount;
+        }
+        return acc;
+    };
+
+    const rows: DepartmentLedgerRow[] = [
+        ...orderedTeams.map(team => toLedgerRow(team, sumAreaMap(areaBucketsByTeam.get(team)!))),
+        toLedgerRow(UNASSIGNED_TEAM, sumAreaMap(areaBucketsByTeam.get(UNASSIGNED_TEAM)!), { isUnassigned: true }),
+    ];
+
+    const sumNullable = (available: boolean, pick: (row: DepartmentLedgerRow) => number | null): number | null =>
+        available ? rows.reduce((sum, row) => sum + (pick(row) ?? 0), 0) : null;
+
+    const total: DepartmentLedgerRow = {
+        team: '합계',
+        registered: sumNullable(hasRegistrations, r => r.registered),
+        cumulativeRegistered: sumNullable(hasRegistrations, r => r.cumulativeRegistered),
+        discharged: sumNullable(hasDischarges, r => r.discharged),
+        cumulativeDischarged: sumNullable(hasDischarges, r => r.cumulativeDischarged),
+        activeHeadcount: sumNullable(hasActiveHeadcount, r => r.activeHeadcount),
+    };
+
+    const targetTeams = resolveTargetMultiAreaTeams(
+        orderedTeams,
+        effectiveGrouping.subTeamParent,
+        distinctProgramsByTeam,
+        multiAreaTeams,
+    );
+
+    const areaTables: TeamAreaLedgerTable[] = targetTeams.map(team => {
+        const areaMap = areaBucketsByTeam.get(team)!;
+        const areaRows = CASE_AREAS.map(area =>
+            toLedgerRow(area, areaMap.get(area)!, area === UNCLASSIFIED_AREA ? { isUnclassified: true } : undefined),
+        );
+        return {
+            team,
+            rows: areaRows,
+            total: toLedgerRow('합계', sumAreaMap(areaMap)),
+        };
+    });
+
+    return { rows, total, areaTables };
+}
+
+export type CounselingSessionWithHints = CounselorPerformance['allSessions'][number] & {
+    program?: string;
+    age?: number | null;
+    subTeam?: string;
+};
+
+export interface CounselorPerformanceWithHints {
+    counselorName: string;
+    department?: string;
+    allSessions: readonly CounselingSessionWithHints[];
+}
+
+function buildClientSessionHints({
+    briefingMembers = [],
+    registrations = [],
+}: {
+    briefingMembers?: readonly (Partial<BriefingMember> & { name?: string })[];
+    registrations?: readonly Partial<RegistrationEntry>[];
+}): Map<string, { program?: string; age?: number }[]> {
+    const hintsByKey = new Map<string, { program?: string; age?: number }[]>();
+    if (briefingMembers.length === 0) return hintsByKey;
+
+    const programByCounselorAndMasked = new Map<string, string>();
+    const uniqueProgramByMasked = new Map<string, string | null>();
+    for (const reg of registrations) {
+        if (!reg) continue;
+        const prog = String(reg.program ?? '').trim();
+        const masked = maskName(String(reg.name ?? ''));
+        const normAssignee = normalizeStaffName(String(reg.assignee ?? ''));
+        if (!prog || !masked) continue;
+        if (normAssignee) {
+            programByCounselorAndMasked.set(`${normAssignee}::${masked}`, prog);
+        }
+        if (!uniqueProgramByMasked.has(masked)) {
+            uniqueProgramByMasked.set(masked, prog);
+        } else if (uniqueProgramByMasked.get(masked) !== prog) {
+            uniqueProgramByMasked.set(masked, null);
+        }
+    }
+
+    for (const member of briefingMembers) {
+        if (!member) continue;
+        const masked = maskName(String(member.memberName ?? member.name ?? member.normalizedName ?? ''));
+        const normMain = normalizeStaffName(String(member.mainCounselor ?? ''));
+        const age = toFiniteNonNegativeAge(member.age);
+        for (const s of member.sessions || []) {
+            if (!s || (s.category !== 'individual' && s.category !== 'resource')) continue;
+            const normCounselor = normalizeStaffName(String(s.counselor || member.mainCounselor || ''));
+            const dateKey = toDateKey(s.date);
+            if (!normCounselor || !dateKey) continue;
+            const prog = (masked && programByCounselorAndMasked.get(`${normCounselor}::${masked}`))
+                || (normMain && masked && programByCounselorAndMasked.get(`${normMain}::${masked}`))
+                || (masked && uniqueProgramByMasked.get(masked))
+                || '';
+            if (!prog && age === null) continue;
+            const key = `${normCounselor}|${dateKey}|${s.category}|${s.type}`;
+            const queue = hintsByKey.get(key) || [];
+            queue.push({
+                ...(prog ? { program: prog } : {}),
+                ...(age !== null ? { age } : {}),
+            });
+            hintsByKey.set(key, queue);
+        }
+    }
+    return hintsByKey;
+}
+
+export function buildDepartmentCounselingSummary({
+    month,
+    teams,
+    users = [],
+    extraStaff = [],
+    subTeamParent = '',
+    subTeams = [],
+    grouping,
+    counselorPerformance = [],
+    source = null,
+    briefingMembers = [],
+    registrations = [],
+    multiAreaTeams,
+}: {
+    month: string;
+    teams: readonly string[];
+    users?: readonly StaffTeamMember[];
+    extraStaff?: readonly StaffTeamMember[];
+    subTeamParent?: string;
+    subTeams?: readonly string[];
+    grouping?: ReportGrouping;
+    counselorPerformance?: readonly CounselorPerformanceWithHints[];
+    source?: CaseMeetingSource | null;
+    briefingMembers?: readonly (Partial<BriefingMember> & { name?: string })[];
+    registrations?: readonly Partial<RegistrationEntry>[];
+    multiAreaTeams?: readonly string[];
+}): DepartmentCounselingSummary {
+    const { inPeriod } = monthBounds(month);
+    const orderedTeams = listOrderedTeams(teams);
+    const effectiveParent = grouping?.subTeamParent || subTeamParent;
+    const effectiveGrouping = resolveEffectiveGrouping(orderedTeams, effectiveParent, subTeams, grouping);
+    const staffLookup: StaffTeamLookup = {
+        teams: orderedTeams,
+        users,
+        extraStaff,
+        subTeamParent: effectiveGrouping.subTeamParent,
+        subTeams,
+    };
+
+    interface MutableCounselingBucket {
+        individual: number;
+        resource: number;
+        phone: number;
+        online: number;
+        visit: number;
+        walkIn: number;
+        other: number;
+    }
+
+    const createAreaMap = () =>
+        new Map<CaseArea, MutableCounselingBucket>(
+            CASE_AREAS.map(area => [area, {
+                individual: 0,
+                resource: 0,
+                phone: 0,
+                online: 0,
+                visit: 0,
+                walkIn: 0,
+                other: 0,
+            }]),
+        );
+
+    const areaBucketsByTeam = new Map<string, Map<CaseArea, MutableCounselingBucket>>(
+        [...orderedTeams, UNASSIGNED_TEAM].map(team => [team, createAreaMap()]),
+    );
+    const distinctProgramsByTeam = new Map<string, Set<Program>>(
+        orderedTeams.map(team => [team, new Set<Program>()]),
+    );
+
+    const hasCounselorSessions = counselorPerformance.some(perf =>
+        Boolean(perf && (perf.allSessions || []).some(s => s && s.category !== 'general')),
+    );
+    const hasStoredAssigneeContacts = Boolean(
+        source?.contactsByAssignee && Object.keys(source.contactsByAssignee).length > 0,
+    );
+    const fallbackAssigneeContacts = !hasCounselorSessions && hasStoredAssigneeContacts && source?.contactsByAssignee
+        ? (source.contactsByAssignee[month] || {})
+        : null;
+    const hasCategoryBreakdown = hasCounselorSessions || fallbackAssigneeContacts === null;
+
+    if (hasCounselorSessions) {
+        const sessionHints = buildClientSessionHints({ briefingMembers, registrations });
+        for (const perf of counselorPerformance) {
+            if (!perf) continue;
+            const team = resolveTeamForAssignee(perf.counselorName, staffLookup);
+            const teamMap = areaBucketsByTeam.get(team) || areaBucketsByTeam.get(UNASSIGNED_TEAM)!;
+            const normCounselor = normalizeStaffName(String(perf.counselorName ?? ''));
+            for (const session of perf.allSessions || []) {
+                if (!session || session.category === 'general') continue;
+                const hasDirectHint = session.program !== undefined || session.age !== undefined || session.subTeam !== undefined;
+                let hint: { program?: string; age?: number } | undefined;
+                if (!hasDirectHint && sessionHints.size > 0) {
+                    const key = `${normCounselor}|${toDateKey(session.date)}|${session.category || 'individual'}|${session.type}`;
+                    const queue = sessionHints.get(key);
+                    if (queue && queue.length > 0) hint = queue.shift();
+                }
+                if (!inPeriod(session.date)) continue;
+                const resolvedAge = toFiniteNonNegativeAge(session.age ?? hint?.age);
+                const area = classifyCaseArea({
+                    team,
+                    subTeam: session.subTeam,
+                    program: session.program ?? hint?.program ?? '',
+                    age: resolvedAge,
+                    assignee: perf.counselorName,
+                    grouping: effectiveGrouping,
+                    staffLookup,
+                });
+                const bucket = teamMap.get(area)!;
+                if (session.category === 'resource') bucket.resource += 1;
+                else bucket.individual += 1;
+                const method = sessionTypeToContactMethod(session.type);
+                if (method) bucket[method] += 1;
+                else bucket.other += 1;
+                if (area !== UNCLASSIFIED_AREA && distinctProgramsByTeam.has(team)) {
+                    distinctProgramsByTeam.get(team)!.add(area);
+                }
+            }
+        }
+    } else if (fallbackAssigneeContacts) {
+        for (const [assignee, byMethod] of Object.entries(fallbackAssigneeContacts)) {
+            if (!byMethod) continue;
+            const team = resolveTeamForAssignee(assignee, staffLookup);
+            const teamMap = areaBucketsByTeam.get(team) || areaBucketsByTeam.get(UNASSIGNED_TEAM)!;
+            const area = classifyCaseArea({
+                team,
+                assignee,
+                grouping: effectiveGrouping,
+                staffLookup,
+            });
+            const bucket = teamMap.get(area)!;
+            let addedAny = false;
+            for (const method of CONTACT_METHODS) {
+                const count = byMethod[method] || 0;
+                bucket[method] += count;
+                if (count > 0) addedAny = true;
+            }
+            if (addedAny && area !== UNCLASSIFIED_AREA && distinctProgramsByTeam.has(team)) {
+                distinctProgramsByTeam.get(team)!.add(area);
+            }
+        }
+    }
+
+    const sumAreaMap = (areaMap: Map<CaseArea, MutableCounselingBucket>): MutableCounselingBucket => {
+        const acc: MutableCounselingBucket = {
+            individual: 0,
+            resource: 0,
+            phone: 0,
+            online: 0,
+            visit: 0,
+            walkIn: 0,
+            other: 0,
+        };
+        for (const b of areaMap.values()) {
+            acc.individual += b.individual;
+            acc.resource += b.resource;
+            acc.phone += b.phone;
+            acc.online += b.online;
+            acc.visit += b.visit;
+            acc.walkIn += b.walkIn;
+            acc.other += b.other;
+        }
+        return acc;
+    };
+
+    const toRow = (
+        label: string,
+        bucket: MutableCounselingBucket,
+        flags?: { isUnassigned?: boolean; isUnclassified?: boolean },
+    ): DepartmentCounselingRow => {
+        const methodSum = bucket.phone + bucket.online + bucket.visit + bucket.walkIn + bucket.other;
+        const categorySum = bucket.individual + bucket.resource;
+        return {
+            team: label,
+            ...(flags?.isUnassigned ? { isUnassigned: true } : {}),
+            ...(flags?.isUnclassified ? { isUnclassified: true } : {}),
+            individual: hasCategoryBreakdown ? bucket.individual : null,
+            resource: hasCategoryBreakdown ? bucket.resource : null,
+            total: hasCategoryBreakdown ? categorySum : methodSum,
+            phone: bucket.phone,
+            online: bucket.online,
+            visit: bucket.visit,
+            walkIn: bucket.walkIn,
+            other: bucket.other,
+        };
+    };
+
+    const rows = [
+        ...orderedTeams.map(team => toRow(team, sumAreaMap(areaBucketsByTeam.get(team)!))),
+        toRow(UNASSIGNED_TEAM, sumAreaMap(areaBucketsByTeam.get(UNASSIGNED_TEAM)!), { isUnassigned: true }),
+    ];
+
+    const sumNum = (pick: (row: DepartmentCounselingRow) => number) =>
+        rows.reduce((sum, row) => sum + pick(row), 0);
+
+    const total: DepartmentCounselingRow = {
+        team: '합계',
+        individual: hasCategoryBreakdown ? rows.reduce((sum, row) => sum + (row.individual ?? 0), 0) : null,
+        resource: hasCategoryBreakdown ? rows.reduce((sum, row) => sum + (row.resource ?? 0), 0) : null,
+        total: sumNum(r => r.total),
+        phone: sumNum(r => r.phone),
+        online: sumNum(r => r.online),
+        visit: sumNum(r => r.visit),
+        walkIn: sumNum(r => r.walkIn),
+        other: sumNum(r => r.other),
+    };
+
+    const targetTeams = resolveTargetMultiAreaTeams(
+        orderedTeams,
+        effectiveGrouping.subTeamParent,
+        distinctProgramsByTeam,
+        multiAreaTeams,
+    );
+
+    const areaTables: TeamAreaCounselingTable[] = targetTeams.map(team => {
+        const areaMap = areaBucketsByTeam.get(team)!;
+        const areaRows = CASE_AREAS.map(area =>
+            toRow(area, areaMap.get(area)!, area === UNCLASSIFIED_AREA ? { isUnclassified: true } : undefined),
+        );
+        return {
+            team,
+            hasCategoryBreakdown,
+            rows: areaRows,
+            total: toRow('합계', sumAreaMap(areaMap)),
+        };
+    });
+
+    return {
+        hasCategoryBreakdown,
+        rows,
+        total,
+        areaTables,
+    };
+}
+
+export function mergeDepartmentAreaSummaries(
+    orderedTeams: readonly string[],
+    ledgerInput: Parameters<typeof buildDepartmentLedgerSummary>[0],
+    counselingInput: Parameters<typeof buildDepartmentCounselingSummary>[0],
+): {
+    ledgerSummary: DepartmentLedgerSummary;
+    counselingSummary: DepartmentCounselingSummary;
+} {
+    const initialLedger = buildDepartmentLedgerSummary(ledgerInput);
+    const initialCounseling = buildDepartmentCounselingSummary(counselingInput);
+    const unionSet = new Set<string>([
+        ...initialLedger.areaTables.map(t => t.team),
+        ...initialCounseling.areaTables.map(t => t.team),
+    ]);
+    const mergedTeams = listOrderedTeams(orderedTeams).filter(t => unionSet.has(t));
+    const sameLedger = initialLedger.areaTables.length === mergedTeams.length
+        && initialLedger.areaTables.every((t, i) => t.team === mergedTeams[i]);
+    const sameCounseling = initialCounseling.areaTables.length === mergedTeams.length
+        && initialCounseling.areaTables.every((t, i) => t.team === mergedTeams[i]);
+
+    return {
+        ledgerSummary: sameLedger
+            ? initialLedger
+            : buildDepartmentLedgerSummary({ ...ledgerInput, multiAreaTeams: mergedTeams }),
+        counselingSummary: sameCounseling
+            ? initialCounseling
+            : buildDepartmentCounselingSummary({ ...counselingInput, multiAreaTeams: mergedTeams }),
+    };
 }

@@ -839,4 +839,109 @@ describe('ReportCharts & ReportsPage Stitch v2 label/legend/header/region regres
             graph.cleanup();
         }
     });
+
+    it('renders identical v3.4.3 upgraded totals, rank-1 badges, center donut sum, 2-line Y-axis wrapping, and count+percent labels in fixedSize print/report mode', async () => {
+        const graph = transpileGraph(['components/reports/ReportCharts.tsx']);
+        const dom = createSizedMiniDom(0, 0);
+        let root = null;
+        try {
+            const { ReportPieChart, ReportBarChart, AGE_BAR_CHART_COLOR } = await graph.importModule(
+                'components/reports/ReportCharts.mjs',
+            );
+            const host = dom.doc.createElement('div');
+            dom.doc.body.appendChild(host);
+            root = createRoot(host);
+
+            const donutData = [
+                { name: '읍면동 행정복지센터', value: 4 },
+                { name: '아동기정신질환 및 정신건강문제', value: 3 },
+                { name: '구분하기 어려움', value: 2 },
+                { name: '경찰서', value: 1 },
+            ];
+            const barData = [
+                { name: '아동기정신질환 및 정신건강문제', value: 6 },
+                { name: '30대', value: 3 },
+                { name: '10대 미만', value: 1 },
+            ];
+
+            await act(async () => {
+                root.render(
+                    React.createElement(
+                        'div',
+                        null,
+                        React.createElement(ReportPieChart, {
+                            title: '사례회의 도넛 검증',
+                            data: donutData,
+                            fixedSize: { width: 310, height: 185 },
+                            titleColor: '#1f3864',
+                        }),
+                        React.createElement(ReportBarChart, {
+                            title: '사례회의 막대 검증',
+                            data: barData,
+                            color: AGE_BAR_CHART_COLOR,
+                            fixedSize: { width: 580, height: 180 },
+                            titleColor: '#1f3864',
+                        }),
+                    ),
+                );
+            });
+
+            const allNodes = () => host.getElementsByTagName('*');
+            const findAttr = (attr, val) => allNodes().find(el => el.getAttribute(attr) === val);
+
+            assert.equal(host.getElementsByClassName('recharts-responsive-container').length, 0);
+            const surfaces = host.getElementsByClassName('recharts-surface');
+            assert.equal(surfaces.length, 2);
+            assert.equal(Number(surfaces[0].getAttribute('width')), 310);
+            assert.equal(Number(surfaces[1].getAttribute('width')), 580);
+
+            assert.equal(host.textContent.includes('…'), false);
+            assert.equal(findAttr('data-chart-total', '사례회의 도넛 검증').textContent, '총 10건');
+            assert.equal(
+                findAttr('data-chart-top', '사례회의 도넛 검증').textContent,
+                '1위: 읍면동 행정복지센터 4건 (40%)',
+            );
+            assert.equal(findAttr('data-chart-total', '사례회의 막대 검증').textContent, '총 10건');
+            assert.equal(
+                findAttr('data-chart-top', '사례회의 막대 검증').textContent,
+                '1위: 아동기정신질환 및 정신건강문제 6건 (60%)',
+            );
+
+            const donutCardText = findAttr('data-report-chart', '사례회의 도넛 검증').textContent;
+            assert.ok(donutCardText.includes('합계'));
+            assert.ok(donutCardText.includes('총 10건'));
+
+            const donutLegend = findAttr('data-chart-legend', '사례회의 도넛 검증');
+            assert.ok(donutLegend.textContent.includes('읍면동 행정복지센터 4건 (40%)'));
+            assert.ok(donutLegend.textContent.includes('아동기정신질환 및 정신건강문제 3건 (30%)'));
+            assert.ok(donutLegend.textContent.includes('구분하기 어려움 2건 (20%)'));
+            assert.ok(donutLegend.textContent.includes('경찰서 1건 (10%)'));
+
+            const leaderItems = allNodes().filter(el => el.getAttribute('data-legend-rank') === '1');
+            assert.equal(leaderItems.length, 2);
+            assert.equal(leaderItems[0].getAttribute('data-legend-item'), '읍면동 행정복지센터');
+            assert.equal(leaderItems[1].getAttribute('data-legend-item'), '아동기정신질환 및 정신건강문제');
+
+            const svgTexts = host.getElementsByTagName('text').map(t => t.textContent).join(' | ');
+            assert.ok(svgTexts.includes('40%'));
+            assert.ok(svgTexts.includes('30%'));
+            assert.ok(svgTexts.includes('20%'));
+            assert.ok(svgTexts.includes('10%'));
+            assert.ok(svgTexts.includes('6건 (60%)'));
+            assert.ok(svgTexts.includes('3건 (30%)'));
+            assert.ok(svgTexts.includes('1건 (10%)'));
+            assert.ok(
+                svgTexts.includes('아동기정신질환 및정신건강문제') ||
+                    svgTexts.includes('아동기정신질환 및 정신건강문제'),
+            );
+        } finally {
+            if (root) {
+                await act(async () => {
+                    root.unmount();
+                });
+            }
+            dom.restore();
+            graph.cleanup();
+        }
+    });
 });

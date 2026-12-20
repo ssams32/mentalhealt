@@ -537,12 +537,28 @@ describe('Statistics person-level deduplication & region table parity', () => {
                 await Promise.resolve();
                 await Promise.resolve();
             });
+            const monthInput = modalHost
+                .getElementsByTagName('input')
+                .find(i => i.getAttribute('aria-label') === '보고 월');
+            assert.ok(monthInput);
+            await act(async () => {
+                getReactProps(monthInput).onChange({ target: { value: '2026-11' } });
+            });
+            await act(async () => {
+                await Promise.resolve();
+                await Promise.resolve();
+            });
             const caseDocMonthTable = modalHost
                 .getElementsByTagName('table')
                 .find(t => t.getAttribute('aria-label') === '지역 / 월별 추이 분석');
-            assert.ok(caseDocMonthTable);
-            const caseDocMatrix = extractTableMatrix(caseDocMonthTable);
-            assert.equal(caseDocMatrix[caseDocMatrix.length - 1][caseDocMatrix[0].length - 1], '1');
+            assert.equal(caseDocMonthTable, undefined);
+            const caseDocChartTotals = modalHost
+                .getElementsByTagName('*')
+                .filter(el => el.getAttribute('data-chart-total'));
+            assert.ok(caseDocChartTotals.length > 0);
+            for (const badge of caseDocChartTotals) {
+                assert.equal(badge.textContent.trim(), '총 1건');
+            }
         } finally {
             if (root || modalRoot) {
                 await act(async () => {

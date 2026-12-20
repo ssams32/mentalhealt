@@ -505,6 +505,13 @@ describe('Case meeting report charts: 1:1 table alignment, out-of-period exclusi
             assert.equal(printHtml.includes('성별 분포'), false);
 
             assert.equal(printHtml.includes('해당 월(11월 1일~30일) 기준'), true);
+            assert.equal(printHtml.includes('…'), false);
+            assert.equal(printHtml.includes('총 4건'), true);
+            assert.equal(printHtml.includes('1위: 경찰서 2건 (50%)'), true);
+            assert.equal(printHtml.includes('1위: 증진팀 2건 (50%)'), true);
+            assert.equal(printHtml.includes('1위: 우울증 2건 (50%)'), true);
+            assert.equal(printHtml.includes('1위: 30대 2건 (50%)'), true);
+            assert.equal(printHtml.includes('data-legend-rank="1"'), true);
             assert.equal(printHtml.includes('경찰서 2건 (50%)'), true);
             assert.equal(printHtml.includes('보건소 1건 (25%)'), true);
             assert.equal(printHtml.includes('자가의뢰 1건 (25%)'), true);

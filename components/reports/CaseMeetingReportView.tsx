@@ -1,17 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, RefreshCw, Save, X } from 'lucide-react';
-import { CaseMeetingOverview, CaseMeetingReportInput, CaseMeetingSource, CounselorPerformance, Referral, RegistrationEntry, SuicideAttempterReferral } from '../../types';
+import { CaseMeetingOverview, CaseMeetingReportInput, CaseMeetingSource, Referral, RegistrationEntry, SuicideAttempterReferral } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import { getOrgConfig, getOrgName } from '../../services/orgConfig';
 import { todayKST } from '../../utils/date';
 import { collapseSuspectedDuplicates, deduplicateReferrals } from '../../utils/clientIdentity';
 import {
-    CASE_GROUPS, EmergencyCandidate, StaffTeamMember,
-    buildCaseManagementAuto, buildCaseMeetingReport, buildTeamCaseManagementSummary, emptyCaseManagementNumbers, selectedEmergencyKeys,
+    CASE_GROUPS, CounselorPerformanceWithHints, EmergencyCandidate, ReportGroup, ReportGrouping, StaffTeamMember,
+    buildCaseManagementAuto, buildCaseMeetingReport, buildTeamCaseManagementSummary,
+    emptyCaseManagementNumbers, mergeDepartmentAreaSummaries, selectedEmergencyKeys,
 } from '../../utils/caseMeetingReport';
 import { buildMonthlyReferralCharts } from '../../utils/performanceReport';
-import { buildCaseMeetingRegionTables } from '../../utils/regionReportTables';
 import CaseMeetingDocument, { Photo } from './CaseMeetingDocument';
 
 const PHOTO_SLOTS = 4;
@@ -19,7 +19,14 @@ const PHOTO_SLOTS = 4;
 interface AnalysisData {
     registrations: RegistrationEntry[];
     source: CaseMeetingSource | null;
-    counselorPerformance: CounselorPerformance[];
+    counselorPerformance: CounselorPerformanceWithHints[];
+}
+
+interface LiveOrgSettingsSlice {
+    teams: { name: string; report?: ReportGroup }[];
+    subTeamParent?: string;
+    subTeams?: string[];
+    subTeamReports?: Record<string, ReportGroup>;
 }
 
 const emptyInput = (overview?: CaseMeetingOverview | null): CaseMeetingReportInput => ({
@@ -70,7 +77,7 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
     );
     const [extraStaff, setExtraStaff] = useState<StaffTeamMember[]>([]);
     const [staffLoadFailed, setStaffLoadFailed] = useState(false);
-    const [liveOrgTeams, setLiveOrgTeams] = useState<string[] | null>(null);
+    const [liveOrgSettings, setLiveOrgSettings] = useState<LiveOrgSettingsSlice | null>(null);
     const [reportState, setReportState] = useState<LoadedReportState | null>(null);
     const [input, setInput] = useState<CaseMeetingReportInput | null>(null);
     const [savedJson, setSavedJson] = useState('');
@@ -115,8 +122,26 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
                     .filter((s: any) => s && typeof s.name === 'string' && s.name.trim())
                     .map((s: any) => ({ name: String(s.name).trim(), team: String(s.team ?? '').trim() })));
                 if (Array.isArray(settingsRes.teams) && settingsRes.teams.length > 0) {
-                    const names = settingsRes.teams.map((t: any) => String(t?.name ?? '').trim()).filter(Boolean);
-                    if (names.length > 0) setLiveOrgTeams(names);
+                    const parsedTeams = settingsRes.teams
+                        .map((t: any) => ({
+                            name: String(t?.name ?? '').trim(),
+                            report: (typeof t?.report === 'string' ? t.report : '') as ReportGroup,
+                        }))
+                        .filter((t: { name: string }) => Boolean(t.name));
+                    if (parsedTeams.length > 0) {
+                        setLiveOrgSettings({
+                            teams: parsedTeams,
+                            ...(typeof settingsRes.subTeamParent === 'string'
+                                ? { subTeamParent: settingsRes.subTeamParent.trim() }
+                                : {}),
+                            ...(Array.isArray(settingsRes.subTeams)
+                                ? { subTeams: settingsRes.subTeams.map((st: any) => String(typeof st === 'string' ? st : st?.name ?? '').trim()).filter(Boolean) }
+                                : {}),
+                            ...(settingsRes.subTeamReports && typeof settingsRes.subTeamReports === 'object'
+                                ? { subTeamReports: settingsRes.subTeamReports as Record<string, ReportGroup> }
+                                : {}),
+                        });
+                    }
                 }
             }
             if (analysisOutcome.error === null) {
@@ -178,15 +203,24 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
         [referrals],
     );
 
+    const effectiveGrouping = useMemo<ReportGrouping>(
+        () => ({
+            teams: liveOrgSettings?.teams ?? orgConfig.teams,
+            subTeamParent: liveOrgSettings?.subTeamParent ?? orgConfig.subTeamParent,
+            subTeamReports: liveOrgSettings?.subTeamReports ?? orgConfig.subTeamReports,
+        }),
+        [liveOrgSettings, orgConfig],
+    );
+
     const staffLookup = useMemo(
         () => ({
-            teams: liveOrgTeams ?? orgConfig.teams.map(t => t.name),
+            teams: effectiveGrouping.teams.map(t => t.name),
             users: staffUsers,
             extraStaff,
-            subTeamParent: orgConfig.subTeamParent,
-            subTeams: orgConfig.subTeams,
+            subTeamParent: effectiveGrouping.subTeamParent,
+            subTeams: liveOrgSettings?.subTeams ?? orgConfig.subTeams,
         }),
-        [liveOrgTeams, orgConfig, staffUsers, extraStaff],
+        [effectiveGrouping, liveOrgSettings, orgConfig, staffUsers, extraStaff],
     );
 
     const computed = useMemo(
@@ -196,10 +230,10 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
             registrations: analysis?.registrations || [],
             excelEmergencies: analysis?.source?.emergencies || [],
             month,
-            grouping: orgConfig,
+            grouping: effectiveGrouping,
             staffLookup,
         }),
-        [collapsedReferrals, suicideAttempters, analysis, month, orgConfig, staffLookup],
+        [collapsedReferrals, suicideAttempters, analysis, month, effectiveGrouping, staffLookup],
     );
     const teamSummary = useMemo(
         () => buildTeamCaseManagementSummary({
@@ -211,12 +245,30 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
         }),
         [analysis, month, staffLookup],
     );
+    const { ledgerSummary: departmentLedgerSummary, counselingSummary: departmentCounselingSummary } = useMemo(
+        () => mergeDepartmentAreaSummaries(
+            staffLookup.teams,
+            {
+                month,
+                grouping: effectiveGrouping,
+                registrations: analysis?.registrations || [],
+                source: analysis?.source ?? null,
+                referrals: collapsedReferrals,
+                ...staffLookup,
+            },
+            {
+                month,
+                grouping: effectiveGrouping,
+                counselorPerformance: analysis?.counselorPerformance || [],
+                source: analysis?.source ?? null,
+                registrations: analysis?.registrations || [],
+                ...staffLookup,
+            },
+        ),
+        [analysis, collapsedReferrals, effectiveGrouping, month, staffLookup],
+    );
     const monthlyCharts = useMemo(
         () => buildMonthlyReferralCharts({ referrals: collapsedReferrals, month }),
-        [collapsedReferrals, month],
-    );
-    const regionTables = useMemo(
-        () => buildCaseMeetingRegionTables({ referrals: collapsedReferrals, month }),
         [collapsedReferrals, month],
     );
     const dirty = input !== null && JSON.stringify(input) !== savedJson;
@@ -254,7 +306,18 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
     const close = () => { if (!dirty || window.confirm('저장하지 않은 입력이 있습니다. 닫을까요?')) onClose(); };
 
     const buttonClass = 'px-4 py-2 rounded-xl text-sm font-black flex items-center gap-1 disabled:opacity-40';
-    const documentProps = input && { centerName, computed, monthlyCharts, teamSummary, regionTables, input, photos, onInput: setInput, onPhoto: setPhoto };
+    const documentProps = input && {
+        centerName,
+        computed,
+        monthlyCharts,
+        teamSummary,
+        departmentLedgerSummary,
+        departmentCounselingSummary,
+        input,
+        photos,
+        onInput: setInput,
+        onPhoto: setPhoto,
+    };
     const source = analysis?.source;
     const missingSources = analysis && [
         analysis.registrations.length === 0 && '등록_리스트',

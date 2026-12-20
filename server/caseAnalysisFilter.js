@@ -190,10 +190,15 @@ function filterCaseMeetingForTeam(caseMeeting, allowedDepts, settings, isAllowed
         }
     }
 
-    const filterByProgramGroup = (items) => {
-        if (!Array.isArray(items) || allowedGroups.size === 0) return [];
-        return items.filter(item => item && allowedGroups.has(caseGroupOfProgramOrDept(item.program)));
-    };
+    const filteredRoster = Array.isArray(caseMeeting.roster)
+        ? caseMeeting.roster.filter(item => {
+            if (!item) return false;
+            if (typeof item.assignee === 'string' && item.assignee.trim()) {
+                return isAllowedCounselor(item.assignee);
+            }
+            return allowedGroups.size > 0 && allowedGroups.has(caseGroupOfProgramOrDept(item.program));
+        })
+        : [];
 
     const filteredDischarges = Array.isArray(caseMeeting.discharges)
         ? caseMeeting.discharges.filter(item => {
@@ -211,7 +216,7 @@ function filterCaseMeetingForTeam(caseMeeting, allowedDepts, settings, isAllowed
 
     const result = {
         contacts: filteredContacts,
-        roster: filterByProgramGroup(caseMeeting.roster),
+        roster: filteredRoster,
         discharges: filteredDischarges,
         emergencies: filteredEmergencies,
     };

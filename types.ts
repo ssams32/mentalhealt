@@ -1413,7 +1413,7 @@ export type ContactsByAssignee = Record<string, Record<string, Partial<Record<Co
 export interface CaseMeetingSource {
     contacts: Record<string, Partial<Record<CaseGroup, Partial<Record<ContactMethod, number>>>>>;
     contactsByAssignee?: ContactsByAssignee;
-    roster: Pick<MemberSheetEntry, 'program' | 'birthDate' | 'gender'>[];
+    roster: (Pick<MemberSheetEntry, 'program' | 'birthDate' | 'gender'> & { assignee?: string })[];
     discharges: (Pick<MemberSheetEntry, 'program' | 'date'> & { assignee?: string })[];
     emergencies: ExcelEmergency[];
 }

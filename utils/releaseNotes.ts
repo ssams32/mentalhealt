@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.10';
+export const APP_VERSION = '3.4.11';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,15 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-20',
+        changes: [
+            '사례회의 결과보고와 실적 보고서 그래프가 통계 대시보드와 같은 업그레이드 그래프로 나옵니다. 총건수와 1위 항목이 강조되고 도넛 중앙에 합계가 표시됩니다.',
+            '사례회의 결과보고에 부서별 실적 표가 생겼습니다. 등퇴록대장 한 파일 기준으로 팀마다 당월·당해연도 누적 등록자 수와 퇴록자 수, 당반기말 현원수가 표시되고, 영역이 여러 개 섞인 팀은 영역별 별도 표가 자동으로 나옵니다. 부서별 상담 실적(개별상담+자원조정) 표도 함께 나옵니다.',
+            '사례회의 결과보고에서 지역/월별 추이, 지역/연령별 현황, 부서별/연령별 등록자 실적 표를 뺐습니다. 기존에 저장된 분석본은 등퇴록대장이 포함된 엑셀을 한 번 다시 분석하면 당반기말 현원수가 채워집니다.',
+        ],
+    },
+    {
+        version: '3.4.10',
         date: '2026-12-18',
         changes: [
             '자살 통계 화면을 보기 쉽게 다시 디자인했습니다. 사례관리자별 표에서 과중인 달은 연한 빨간 칸으로 표시되고, 월평균 재적·과중 월 요약·연간 추이 그래프가 함께 나옵니다. 지표 카드 숫자도 크게 정리했습니다.',

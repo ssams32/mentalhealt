@@ -441,18 +441,29 @@ describe('Performance report charts: data alignment and print SVG rendering', ()
                 '연령대별 분포',
             ]) {
                 assert.equal(printHtml.includes(`data-report-chart="${chartTitle}"`), true, `missing chart: ${chartTitle}`);
+                assert.equal(printHtml.includes(`data-chart-total="${chartTitle}"`), true, `missing total badge: ${chartTitle}`);
+                assert.equal(printHtml.includes(`data-chart-top="${chartTitle}"`), true, `missing top rank badge: ${chartTitle}`);
+                assert.equal(printHtml.includes(`data-chart-legend="${chartTitle}"`), true, `missing legend: ${chartTitle}`);
             }
 
-            assert.equal(printHtml.includes('경찰서 50%'), true);
-            assert.equal(printHtml.includes('증진팀 50%'), true);
-            assert.equal(printHtml.includes('우울증 50%'), true);
-            assert.equal(printHtml.includes('2건'), true);
-            assert.equal(printHtml.includes('1건'), true);
+            assert.equal(printHtml.includes('…'), false, 'print charts must not truncate labels with ellipsis');
+            assert.equal(printHtml.includes('총 4건'), true);
+            assert.equal(printHtml.includes('1위: 경찰서 2건 (50%)'), true);
+            assert.equal(printHtml.includes('1위: 증진팀 2건 (50%)'), true);
+            assert.equal(printHtml.includes('1위: 우울증 2건 (50%)'), true);
+            assert.equal(printHtml.includes('1위: 30대 2건 (50%)'), true);
+            assert.equal(printHtml.includes('경찰서 2건 (50%)'), true);
+            assert.equal(printHtml.includes('증진팀 2건 (50%)'), true);
+            assert.equal(printHtml.includes('우울증 2건 (50%)'), true);
+            assert.equal(printHtml.includes('2건 (50%)'), true);
+            assert.equal(printHtml.includes('1건 (25%)'), true);
+            assert.equal(printHtml.includes('data-legend-rank="1"'), true);
 
             assert.equal(printHtml.includes('#0088FE'), true);
             assert.equal(printHtml.includes('#8884d8'), true);
             assert.equal(printHtml.includes('#FFBB28'), true);
             assert.equal(printHtml.includes('#10b981'), true);
+            assert.equal(printHtml.includes('#D97706'), true);
 
             const previewChartSurfaces = mountNode
                 .getElementsByClassName('recharts-surface')
