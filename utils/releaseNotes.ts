@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.11';
+export const APP_VERSION = '3.4.12';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-21',
+        changes: [
+            '화면 오른쪽 상단에 사용자 매뉴얼 바로가기가 생겼습니다. 관리자 계정은 관리자 매뉴얼 버튼도 함께 보입니다. 누르면 새 탭에서 웹 매뉴얼이 열립니다.',
+        ],
+    },
+    {
+        version: '3.4.11',
         date: '2026-12-20',
         changes: [
             '사례회의 결과보고와 실적 보고서 그래프가 통계 대시보드와 같은 업그레이드 그래프로 나옵니다. 총건수와 1위 항목이 강조되고 도넛 중앙에 합계가 표시됩니다.',

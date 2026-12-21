@@ -9,6 +9,7 @@ import LoginScreen from './components/auth/LoginScreen';
 import SetupWizard from './components/setup/SetupWizard';
 import { initOrgConfig, refreshOrgConfig, subscribeOrgConfig, getTeams, getRegions, getOrgShortName, getSuicideAccessScope, getAnonymizeDestroyedSuicide } from './services/orgConfig';
 import Sidebar from './components/layout/Sidebar';
+import ManualLinksBar from './components/layout/ManualLinksBar';
 import ReferralDashboardV2 from './components/referrals/ReferralDashboardV2';
 
 // ...
@@ -1475,6 +1476,9 @@ function App() {
                     />
                 )}
                 <main className="flex-1 flex flex-col min-w-0 min-h-0 relative overflow-hidden text-left">
+                    {!hideChromeForSuicideFullscreen && (
+                        <ManualLinksBar currentUser={currentUser} />
+                    )}
                     {!hideChromeForSuicideFullscreen && isOfflineFallback && (
                         <div className="bg-amber-500 text-white px-4 py-2 text-xs font-bold flex items-center justify-between shadow-md z-40">
                             <span className="flex items-center gap-2">
@@ -1522,27 +1526,29 @@ function App() {
                             </span>
                         </div>
                     )}
-                    <Suspense fallback={<div className="p-10 text-sm font-bold text-slate-400">화면을 불러오는 중...</div>}>
-                        {renderPage()}
-                    </Suspense>
-                    {visitedTools.genogram && (
-                        <iframe
-                            src="/TalkFile.html"
-                            title="가계도 보조도구"
-                            hidden={activePage !== 'genogram'}
-                            className={activePage === 'genogram' ? 'w-full h-full border-0 flex-1' : 'hidden'}
-                            sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
-                        />
-                    )}
-                    {visitedTools.mseAssistant && (
-                        <iframe
-                            src="/mse/index.html"
-                            title="MSE 보조도구"
-                            hidden={activePage !== 'mseAssistant'}
-                            className={activePage === 'mseAssistant' ? 'w-full h-full border-0 flex-1' : 'hidden'}
-                            sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
-                        />
-                    )}
+                    <div className="flex-1 flex flex-col min-h-0 relative overflow-hidden">
+                        <Suspense fallback={<div className="p-10 text-sm font-bold text-slate-400">화면을 불러오는 중...</div>}>
+                            {renderPage()}
+                        </Suspense>
+                        {visitedTools.genogram && (
+                            <iframe
+                                src="/TalkFile.html"
+                                title="가계도 보조도구"
+                                hidden={activePage !== 'genogram'}
+                                className={activePage === 'genogram' ? 'w-full h-full border-0 flex-1' : 'hidden'}
+                                sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
+                            />
+                        )}
+                        {visitedTools.mseAssistant && (
+                            <iframe
+                                src="/mse/index.html"
+                                title="MSE 보조도구"
+                                hidden={activePage !== 'mseAssistant'}
+                                className={activePage === 'mseAssistant' ? 'w-full h-full border-0 flex-1' : 'hidden'}
+                                sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
+                            />
+                        )}
+                    </div>
                 </main>
                 <Toast message={toastMessage} onClose={handleToastClose} />
             </div>
