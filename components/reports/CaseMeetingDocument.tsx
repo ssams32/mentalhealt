@@ -1,10 +1,11 @@
 import React from 'react';
-import { CaseManagementNumbers, CaseMeetingOverview, CaseMeetingReportInput } from '../../types';
+import { CaseMeetingOverview, CaseMeetingReportInput, CaseMeetingTreatmentSupport } from '../../types';
 import {
-    AGE_BANDS, CaseMeetingReport, DepartmentCounselingRow, DepartmentCounselingSummary,
-    DepartmentLedgerRow, DepartmentLedgerSummary, EmergencyCandidate, TeamCaseManagementSummary,
+    CaseMeetingReport, DepartmentCounselingRow, DepartmentCounselingSummary,
+    DepartmentLedgerRow, DepartmentLedgerSummary, EmergencyCandidate,
+    TREATMENT_SUPPORT_FIELDS, TeamCaseManagementSummary,
     buildDepartmentCounselingSummary, buildDepartmentLedgerSummary, buildTeamCaseManagementSummary,
-    caseManagementTotals, selectedEmergencyKeys,
+    resolveTreatmentSupport, selectedEmergencyKeys,
 } from '../../utils/caseMeetingReport';
 import { MonthlyReferralCharts, emptyPerformanceReportCharts, monthDateRange } from '../../utils/performanceReport';
 import { AGE_BAR_CHART_COLOR, ReportBarChart, ReportPieChart } from './ReportCharts';
@@ -23,14 +24,6 @@ const PURPOSE = [
     '대상자의 미충족 욕구를 해결하기 위해 개별화된 개입 전략을 수립하고, 슈퍼비전과 피드백을 통해 보다 효율적이고 전문화된 서비스를 제공',
 ];
 const MONTH_LABELS = Array.from({ length: 12 }, (_, i) => `${i + 1}월`);
-const BAND_LABELS = [AGE_BANDS[0], '20대', '30대', '40대', '50세\n~64세', '노인\n(65세 이상)'];
-
-type GroupId = 'adult' | 'youth' | 'suicide';
-const CASE_GROUPS: { id: GroupId; title: string; headLabel: string; firstBand: string; bar: string; head: string; support: string }[] = [
-    { id: 'adult', title: '성인 등록대상자 사례관리 현황', headLabel: '당반기 말\n사례관리\n(명)', firstBand: '10대', bar: PINK_BAR, head: '#e6b8b7', support: '치료비\n지원\n(국도비)' },
-    { id: 'youth', title: '아동/청소년 등록대상자 사례관리 현황', headLabel: '당반기 말\n사례관리\n(명)', firstBand: '~ 10대', bar: '#fbd5b5', head: '#fbd5b5', support: '치료비\n지원' },
-    { id: 'suicide', title: '자살 등록대상자 사례관리 현황', headLabel: '당반기 말\n자살사례관리\n(명)', firstBand: '10대', bar: '#c6cdea', head: '#c6cdea', support: '치료비\n지원' },
-];
 
 const cell: React.CSSProperties = { border: LINE, padding: '5px 4px', textAlign: 'center', verticalAlign: 'middle', wordBreak: 'keep-all', overflowWrap: 'anywhere' };
 const headCell: React.CSSProperties = { ...cell, fontWeight: 700 };
@@ -107,7 +100,9 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({
         emergencyNotes: { ...input.emergencyNotes, [candidate.key]: { ...noteOf(candidate), ...change } },
     });
     const setOverview = (field: keyof CaseMeetingOverview) => (value: string) => onInput({ ...input, overview: { ...input.overview, [field]: value } });
-    const setNumbers = (group: GroupId, numbers: CaseManagementNumbers) => onInput({ ...input, caseManagement: { ...input.caseManagement, [group]: numbers } });
+    const treatmentSupport = resolveTreatmentSupport(input);
+    const setTreatmentSupport = (field: keyof CaseMeetingTreatmentSupport, value: number | null) =>
+        onInput({ ...input, treatmentSupport: { ...treatmentSupport, [field]: value } });
 
     const text = (value: string, onChange: (value: string) => void, label: string, rows = 1) => (editable
         ? <textarea aria-label={label} rows={rows} value={value} onChange={(e) => onChange(e.target.value)} style={{ ...inputStyle, resize: 'vertical', display: 'block' }} />
@@ -200,59 +195,32 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({
                     <MonthlyTable rows={computed.attempterConsent} rowHeight={30} />
                 </div>
 
-                {CASE_GROUPS.map((group, index) => {
-                    const numbers = input.caseManagement[group.id];
-                    const totals = caseManagementTotals(numbers);
-                    const headCount = numbers.ages.some(age => age !== null) ? totals.headCount.toLocaleString('ko-KR') : '';
-                    const contacts = [numbers.phone, numbers.online, numbers.visit, numbers.walkIn].some(value => value !== null) ? totals.contacts.toLocaleString('ko-KR') : '';
-                    const set = (field: keyof Omit<CaseManagementNumbers, 'ages'>) => (value: number | null) => setNumbers(group.id, { ...numbers, [field]: value });
-                    const bands = [group.firstBand, ...BAND_LABELS.slice(1)];
-                    const at = (start: number, span: number, row: string): React.CSSProperties => ({ gridColumn: `${start + 2} / span ${span}`, gridRow: row });
-                    const box: React.CSSProperties = { borderRight: LINE, borderBottom: LINE, padding: '4px 2px', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', whiteSpace: 'pre-line', minHeight: 28, minWidth: 0 };
-                    const head: React.CSSProperties = { ...box, background: group.head, fontWeight: 700 };
-                    const label = (name: string) => `${group.title} ${name}`;
-                    return (
-                        <div key={group.id} style={{ breakInside: 'avoid' }}>
-                            <div style={{ ...Bar, background: group.bar }}>{index + 4}. {month}월 당반기말 {group.title}</div>
-                            <div style={{ display: 'grid', gridTemplateColumns: '14% repeat(72, minmax(0, 1fr))', borderTop: 'none', borderLeft: 'none' }}>
-                                <div style={{ ...head, gridColumn: '1', gridRow: '1 / span 2' }}>{group.headLabel}</div>
-                                <div style={{ ...head, ...at(0, 54, '1') }}>등록자 ( 연령별 실인원)</div>
-                                <div style={{ ...head, ...at(54, 9, '1 / span 2') }}>등록</div>
-                                <div style={{ ...head, ...at(63, 9, '1 / span 2'), borderRight: 'none' }}>퇴록</div>
-                                {bands.map((band, i) => <div key={band} style={{ ...head, ...at(i * 9, 9, '2') }}>{band}</div>)}
-
-                                <div style={{ ...box, gridColumn: '1', gridRow: '3 / span 4', fontSize: 15, borderBottom: 'none' }}>{headCount}</div>
-                                {bands.map((band, i) => (
-                                    <div key={band} style={{ ...box, ...at(i * 9, 9, '3') }}>
-                                        {number(numbers.ages[i] ?? null, value => setNumbers(group.id, { ...numbers, ages: numbers.ages.map((age, k) => (k === i ? value : age)) }), label(AGE_BANDS[i]))}
-                                    </div>
+                <div style={{ breakInside: 'avoid' }}>
+                    <div style={{ ...Bar, background: PINK_BAR }}>4. 치료비 지원 현황</div>
+                    <table aria-label="치료비 지원 현황" style={{ ...table, margin: '-1px 0 -1px -1px', width: 'calc(100% + 2px)' }}>
+                        <colgroup>{TREATMENT_SUPPORT_FIELDS.map(field => <col key={field.key} style={{ width: '25%' }} />)}</colgroup>
+                        <thead>
+                            <tr style={{ height: 32 }}>
+                                {TREATMENT_SUPPORT_FIELDS.map(field => (
+                                    <th key={field.key} style={{ ...headCell, background: '#fafafa' }}>{field.label}</th>
                                 ))}
-                                <div style={{ ...box, ...at(54, 9, '3') }}>{number(numbers.registered, set('registered'), label('등록'))}</div>
-                                <div style={{ ...box, ...at(63, 9, '3'), borderRight: 'none' }}>{number(numbers.discharged, set('discharged'), label('퇴록'))}</div>
-
-                                <div style={{ ...head, ...at(0, 8, '4 / span 2') }}>총</div>
-                                <div style={{ ...head, ...at(8, 16, '4') }}>등록 (실인원)</div>
-                                <div style={{ ...head, ...at(24, 40, '4') }}>사례관리 건수 (연인원)</div>
-                                <div style={{ ...head, ...at(64, 8, '4 / span 2'), borderRight: 'none' }}>{group.support}</div>
-                                {['남', '여', '소계', '전화', '온라인', '방문', '내소'].map((title, i) => <div key={title} style={{ ...head, ...at(8 + i * 8, 8, '5') }}>{title}</div>)}
-
-                                <div style={{ ...box, ...at(0, 8, '6'), borderBottom: 'none' }}>{headCount}</div>
-                                <div style={{ ...box, ...at(8, 8, '6'), borderBottom: 'none' }}>{number(numbers.male, set('male'), label('남'))}</div>
-                                <div style={{ ...box, ...at(16, 8, '6'), borderBottom: 'none' }}>{number(numbers.female, set('female'), label('여'))}</div>
-                                <div style={{ ...box, ...at(24, 8, '6'), borderBottom: 'none' }}>{contacts}</div>
-                                <div style={{ ...box, ...at(32, 8, '6'), borderBottom: 'none' }}>{number(numbers.phone, set('phone'), label('전화'))}</div>
-                                <div style={{ ...box, ...at(40, 8, '6'), borderBottom: 'none' }}>{number(numbers.online, set('online'), label('온라인'))}</div>
-                                <div style={{ ...box, ...at(48, 8, '6'), borderBottom: 'none' }}>{number(numbers.visit, set('visit'), label('방문'))}</div>
-                                <div style={{ ...box, ...at(56, 8, '6'), borderBottom: 'none' }}>{number(numbers.walkIn, set('walkIn'), label('내소'))}</div>
-                                <div style={{ ...box, ...at(64, 8, '6'), borderBottom: 'none', borderRight: 'none' }}>{number(numbers.treatmentSupport, set('treatmentSupport'), label('치료비 지원'))}</div>
-                            </div>
-                        </div>
-                    );
-                })}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr style={{ height: 36, breakInside: 'avoid' }}>
+                                {TREATMENT_SUPPORT_FIELDS.map(field => (
+                                    <td key={field.key} style={cell}>
+                                        {number(treatmentSupport[field.key], value => setTreatmentSupport(field.key, value), field.label)}
+                                    </td>
+                                ))}
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
 
                 <TeamCaseManagementTable month={month} summary={resolvedTeamSummary} />
 
-                <div style={{ ...Bar, background: PINK_BAR, textAlign: 'center' }}>7. 응급개입 현황 ({selected.length}건)</div>
+                <div style={{ ...Bar, background: PINK_BAR, textAlign: 'center' }}>5. 응급개입 현황 ({selected.length}건)</div>
                 <table style={{ ...table, margin: '-1px 0 -1px -1px', width: 'calc(100% + 2px)' }}>
                     <colgroup>{['6%', '13%', '9%', '12%', '19%', '7%', '17%', '11%', '6%'].map((width, i) => <col key={i} style={{ width }} />)}</colgroup>
                     <thead><tr>{['번호', '일자', '대상자', '의뢰\n기관', '개입내용', '경찰\n개입', '조치사항', '담당자', '비고'].map(title => <th key={title} style={{ ...headCell, whiteSpace: 'pre-line' }}>{title}</th>)}</tr></thead>
@@ -445,7 +413,7 @@ const TeamCaseManagementTable: React.FC<{ month: number; summary: TeamCaseManage
                 <span style={{ fontSize: 12, fontWeight: 600, paddingRight: 6 }}>(단위: 명, 건)</span>
             </div>
             <div style={{ borderBottom: LINE, padding: '3px 10px', fontSize: 11, color: '#334155', background: '#f8fafc' }}>
-                담당자 소속팀 기준 · 팀을 알 수 없는 건은 팀 미지정으로 표시 · 부서별 당월·당해연도 누적 등록·퇴록·당반기말 현원 실적과 상담 실적(개별상담+자원조정) 및 다영역 팀 별도 표는 하단에 표시되며 치료비 지원은 위 전체 표에만 표시
+                담당자 소속팀 기준 · 팀을 알 수 없는 건은 팀 미지정으로 표시 · 부서별 당월·당해연도 누적 등록·퇴록·당반기말 현원 실적과 상담 실적(개별상담+자원조정) 및 다영역 팀 별도 표는 하단에 표시되며 치료비 지원은 4번 치료비 지원 현황에 별도 표시
                 {hasUnknownContacts && ' · 팀별 건수가 비어 있으면 엑셀을 다시 분석해 주세요.'}
             </div>
             <table aria-label="팀별 사례관리 현황 요약" style={{ ...table, margin: '-1px 0 -1px -1px', width: 'calc(100% + 2px)' }}>

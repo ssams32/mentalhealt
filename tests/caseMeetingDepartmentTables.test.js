@@ -1159,22 +1159,25 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
             assert.ok(staticHtml.includes('1.11월 등록자 현황'));
             assert.ok(staticHtml.includes('2. 의뢰대상자 현황'));
             assert.ok(staticHtml.includes('3. 자살 시도자 개인정보의뢰'));
-            assert.ok(staticHtml.includes('4. 11월 당반기말 성인 등록대상자 사례관리 현황'));
-            assert.ok(staticHtml.includes('5. 11월 당반기말 아동/청소년 등록대상자 사례관리 현황'));
-            assert.ok(staticHtml.includes('6. 11월 당반기말 자살 등록대상자 사례관리 현황'));
+            assert.ok(staticHtml.includes('4. 치료비 지원 현황'));
+            assert.equal(staticHtml.includes('성인 등록대상자 사례관리 현황'), false);
+            assert.equal(staticHtml.includes('아동/청소년 등록대상자 사례관리 현황'), false);
+            assert.equal(staticHtml.includes('자살 등록대상자 사례관리 현황'), false);
             assert.equal(staticHtml.includes('지역 / 월별 추이 분석'), false);
             assert.equal(staticHtml.includes('지역 / 연령별 현황'), false);
             assert.equal(staticHtml.includes('부서별 / 연령별 등록자 실적'), false);
 
-            const idx7 = staticHtml.indexOf('7. 응급개입 현황');
+            const idx4 = staticHtml.indexOf('4. 치료비 지원 현황');
+            const idx5 = staticHtml.indexOf('5. 응급개입 현황');
             const idxDeptLedger = staticHtml.indexOf('부서별 등록 · 퇴록 · 당반기말 현원 실적 (11월)');
             const idxAreaLedger = staticHtml.indexOf('북부권역센터 영역별 등록 · 퇴록 · 당반기말 현원 실적 (11월)');
             const idxDeptCounseling = staticHtml.indexOf('부서별 상담 실적 — 개별상담 + 자원조정 (11월)');
             const idxAreaCounseling = staticHtml.indexOf('북부권역센터 영역별 상담 실적 — 개별상담 + 자원조정 (11월)');
             const idxCharts = staticHtml.indexOf('분포 그래프');
             assert.ok(
-                idx7 > 0
-                && idxDeptLedger > idx7
+                idx4 > 0
+                && idx5 > idx4
+                && idxDeptLedger > idx5
                 && idxAreaLedger > idxDeptLedger
                 && idxDeptCounseling > idxAreaLedger
                 && idxAreaCounseling > idxDeptCounseling

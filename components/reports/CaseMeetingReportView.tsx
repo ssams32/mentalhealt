@@ -1,17 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Printer, RefreshCw, Save, X } from 'lucide-react';
+import { Printer, Save, X } from 'lucide-react';
 import { CaseMeetingOverview, CaseMeetingReportInput, CaseMeetingSource, Referral, RegistrationEntry, SuicideAttempterReferral } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import { getOrgConfig, getOrgName } from '../../services/orgConfig';
 import { todayKST } from '../../utils/date';
 import { collapseSuspectedDuplicates, deduplicateReferrals } from '../../utils/clientIdentity';
 import {
-    CASE_GROUPS, CounselorPerformanceWithHints, EmergencyCandidate, ReportGroup, ReportGrouping, StaffTeamMember,
+    CounselorPerformanceWithHints, EmergencyCandidate, ReportGroup, ReportGrouping, StaffTeamMember,
     buildCaseManagementAuto, buildCaseMeetingReport, buildTeamCaseManagementSummary,
-    emptyCaseManagementNumbers, mergeDepartmentAreaSummaries, selectedEmergencyKeys,
+    emptyCaseManagementNumbers, emptyTreatmentSupport, mergeDepartmentAreaSummaries,
+    resolveTreatmentSupport, selectedEmergencyKeys,
 } from '../../utils/caseMeetingReport';
-import { buildMonthlyReferralCharts } from '../../utils/performanceReport';
+import { buildMonthlyReferralCharts, monthDateRange } from '../../utils/performanceReport';
 import CaseMeetingDocument, { Photo } from './CaseMeetingDocument';
 
 const PHOTO_SLOTS = 4;
@@ -32,6 +33,7 @@ interface LiveOrgSettingsSlice {
 const emptyInput = (overview?: CaseMeetingOverview | null): CaseMeetingReportInput => ({
     overview: overview ?? { regularMeetings: '', advisoryMeetings: '', place: '', attendees: '', method: '' },
     caseManagement: { adult: emptyCaseManagementNumbers(), youth: emptyCaseManagementNumbers(), suicide: emptyCaseManagementNumbers() },
+    treatmentSupport: emptyTreatmentSupport(),
     emergencyRefNos: [],
     emergencyExcluded: [],
     emergencyNotes: {},
@@ -160,11 +162,6 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
         return () => { active = false; };
     }, [reloadTick]);
 
-    const auto = useMemo(
-        () => (analysis ? buildCaseManagementAuto({ source: analysis.source, registrations: analysis.registrations, month }) : null),
-        [analysis, month],
-    );
-
     useEffect(() => {
         let current = true;
         initializedKeyRef.current = '';
@@ -191,8 +188,12 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
         const fromExcel = analysis
             ? buildCaseManagementAuto({ source: analysis.source, registrations: analysis.registrations, month })
             : null;
-        const nextInput = reportState.report
-            ? { ...fresh, ...reportState.report }
+        const nextInput: CaseMeetingReportInput = reportState.report
+            ? {
+                ...fresh,
+                ...reportState.report,
+                treatmentSupport: resolveTreatmentSupport(reportState.report),
+            }
             : { ...fresh, caseManagement: fromExcel?.numbers ?? fresh.caseManagement };
         setInput(nextInput);
         setSavedJson(reportState.report ? JSON.stringify(nextInput) : '');
@@ -289,15 +290,6 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
         }
     };
 
-    const refillFromExcel = () => {
-        if (!input || !auto) return;
-        if (!window.confirm('4·5·6번 표의 숫자를 엑셀 자료로 다시 채웁니다. 직접 고친 숫자는 바뀝니다(치료비 지원은 그대로). 계속할까요?')) return;
-        setInput({
-            ...input,
-            caseManagement: Object.fromEntries(CASE_GROUPS.map(group => [group, { ...auto.numbers[group], treatmentSupport: input.caseManagement[group].treatmentSupport }])) as CaseMeetingReportInput['caseManagement'],
-        });
-    };
-
     const toggle = (list: string[], key: string) => (list.includes(key) ? list.filter(x => x !== key) : [...list, key]);
     const toggleEmergency = (candidate: EmergencyCandidate) => input && setInput(candidate.suggested
         ? { ...input, emergencyExcluded: toggle(input.emergencyExcluded, candidate.key) }
@@ -319,6 +311,7 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
         onPhoto: setPhoto,
     };
     const source = analysis?.source;
+    const reportPeriod = monthDateRange(month);
     const missingSources = analysis && [
         analysis.registrations.length === 0 && '등록_리스트',
         source && source.roster.length === 0 && '기준일 회원수_리스트',
@@ -334,7 +327,6 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
                         <input type="month" aria-label="보고 월" value={month} onChange={(e) => e.target.value && (!dirty || window.confirm('저장하지 않은 입력이 있습니다. 다른 달로 바꿀까요?')) && setMonth(e.target.value)} className="px-3 py-2 bg-slate-50 rounded-xl text-sm font-bold text-slate-700" />
                         {message && <span className="text-xs font-bold text-slate-500">{message}</span>}
                         <div className="ml-auto flex gap-2">
-                            <button onClick={refillFromExcel} disabled={!input || !auto} className={`${buttonClass} bg-emerald-50 text-emerald-700`}><RefreshCw size={16} />엑셀 자료로 다시 채우기</button>
                             <button onClick={save} disabled={!dirty || saving} className={`${buttonClass} bg-indigo-600 text-white`}><Save size={16} />{saving ? '저장 중...' : '저장'}</button>
                             <button onClick={() => window.print()} disabled={!input} className={`${buttonClass} bg-white border border-slate-200 text-slate-700`}><Printer size={16} />인쇄</button>
                             <button onClick={close} aria-label="닫기" className={`${buttonClass} bg-slate-100 text-slate-500`}><X size={16} /></button>
@@ -355,10 +347,10 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
                                 </button>
                             </li>
                         )}
-                        {auto
-                            ? <li>· 4·5·6번은 사례분석시스템에 올린 엑셀에서 채웁니다. 집계 기간 {auto.period.from} ~ {auto.period.to}(해당 월 한 달). 건수는 개별상담·자원조정의 상담형태, 실인원과 등록·퇴록은 등퇴록대장 기준입니다. 치료비 지원은 직접 입력합니다.</li>
-                            : (!analysisLoadError && analysis && <li className="text-amber-600">· 4·5·6번을 채울 엑셀 자료가 없습니다. 사례분석시스템에서 엑셀을 다시 분석하면 자동으로 채워집니다.</li>)}
-                        {missingSources && missingSources.length > 0 && <li className="text-amber-600">· 등퇴록대장에서 읽지 못한 시트: {missingSources.join(', ')}. 해당 칸은 비어 있으니 직접 입력하세요.</li>}
+                        {source
+                            ? <li>· 팀별·부서별 사례관리 및 등퇴록·상담 실적은 사례분석시스템에 올린 엑셀에서 자동 집계되며({reportPeriod.from} ~ {reportPeriod.to}), 4번 치료비 지원 항목은 직접 입력합니다.</li>
+                            : (!analysisLoadError && analysis && <li className="text-amber-600">· 팀별·부서별 실적을 채울 엑셀 자료가 없습니다. 사례분석시스템에서 엑셀을 다시 분석하면 자동으로 채워집니다.</li>)}
+                        {missingSources && missingSources.length > 0 && <li className="text-amber-600">· 등퇴록대장에서 읽지 못한 시트: {missingSources.join(', ')}. 사례분석시스템에서 해당 시트가 포함된 엑셀을 다시 분석하면 반영됩니다.</li>}
                         {staffLoadFailed && <li className="text-amber-600">· 직원 목록이나 기관 설정을 불러오지 못해 팀별 요약이 팀 미지정으로 표시될 수 있습니다. 네트워크를 확인한 뒤 다시 열어 주세요.</li>}
                         <li>· 사진은 저장되지 않고 지금 인쇄할 때만 들어갑니다.</li>
                     </ul>
@@ -366,7 +358,7 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
                     {input && (
                         <section className="border border-slate-200 rounded-2xl p-3 mb-3" aria-label="응급개입 선택">
                             <h3 className="text-sm font-black text-slate-800">
-                                7번 응급개입 현황에 넣을 건 <span className="text-slate-400 font-bold">({selectedKeys.length}건 선택 · 엑셀에 응급으로 표시된 건은 기본으로 들어갑니다)</span>
+                                5번 응급개입 현황에 넣을 건 <span className="text-slate-400 font-bold">({selectedKeys.length}건 선택 · 엑셀에 응급으로 표시된 건은 기본으로 들어갑니다)</span>
                             </h3>
                             <ul className="mt-2 max-h-44 overflow-y-auto divide-y divide-slate-50">
                                 {computed.emergencyCandidates.map(candidate => (

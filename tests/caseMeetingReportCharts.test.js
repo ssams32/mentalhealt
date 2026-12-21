@@ -519,13 +519,15 @@ describe('Case meeting report charts: 1:1 table alignment, out-of-period exclusi
             assert.equal(printHtml.includes('70대'), false);
 
             const idxSection3 = previewHtml.indexOf('>내용<');
-            const idxTable7 = previewHtml.indexOf('7. 응급개입 현황');
+            const idxTable4 = previewHtml.indexOf('4. 치료비 지원 현황');
+            const idxTable5 = previewHtml.indexOf('5. 응급개입 현황');
             const idxFootnote = previewHtml.indexOf('* 난이사례 브리핑 회의 자료(수퍼비전 내용 포함)는 별도 첨부');
             const idxSection4 = previewHtml.indexOf('>분포 그래프<');
             const idxSection5 = previewHtml.indexOf('>관련사진<');
             assert.ok(idxSection3 > 0);
-            assert.ok(idxTable7 > idxSection3);
-            assert.ok(idxFootnote > idxTable7);
+            assert.ok(idxTable4 > idxSection3);
+            assert.ok(idxTable5 > idxTable4);
+            assert.ok(idxFootnote > idxTable5);
             assert.ok(idxSection4 > idxFootnote);
             assert.ok(idxSection5 > idxSection4);
 
@@ -662,6 +664,123 @@ describe('Case meeting report charts: 1:1 table alignment, out-of-period exclusi
                 root.unmount();
             });
         } finally {
+            env.restore();
+            graph.cleanup();
+        }
+    });
+
+    it('loads legacy saved treatmentSupport into CaseMeetingReportView without false dirty state, edits all four inputs, updates print portal, and saves cleanly', async () => {
+        globalThis.__savedReportCalls = [];
+        const legacySavedReport = {
+            overview: { regularMeetings: '매주 월요일', advisoryMeetings: '월 1회', place: '프로그램실', attendees: '김○○ 외 8명', method: '사례회의' },
+            caseManagement: {
+                adult: { ages: [0, 10, 20, 30, 40, 50], registered: 5, discharged: 2, male: 70, female: 80, phone: 100, online: 10, visit: 50, walkIn: 20, treatmentSupport: 193 },
+                youth: { ages: [15, 0, 0, 0, 0, 0], registered: 2, discharged: 1, male: 8, female: 7, phone: 30, online: 5, visit: 10, walkIn: 5, treatmentSupport: 28 },
+                suicide: { ages: [0, 5, 5, 5, 5, 5], registered: 1, discharged: 0, male: 12, female: 13, phone: 40, online: 2, visit: 15, walkIn: 8, treatmentSupport: 14 },
+            },
+            emergencyRefNos: [],
+            emergencyExcluded: [],
+            emergencyNotes: {},
+            version: 1,
+        };
+        const graph = transpileGraph(CASE_MEETING_VIEW_FILES, {
+            'types.mjs': 'export {};',
+            'utils/date.mjs': "export const todayKST = () => '2026-12-07';",
+            'services/orgConfig.mjs': `
+                export const getOrgName = () => '가짜정신건강복지센터';
+                export const getOrgConfig = () => (${JSON.stringify(FAKE_GROUPING)});
+            `,
+            'services/apiClient.mjs': `
+                export const apiClient = {
+                    getAnalysisCurrent: async () => ({ data: { registrations: [], caseMeeting: null, counselorPerformance: [] } }),
+                    getCaseMeetingReport: async () => ({ report: ${JSON.stringify(legacySavedReport)}, carryOver: null }),
+                    getUsers: async () => [],
+                    getSettings: async () => ({ teams: ${JSON.stringify(FAKE_GROUPING.teams)} }),
+                    saveCaseMeetingReport: async (month, input) => {
+                        globalThis.__savedReportCalls.push({ month, input });
+                        return { report: { ...input, version: 2 } };
+                    },
+                };
+            `,
+        });
+        const env = createZeroSizeDomEnvironment();
+        const getReactProps = (el) => {
+            const key = Object.keys(el).find(k => k.startsWith('__reactProps$'));
+            return key ? el[key] : null;
+        };
+        try {
+            const { default: CaseMeetingReportView } = await graph.importModule('components/reports/CaseMeetingReportView.mjs');
+            const mountNode = env.doc.createElement('div');
+            env.doc.body.appendChild(mountNode);
+            const root = createRoot(mountNode);
+
+            await act(async () => {
+                root.render(
+                    React.createElement(CaseMeetingReportView, {
+                        referrals: FAKE_REFERRALS,
+                        suicideAttempters: [],
+                        onClose: () => {},
+                    })
+                );
+            });
+            await act(async () => {
+                await new Promise(resolve => setTimeout(resolve, 25));
+            });
+
+            assert.equal(mountNode.textContent.includes('엑셀 자료로 다시 채우기'), false);
+            assert.equal(mountNode.textContent.includes('5번 응급개입 현황에 넣을 건'), true);
+            assert.equal(mountNode.textContent.includes('성인 등록대상자 사례관리 현황'), false);
+            assert.equal(mountNode.textContent.includes('아동/청소년 등록대상자 사례관리 현황'), false);
+            assert.equal(mountNode.textContent.includes('자살 등록대상자 사례관리 현황'), false);
+
+            const buttons = mountNode.querySelectorAll('button');
+            const saveBtnBefore = buttons.find(b => b.textContent.includes('저장'));
+            assert.ok(saveBtnBefore);
+            assert.equal(Boolean(getReactProps(saveBtnBefore).disabled), true);
+
+            const inputs = mountNode.querySelectorAll('input');
+            const findInput = (label) => inputs.find(el => el.getAttribute('aria-label') === label);
+            assert.equal(getReactProps(findInput('치료비 지원 (국도비)')).value, 193);
+            assert.equal(getReactProps(findInput('아동 치료비')).value, 28);
+            assert.equal(getReactProps(findInput('청년 치료비')).value, '');
+            assert.equal(getReactProps(findInput('자살시도자 치료비 지원')).value, 14);
+
+            await act(async () => {
+                getReactProps(findInput('치료비 지원 (국도비)')).onChange({ target: { value: '215' } });
+            });
+            await act(async () => {
+                const refreshed = mountNode.querySelectorAll('input');
+                getReactProps(refreshed.find(el => el.getAttribute('aria-label') === '청년 치료비')).onChange({ target: { value: '1040' } });
+            });
+
+            const printContainer = env.doc.body.getElementsByClassName('print-only')[0];
+            assert.equal(printContainer.innerHTML.includes('4. 치료비 지원 현황'), true);
+            assert.equal(printContainer.innerHTML.includes('>215<'), true);
+            assert.equal(printContainer.innerHTML.includes('>28<'), true);
+            assert.equal(printContainer.innerHTML.includes('>1,040<'), true);
+            assert.equal(printContainer.innerHTML.includes('>14<'), true);
+
+            const saveBtnAfter = mountNode.querySelectorAll('button').find(b => b.textContent.includes('저장'));
+            assert.equal(Boolean(getReactProps(saveBtnAfter).disabled), false);
+            await act(async () => {
+                await getReactProps(saveBtnAfter).onClick();
+            });
+
+            assert.equal(globalThis.__savedReportCalls.length, 1);
+            assert.equal(globalThis.__savedReportCalls[0].month, '2026-11');
+            assert.deepEqual(globalThis.__savedReportCalls[0].input.treatmentSupport, {
+                national: 215,
+                child: 28,
+                youngAdult: 1040,
+                suicideAttempter: 14,
+            });
+            assert.equal(globalThis.__savedReportCalls[0].input.caseManagement.adult.registered, 5);
+
+            await act(async () => {
+                root.unmount();
+            });
+        } finally {
+            delete globalThis.__savedReportCalls;
             env.restore();
             graph.cleanup();
         }

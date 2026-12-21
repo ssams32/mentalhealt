@@ -633,10 +633,10 @@ describe('ReportsPage Excel download buttons & CaseMeetingDocument parity', () =
                     onPhoto: () => {},
                 }),
             );
-            const idx7 = staticHtml.indexOf('7. 응급개입 현황');
+            const idx5 = staticHtml.indexOf('5. 응급개입 현황');
             const idxDeptLedger = staticHtml.indexOf('부서별 등록 · 퇴록 · 당반기말 현원 실적 (11월)');
             const idxCharts = staticHtml.indexOf('분포 그래프');
-            assert.ok(idx7 > 0 && idxDeptLedger > idx7 && idxCharts > idxDeptLedger);
+            assert.ok(idx5 > 0 && idxDeptLedger > idx5 && idxCharts > idxDeptLedger);
             assert.equal(staticHtml.includes('지역 / 월별 추이 분석'), false);
             assert.equal(staticHtml.includes('지역 / 연령별 현황'), false);
         } finally {

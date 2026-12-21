@@ -9,7 +9,7 @@ const {
     programOf, maskName, buildCaseMeetingReport, caseManagementTotals, parseRegistrationSheet,
     caseGroupOf, parseMemberSheet, addContact, addAssigneeContact, buildCaseManagementAuto,
     UNASSIGNED_TEAM, resolveTeamForAssignee, registrantProgramForTeam, resolveRegistrantProgram,
-    buildTeamCaseManagementSummary,
+    buildTeamCaseManagementSummary, TREATMENT_SUPPORT_FIELDS, emptyTreatmentSupport, resolveTreatmentSupport,
     emptyCaseManagementNumbers, emergencyCandidatesOf, selectedEmergencyKeys,
 } = await graph.importModule('utils/caseMeetingReport.mjs');
 const { default: CaseMeetingDocument } = await graph.importModule('components/reports/CaseMeetingDocument.mjs');
@@ -617,10 +617,13 @@ describe('buildTeamCaseManagementSummary', () => {
             onPhoto: () => {},
         }));
 
-        const idx6 = html.indexOf('6. 11월 당반기말 자살 등록대상자 사례관리 현황');
+        const idx4 = html.indexOf('4. 치료비 지원 현황');
         const idxSummary = html.indexOf('팀별 사례관리 현황 요약 (11월)');
-        const idx7 = html.indexOf('7. 응급개입 현황');
-        assert.ok(idx6 > 0 && idxSummary > idx6 && idx7 > idxSummary);
+        const idx5 = html.indexOf('5. 응급개입 현황');
+        assert.ok(idx4 > 0 && idxSummary > idx4 && idx5 > idxSummary);
+        assert.equal(html.includes('성인 등록대상자 사례관리 현황'), false);
+        assert.equal(html.includes('아동/청소년 등록대상자 사례관리 현황'), false);
+        assert.equal(html.includes('자살 등록대상자 사례관리 현황'), false);
         assert.ok(html.includes('담당자 소속팀 기준'));
         for (const team of [...customTeams, UNASSIGNED_TEAM, '합계']) {
             assert.ok(html.includes(team), `expected rendered summary to include ${team}`);
@@ -728,5 +731,133 @@ describe('registrant program auto-fill by assignee team', () => {
             assert.ok(html.includes('>아동청소년<'));
             assert.ok(html.includes('>기존입력사업<'));
         }
+    });
+});
+
+describe('removed 4·5·6 case management tables and standalone 4-field treatment support section', () => {
+    it('removes the three legacy case-management tables, keeps sequential numbering 1..5, inherits legacy treatmentSupport, and renders all four fields in preview and print', () => {
+        assert.deepEqual(
+            TREATMENT_SUPPORT_FIELDS.map(f => f.label),
+            ['치료비 지원 (국도비)', '아동 치료비', '청년 치료비', '자살시도자 치료비 지원'],
+        );
+        assert.deepEqual(emptyTreatmentSupport(), {
+            national: null,
+            child: null,
+            youngAdult: null,
+            suicideAttempter: null,
+        });
+
+        const legacyInput = {
+            overview: { regularMeetings: '정기회의', advisoryMeetings: '자문회의', place: '회의실', attendees: '김○○ 외 5명', method: '사례논의' },
+            caseManagement: {
+                adult: { ...emptyCaseManagementNumbers(), ages: [1, 2, 3, 4, 5, 6], treatmentSupport: 1240 },
+                youth: { ...emptyCaseManagementNumbers(), treatmentSupport: 35 },
+                suicide: { ...emptyCaseManagementNumbers(), treatmentSupport: 19 },
+            },
+            emergencyRefNos: [],
+            emergencyExcluded: [],
+            emergencyNotes: {},
+        };
+        assert.deepEqual(resolveTreatmentSupport(legacyInput), {
+            national: 1240,
+            child: 35,
+            youngAdult: null,
+            suicideAttempter: 19,
+        });
+
+        const computed = buildCaseMeetingReport({
+            referrals: [referral({ name: '김○○', requestDate: '2026-11-10', team: '회복팀' })],
+            suicideAttempters: [],
+            registrations: [{ assignee: '이○○', name: '박0수', gender: '남성', program: '회복지원사업', birthDate: '1990-01-01', registeredDate: '2026-11-03', diagnosis: '우울증' }],
+            excelEmergencies: [{ source: '접수상담', date: '2026-11-15', name: '최0영', agency: '경찰서', intervention: '응급개입', action: '연계', assignee: '이○○' }],
+            month: '2026-11',
+            grouping: ICHEON,
+        });
+
+        const legacyPreviewHtml = renderToStaticMarkup(React.createElement(CaseMeetingDocument, {
+            centerName: '가상정신건강복지센터',
+            computed,
+            input: legacyInput,
+            photos: [{ url: 'blob:fake-photo', caption: '11월 회의' }],
+            editable: true,
+            onInput: () => {},
+            onPhoto: () => {},
+        }));
+        const legacyPrintHtml = renderToStaticMarkup(React.createElement(CaseMeetingDocument, {
+            centerName: '가상정신건강복지센터',
+            computed,
+            input: legacyInput,
+            photos: [{ url: 'blob:fake-photo', caption: '11월 회의' }],
+            editable: false,
+            onInput: () => {},
+            onPhoto: () => {},
+        }));
+
+        for (const html of [legacyPreviewHtml, legacyPrintHtml]) {
+            assert.equal(html.includes('성인 등록대상자 사례관리 현황'), false);
+            assert.equal(html.includes('아동/청소년 등록대상자 사례관리 현황'), false);
+            assert.equal(html.includes('자살 등록대상자 사례관리 현황'), false);
+            assert.equal(html.includes('7. 응급개입 현황'), false);
+
+            const idxRoman1 = html.indexOf('>목적<');
+            const idxRoman2 = html.indexOf('>개요<');
+            const idxRoman3 = html.indexOf('>내용<');
+            const idx1 = html.indexOf('1.11월 등록자 현황');
+            const idx2 = html.indexOf('2. 의뢰대상자 현황');
+            const idx3 = html.indexOf('3. 자살 시도자 개인정보의뢰');
+            const idx4 = html.indexOf('4. 치료비 지원 현황');
+            const idxTeam = html.indexOf('팀별 사례관리 현황 요약 (11월)');
+            const idx5 = html.indexOf('5. 응급개입 현황 (1건)');
+            const idxDept = html.indexOf('부서별 등록 · 퇴록 · 당반기말 현원 실적 (11월)');
+            const idxRoman4 = html.indexOf('>분포 그래프<');
+            const idxRoman5 = html.indexOf('>관련사진<');
+
+            assert.ok(
+                idxRoman1 > 0
+                && idxRoman2 > idxRoman1
+                && idxRoman3 > idxRoman2
+                && idx1 > idxRoman3
+                && idx2 > idx1
+                && idx3 > idx2
+                && idx4 > idx3
+                && idxTeam > idx4
+                && idx5 > idxTeam
+                && idxDept > idx5
+                && idxRoman4 > idxDept
+                && idxRoman5 > idxRoman4,
+            );
+        }
+
+        assert.match(legacyPreviewHtml, /aria-label="치료비 지원 \(국도비\)"[^>]*value="1240"/);
+        assert.match(legacyPreviewHtml, /aria-label="아동 치료비"[^>]*value="35"/);
+        assert.match(legacyPreviewHtml, /aria-label="청년 치료비"[^>]*value=""/);
+        assert.match(legacyPreviewHtml, /aria-label="자살시도자 치료비 지원"[^>]*value="19"/);
+
+        assert.equal(legacyPrintHtml.includes('>1,240<'), true);
+        assert.equal(legacyPrintHtml.includes('>35<'), true);
+        assert.equal(legacyPrintHtml.includes('>19<'), true);
+
+        const explicitInput = {
+            ...legacyInput,
+            treatmentSupport: {
+                national: null,
+                child: 42,
+                youngAdult: 1105,
+                suicideAttempter: 8,
+            },
+        };
+        const explicitPrintHtml = renderToStaticMarkup(React.createElement(CaseMeetingDocument, {
+            centerName: '가상정신건강복지센터',
+            computed,
+            input: explicitInput,
+            photos: [],
+            editable: false,
+            onInput: () => {},
+            onPhoto: () => {},
+        }));
+        assert.equal(explicitPrintHtml.includes('>1,240<'), false);
+        assert.equal(explicitPrintHtml.includes('>42<'), true);
+        assert.equal(explicitPrintHtml.includes('>1,105<'), true);
+        assert.equal(explicitPrintHtml.includes('>8<'), true);
     });
 });

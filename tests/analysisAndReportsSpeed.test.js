@@ -745,7 +745,7 @@ describe('Case analysis load error handling and statistics/reports speed optimiz
             assert.equal(tracker.analysisCalls.length, 1);
             assert.deepEqual(tracker.analysisCalls[0], { view: 'case-meeting' });
             assert.equal(host.textContent.includes('사례분석 데이터를 불러오지 못했습니다'), true);
-            assert.equal(host.textContent.includes('4·5·6번을 채울 엑셀 자료가 없습니다'), false);
+            assert.equal(host.textContent.includes('팀별·부서별 실적을 채울 엑셀 자료가 없습니다'), false);
 
             const retryCmBtn = host.getElementsByTagName('button').find(b => b.textContent.includes('다시 시도'));
             assert.ok(retryCmBtn);
@@ -758,7 +758,8 @@ describe('Case analysis load error handling and statistics/reports speed optimiz
 
             assert.equal(tracker.analysisCalls.length, 2);
             assert.equal(host.textContent.includes('사례분석 데이터를 불러오지 못했습니다'), false);
-            assert.equal(host.textContent.includes('4·5·6번은 사례분석시스템에 올린 엑셀에서 채웁니다'), true);
+            assert.equal(host.textContent.includes('팀별·부서별 사례관리 및 등퇴록·상담 실적은 사례분석시스템에 올린 엑셀에서 자동 집계되며'), true);
+            assert.equal(host.textContent.includes('4·5·6번'), false);
         } finally {
             if (root) {
                 await act(async () => {

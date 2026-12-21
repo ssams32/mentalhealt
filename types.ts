@@ -1373,9 +1373,17 @@ export interface CaseManagementNumbers {
     treatmentSupport: number | null;
 }
 
+export interface CaseMeetingTreatmentSupport {
+    national: number | null;
+    child: number | null;
+    youngAdult: number | null;
+    suicideAttempter: number | null;
+}
+
 export interface CaseMeetingReportInput {
     overview: CaseMeetingOverview;
     caseManagement: Record<'adult' | 'youth' | 'suicide', CaseManagementNumbers>;
+    treatmentSupport?: CaseMeetingTreatmentSupport;
     emergencyRefNos: string[];
     emergencyExcluded: string[];
     emergencyNotes: Record<string, { intervention: string; action: string; remark: string; police?: boolean }>;

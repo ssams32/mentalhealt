@@ -1,5 +1,5 @@
 import type {
-    BriefingMember, CaseGroup, CaseManagementNumbers, CaseMeetingSource, ContactMethod, ContactsByAssignee, CounselorPerformance,
+    BriefingMember, CaseGroup, CaseManagementNumbers, CaseMeetingSource, CaseMeetingTreatmentSupport, ContactMethod, ContactsByAssignee, CounselorPerformance,
     ExcelEmergency, MemberSheetEntry, Referral, RegistrationEntry, SuicideAttempterReferral,
 } from '../types';
 
@@ -415,6 +415,47 @@ export function caseManagementTotals(numbers: Partial<CaseManagementNumbers>): {
 
 export function emptyCaseManagementNumbers(): CaseManagementNumbers {
     return { ages: AGE_BANDS.map(() => null), registered: null, discharged: null, male: null, female: null, phone: null, online: null, visit: null, walkIn: null, treatmentSupport: null };
+}
+
+export const TREATMENT_SUPPORT_FIELDS: readonly { key: keyof CaseMeetingTreatmentSupport; label: string }[] = [
+    { key: 'national', label: '치료비 지원 (국도비)' },
+    { key: 'child', label: '아동 치료비' },
+    { key: 'youngAdult', label: '청년 치료비' },
+    { key: 'suicideAttempter', label: '자살시도자 치료비 지원' },
+];
+
+export function emptyTreatmentSupport(): CaseMeetingTreatmentSupport {
+    return { national: null, child: null, youngAdult: null, suicideAttempter: null };
+}
+
+function toTreatmentSupportCount(value: unknown): number | null {
+    if (value === null || value === undefined || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+}
+
+export function resolveTreatmentSupport(
+    input?: {
+        treatmentSupport?: Partial<CaseMeetingTreatmentSupport> | null;
+        caseManagement?: Partial<Record<CaseGroup, Partial<CaseManagementNumbers>>> | null;
+    } | null,
+): CaseMeetingTreatmentSupport {
+    const explicit = input?.treatmentSupport;
+    if (explicit && typeof explicit === 'object' && !Array.isArray(explicit)) {
+        return {
+            national: toTreatmentSupportCount(explicit.national),
+            child: toTreatmentSupportCount(explicit.child),
+            youngAdult: toTreatmentSupportCount(explicit.youngAdult),
+            suicideAttempter: toTreatmentSupportCount(explicit.suicideAttempter),
+        };
+    }
+    const cm = input?.caseManagement;
+    return {
+        national: toTreatmentSupportCount(cm?.adult?.treatmentSupport),
+        child: toTreatmentSupportCount(cm?.youth?.treatmentSupport),
+        youngAdult: null,
+        suicideAttempter: toTreatmentSupportCount(cm?.suicide?.treatmentSupport),
+    };
 }
 
 const normalizeStaffName = (value: string): string =>

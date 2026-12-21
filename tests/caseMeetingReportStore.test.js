@@ -67,7 +67,7 @@ describe('case meeting report store', () => {
                 junk: true,
             });
             const { report } = (await api.call('GET', '/2026-09')).json;
-            assert.deepEqual(Object.keys(report).sort(), ['caseManagement', 'emergencyExcluded', 'emergencyNotes', 'emergencyRefNos', 'overview', 'updatedAt', 'updatedBy', 'version']);
+            assert.deepEqual(Object.keys(report).sort(), ['caseManagement', 'emergencyExcluded', 'emergencyNotes', 'emergencyRefNos', 'overview', 'treatmentSupport', 'updatedAt', 'updatedBy', 'version']);
             assert.deepEqual(report.overview, { regularMeetings: '', advisoryMeetings: '', place: '프로그램실', attendees: '', method: '' });
             assert.deepEqual(report.caseManagement.adult.ages, [1, null, null, 7, null, null]);
             assert.equal(report.caseManagement.adult.phone, 12);
@@ -126,6 +126,84 @@ describe('case meeting report store', () => {
             });
             assert.equal(stalePut.status, 409);
             assert.equal(stalePut.json.code, 'VERSION_CONFLICT');
+        } finally { api.close(); }
+    });
+
+    it('inherits legacy caseManagement treatmentSupport values and persists the four standalone treatmentSupport fields without losing legacy data', async () => {
+        const api = await serve();
+        try {
+            api.tables.CaseMeetingReports = {
+                '2026-09': {
+                    overview,
+                    caseManagement: {
+                        adult: { ...numbers, treatmentSupport: 193 },
+                        youth: { ...numbers, treatmentSupport: 24 },
+                        suicide: { ...numbers, treatmentSupport: 11 },
+                    },
+                    emergencyRefNos: ['JJ-26-001'],
+                    emergencyExcluded: [],
+                    emergencyNotes: {},
+                    version: 1,
+                    updatedAt: '2026-10-01T00:00:00.000Z',
+                    updatedBy: 'staff-a',
+                },
+            };
+
+            const loaded = await api.call('GET', '/2026-09');
+            assert.equal(loaded.status, 200);
+            assert.deepEqual(loaded.json.report.treatmentSupport, {
+                national: 193,
+                child: 24,
+                youngAdult: null,
+                suicideAttempter: 11,
+            });
+            assert.equal(loaded.json.report.caseManagement.adult.registered, 89);
+
+            const patched = await api.call('PATCH', '/2026-09', {
+                version: 1,
+                treatmentSupport: { youngAdult: '17.8', child: 30 },
+            });
+            assert.equal(patched.status, 200);
+            assert.deepEqual(patched.json.report.treatmentSupport, {
+                national: 193,
+                child: 30,
+                youngAdult: 17,
+                suicideAttempter: 11,
+            });
+            assert.equal(patched.json.report.caseManagement.adult.registered, 89);
+
+            const clearedNational = await api.call('PUT', '/2026-09', {
+                version: 2,
+                overview,
+                caseManagement: patched.json.report.caseManagement,
+                treatmentSupport: {
+                    national: null,
+                    child: 30,
+                    youngAdult: 17,
+                    suicideAttempter: 15,
+                    extraField: 999,
+                },
+                emergencyRefNos: ['JJ-26-001'],
+                emergencyExcluded: [],
+                emergencyNotes: {},
+            });
+            assert.equal(clearedNational.status, 200);
+            assert.deepEqual(clearedNational.json.report.treatmentSupport, {
+                national: null,
+                child: 30,
+                youngAdult: 17,
+                suicideAttempter: 15,
+            });
+            assert.equal('extraField' in clearedNational.json.report.treatmentSupport, false);
+            assert.equal(clearedNational.json.report.caseManagement.adult.treatmentSupport, 193);
+
+            const reloaded = await api.call('GET', '/2026-09');
+            assert.deepEqual(reloaded.json.report.treatmentSupport, {
+                national: null,
+                child: 30,
+                youngAdult: 17,
+                suicideAttempter: 15,
+            });
         } finally { api.close(); }
     });
 });
