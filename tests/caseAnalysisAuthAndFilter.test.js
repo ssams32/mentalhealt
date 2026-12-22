@@ -234,8 +234,25 @@ describe('case analysis HTTP authorization & backup integration (C-01)', () => {
         }
     });
 
-    after(() => {
-        if (proc && !proc.killed) proc.kill('SIGTERM');
+    after(async () => {
+        if (proc && proc.exitCode === null && proc.signalCode === null) {
+            await new Promise(resolve => {
+                const timer = setTimeout(() => {
+                    try { proc.kill('SIGKILL'); } catch {}
+                    resolve();
+                }, 5000);
+                proc.once('exit', () => {
+                    clearTimeout(timer);
+                    resolve();
+                });
+                try {
+                    proc.kill('SIGTERM');
+                } catch {
+                    clearTimeout(timer);
+                    resolve();
+                }
+            });
+        }
         if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true });
     });
 

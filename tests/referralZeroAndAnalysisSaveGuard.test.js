@@ -195,6 +195,7 @@ function createMiniDom() {
     doc.documentElement.ownerDocument = doc;
 
     const activeTimers = new Set();
+    const activeIntervals = new Set();
     const win = {
         document: doc,
         sessionStorage,
@@ -222,6 +223,15 @@ function createMiniDom() {
         clearTimeout: id => {
             activeTimers.delete(id);
             globalThis.clearTimeout(id);
+        },
+        setInterval: (fn, ms) => {
+            const id = globalThis.setInterval(fn, ms);
+            activeIntervals.add(id);
+            return id;
+        },
+        clearInterval: id => {
+            activeIntervals.delete(id);
+            globalThis.clearInterval(id);
         },
         addEventListener() {},
         removeEventListener() {},
@@ -258,6 +268,10 @@ function createMiniDom() {
                 globalThis.clearTimeout(id);
             }
             activeTimers.clear();
+            for (const id of activeIntervals) {
+                globalThis.clearInterval(id);
+            }
+            activeIntervals.clear();
             for (const [k, desc] of saved.entries()) {
                 if (desc === undefined) delete globalThis[k];
                 else Object.defineProperty(globalThis, k, desc);
@@ -772,7 +786,17 @@ describe('Symptom 1 & Symptom 2 reproduction and regression suite', () => {
 
         const dom = createMiniDom();
         const savedFetch = globalThis.fetch;
-        globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ badgeCount: 0 }) });
+        globalThis.fetch = async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                badgeCount: 0,
+                effectiveAgentState: 'OFFLINE',
+                lastHeartbeatAt: null,
+                queuedCount: 0,
+                issues: [],
+            }),
+        });
         let root = null;
 
         try {
