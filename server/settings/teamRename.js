@@ -132,6 +132,19 @@ export function renameSettingsFields(settings, renames) {
         });
     }
 
+    if (Array.isArray(next.caseMeetingDetailTeams)) {
+        const seenDetail = new Set();
+        const mappedDetail = [];
+        for (const rawTeam of next.caseMeetingDetailTeams) {
+            const mapped = teamTo.has(rawTeam) ? teamTo.get(rawTeam) : rawTeam;
+            if (typeof mapped === 'string' && mapped && !seenDetail.has(mapped)) {
+                seenDetail.add(mapped);
+                mappedDetail.push(mapped);
+            }
+        }
+        next.caseMeetingDetailTeams = mappedDetail;
+    }
+
     return next;
 }
 

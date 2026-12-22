@@ -28,6 +28,8 @@ interface LiveOrgSettingsSlice {
     subTeamParent?: string;
     subTeams?: string[];
     subTeamReports?: Record<string, ReportGroup>;
+    caseMeetingAutoDetail?: boolean;
+    caseMeetingDetailTeams?: string[];
 }
 
 const emptyInput = (overview?: CaseMeetingOverview | null): CaseMeetingReportInput => ({
@@ -142,6 +144,17 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
                             ...(settingsRes.subTeamReports && typeof settingsRes.subTeamReports === 'object'
                                 ? { subTeamReports: settingsRes.subTeamReports as Record<string, ReportGroup> }
                                 : {}),
+                            ...(typeof settingsRes.caseMeetingAutoDetail === 'boolean'
+                                ? { caseMeetingAutoDetail: settingsRes.caseMeetingAutoDetail }
+                                : {}),
+                            ...(Array.isArray(settingsRes.caseMeetingDetailTeams)
+                                ? {
+                                    caseMeetingDetailTeams: settingsRes.caseMeetingDetailTeams
+                                        .filter((item: any) => typeof item === 'string')
+                                        .map((item: string) => item.trim())
+                                        .filter(Boolean),
+                                }
+                                : {}),
                         });
                     }
                 }
@@ -246,7 +259,19 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
         }),
         [analysis, month, staffLookup],
     );
-    const { ledgerSummary: departmentLedgerSummary, counselingSummary: departmentCounselingSummary } = useMemo(
+    const detailSettings = useMemo(
+        () => ({
+            autoDetectMultiArea: (liveOrgSettings?.caseMeetingAutoDetail ?? orgConfig.caseMeetingAutoDetail) !== false,
+            detailTeams: liveOrgSettings?.caseMeetingDetailTeams ?? orgConfig.caseMeetingDetailTeams ?? [],
+        }),
+        [liveOrgSettings, orgConfig],
+    );
+
+    const {
+        ledgerSummary: departmentLedgerSummary,
+        counselingSummary: departmentCounselingSummary,
+        diagnostics: classificationDiagnostics,
+    } = useMemo(
         () => mergeDepartmentAreaSummaries(
             staffLookup.teams,
             {
@@ -255,6 +280,7 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
                 registrations: analysis?.registrations || [],
                 source: analysis?.source ?? null,
                 referrals: collapsedReferrals,
+                ...detailSettings,
                 ...staffLookup,
             },
             {
@@ -263,10 +289,11 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
                 counselorPerformance: analysis?.counselorPerformance || [],
                 source: analysis?.source ?? null,
                 registrations: analysis?.registrations || [],
+                ...detailSettings,
                 ...staffLookup,
             },
         ),
-        [analysis, collapsedReferrals, effectiveGrouping, month, staffLookup],
+        [analysis, collapsedReferrals, detailSettings, effectiveGrouping, month, staffLookup],
     );
     const monthlyCharts = useMemo(
         () => buildMonthlyReferralCharts({ referrals: collapsedReferrals, month }),
@@ -348,12 +375,93 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
                             </li>
                         )}
                         {source
-                            ? <li>· 팀별·부서별 사례관리 및 등퇴록·상담 실적은 사례분석시스템에 올린 엑셀에서 자동 집계되며({reportPeriod.from} ~ {reportPeriod.to}), 4번 치료비 지원 항목은 직접 입력합니다.</li>
+                            ? <li>· 팀별 사례관리 요약은 당월({reportPeriod.from} ~ {reportPeriod.to}), 부서별 등퇴록(당월·당해연도 누적)·당반기말 현원 및 당해연도 누적 상담 실적(개별상담+자원조정)은 사례분석시스템에 올린 엑셀에서 자동 집계되며, 4번 치료비 지원 항목은 직접 입력합니다.</li>
                             : (!analysisLoadError && analysis && <li className="text-amber-600">· 팀별·부서별 실적을 채울 엑셀 자료가 없습니다. 사례분석시스템에서 엑셀을 다시 분석하면 자동으로 채워집니다.</li>)}
                         {missingSources && missingSources.length > 0 && <li className="text-amber-600">· 등퇴록대장에서 읽지 못한 시트: {missingSources.join(', ')}. 사례분석시스템에서 해당 시트가 포함된 엑셀을 다시 분석하면 반영됩니다.</li>}
                         {staffLoadFailed && <li className="text-amber-600">· 직원 목록이나 기관 설정을 불러오지 못해 팀별 요약이 팀 미지정으로 표시될 수 있습니다. 네트워크를 확인한 뒤 다시 열어 주세요.</li>}
                         <li>· 사진은 저장되지 않고 지금 인쇄할 때만 들어갑니다.</li>
                     </ul>
+
+                    {analysis && (classificationDiagnostics.totals.unassignedRecords > 0 || classificationDiagnostics.totals.unclassifiedRecords > 0) && (
+                        <details
+                            className="border border-amber-200 bg-amber-50/60 rounded-2xl p-3 mb-3 text-xs no-print"
+                            data-testid="case-meeting-classification-diagnostics"
+                        >
+                            <summary className="cursor-pointer font-black text-amber-900 select-none">
+                                팀 미지정 · 세부 미분류 원인 진단 — 팀 미지정 {classificationDiagnostics.totals.unassignedRecords.toLocaleString('ko-KR')}건({classificationDiagnostics.unassignedAssignees.length}종) · 세부 미분류 {classificationDiagnostics.totals.unclassifiedRecords.toLocaleString('ko-KR')}건({classificationDiagnostics.unclassifiedPrograms.length}종) (클릭하여 펼치기 · 인쇄 제외 · 캡처 시 직원 이름 주의)
+                            </summary>
+                            <div className="mt-3 space-y-3 text-slate-700">
+                                {classificationDiagnostics.unassignedAssignees.length > 0 && (
+                                    <div>
+                                        <div className="font-black text-slate-800 mb-1">
+                                            팀 미지정 담당자 값별 건수 (대상자 개인정보 없음 · 사례분석시스템 → 직원 설정 또는 계정 관리에 등록 시 해결)
+                                        </div>
+                                        <div className="overflow-x-auto bg-white rounded-xl border border-amber-200">
+                                            <table className="w-full text-[11px]" aria-label="팀 미지정 담당자 진단">
+                                                <thead className="bg-amber-50/80 border-b border-amber-100">
+                                                    <tr>
+                                                        <th className="px-2.5 py-1.5 text-left font-black">담당자 값</th>
+                                                        <th className="px-2.5 py-1.5 text-right font-black">누적 등록</th>
+                                                        <th className="px-2.5 py-1.5 text-right font-black">누적 퇴록</th>
+                                                        <th className="px-2.5 py-1.5 text-right font-black">당반기말 현원</th>
+                                                        <th className="px-2.5 py-1.5 text-right font-black">누적 상담</th>
+                                                        <th className="px-2.5 py-1.5 text-right font-black">합계</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-100">
+                                                    {classificationDiagnostics.unassignedAssignees.map(item => (
+                                                        <tr key={item.assignee}>
+                                                            <td className="px-2.5 py-1.5 font-bold text-slate-800">{item.assignee}</td>
+                                                            <td className="px-2.5 py-1.5 text-right">{item.registered.toLocaleString('ko-KR')}</td>
+                                                            <td className="px-2.5 py-1.5 text-right">{item.discharged.toLocaleString('ko-KR')}</td>
+                                                            <td className="px-2.5 py-1.5 text-right">{item.activeHeadcount.toLocaleString('ko-KR')}</td>
+                                                            <td className="px-2.5 py-1.5 text-right">{item.counseling.toLocaleString('ko-KR')}</td>
+                                                            <td className="px-2.5 py-1.5 text-right font-black text-amber-800">{item.total.toLocaleString('ko-KR')}</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                )}
+                                {classificationDiagnostics.unclassifiedPrograms.length > 0 && (
+                                    <div>
+                                        <div className="font-black text-slate-800 mb-1">
+                                            세부 표 미분류 사업구분 원문별 건수 (담당자 세부팀 지정 또는 기관 설정 보고서 구분 확인)
+                                        </div>
+                                        <div className="overflow-x-auto bg-white rounded-xl border border-amber-200">
+                                            <table className="w-full text-[11px]" aria-label="세부 미분류 사업구분 진단">
+                                                <thead className="bg-amber-50/80 border-b border-amber-100">
+                                                    <tr>
+                                                        <th className="px-2.5 py-1.5 text-left font-black">부서</th>
+                                                        <th className="px-2.5 py-1.5 text-left font-black">사업구분 원문</th>
+                                                        <th className="px-2.5 py-1.5 text-right font-black">누적 등록</th>
+                                                        <th className="px-2.5 py-1.5 text-right font-black">누적 퇴록</th>
+                                                        <th className="px-2.5 py-1.5 text-right font-black">당반기말 현원</th>
+                                                        <th className="px-2.5 py-1.5 text-right font-black">누적 상담</th>
+                                                        <th className="px-2.5 py-1.5 text-right font-black">합계</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-100">
+                                                    {classificationDiagnostics.unclassifiedPrograms.map(item => (
+                                                        <tr key={`${item.team}::${item.program}`}>
+                                                            <td className="px-2.5 py-1.5 font-bold text-slate-800">{item.team}</td>
+                                                            <td className="px-2.5 py-1.5 font-bold text-slate-700">{item.program}</td>
+                                                            <td className="px-2.5 py-1.5 text-right">{item.registered.toLocaleString('ko-KR')}</td>
+                                                            <td className="px-2.5 py-1.5 text-right">{item.discharged.toLocaleString('ko-KR')}</td>
+                                                            <td className="px-2.5 py-1.5 text-right">{item.activeHeadcount.toLocaleString('ko-KR')}</td>
+                                                            <td className="px-2.5 py-1.5 text-right">{item.counseling.toLocaleString('ko-KR')}</td>
+                                                            <td className="px-2.5 py-1.5 text-right font-black text-amber-800">{item.total.toLocaleString('ko-KR')}</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </details>
+                    )}
 
                     {input && (
                         <section className="border border-slate-200 rounded-2xl p-3 mb-3" aria-label="응급개입 선택">

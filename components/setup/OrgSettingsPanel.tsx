@@ -9,6 +9,8 @@ import {
     normalizeBudgetDocType,
     normalizeSuicideAccessScope,
     normalizeAnonymizeDestroyedSuicide,
+    normalizeCaseMeetingAutoDetail,
+    normalizeCaseMeetingDetailTeams,
 } from '../../services/orgConfig';
 import { REPORT_GROUPS, BY_AGE, ReportGroup } from '../../utils/caseMeetingReport';
 
@@ -155,6 +157,8 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
     const [budgetDocType, setBudgetDocType] = useState<BudgetDocType>('proposal');
     const [suicideAccessScope, setSuicideAccessScope] = useState<SuicideAccessScope>('suicide_team');
     const [anonymizeDestroyedSuicide, setAnonymizeDestroyedSuicide] = useState<boolean>(false);
+    const [caseMeetingAutoDetail, setCaseMeetingAutoDetail] = useState<boolean>(true);
+    const [caseMeetingDetailTeams, setCaseMeetingDetailTeams] = useState<string[]>([]);
 
     useEffect(() => {
         apiClient.getSettings().then((s: any) => {
@@ -171,6 +175,8 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             setBudgetDocType(normalizeBudgetDocType(s.budgetDocType));
             setSuicideAccessScope(normalizeSuicideAccessScope(s.suicideAccessScope));
             setAnonymizeDestroyedSuicide(normalizeAnonymizeDestroyedSuicide(s.anonymizeDestroyedSuicide));
+            setCaseMeetingAutoDetail(normalizeCaseMeetingAutoDetail(s.caseMeetingAutoDetail));
+            setCaseMeetingDetailTeams(normalizeCaseMeetingDetailTeams(s.caseMeetingDetailTeams));
         }).catch(() => {
             const c = getOrgConfig();
             setOrgName(c.orgName); setOrgShortName(c.orgShortName); setRegion(c.region);
@@ -182,18 +188,35 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             setBudgetDocType(normalizeBudgetDocType(c.budgetDocType));
             setSuicideAccessScope(normalizeSuicideAccessScope(c.suicideAccessScope));
             setAnonymizeDestroyedSuicide(normalizeAnonymizeDestroyedSuicide(c.anonymizeDestroyedSuicide));
+            setCaseMeetingAutoDetail(normalizeCaseMeetingAutoDetail(c.caseMeetingAutoDetail));
+            setCaseMeetingDetailTeams(normalizeCaseMeetingDetailTeams(c.caseMeetingDetailTeams));
         }).finally(() => setLoading(false));
     }, []);
 
     const updateTeam = (i: number, key: keyof OrgTeam, val: string) => {
-        if (key === 'name' && subTeamParent && subTeamParent === teams[i].name.trim()) setSubTeamParent(val.trim());
+        if (key === 'name') {
+            const prevTrimmed = teams[i].name.trim();
+            const nextTrimmed = val.trim();
+            if (subTeamParent && subTeamParent === prevTrimmed) setSubTeamParent(nextTrimmed);
+            if (prevTrimmed && prevTrimmed !== nextTrimmed) {
+                setCaseMeetingDetailTeams(prev => prev.map(t => (t === prevTrimmed ? nextTrimmed : t)).filter(Boolean));
+            }
+        }
         setTeams(prev => prev.map((t, idx) => idx === i ? { ...t, [key]: val } : t));
     };
     const removeTeam = (i: number) => {
         const team = teams[i];
         if (team.was && !window.confirm(`"${team.was}" 팀을 목록에서 뺍니다. 이 팀의 기존 기록은 지워지지 않고 팀 이름도 그대로 남습니다. 계속할까요?`)) return;
-        if (subTeamParent === team.name.trim()) setSubTeamParent('');
+        const removedName = team.name.trim();
+        if (subTeamParent === removedName) setSubTeamParent('');
+        if (removedName) setCaseMeetingDetailTeams(prev => prev.filter(t => t !== removedName));
         setTeams(prev => prev.filter((_, idx) => idx !== i));
+    };
+
+    const toggleDetailTeam = (teamName: string) => {
+        setCaseMeetingDetailTeams(prev => (
+            prev.includes(teamName) ? prev.filter(t => t !== teamName) : [...prev, teamName]
+        ));
     };
 
     const handleSave = async () => {
@@ -203,6 +226,8 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
         }
         const renamed = [...renamedOf(teams), ...(subTeamParent ? renamedOf(subTeams) : [])];
         if (renamed.length && !window.confirm(`이름을 바꾼 팀·세부팀의 기존 기록(의뢰·직원·자산 등)도 새 이름으로 함께 바꿉니다.\n\n${renamed.join('\n')}\n\n계속할까요?`)) return;
+        const validTeamNames = new Set(teams.map(t => t.name.trim()).filter(Boolean));
+        const cleanedDetailTeams = caseMeetingDetailTeams.filter(t => validTeamNames.has(t));
         setSaving(true);
         try {
             const saved: any = await apiClient.updateSettings({
@@ -213,6 +238,8 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
                 subTeamParent,
                 subTeams: subTeamParent ? subTeams.filter(row => row.name.trim()).map(row => ({ name: row.name.trim(), was: row.was })) : [],
                 subTeamReports: Object.fromEntries(subTeams.filter(row => row.name.trim()).map(row => [row.name.trim(), row.report])),
+                caseMeetingAutoDetail,
+                caseMeetingDetailTeams: cleanedDetailTeams,
                 regions: regionsText.split('\n').map(s => s.trim()).filter(Boolean),
                 referralPaths: pathsText.split('\n').map(s => s.trim()).filter(Boolean),
                 surveyPublicUrl: surveyPublicUrl.trim(),
@@ -224,6 +251,8 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             setBudgetDocType(normalizeBudgetDocType(saved.settings?.budgetDocType ?? budgetDocType));
             setSuicideAccessScope(normalizeSuicideAccessScope(saved.settings?.suicideAccessScope ?? suicideAccessScope));
             setAnonymizeDestroyedSuicide(normalizeAnonymizeDestroyedSuicide(saved.settings?.anonymizeDestroyedSuicide ?? anonymizeDestroyedSuicide));
+            setCaseMeetingAutoDetail(normalizeCaseMeetingAutoDetail(saved.settings?.caseMeetingAutoDetail ?? caseMeetingAutoDetail));
+            setCaseMeetingDetailTeams(normalizeCaseMeetingDetailTeams(saved.settings?.caseMeetingDetailTeams ?? cleanedDetailTeams));
             setTeams(teamRowsOf(saved.settings.teams));
             setSubTeams(subTeamRowsOf(saved.settings.subTeams, saved.settings.subTeamReports));
             await refreshOrgConfig();
@@ -290,6 +319,69 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
                     </div>
                     <button onClick={() => setSubTeams(prev => [...prev, { name: '', report: '' }])} disabled={!subTeamParent}
                         className="mt-2 w-full py-2 border-2 border-dashed border-slate-200 rounded-xl text-slate-400 text-sm font-bold hover:border-blue-300 hover:text-blue-500 disabled:opacity-40">+ 세부팀 추가</button>
+                </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 p-5 bg-slate-50/40 space-y-3" data-testid="case-meeting-detail-settings">
+                <div>
+                    <label className={labelCls}>사례회의 보고서 세부 사례 내역 표시 부서</label>
+                    <p className="text-xs text-slate-500 ml-1">
+                        기본 부서별 실적 표는 팀 구분 한 줄 합계로 표시됩니다. 아래에서 지정한 부서(또는 자동 감지된 다영역 부서)만 영역별·대상별 세부 실적 표를 추가로 표시합니다. 자살 담당 부서를 선택하면 성인·청년·아동/청소년 자살고위험 세부 표가, 통합·분소 부서를 선택하면 회복·청년·아동/청소년·자살 영역별 세부 표가 나옵니다.
+                    </p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3" role="radiogroup" aria-label="사례회의 다영역 부서 자동 감지">
+                    <label className={`flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition ${caseMeetingAutoDetail ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
+                        <input
+                            type="radio"
+                            name="caseMeetingAutoDetail"
+                            value="auto"
+                            checked={caseMeetingAutoDetail}
+                            onChange={() => setCaseMeetingAutoDetail(true)}
+                            className="mt-1 accent-blue-600"
+                        />
+                        <div>
+                            <div className="text-sm font-black text-slate-800">다영역 부서 자동 감지 켜기 (기본값)</div>
+                            <p className="text-xs text-slate-500 mt-0.5">세부팀 사용 부서나 여러 영역을 함께 담당하는 부서를 자동 감지하고, 아래에서 체크한 부서도 함께 세부 표를 표시합니다.</p>
+                        </div>
+                    </label>
+                    <label className={`flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition ${!caseMeetingAutoDetail ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
+                        <input
+                            type="radio"
+                            name="caseMeetingAutoDetail"
+                            value="manual"
+                            checked={!caseMeetingAutoDetail}
+                            onChange={() => setCaseMeetingAutoDetail(false)}
+                            className="mt-1 accent-blue-600"
+                        />
+                        <div>
+                            <div className="text-sm font-black text-slate-800">자동 감지 끄기 (지정 부서만 표시)</div>
+                            <p className="text-xs text-slate-500 mt-0.5">아래에서 체크한 부서만 세부 표를 표시하며, 아무 부서도 체크하지 않으면 팀 합계 표만 표시합니다.</p>
+                        </div>
+                    </label>
+                </div>
+                <div>
+                    <div className="text-xs font-bold text-slate-500 mb-2 ml-1">세부 내역 표를 표시할 부서 선택</div>
+                    <div className="flex flex-wrap gap-2">
+                        {teams.filter(t => t.name.trim()).map(t => {
+                            const name = t.name.trim();
+                            const checked = caseMeetingDetailTeams.includes(name);
+                            return (
+                                <label
+                                    key={name}
+                                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer transition ${checked ? 'border-blue-500 bg-blue-50 text-blue-800' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}`}
+                                >
+                                    <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() => toggleDetailTeam(name)}
+                                        aria-label={`${name} 세부 내역 표시`}
+                                        className="accent-blue-600"
+                                    />
+                                    <span>{name}</span>
+                                </label>
+                            );
+                        })}
+                    </div>
                 </div>
             </div>
 

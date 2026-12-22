@@ -1459,6 +1459,15 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
         if (body.subTeams !== undefined && !Array.isArray(body.subTeams)) {
             return res.status(400).json({ success: false, error: '세부팀 목록 형식이 올바르지 않습니다.' });
         }
+        if (body.caseMeetingAutoDetail !== undefined && typeof body.caseMeetingAutoDetail !== 'boolean') {
+            return res.status(400).json({ success: false, error: '사례회의 다영역 부서 자동 감지 설정은 켜기 또는 끄기여야 합니다.' });
+        }
+        if (body.caseMeetingDetailTeams !== undefined) {
+            if (!Array.isArray(body.caseMeetingDetailTeams) || body.caseMeetingDetailTeams.some(item => typeof item !== 'string')) {
+                return res.status(400).json({ success: false, error: '사례회의 세부 내역 표시 부서 목록 형식이 올바르지 않습니다.' });
+            }
+            body.caseMeetingDetailTeams = [...new Set(body.caseMeetingDetailTeams.map(item => item.trim()).filter(Boolean))];
+        }
         const groupsError = reportGroupsError(body);
         if (groupsError) return res.status(400).json({ success: false, error: groupsError });
         let renames;
@@ -4498,20 +4507,22 @@ function toProjectedAge(raw) {
     return Math.floor(n);
 }
 
+const PROJECTED_GENERIC_AGE_PROG_RE = /^(성인|일반정신|지역사회정신|정신건강증진|증진사업|노인|중독|알코올|우울)/;
+
 function buildProjectedSessionHints(filtered) {
     const briefingMembers = Array.isArray(filtered.briefingMembers) ? filtered.briefingMembers : [];
     const registrations = Array.isArray(filtered.registrations) ? filtered.registrations : [];
+    const roster = Array.isArray(filtered.caseMeeting?.roster) ? filtered.caseMeeting.roster : [];
     if (briefingMembers.length === 0) return new Map();
 
     const programByCounselorAndMasked = new Map();
     const uniqueProgramByMasked = new Map();
-    for (const reg of registrations) {
-        if (!reg) continue;
-        const prog = String(reg.program ?? '').trim();
-        const masked = maskProjectedMemberName(reg.name ?? '');
-        const normAssignee = normalizeProjectedStaffName(reg.assignee ?? '');
-        if (!prog || !masked) continue;
-        if (normAssignee) {
+    const registerProgramHint = (rawName, rawAssignee, rawProgram) => {
+        const prog = String(rawProgram ?? '').trim();
+        const masked = maskProjectedMemberName(rawName ?? '');
+        const normAssignee = normalizeProjectedStaffName(rawAssignee ?? '');
+        if (!prog || !masked) return;
+        if (normAssignee && !programByCounselorAndMasked.has(`${normAssignee}::${masked}`)) {
             programByCounselorAndMasked.set(`${normAssignee}::${masked}`, prog);
         }
         if (!uniqueProgramByMasked.has(masked)) {
@@ -4519,6 +4530,13 @@ function buildProjectedSessionHints(filtered) {
         } else if (uniqueProgramByMasked.get(masked) !== prog) {
             uniqueProgramByMasked.set(masked, null);
         }
+    };
+
+    for (const reg of registrations) {
+        if (reg) registerProgramHint(reg.name, reg.assignee, reg.program);
+    }
+    for (const member of roster) {
+        if (member) registerProgramHint(member.name, member.assignee, member.program);
     }
 
     const hintsByKey = new Map();
@@ -4566,19 +4584,24 @@ function projectCaseMeetingAnalysis(filtered) {
                         ? c.allSessions
                             .filter(s => s && s.category !== 'general')
                             .map(s => {
-                                const hasDirectHint = s.program !== undefined || s.age !== undefined || s.subTeam !== undefined;
                                 let hint = null;
-                                if (!hasDirectHint && sessionHints.size > 0) {
+                                if (sessionHints.size > 0) {
                                     const key = `${normCounselor}|${toProjectedDateKey(s.date)}|${s.category || 'individual'}|${s.type}`;
                                     const queue = sessionHints.get(key);
                                     if (queue && queue.length > 0) hint = queue.shift();
                                 }
+                                const directProg = String(s.program ?? '').trim();
+                                const hintProg = String(hint?.program ?? '').trim();
+                                const resolvedProg = (!directProg || PROJECTED_GENERIC_AGE_PROG_RE.test(directProg.replace(/\s+/g, '')))
+                                    ? (hintProg || directProg)
+                                    : directProg;
+                                const resolvedAge = s.age !== undefined ? s.age : hint?.age;
                                 return {
                                     date: s.date,
                                     type: s.type,
                                     ...(s.category ? { category: s.category } : {}),
-                                    ...(s.program ? { program: s.program } : (hint?.program ? { program: hint.program } : {})),
-                                    ...(s.age !== undefined ? { age: s.age } : (hint?.age !== undefined ? { age: hint.age } : {})),
+                                    ...(resolvedProg ? { program: resolvedProg } : {}),
+                                    ...(resolvedAge !== undefined ? { age: resolvedAge } : {}),
                                     ...(s.subTeam ? { subTeam: s.subTeam } : {}),
                                 };
                             })

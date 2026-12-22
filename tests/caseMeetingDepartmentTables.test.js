@@ -1171,8 +1171,8 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
             const idx5 = staticHtml.indexOf('5. 응급개입 현황');
             const idxDeptLedger = staticHtml.indexOf('부서별 등록 · 퇴록 · 당반기말 현원 실적 (11월)');
             const idxAreaLedger = staticHtml.indexOf('북부권역센터 영역별 등록 · 퇴록 · 당반기말 현원 실적 (11월)');
-            const idxDeptCounseling = staticHtml.indexOf('부서별 상담 실적 — 개별상담 + 자원조정 (11월)');
-            const idxAreaCounseling = staticHtml.indexOf('북부권역센터 영역별 상담 실적 — 개별상담 + 자원조정 (11월)');
+            const idxDeptCounseling = staticHtml.indexOf('부서별 상담 실적 — 개별상담 + 자원조정 (2026년 1~11월 누적)');
+            const idxAreaCounseling = staticHtml.indexOf('북부권역센터 영역별 상담 실적 — 개별상담 + 자원조정 (2026년 1~11월 누적)');
             const idxCharts = staticHtml.indexOf('분포 그래프');
             assert.ok(
                 idx4 > 0

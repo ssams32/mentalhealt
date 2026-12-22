@@ -250,50 +250,75 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({
                 </table>
 
                 <div data-testid="case-meeting-dept-tables">
-                    <LedgerSummaryTable
-                        title={`부서별 등록 · 퇴록 · 당반기말 현원 실적 (${month}월)`}
-                        subtitle="(등퇴록대장 · 담당자 소속팀 기준 · 단위: 명)"
-                        ariaLabel="부서별 등록·퇴록·당반기말 현원 실적"
-                        firstHeader="부서 구분"
-                        year={year}
-                        month={month}
-                        rows={resolvedDepartmentLedger.rows}
-                        total={resolvedDepartmentLedger.total}
-                    />
-                    {resolvedDepartmentLedger.areaTables.map(areaTable => (
-                        <LedgerSummaryTable
-                            key={`ledger-area-${areaTable.team}`}
-                            title={`${areaTable.team} 영역별 등록 · 퇴록 · 당반기말 현원 실적 (${month}월)`}
-                            subtitle={`(등퇴록대장 · ${areaTable.team} 영역별 합계 · 단위: 명)`}
-                            ariaLabel={`${areaTable.team} 영역별 등록·퇴록·당반기말 현원 실적`}
-                            firstHeader="영역 구분"
-                            year={year}
-                            month={month}
-                            rows={areaTable.rows}
-                            total={areaTable.total}
-                            isAreaBreakdown
-                        />
-                    ))}
-                    <CounselingSummaryTable
-                        title={`부서별 상담 실적 — 개별상담 + 자원조정 (${month}월)`}
-                        subtitle="(등록자 · 담당자 소속팀 기준 · 단위: 건)"
-                        ariaLabel="부서별 상담 실적 (개별상담+자원조정)"
-                        firstHeader="부서 구분"
-                        rows={resolvedDepartmentCounseling.rows}
-                        total={resolvedDepartmentCounseling.total}
-                    />
-                    {resolvedDepartmentCounseling.areaTables.map(areaTable => (
-                        <CounselingSummaryTable
-                            key={`counseling-area-${areaTable.team}`}
-                            title={`${areaTable.team} 영역별 상담 실적 — 개별상담 + 자원조정 (${month}월)`}
-                            subtitle={`(등록자 · ${areaTable.team} 영역별 합계 · 단위: 건)`}
-                            ariaLabel={`${areaTable.team} 영역별 상담 실적 (개별상담+자원조정)`}
-                            firstHeader="영역 구분"
-                            rows={areaTable.rows}
-                            total={areaTable.total}
-                            isAreaBreakdown
-                        />
-                    ))}
+                    {(() => {
+                        const cumulativePeriodLabel = month > 1 ? `${year}년 1~${month}월 누적` : `${year}년 1월 누적`;
+                        return (
+                            <>
+                                <LedgerSummaryTable
+                                    title={`부서별 등록 · 퇴록 · 당반기말 현원 실적 (${month}월)`}
+                                    subtitle="(등퇴록대장 · 담당자 소속팀 기준 · 단위: 명)"
+                                    ariaLabel="부서별 등록·퇴록·당반기말 현원 실적"
+                                    firstHeader="부서 구분"
+                                    year={year}
+                                    month={month}
+                                    rows={resolvedDepartmentLedger.rows}
+                                    total={resolvedDepartmentLedger.total}
+                                />
+                                {resolvedDepartmentLedger.areaTables.map(areaTable => {
+                                    const isSuicideDetail = areaTable.detailKind === 'suicide_age';
+                                    return (
+                                        <LedgerSummaryTable
+                                            key={`ledger-area-${areaTable.team}`}
+                                            title={isSuicideDetail
+                                                ? `${areaTable.team} 세부 등록 · 퇴록 · 당반기말 현원 실적 (${month}월)`
+                                                : `${areaTable.team} 영역별 등록 · 퇴록 · 당반기말 현원 실적 (${month}월)`}
+                                            subtitle={isSuicideDetail
+                                                ? `(등퇴록대장 · ${areaTable.team} 대상별 합계 · 단위: 명)`
+                                                : `(등퇴록대장 · ${areaTable.team} 영역별 합계 · 단위: 명)`}
+                                            ariaLabel={isSuicideDetail
+                                                ? `${areaTable.team} 세부 등록·퇴록·당반기말 현원 실적`
+                                                : `${areaTable.team} 영역별 등록·퇴록·당반기말 현원 실적`}
+                                            firstHeader={isSuicideDetail ? '세부 구분' : '영역 구분'}
+                                            year={year}
+                                            month={month}
+                                            rows={areaTable.rows}
+                                            total={areaTable.total}
+                                            isAreaBreakdown
+                                        />
+                                    );
+                                })}
+                                <CounselingSummaryTable
+                                    title={`부서별 상담 실적 — 개별상담 + 자원조정 (${cumulativePeriodLabel})`}
+                                    subtitle="(등록자 · 담당자 소속팀 기준 · 당해연도 누적 · 단위: 건)"
+                                    ariaLabel="부서별 상담 실적 (개별상담+자원조정)"
+                                    firstHeader="부서 구분"
+                                    rows={resolvedDepartmentCounseling.rows}
+                                    total={resolvedDepartmentCounseling.total}
+                                />
+                                {resolvedDepartmentCounseling.areaTables.map(areaTable => {
+                                    const isSuicideDetail = areaTable.detailKind === 'suicide_age';
+                                    return (
+                                        <CounselingSummaryTable
+                                            key={`counseling-area-${areaTable.team}`}
+                                            title={isSuicideDetail
+                                                ? `${areaTable.team} 세부 상담 실적 — 개별상담 + 자원조정 (${cumulativePeriodLabel})`
+                                                : `${areaTable.team} 영역별 상담 실적 — 개별상담 + 자원조정 (${cumulativePeriodLabel})`}
+                                            subtitle={isSuicideDetail
+                                                ? `(등록자 · ${areaTable.team} 대상별 누적 합계 · 단위: 건)`
+                                                : `(등록자 · ${areaTable.team} 영역별 누적 합계 · 단위: 건)`}
+                                            ariaLabel={isSuicideDetail
+                                                ? `${areaTable.team} 세부 상담 실적 (개별상담+자원조정)`
+                                                : `${areaTable.team} 영역별 상담 실적 (개별상담+자원조정)`}
+                                            firstHeader={isSuicideDetail ? '세부 구분' : '영역 구분'}
+                                            rows={areaTable.rows}
+                                            total={areaTable.total}
+                                            isAreaBreakdown
+                                        />
+                                    );
+                                })}
+                            </>
+                        );
+                    })()}
                 </div>
             </div>
             <p style={{ fontWeight: 700, fontSize: 14, margin: '18px 0 0' }}>* 난이사례 브리핑 회의 자료(수퍼비전 내용 포함)는 별도 첨부</p>
@@ -413,7 +438,7 @@ const TeamCaseManagementTable: React.FC<{ month: number; summary: TeamCaseManage
                 <span style={{ fontSize: 12, fontWeight: 600, paddingRight: 6 }}>(단위: 명, 건)</span>
             </div>
             <div style={{ borderBottom: LINE, padding: '3px 10px', fontSize: 11, color: '#334155', background: '#f8fafc' }}>
-                담당자 소속팀 기준 · 팀을 알 수 없는 건은 팀 미지정으로 표시 · 부서별 당월·당해연도 누적 등록·퇴록·당반기말 현원 실적과 상담 실적(개별상담+자원조정) 및 다영역 팀 별도 표는 하단에 표시되며 치료비 지원은 4번 치료비 지원 현황에 별도 표시
+                담당자 소속팀 기준 · 팀을 알 수 없는 건은 팀 미지정으로 표시 · 부서별 당월·당해연도 누적 등록·퇴록·당반기말 현원 실적과 당해연도 누적 상담 실적(개별상담+자원조정) 및 지정 부서 세부 표는 하단에 표시되며 치료비 지원은 4번 치료비 지원 현황에 별도 표시
                 {hasUnknownContacts && ' · 팀별 건수가 비어 있으면 엑셀을 다시 분석해 주세요.'}
             </div>
             <table aria-label="팀별 사례관리 현황 요약" style={{ ...table, margin: '-1px 0 -1px -1px', width: 'calc(100% + 2px)' }}>

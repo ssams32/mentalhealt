@@ -25,6 +25,25 @@ export function normalizeAnonymizeDestroyedSuicide(value: unknown): boolean {
     return value === true;
 }
 
+export function normalizeCaseMeetingAutoDetail(value: unknown): boolean {
+    return value !== false;
+}
+
+export function normalizeCaseMeetingDetailTeams(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const item of value) {
+        if (typeof item !== 'string') continue;
+        const trimmed = item.trim();
+        if (trimmed && !seen.has(trimmed)) {
+            seen.add(trimmed);
+            result.push(trimmed);
+        }
+    }
+    return result;
+}
+
 export interface OrgSettings {
     orgName: string;
     orgShortName: string;
@@ -34,6 +53,8 @@ export interface OrgSettings {
     subTeams: string[];
     subTeamParent: string;
     subTeamReports: Record<string, ReportGroup>;
+    caseMeetingAutoDetail: boolean;
+    caseMeetingDetailTeams: string[];
     regions: string[];
     referralPaths: string[];
     surveyPublicUrl: string;
@@ -76,6 +97,8 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     subTeams: [],
     subTeamParent: '',
     subTeamReports: {},
+    caseMeetingAutoDetail: true,
+    caseMeetingDetailTeams: [],
     regions: [],
     referralPaths: [...DEFAULT_REFERRAL_PATHS],
     surveyPublicUrl: '',
@@ -129,6 +152,8 @@ export function sanitizeOrgSettings(raw: any): OrgSettings | null {
             notificationEmail: typeof raw.notificationEmail === 'string' ? raw.notificationEmail.trim() : '',
             suicideAccessScope: normalizeSuicideAccessScope(raw.suicideAccessScope),
             anonymizeDestroyedSuicide: normalizeAnonymizeDestroyedSuicide(raw.anonymizeDestroyedSuicide),
+            caseMeetingAutoDetail: normalizeCaseMeetingAutoDetail(raw.caseMeetingAutoDetail),
+            caseMeetingDetailTeams: normalizeCaseMeetingDetailTeams(raw.caseMeetingDetailTeams),
         };
     }
     return {
@@ -140,6 +165,8 @@ export function sanitizeOrgSettings(raw: any): OrgSettings | null {
         subTeams: Array.isArray(raw.subTeams) ? raw.subTeams.map(String) : [...DEFAULT_SETTINGS.subTeams],
         subTeamParent: typeof raw.subTeamParent === 'string' ? raw.subTeamParent.trim() : DEFAULT_SETTINGS.subTeamParent,
         subTeamReports: raw.subTeamReports && typeof raw.subTeamReports === 'object' ? raw.subTeamReports : {},
+        caseMeetingAutoDetail: normalizeCaseMeetingAutoDetail(raw.caseMeetingAutoDetail),
+        caseMeetingDetailTeams: normalizeCaseMeetingDetailTeams(raw.caseMeetingDetailTeams),
         regions: Array.isArray(raw.regions) && raw.regions.length > 0 ? raw.regions.map(String) : [...DEFAULT_SETTINGS.regions],
         referralPaths: Array.isArray(raw.referralPaths) && raw.referralPaths.length > 0 ? raw.referralPaths.map(String) : [...DEFAULT_SETTINGS.referralPaths],
         surveyPublicUrl: typeof raw.surveyPublicUrl === 'string' ? raw.surveyPublicUrl.trim() : '',

@@ -758,7 +758,7 @@ describe('Case analysis load error handling and statistics/reports speed optimiz
 
             assert.equal(tracker.analysisCalls.length, 2);
             assert.equal(host.textContent.includes('사례분석 데이터를 불러오지 못했습니다'), false);
-            assert.equal(host.textContent.includes('팀별·부서별 사례관리 및 등퇴록·상담 실적은 사례분석시스템에 올린 엑셀에서 자동 집계되며'), true);
+            assert.equal(host.textContent.includes('당해연도 누적 상담 실적(개별상담+자원조정)은 사례분석시스템에 올린 엑셀에서 자동 집계되며'), true);
             assert.equal(host.textContent.includes('4·5·6번'), false);
         } finally {
             if (root) {

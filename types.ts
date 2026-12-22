@@ -443,8 +443,14 @@ export interface CounselorPerformance {
         other: number;
     };
     faceToFaceSessions: { date: string }[];
-    // New field for granular analysis
-    allSessions: { date: string; type: 'inOffice' | 'visit' | 'online' | 'emergency' | 'phone' | 'message' | 'other' | 'mobile'; category?: 'individual' | 'resource' | 'general'; absent?: boolean }[];
+    allSessions: {
+        date: string;
+        type: 'inOffice' | 'visit' | 'online' | 'emergency' | 'phone' | 'message' | 'other' | 'mobile';
+        category?: 'individual' | 'resource' | 'general';
+        absent?: boolean;
+        program?: string;
+        age?: number;
+    }[];
     totalSessions: number;
     totalEmergency: number;
     totalGeneral: number;
@@ -1424,8 +1430,8 @@ export type ContactsByAssignee = Record<string, Record<string, Partial<Record<Co
 export interface CaseMeetingSource {
     contacts: Record<string, Partial<Record<CaseGroup, Partial<Record<ContactMethod, number>>>>>;
     contactsByAssignee?: ContactsByAssignee;
-    roster: (Pick<MemberSheetEntry, 'program' | 'birthDate' | 'gender'> & { assignee?: string })[];
-    discharges: (Pick<MemberSheetEntry, 'program' | 'date'> & { assignee?: string })[];
+    roster: (Pick<MemberSheetEntry, 'program' | 'birthDate' | 'gender'> & { assignee?: string; name?: string })[];
+    discharges: (Pick<MemberSheetEntry, 'program' | 'date'> & { assignee?: string; birthDate?: string; name?: string })[];
     emergencies: ExcelEmergency[];
 }
 
