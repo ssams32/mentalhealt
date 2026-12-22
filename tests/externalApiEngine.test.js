@@ -188,31 +188,44 @@ describe("idempotencyStore — seen-set 기능", () => {
   });
 
   test("cleanupIfNeeded: 10,000건 초과 시 오래된 acked 항목 정리", async () => {
-    const smallStore = new idempotencyStoreModule.IdempotencyStore({
-      dataDir: TEST_DATA_DIR + "-cleanup",
-    });
-    // 10000건 제한을 위해 테스트용으로 작은 값으로 조정하여 검증
-    // 실제로는 MAX_ENTRIES가 10000이므로 여기선 로직만 확인
-    const now = new Date().toISOString();
-    const oldDate = new Date(
-      Date.now() - 200 * 24 * 60 * 60 * 1000,
-    ).toISOString(); // 200일 전
+    const cleanupDir = TEST_DATA_DIR + "-cleanup";
+    fs.mkdirSync(cleanupDir, { recursive: true });
+    try {
+      const cleanupAudits = [];
+      const smallStore = new idempotencyStoreModule.IdempotencyStore({
+        dataDir: cleanupDir,
+        auditLogger: async (e) => cleanupAudits.push(e),
+      });
+      const now = new Date().toISOString();
+      const old1 = new Date(Date.now() - 220 * 24 * 60 * 60 * 1000).toISOString();
+      const old2 = new Date(Date.now() - 200 * 24 * 60 * 60 * 1000).toISOString();
 
-    smallStore.markSeen("OLD-ACKED", {
-      kind: "referral",
-      status: "acked",
-      ackedAt: oldDate,
-    });
-    smallStore.markSeen("RECENT-ACKED", {
-      kind: "referral",
-      status: "acked",
-      ackedAt: now,
-    });
-    smallStore.markSeen("STORED", { kind: "referral", status: "stored" });
+      const batch = [
+        { externalId: "OLD-ACKED-1", record: { kind: "referral", status: "acked", ackedAt: old1 } },
+        { externalId: "OLD-ACKED-2", record: { kind: "referral", status: "acked", ackedAt: old2 } },
+        { externalId: "RECENT-ACKED", record: { kind: "referral", status: "acked", ackedAt: now } },
+      ];
+      for (let i = 0; i < 10000; i++) {
+        batch.push({
+          externalId: `STORED-${i}`,
+          record: { kind: "referral", status: "stored" },
+        });
+      }
+      smallStore.markSeenBatch(batch);
+      assert.strictEqual(smallStore.size, 10003);
 
-    // cleanupIfNeeded는 10000건 넘어야 동작하므로 여기선 에러 없이 호출되는지만 확인
-    const removed = await smallStore.cleanupIfNeeded("test-admin");
-    assert.strictEqual(typeof removed, "number");
+      const removed = await smallStore.cleanupIfNeeded("test-admin");
+      assert.strictEqual(removed, 2);
+      assert.strictEqual(smallStore.size, 10001);
+      assert.strictEqual(smallStore.hasSeen("OLD-ACKED-1"), false);
+      assert.strictEqual(smallStore.hasSeen("OLD-ACKED-2"), false);
+      assert.strictEqual(smallStore.hasSeen("RECENT-ACKED"), true);
+      assert.strictEqual(smallStore.hasSeen("STORED-0"), true);
+      assert.strictEqual(cleanupAudits.length, 1);
+      assert.strictEqual(cleanupAudits[0].action, "IDEMPOTENCY_CLEANUP");
+    } finally {
+      fs.rmSync(cleanupDir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -369,7 +382,7 @@ describe("intakeAdapter — 매핑 함수", () => {
     assert.strictEqual(pending.externalIdx, "REF-001");
     assert.strictEqual(pending.name, "홍길동");
     assert.strictEqual(pending.phone, "010-1234-5678");
-    assert.strictEqual(pending.referralPath, "health-center"); // 보건소 → health-center
+    assert.strictEqual(pending.referralPath, "보건소");
     assert.strictEqual(pending.source, "homepage-api");
     assert.strictEqual(pending.referralStatus, "PENDING_STAFF_REVIEW");
     assert.ok(Array.isArray(pending.missingFields));
@@ -652,17 +665,15 @@ describe("engineService — 사이클 오케스트레이션", () => {
   });
 
   test("retryFailedItem: 실패 항목 재처리", async () => {
-    // 실패 항목을 큐에 넣고 재시도
     syncHistoryInstance.retryQueue.addOrUpdate({
       externalId: "RETRY-001",
       kind: "referral",
       attemptCount: 1,
-      nextAttemptAt: new Date().toISOString(),
+      nextAttemptAt: new Date(Date.now() - 1000).toISOString(),
       lastErrorCode: "PERSIST_FAILED",
       status: "pending",
     });
 
-    // MockClient에 해당 ID 데이터 추가
     const retryClient = createMockClient({
       referrals: [
         {
@@ -686,19 +697,66 @@ describe("engineService — 사이클 오케스트레이션", () => {
       auditLogger,
     });
 
-    await retryService.retryFailedItem("RETRY-001", { actorId: "test-admin" });
-    // 큐에서 제거되었는지 확인
+    const retryRes = await retryService.retryFailedItem("RETRY-001", { actorId: "test-admin" });
+    assert.strictEqual(retryRes.success, true);
+
     const item = syncHistoryInstance.retryQueue.getItem(
       "RETRY-001",
       "referral",
     );
-    // removeItem이 호출되어야 함 (예외가 없으면 성공)
+    assert.strictEqual(item, null);
+
+    const pending = getData("PendingReferrals", []);
+    assert.strictEqual(pending.some((p) => p.externalIdx === "RETRY-001"), true);
+    assert.strictEqual(idempotencyStoreInstance.getSeenRecord("RETRY-001")?.status, "acked");
   });
 
   test("retryAllFailed: 재시도 큐 전체 재처리", async () => {
-    const result = await service.retryAllFailed({ actorId: "test-admin" });
-    assert.ok(typeof result.retried === "number");
-    assert.ok(typeof result.failed === "number");
+    const past = new Date(Date.now() - 5000).toISOString();
+    syncHistoryInstance.retryQueue.addOrUpdate({
+      externalId: "RETRY-ALL-OK",
+      kind: "referral",
+      attemptCount: 1,
+      nextAttemptAt: past,
+      lastErrorCode: "PERSIST_FAILED",
+      status: "pending",
+    });
+    syncHistoryInstance.retryQueue.addOrUpdate({
+      externalId: "RETRY-ALL-MISSING",
+      kind: "referral",
+      attemptCount: 1,
+      nextAttemptAt: past,
+      lastErrorCode: "PERSIST_FAILED",
+      status: "pending",
+    });
+
+    const batchRetryClient = createMockClient({
+      referrals: [
+        {
+          externalId: "RETRY-ALL-OK",
+          receivedAt: "2024-01-15T10:00:00Z",
+          name: "일괄재시도성공",
+          phone: "010-8888-7777",
+        },
+      ],
+    });
+    const batchRetryService = new engineServiceModule.HomepageEngineService({
+      client: batchRetryClient,
+      payloadValidator: validator,
+      idempotencyStore: idempotencyStoreInstance,
+      intakeAdapter,
+      syncHistory: syncHistoryInstance,
+      config,
+      persistData,
+      getData,
+      auditLogger,
+    });
+
+    const result = await batchRetryService.retryAllFailed({ actorId: "test-admin" });
+    assert.strictEqual(result.retried, 1);
+    assert.strictEqual(result.failed, 1);
+    assert.strictEqual(syncHistoryInstance.retryQueue.getItem("RETRY-ALL-OK", "referral"), null);
+    assert.ok(syncHistoryInstance.retryQueue.getItem("RETRY-ALL-MISSING", "referral"));
   });
 });
 
@@ -747,25 +805,40 @@ describe("pollScheduler — 스케줄러", () => {
   });
 
   test("in-progress 가드: 실행 중이면 건너뜀", async () => {
-    let running = false;
+    let callCount = 0;
+    let releaseFirstCycle;
+    const firstCycleGate = new Promise((resolve) => {
+      releaseFirstCycle = resolve;
+    });
+
     const blockingService = {
+      client: {},
       runSyncCycle: async () => {
-        running = true;
-        await new Promise((r) => setTimeout(r, 50));
-        running = false;
-        return { cycleId: "block", received: 0 };
+        callCount += 1;
+        await firstCycleGate;
+        return { cycleId: `block-${callCount}`, received: 0, stored: 0, duplicates: 0 };
       },
     };
 
     const blockScheduler = new pollSchedulerModule.HomepagePollScheduler({
       engineService: blockingService,
-      config: { ...config, pollEnabled: true, pollIntervalSeconds: 1 },
+      config: { ...config, pollEnabled: true, pollIntervalSeconds: 60, pollInitialDelaySeconds: 60 },
       auditLogger: mockAuditLogger,
     });
 
-    blockScheduler.start();
-    await new Promise((r) => setTimeout(r, 100));
-    blockScheduler.stop();
+    const firstRun = blockScheduler._runCycle();
+    assert.strictEqual(blockScheduler.getStatus().running, true);
+    assert.strictEqual(callCount, 1);
+
+    await blockScheduler._runCycle();
+    assert.strictEqual(callCount, 1);
+
+    releaseFirstCycle();
+    await firstRun;
+    assert.strictEqual(blockScheduler.getStatus().running, false);
+
+    await blockScheduler._runCycle();
+    assert.strictEqual(callCount, 2);
   });
 
   test("10초 이내 재실행 거부: SYNC_TOO_FREQUENT", () => {
@@ -817,17 +890,74 @@ describe("index — 엔진 조립", () => {
   });
 
   test("createExternalApiEngine: 키 없으면 client: null", async () => {
-    // Mock 모드에서는 합성 키로 client 생성됨
-    const engine = await indexModule.createExternalApiEngine(deps);
-    assert.ok(engine);
-    // mock 모드에서는 MockHomepageClient가 생성됨
+    const savedEnv = {
+      HOMEPAGE_API_MODE: process.env.HOMEPAGE_API_MODE,
+      HOMEPAGE_API_BASE_URL: process.env.HOMEPAGE_API_BASE_URL,
+      HOMEPAGE_ORG_ID: process.env.HOMEPAGE_ORG_ID,
+      HOMEPAGE_API_KEY: process.env.HOMEPAGE_API_KEY,
+    };
+    const noKeyDir = TEST_DATA_DIR + "-nokey";
+    fs.mkdirSync(noKeyDir, { recursive: true });
+    try {
+      process.env.HOMEPAGE_API_MODE = "production";
+      process.env.HOMEPAGE_API_BASE_URL = "https://homepage.example.com";
+      process.env.HOMEPAGE_ORG_ID = "icheon-center";
+      delete process.env.HOMEPAGE_API_KEY;
+
+      const engine = await indexModule.createExternalApiEngine({
+        ...deps,
+        dataDir: noKeyDir,
+        getData: () => ({}),
+        persistData: async () => {},
+      });
+      assert.strictEqual(engine.client, null);
+      assert.strictEqual(engine.config.enabled, false);
+      assert.strictEqual(engine.config.keyPresent, false);
+    } finally {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      fs.rmSync(noKeyDir, { recursive: true, force: true });
+    }
   });
 
   test("startExternalApiEngine: 스케줄러 기동", async () => {
-    const engine = await indexModule.createExternalApiEngine(deps);
-    indexModule.startExternalApiEngine(engine);
-    // 에러 없이 호출되어야 함
-    assert.ok(true);
+    const savedEnv = {
+      HOMEPAGE_API_MODE: process.env.HOMEPAGE_API_MODE,
+      HOMEPAGE_API_BASE_URL: process.env.HOMEPAGE_API_BASE_URL,
+      HOMEPAGE_ORG_ID: process.env.HOMEPAGE_ORG_ID,
+      HOMEPAGE_POLL_ENABLED: process.env.HOMEPAGE_POLL_ENABLED,
+    };
+    const schedDir = TEST_DATA_DIR + "-sched";
+    fs.mkdirSync(schedDir, { recursive: true });
+    try {
+      process.env.HOMEPAGE_API_MODE = "mock";
+      process.env.HOMEPAGE_API_BASE_URL = "http://localhost:9999";
+      process.env.HOMEPAGE_ORG_ID = "mock-org";
+      process.env.HOMEPAGE_POLL_ENABLED = "true";
+
+      const engine = await indexModule.createExternalApiEngine({
+        ...deps,
+        dataDir: schedDir,
+        getData: () => ({}),
+        persistData: async () => {},
+      });
+      assert.strictEqual(engine.pollScheduler._chainActive, false);
+      indexModule.startExternalApiEngine(engine);
+      await new Promise((r) => setImmediate(r));
+      assert.strictEqual(engine.pollScheduler._chainActive, true);
+      assert.strictEqual(engine.pollScheduler.getStatus().enabled, true);
+      assert.ok(engine.pollScheduler.getStatus().nextScheduledAt);
+      engine.pollScheduler.stop();
+      assert.strictEqual(engine.pollScheduler._chainActive, false);
+    } finally {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      fs.rmSync(schedDir, { recursive: true, force: true });
+    }
   });
 });
 

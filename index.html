@@ -6,14 +6,6 @@
     <meta name="viewport"
         content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>이천센터 의뢰관리 시스템</title>
-    <!-- Tailwind CSS (Vite handles this but we can include a CDN link for simple standalone if needed, 
-         however the project uses full Vite/PostCSS) -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css" />
 
     <style>
         body {
@@ -117,7 +109,17 @@
                     }
                     const div = document.createElement('div');
                     div.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:#fff0f0;color:#aa0000;z-index:9999999;padding:20px;overflow:auto;font-family:monospace;border:5px solid red;';
-                    div.innerHTML = `<h1 style="font-size: 24px;">${title}</h1><div style="background:white;padding:15px;border:1px solid #ffcccc;"><pre style="white-space:pre-wrap;">${detail}</pre></div>`;
+                    const h1 = document.createElement('h1');
+                    h1.style.fontSize = '24px';
+                    h1.textContent = String(title == null ? '' : title);
+                    const box = document.createElement('div');
+                    box.style.cssText = 'background:white;padding:15px;border:1px solid #ffcccc;';
+                    const pre = document.createElement('pre');
+                    pre.style.whiteSpace = 'pre-wrap';
+                    pre.textContent = String(detail == null ? '' : detail);
+                    box.appendChild(pre);
+                    div.appendChild(h1);
+                    div.appendChild(box);
                     document.body.appendChild(div);
                 };
                 show();

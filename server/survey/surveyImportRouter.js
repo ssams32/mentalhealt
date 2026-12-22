@@ -3,10 +3,11 @@
  * Express REST API Router for internal survey management & import operations.
  */
 
-import express from 'express';
+import { createAsyncRouter } from '../http/asyncRouter.js';
 import { SURVEY_ASSIGNMENT_PRIORITY, NOTIFICATION_TYPES, SURVEY_ERROR_CODES, CAMPAIGN_CODE_PATTERN } from './surveyConstants.js';
-import { hasOnlineSurveyAccess, hasSurveyAssignmentAccess } from '../permissions/voiceCapabilities.js';
-import { getKstDateRangeUtcBoundaries, formatKstDateTime } from './kstUtils.js';
+import { hasOnlineSurveyAccess, hasSurveyAssignmentAccess, isPermissionFlagGranted } from '../permissions/voiceCapabilities.js';
+import { getKstDateRangeUtcBoundaries, formatKstDateTime, canAccessReferralAttachment } from './kstUtils.js';
+import { readCape15 } from './capeScoring.js';
 
 /**
  * Validates and normalizes campaign filter inputs for import list and export endpoints (Calibration 4).
@@ -226,14 +227,9 @@ export function deriveScaleSeverities(assessment) {
                         label = score >= 7 ? '고위험군' : '저위험군';
                     }
                 }
-                if (!label && scale === 'cape-15' && (scaleData.riskFlag !== undefined || scaleData.frequencyMean !== undefined || scaleData.distressMean !== undefined)) {
-                    const freqMean = Number(scaleData.frequencyMean) || (scaleData.frequencySum ? scaleData.frequencySum / 15 : 0);
-                    const distressMean = Number(scaleData.distressMean) || (scaleData.distressSum ? scaleData.distressSum / 15 : 0);
-                    if (freqMean >= 1.47 || distressMean >= 1.47 || scaleData.riskFlag === true) {
-                        label = '추가 확인 권장';
-                    } else {
-                        label = '선별 기준점 미만';
-                    }
+                if (!label && scale === 'cape-15') {
+                    const cape = readCape15(scaleData);
+                    if (cape.hasResult) label = cape.isAboveCutoff ? '추가 확인 권장' : '선별 기준점 미만';
                 }
                 if (!label && scale === 'ces-d' && (scaleData.totalScore !== undefined || scaleData.score !== undefined || scaleData.riskFlag !== undefined)) {
                     const score = Number(scaleData.totalScore ?? scaleData.score);
@@ -350,7 +346,17 @@ export function createSurveyImportRouter(deps = {}) {
         return next();
     }
 
-    const router = express.Router();
+    function isAdminOrAssignedSubmission(req, submission) {
+        const role = String(req.auth?.role || req.auth?.userRole || 'user').toLowerCase();
+        if (role === 'admin') return true;
+        const currentUserId = String(req.auth?.id || req.auth?.userId || '');
+        if (!currentUserId || !submission?.assignedUserId || submission.assignmentStatus === 'unassigned') {
+            return false;
+        }
+        return String(submission.assignedUserId) === currentUserId;
+    }
+
+    const router = createAsyncRouter();
 
     // 1. GET /api/surveys/status - Safe aggregate counts, per-user assignment counts, and import semaphore state
     router.get('/status', requireAuth, requireSurveyImportPermission, (req, res) => {
@@ -399,9 +405,7 @@ export function createSurveyImportRouter(deps = {}) {
         }
     });
 
-    // 1b. GET /api/surveys/readiness - Safe boolean-only staging/operational readiness endpoint (Admin-only)
-    // Strictly reports booleans only: no secret values, no private-key content, no filesystem paths, no Track A token, no ciphertext.
-    router.get('/readiness', requireAuth, requireSurveyImportPermission, async (req, res) => {
+    router.get('/readiness', requireAuth, requireSurveyImportPermission, requireAdmin, async (req, res) => {
         try {
             const mode = (deps.surveyTrackAMode || process.env.SURVEY_TRACK_A_MODE || 'mock').trim().toLowerCase();
             const modeValid = ['mock', 'staging', 'production'].includes(mode);
@@ -936,10 +940,11 @@ export function createSurveyImportRouter(deps = {}) {
             }
 
             const role = (req.auth.role || 'user').toLowerCase();
-            const hasIdentifiablePerm = role === 'admin' || !!(
+            const hasIdentifiablePerm = role === 'admin' || Boolean(
                 req.auth.permissions && (
-                    req.auth.permissions.SURVEY_EXPORT_IDENTIFIABLE ||
-                    req.auth.permissions.surveyExportIdentifiable
+                    Array.isArray(req.auth.permissions)
+                        ? (req.auth.permissions.includes('SURVEY_EXPORT_IDENTIFIABLE') || req.auth.permissions.includes('surveyExportIdentifiable'))
+                        : (isPermissionFlagGranted(req.auth.permissions.SURVEY_EXPORT_IDENTIFIABLE) || isPermissionFlagGranted(req.auth.permissions.surveyExportIdentifiable))
                 )
             );
 
@@ -975,12 +980,25 @@ export function createSurveyImportRouter(deps = {}) {
             // 기간 필터 기준일 = 실제 검사 완료 시각(screeningCompletedAt) 우선 — 목록 필터(DATE_FILTER_CANONICAL_FIELD)와 동일 기준.
             // 임포트 시각으로 거르면 동기화가 늦은 과거 검사 건이 현재 기간으로 잘못 포함된다.
             const recordDateOf = (r) => r.screeningCompletedAt || r.submittedAt || r.importedAt || r.createdAt || '';
-            if (startDate) {
+            const isDateOnly = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+            if ((startDate && isDateOnly(startDate)) || (endDate && isDateOnly(endDate))) {
+                const { startUtcMs, endUtcMs } = getKstDateRangeUtcBoundaries(
+                    isDateOnly(startDate) ? startDate : null,
+                    isDateOnly(endDate) ? endDate : null
+                );
+                records = records.filter(r => {
+                    const t = Date.parse(recordDateOf(r));
+                    if (Number.isNaN(t)) return false;
+                    if (startUtcMs !== null && t < startUtcMs) return false;
+                    if (endUtcMs !== null && t > endUtcMs) return false;
+                    return true;
+                });
+            }
+            if (startDate && !isDateOnly(startDate)) {
                 records = records.filter(r => recordDateOf(r) >= startDate);
             }
-            if (endDate) {
-                const endDateTime = endDate.length === 10 ? `${endDate}T23:59:59.999Z` : endDate;
-                records = records.filter(r => recordDateOf(r) <= endDateTime);
+            if (endDate && !isDateOnly(endDate)) {
+                records = records.filter(r => recordDateOf(r) <= endDate);
             }
             if (campaignFilterResult.type === 'UNSPECIFIED') {
                 records = records.filter(r => !r.campaignCode);
@@ -1078,7 +1096,7 @@ export function createSurveyImportRouter(deps = {}) {
 
                 const isPending = !hasReferral && PENDING_REVIEW_STATUSES.has(sub.processingStatus);
                 const isCompleted = COMPLETED_STATUSES.has(sub.processingStatus) ||
-                    (hasReferral && ref && (ref.closureStatus || ref.status === 'closed' || ref.referralStatus === 'COMPLETED'));
+                    (hasReferral && Boolean(ref) && (ref.closureStatus === '종결' || ref.status === 'closed' || ref.referralStatus === 'COMPLETED'));
 
                 const inc = (c) => {
                     c.receivedCount++;
@@ -1159,8 +1177,7 @@ export function createSurveyImportRouter(deps = {}) {
         }
     });
 
-    // POST /api/surveys/campaigns - Create a new campaign with strict validation & mutex protection
-    router.post('/campaigns', requireAuth, requireSurveyImportPermission, async (req, res) => {
+    router.post('/campaigns', requireAuth, requireSurveyImportPermission, requireAdmin, async (req, res) => {
         try {
             const { code, companyName, purpose, startsAt, endsAt, selectedAssessments } = req.body || {};
             const actorId = req.auth?.id || req.auth?.userId || req.auth?.username || 'admin';
@@ -1253,8 +1270,7 @@ export function createSurveyImportRouter(deps = {}) {
         }
     });
 
-    // PATCH /api/surveys/campaigns/:code - Update campaign details (code is immutable)
-    router.patch('/campaigns/:code', requireAuth, requireSurveyImportPermission, async (req, res) => {
+    router.patch('/campaigns/:code', requireAuth, requireSurveyImportPermission, requireAdmin, async (req, res) => {
         try {
             const { code } = req.params;
             const actorId = req.auth?.id || req.auth?.userId || req.auth?.username || 'admin';
@@ -1530,8 +1546,7 @@ export function createSurveyImportRouter(deps = {}) {
                 }
             }
 
-            // Append to assignment history
-            if (surveyAssignmentRepository) {
+            if (!surveyRepository.assignmentRepository && surveyAssignmentRepository) {
                 await surveyAssignmentRepository.recordAssignment({
                     submissionId: updated.submissionId,
                     internalSurveyId: updated.internalSurveyId,
@@ -1754,7 +1769,6 @@ export function createSurveyImportRouter(deps = {}) {
         }
     });
 
-    // 6-1. POST /api/surveys/:id/consultation-status - Update counseling progress status
     router.post('/:id/consultation-status', requireAuth, requireSurveyImportPermission, async (req, res) => {
         try {
             const { id } = req.params;
@@ -1763,6 +1777,18 @@ export function createSurveyImportRouter(deps = {}) {
             if (!consultationStatus || typeof consultationStatus !== 'string') {
                 return res.status(400).json({
                     error: { code: 'INVALID_PARAM', message: '변경할 상담 상태(consultationStatus)가 필요합니다.' }
+                });
+            }
+
+            const existingSubmission = surveyRepository.findSubmissionById(id);
+            if (!existingSubmission || existingSubmission.deletionStatus === 'deleted' || existingSubmission.status === 'deleted') {
+                return res.status(404).json({
+                    error: { code: SURVEY_ERROR_CODES.RECORD_NOT_FOUND, message: '해당 설문 제출 건을 찾을 수 없습니다.' }
+                });
+            }
+            if (!isAdminOrAssignedSubmission(req, existingSubmission)) {
+                return res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: '배정된 담당자 또는 관리자만 상담 진행 상태를 변경할 수 있습니다.' }
                 });
             }
 
@@ -1839,6 +1865,21 @@ export function createSurveyImportRouter(deps = {}) {
             if (!submission || submission.deletionStatus === 'deleted' || submission.status === 'deleted') {
                 return res.status(404).json({
                     error: { code: 'NOT_FOUND', message: '해당 설문 제출 건을 찾을 수 없습니다.' }
+                });
+            }
+
+            if (!isAdminOrAssignedSubmission(req, submission)) {
+                if (typeof auditLogger === 'function') {
+                    auditLogger({
+                        actorUserId: req.auth.userId || req.auth.id || 'unknown',
+                        targetUserId: submission.submissionId,
+                        action: 'ONLINE_SURVEY_DETAIL_DENIED',
+                        result: 'DENIED',
+                        reasonCode: 'NOT_ASSIGNED_STAFF'
+                    });
+                }
+                return res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: '배정된 담당자 또는 관리자만 설문 상세 내역을 조회할 수 있습니다.' }
                 });
             }
 
@@ -2013,8 +2054,7 @@ export function createSurveyImportRouter(deps = {}) {
         }
     });
 
-    // 9. POST /api/surveys/retry-deletions - Manual retry for pending external deletions
-    router.post('/retry-deletions', requireAuth, requireSurveyImportPermission, async (req, res) => {
+    router.post('/retry-deletions', requireAuth, requireSurveyImportPermission, requireAdmin, async (req, res) => {
         try {
             const actorId = req.auth.userId || req.auth.id || 'admin';
             const result = await surveyImportService.retryPendingDeletions(actorId);
@@ -2048,6 +2088,32 @@ export function createSurveyImportRouter(deps = {}) {
                 (sub && (r.sourceSubmissionId === sub.submissionId || r.sourceSurveyId === sub.internalSurveyId))
             ));
 
+            if (!sub && !ref) {
+                return res.status(404).json({
+                    error: { code: 'REPORT_NOT_FOUND', message: '검사결과 리포트를 찾을 수 없습니다.' }
+                });
+            }
+            {
+                const isAdminUser = String(req.auth?.role || '').toLowerCase() === 'admin';
+                const currentUserId = String(req.auth?.id || req.auth?.userId || '');
+                const isSurveyAssignee = Boolean(sub && sub.assignedUserId && String(sub.assignedUserId) === currentUserId);
+                const isReferralAllowed = Boolean(ref && canAccessReferralAttachment({ authUser: req.auth, referral: ref }).allowed);
+                if (!isAdminUser && !isSurveyAssignee && !isReferralAllowed) {
+                    if (typeof auditLogger === 'function') {
+                        auditLogger({
+                            actorUserId: currentUserId || 'unknown',
+                            targetUserId: sub?.submissionId || id,
+                            action: 'ONLINE_SURVEY_PDF_ACCESS_DENIED',
+                            result: 'DENIED',
+                            reasonCode: 'NOT_ASSIGNED_STAFF'
+                        });
+                    }
+                    return res.status(403).json({
+                        error: { code: 'FORBIDDEN', message: '담당자 또는 관리자만 검사결과 리포트를 볼 수 있습니다.' }
+                    });
+                }
+            }
+
             const attachment = ref?.attachments?.find(a =>
                 a.type === 'application/pdf' ||
                 (a.name && String(a.name).endsWith('.pdf')) ||
@@ -2056,48 +2122,158 @@ export function createSurveyImportRouter(deps = {}) {
             ) || sub?.attachment || null;
 
             const targetDir = deps.attachmentsDir || referralService?.attachmentsDir || process.env.ATTACHMENTS_DIR;
+            const baseDir = targetDir ? pathMod.default.resolve(targetDir) : null;
             let filePath = null;
 
             const foldersToSearch = [];
             if (ref?.referralId) foldersToSearch.push(ref.referralId);
             if (sub?.internalSurveyId) foldersToSearch.push(sub.internalSurveyId);
             if (sub?.submissionId) foldersToSearch.push(sub.submissionId);
-            if (id) foldersToSearch.push(id);
 
-            if (targetDir && attachment) {
-                for (const f of foldersToSearch) {
-                    const safeFolder = f.replace(/[^a-z0-9가-힣_\-]/gi, '_').substring(0, 100);
-                    const candidate1 = pathMod.default.join(targetDir, safeFolder, attachment.id || 'survey-report.pdf');
-                    if (fsMod.default.existsSync(candidate1)) {
-                        filePath = candidate1;
-                        break;
-                    }
-                }
-                if (!filePath && attachment.id) {
-                    const candidate2 = pathMod.default.join(targetDir, attachment.id);
-                    if (fsMod.default.existsSync(candidate2)) {
-                        filePath = candidate2;
-                    }
-                }
-            }
+            const safeFolders = [
+                ...new Set(
+                    foldersToSearch
+                        .map((f) => String(f || '').replace(/[^a-z0-9가-힣_\-]/gi, '_').substring(0, 100))
+                        .filter(Boolean),
+                ),
+            ];
+            const allowedFolderDirs = baseDir ? safeFolders.map((sf) => pathMod.default.resolve(baseDir, sf)) : [];
 
-            // Fallback: search safeFolder for pdf
-            if (!filePath && targetDir) {
-                for (const f of foldersToSearch) {
-                    const safeFolder = f.replace(/[^a-z0-9가-힣_\-]/gi, '_').substring(0, 100);
-                    const folderPath = pathMod.default.join(targetDir, safeFolder);
-                    if (fsMod.default.existsSync(folderPath)) {
-                        const files = fsMod.default.readdirSync(folderPath);
-                        const pdfFile = files.find(file => file.endsWith('.pdf'));
-                        if (pdfFile) {
-                            filePath = pathMod.default.join(folderPath, pdfFile);
+            const denyInvalidReportPath = (reasonCode = 'PATH_TRAVERSAL_ATTEMPT') => {
+                const currentUserId = String(req.auth?.id || req.auth?.userId || 'unknown');
+                if (typeof auditLogger === 'function') {
+                    auditLogger({
+                        actorUserId: currentUserId,
+                        targetUserId: sub?.submissionId || id,
+                        action: 'ONLINE_SURVEY_PDF_ACCESS_DENIED',
+                        result: 'DENIED',
+                        reasonCode,
+                    });
+                }
+                return res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: '허용되지 않은 리포트 파일 경로입니다.' },
+                });
+            };
+
+            const verifyCandidateFile = (candidatePath, folderDir) => {
+                if (!baseDir || !folderDir) return { ok: false, reason: 'NO_BASE' };
+                const resolved = pathMod.default.resolve(candidatePath);
+                if (!resolved.startsWith(folderDir + pathMod.default.sep)) {
+                    return { ok: false, invalid: true, reason: 'PATH_TRAVERSAL_ATTEMPT' };
+                }
+                if (!fsMod.default.existsSync(resolved)) {
+                    return { ok: false, missing: true };
+                }
+                let realFile;
+                let realFolder;
+                let realBase;
+                try {
+                    realFile = fsMod.default.realpathSync(resolved);
+                    realFolder = fsMod.default.realpathSync(folderDir);
+                    realBase = fsMod.default.existsSync(baseDir) ? fsMod.default.realpathSync(baseDir) : baseDir;
+                } catch {
+                    return { ok: false, invalid: true, reason: 'SYMLINK_RESOLVE_FAILED' };
+                }
+                if (
+                    !realFile.startsWith(realFolder + pathMod.default.sep) ||
+                    !realFile.startsWith(realBase + pathMod.default.sep)
+                ) {
+                    return { ok: false, invalid: true, reason: 'SYMLINK_ESCAPE_ATTEMPT' };
+                }
+                let stat;
+                try {
+                    stat = fsMod.default.statSync(realFile);
+                } catch {
+                    return { ok: false, missing: true };
+                }
+                if (!stat.isFile()) {
+                    return { ok: false, invalid: true, reason: 'NOT_REGULAR_FILE' };
+                }
+                return { ok: true, filePath: realFile };
+            };
+
+            const rawAttachmentId = attachment && attachment.id !== undefined && attachment.id !== null
+                ? String(attachment.id).trim()
+                : '';
+
+            if (rawAttachmentId) {
+                if (
+                    rawAttachmentId === '.' ||
+                    rawAttachmentId === '..' ||
+                    rawAttachmentId.includes('..') ||
+                    rawAttachmentId.includes('\\') ||
+                    rawAttachmentId.includes('\0') ||
+                    pathMod.default.isAbsolute(rawAttachmentId)
+                ) {
+                    return denyInvalidReportPath('PATH_TRAVERSAL_ATTEMPT');
+                }
+                if (rawAttachmentId.includes('/')) {
+                    const parts = rawAttachmentId.split('/');
+                    if (
+                        parts.length !== 2 ||
+                        !safeFolders.includes(parts[0]) ||
+                        !parts[1] ||
+                        parts[1] === '.' ||
+                        parts[1] === '..'
+                    ) {
+                        return denyInvalidReportPath('PATH_TRAVERSAL_ATTEMPT');
+                    }
+                    const folderDir = pathMod.default.resolve(baseDir, parts[0]);
+                    const checked = verifyCandidateFile(pathMod.default.resolve(folderDir, parts[1]), folderDir);
+                    if (checked.invalid) {
+                        return denyInvalidReportPath(checked.reason);
+                    }
+                    if (checked.ok) {
+                        filePath = checked.filePath;
+                    }
+                } else if (baseDir) {
+                    for (const folderDir of allowedFolderDirs) {
+                        const checked = verifyCandidateFile(pathMod.default.resolve(folderDir, rawAttachmentId), folderDir);
+                        if (checked.invalid) {
+                            return denyInvalidReportPath(checked.reason);
+                        }
+                        if (checked.ok) {
+                            filePath = checked.filePath;
                             break;
                         }
                     }
                 }
+            } else if (baseDir && attachment) {
+                for (const folderDir of allowedFolderDirs) {
+                    const checked = verifyCandidateFile(pathMod.default.resolve(folderDir, 'survey-report.pdf'), folderDir);
+                    if (checked.invalid) {
+                        return denyInvalidReportPath(checked.reason);
+                    }
+                    if (checked.ok) {
+                        filePath = checked.filePath;
+                        break;
+                    }
+                }
             }
 
-            if (!filePath || !fsMod.default.existsSync(filePath)) {
+            if (!filePath && baseDir) {
+                for (const folderDir of allowedFolderDirs) {
+                    let folderStat = null;
+                    try {
+                        folderStat = fsMod.default.existsSync(folderDir) ? fsMod.default.statSync(folderDir) : null;
+                    } catch {
+                        folderStat = null;
+                    }
+                    if (!folderStat || !folderStat.isDirectory()) continue;
+                    const files = fsMod.default.readdirSync(folderDir);
+                    for (const entry of files) {
+                        if (!entry.endsWith('.pdf')) continue;
+                        const checked = verifyCandidateFile(pathMod.default.resolve(folderDir, entry), folderDir);
+                        if (checked.ok) {
+                            filePath = checked.filePath;
+                            break;
+                        }
+                    }
+                    if (filePath) break;
+                }
+            }
+
+            if (!filePath) {
                 return res.status(404).json({
                     error: {
                         code: 'REPORT_NOT_FOUND',
@@ -2106,7 +2282,6 @@ export function createSurveyImportRouter(deps = {}) {
                 });
             }
 
-            // Audit record for report view
             const actorId = req.auth.userId || req.auth.id || req.auth.username || 'admin';
             if (typeof auditLogger === 'function') {
                 auditLogger({
@@ -2125,12 +2300,31 @@ export function createSurveyImportRouter(deps = {}) {
                 });
             }
 
-            res.setHeader('Content-Type', 'application/pdf');
-            res.setHeader('Content-Disposition', 'inline; filename="' + encodeURIComponent(attachment?.name || 'survey-report.pdf') + '"');
-            res.setHeader('Cache-Control', 'no-store');
-            res.setHeader('X-Content-Type-Options', 'nosniff');
-
-            fsMod.default.createReadStream(filePath).pipe(res);
+            const stream = fsMod.default.createReadStream(filePath);
+            stream.on('error', (streamErr) => {
+                console.error('❌ GET /api/surveys/:id/report stream error:', streamErr.message);
+                if (!res.headersSent) {
+                    res.status(500).json({ error: { code: 'REPORT_STREAM_FAILED', message: '리포트 파일을 읽는 중 오류가 발생했습니다.' } });
+                } else {
+                    res.destroy();
+                }
+            });
+            res.on('close', () => {
+                if (!stream.destroyed) {
+                    stream.destroy();
+                }
+            });
+            stream.once('open', () => {
+                if (res.writableEnded || res.destroyed) {
+                    stream.destroy();
+                    return;
+                }
+                res.setHeader('Content-Type', 'application/pdf');
+                res.setHeader('Content-Disposition', 'inline; filename="' + encodeURIComponent(attachment?.name || 'survey-report.pdf') + '"');
+                res.setHeader('Cache-Control', 'no-store');
+                res.setHeader('X-Content-Type-Options', 'nosniff');
+                stream.pipe(res);
+            });
         } catch (err) {
             console.error('❌ GET /api/surveys/:id/report error:', err.message);
             res.status(500).json({ error: { code: 'REPORT_STREAM_FAILED', message: err.message } });
@@ -2237,6 +2431,18 @@ export function createSurveyImportRouter(deps = {}) {
                         code: 'SUBMISSION_ID_MISMATCH',
                         message: '확인용 submissionId가 일치하지 않습니다.'
                     }
+                });
+            }
+
+            const existingSubmission = surveyRepository.findSubmissionById(id);
+            if (!existingSubmission || existingSubmission.deletionStatus === 'deleted' || existingSubmission.status === 'deleted') {
+                return res.status(404).json({
+                    error: { code: 'NOT_FOUND', message: '해당 설문 제출 건을 찾을 수 없습니다.' }
+                });
+            }
+            if (!isAdminOrAssignedSubmission(req, existingSubmission)) {
+                return res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: '배정된 담당자 또는 관리자만 설문을 삭제할 수 있습니다.' }
                 });
             }
 

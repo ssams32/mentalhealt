@@ -1,7 +1,10 @@
 
 import React, { useRef, useEffect } from 'react';
 
-declare var Chart: any;
+import Chart from 'chart.js/auto';
+import ChartDataLabels from 'chartjs-plugin-datalabels';
+
+Chart.register(ChartDataLabels);
 
 interface AnalysisChartProps {
     title: string;
@@ -76,10 +79,6 @@ const AnalysisChart: React.FC<AnalysisChartProps> = React.memo(({ title, type, d
         } else {
             if (chartInstance.current) {
                 chartInstance.current.destroy();
-            }
-
-            if ((window as any).ChartDataLabels && Chart.register) {
-                Chart.register((window as any).ChartDataLabels);
             }
 
             try {

@@ -1,6 +1,19 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { setUnsavedChanges } from '../../utils/unsavedChanges';
+import { AlertCircleIcon } from 'lucide-react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Referral, User, Attachment, Note, ReferralNote, Team } from '../../types';
-import { GENDER_OPTIONS, DIAGNOSIS_OPTIONS, CRI_LEVELS, INTERVENTION_GUIDE_TEXT, ACTION_RESULT_OPTIONS } from '../../constants';
+import {
+    GENDER_OPTIONS,
+    DIAGNOSIS_OPTIONS,
+    CRI_LEVELS,
+    INTERVENTION_GUIDE_TEXT,
+    ACTION_RESULT_OPTIONS,
+    SUICIDE_CATEGORY_OPTIONS,
+    SUICIDE_RISK_LEVEL_OPTIONS,
+    SUICIDE_LINKAGE_PATH_OPTIONS,
+} from '../../constants';
+
+const CUSTOM_DIAGNOSIS = '__custom__';
 import { getTeams, getRegions, getReferralPaths, getSubTeamsFor } from '../../services/orgConfig';
 import {
     X, Check, Save, Share2, Printer, AlertCircle, FileText, Download, Trash2,
@@ -12,16 +25,21 @@ import {
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
 import ToggleSwitch from '../common/ToggleSwitch';
-import DocumentAttachmentModal from '../common/document-modal/DocumentAttachmentModal';
 import FilePreviewModal from '../common/FilePreviewModal';
 import { apiClient } from '../../services/apiClient';
+import { todayKST } from '../../utils/date';
+import { filterStaffByTeam, formatStaffOptionLabel, matchConfiguredTeam, resolveAssigneeForTeam } from '../../utils/teamStaffFilter';
+import { isAllowedPreviewUrl, safeDecodeURIComponent } from '../../utils/previewUrlGuard';
+import { findSuspectedDuplicateMatches, getReferralKey, isPlaceholderRefNo, normalizeAge } from '../../utils/clientIdentity';
+import { normalizeReferralPath, toKstDateString } from '../../shared/referralDomain';
+import MhisFillButton from '../mhis/MhisFillButton';
 
 declare var _: any;
 
 interface ReferralEditorProps {
     referralData?: Referral | null;
     currentUser: User;
-    onSubmit: (referral: any, originalRefNo?: string) => Promise<any> | void;
+    onSubmit: (referral: any, originalRefNo?: string, saveOptions?: { autoSave?: boolean }) => Promise<any> | void;
     onDelete?: (refNo: string) => void;
     onCancel?: () => void;
     users: User[];
@@ -32,6 +50,9 @@ interface ReferralEditorProps {
     mode?: 'modal' | 'workspace';
     onPreviewRequest?: (file: Attachment) => void;
     onOpenMhisTransfer?: (referral: Referral) => void;
+    existingReferrals?: Referral[];
+    siblingReferrals?: Referral[];
+    onSelectReferral?: (referral: Referral) => void;
 }
 
 const INTERVENTION_TEMPLATE = `자살시도력:
@@ -56,90 +77,27 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
     hideCancelButton = false,
     mode = 'modal',
     onPreviewRequest,
-    onOpenMhisTransfer
+    onOpenMhisTransfer,
+    existingReferrals,
+    siblingReferrals,
+    onSelectReferral
 }) => {
     // 폼 전체 데이터를 관리하는 상태
     const [formData, setFormData] = useState<Partial<Referral>>({});
-    // 첨부파일 모달의 표시 여부를 관리하는 상태
-    const [isAttachmentModalOpen, setIsAttachmentModalOpen] = useState(false);
+    const [diagnosisTypedByHand, setDiagnosisTypedByHand] = useState(false);
+    const diagnosisRecordKey = formData.referralId || formData.clientId || '';
+    useEffect(() => setDiagnosisTypedByHand(false), [diagnosisRecordKey]);
+    const isCustomDiagnosis = diagnosisTypedByHand || (!!formData.diagnosisName && !DIAGNOSIS_OPTIONS.includes(formData.diagnosisName));
     const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
-    const canvasRef = useRef<HTMLCanvasElement>(null); // [NEW] Canvas Ref for PDF
-    // 폼 유효성 검사 오류 메시지를 관리하는 상태
     const [error, setError] = useState('');
     const [currentNote, setCurrentNote] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    // [NEW] PDF Rendering Logic
-    // [NEW] PDF Rendering Logic
-    useEffect(() => {
-        if (!previewFile || !canvasRef.current) return;
+    const suspectedDuplicateMatches = useMemo(() => {
+        if (isEditing || !existingReferrals?.length) return [];
+        return findSuspectedDuplicateMatches(formData, existingReferrals);
+    }, [isEditing, existingReferrals, formData]);
 
-        // Only trigger for PDF Content (Base64)
-        if (previewFile.content && (previewFile.type === 'application/pdf' || previewFile.type?.includes('pdf') || previewFile.name.toLowerCase().endsWith('.pdf'))) {
-            const renderPdf = async () => {
-                try {
-                    let pdfjsLib = (window as any).pdfjsLib;
-
-                    // Dynamically load PDF.js if not present
-                    if (!pdfjsLib) {
-                        try {
-                            await new Promise<void>((resolve, reject) => {
-                                const script = document.createElement('script');
-                                script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js';
-                                script.onload = () => resolve();
-                                script.onerror = () => reject(new Error('PDF.js loading failed'));
-                                document.head.appendChild(script);
-                            });
-                            // Wait a tiny bit for window.pdfjsLib to be available
-                            await new Promise(r => setTimeout(r, 100));
-                            pdfjsLib = (window as any).pdfjsLib;
-                        } catch (err) {
-                            console.error('Failed to load PDF.js:', err);
-                            return;
-                        }
-                    }
-
-                    if (!pdfjsLib) return;
-
-                    // Ensure worker is set
-                    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
-
-                    // Convert Base64 to Unit8Array handled by pdf.js getDocument
-                    // pdf.js can handle base64 string natively check
-                    let data: any = previewFile.content;
-                    // If content is pure base64 string without data URI prefix, pdf.js might need Uint8Array or specific handling
-                    // But getDocument usually handles data URIs or ArrayBuffers.
-                    // If content comes from FileReader.readAsDataURL, it is a data URI.
-
-                    const loadingTask = pdfjsLib.getDocument(data);
-                    const pdf = await loadingTask.promise;
-                    const page = await pdf.getPage(1);
-
-                    const canvas = canvasRef.current;
-                    if (!canvas) return;
-
-                    const context = canvas.getContext('2d');
-                    // Adjust scale for better quality
-                    const viewport = page.getViewport({ scale: 1.5 });
-
-                    canvas.height = viewport.height;
-                    canvas.width = viewport.width;
-
-                    if (context) {
-                        await page.render({ canvasContext: context, viewport: viewport }).promise;
-                    }
-                } catch (e) {
-                    console.error('PDF Render Error:', e);
-                }
-            };
-            renderPdf();
-        }
-    }, [previewFile]);
-
-    // [NEW] PDF Rendering Logic - Reverted to Native Embed
-    // No specific effect needed for native embed
-
-    // [NEW] Ref for hidden summary renderer
     const summaryRef = useRef<HTMLDivElement>(null);
     const [isGeneratingImage, setIsGeneratingImage] = useState(false);
 
@@ -155,14 +113,15 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
 
     // Ref to track the last referralData we initialized from (prevents re-init on every render)
     const lastInitializedRef = useRef<string | null>(null);
+    const keepDraftOnReloadRef = useRef(false);
+    const [reloadToken, setReloadToken] = useState(0);
 
-    // [NEW] Ref to track latest formData for cleanup save
     const latestFormDataRef = useRef<Partial<Referral>>({});
+    const lastSyncedNotesJsonRef = useRef<string>('[]');
     useEffect(() => {
         latestFormDataRef.current = formData;
     }, [formData]);
 
-    // 모달이 열리거나 편집 데이터가 변경될 때 폼 데이터를 초기화하는 Hook
     useEffect(() => {
         const initId = referralData?.refNo || (referralData as any)?.sourceSaUid || (referralData as any)?.externalIdx || (referralData as any)?.id || (referralData ? 'external_prefill' : 'new_blank');
         if (lastInitializedRef.current === initId) {
@@ -174,22 +133,33 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                     referralData.counselingDurationMinutes !== formData.counselingDurationMinutes ||
                     referralData.mhisActiveQueueId !== formData.mhisActiveQueueId)
             ) {
-                setFormData(prev => ({
-                    ...prev,
-                    version: referralData.version ?? prev.version,
-                    notes: (referralData.notes && referralData.notes.length > (prev.notes?.length || 0)) ? referralData.notes : prev.notes,
-                    updatedAt: referralData.updatedAt ?? prev.updatedAt,
-                    counselingTime: referralData.counselingTime,
-                    counselingDurationMinutes: referralData.counselingDurationMinutes,
-                    mhisTransferStatus: referralData.mhisTransferStatus,
-                    mhisLastFailureReason: referralData.mhisLastFailureReason,
-                    mhisDedupeHash: referralData.mhisDedupeHash,
-                    mhisActiveQueueId: referralData.mhisActiveQueueId,
-                }));
+                const incomingNotes = referralData.notes;
+                setFormData(prev => {
+                    const localNotesJson = JSON.stringify(prev.notes || []);
+                    const hasLocalUnsavedNotes = localNotesJson !== lastSyncedNotesJsonRef.current;
+                    const nextNotes = (!hasLocalUnsavedNotes && Array.isArray(incomingNotes)) ? incomingNotes : prev.notes;
+                    if (!hasLocalUnsavedNotes && Array.isArray(incomingNotes)) {
+                        lastSyncedNotesJsonRef.current = JSON.stringify(incomingNotes);
+                    }
+                    return {
+                        ...prev,
+                        version: referralData.version ?? prev.version,
+                        notes: nextNotes,
+                        updatedAt: referralData.updatedAt ?? prev.updatedAt,
+                        counselingTime: referralData.counselingTime,
+                        counselingDurationMinutes: referralData.counselingDurationMinutes,
+                        mhisTransferStatus: referralData.mhisTransferStatus,
+                        mhisLastFailureReason: referralData.mhisLastFailureReason,
+                        mhisDedupeHash: referralData.mhisDedupeHash,
+                        mhisActiveQueueId: referralData.mhisActiveQueueId,
+                    };
+                });
+                const currentLatestNotesJson = JSON.stringify(latestFormDataRef.current.notes || []);
+                const hasLatestUnsavedNotes = currentLatestNotesJson !== lastSyncedNotesJsonRef.current;
                 latestFormDataRef.current = {
                     ...latestFormDataRef.current,
                     version: referralData.version ?? latestFormDataRef.current.version,
-                    notes: (referralData.notes && referralData.notes.length > (latestFormDataRef.current.notes?.length || 0)) ? referralData.notes : latestFormDataRef.current.notes,
+                    notes: (!hasLatestUnsavedNotes && Array.isArray(incomingNotes)) ? incomingNotes : latestFormDataRef.current.notes,
                     updatedAt: referralData.updatedAt ?? latestFormDataRef.current.updatedAt,
                     counselingTime: referralData.counselingTime,
                     counselingDurationMinutes: referralData.counselingDurationMinutes,
@@ -204,7 +174,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         lastInitializedRef.current = initId;
 
         setError('');
-        setCurrentNote('');
+        if (keepDraftOnReloadRef.current) keepDraftOnReloadRef.current = false;
+        else setCurrentNote('');
 
         if (referralData) {
             // Auto-detect region from address
@@ -217,7 +188,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
 
             // Consolidate available external fields into a summary block (missing fields remain blank, no fabricated text)
             const summaryParts = [
-                `[홈페이지 의뢰 상세 정보]`,
+                `[${referralData.source === 'mail' ? '메일' : '홈페이지'} 의뢰 상세 정보]`,
                 referralData.externalIdx ? `등록번호: ${referralData.externalIdx}` : '',
                 referralData.problem ? `주문제: ${referralData.problem}` : '',
                 referralData.medicalInsurance ? `의료보장: ${referralData.medicalInsurance}` : '',
@@ -234,8 +205,15 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 referralData.reason ? `\n[의뢰이유]\n${referralData.reason}` : ''
             ].filter(Boolean).join('\n');
 
-            const isExternal = !!(referralData.externalIdx || referralData.isWebsiteReferral);
-            const initialNotes: ReferralNote[] = (referralData.reason || isExternal) && summaryParts ? [{
+            const isExternalSource = !!(
+                referralData.externalIdx ||
+                referralData.source === 'website' ||
+                referralData.source === 'homepage' ||
+                referralData.source === 'web' ||
+                referralData.source === 'mail'
+            );
+            const isMarkedNew = !!(referralData.externalIdx || referralData.isWebsiteReferral);
+            const initialNotes: ReferralNote[] = (referralData.reason || isExternalSource) && summaryParts ? [{
                 id: `note_${Date.now()}`,
                 content: summaryParts,
                 createdAt: new Date().toISOString(),
@@ -243,49 +221,64 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             }] : [];
 
             const validGender = (referralData.gender === '남성' || referralData.gender === '여성' || referralData.gender === '기타') ? referralData.gender : '';
-            const validAge = (typeof referralData.age === 'number' && !isNaN(referralData.age) && referralData.age > 0)
-                ? referralData.age
-                : (referralData.age && !isNaN(parseInt(String(referralData.age), 10)) && parseInt(String(referralData.age), 10) > 0)
-                    ? parseInt(String(referralData.age), 10)
-                    : '';
+            const normalizedAge = normalizeAge(referralData.age);
+            const validAge = normalizedAge !== null ? normalizedAge : '';
 
+            const configuredTeams = getTeams();
+            const defaultTeam = (matchConfiguredTeam(currentUser?.team, configuredTeams) || configuredTeams[0]) as Team;
+            const availablePaths = getReferralPaths();
+            const defaultReferralPath = availablePaths.includes('기타') ? '기타' : (availablePaths[0] || '기타');
+            const normalizedIncomingPath =
+                normalizeReferralPath(referralData.referralPath, { allowWebsiteLabel: true }) ||
+                (typeof referralData.referralPath === 'string' && referralData.referralPath.trim() ? referralData.referralPath.trim() : '');
+            const resolvedReferralPath = normalizedIncomingPath || defaultReferralPath;
+            const resolvedRequestDate =
+                (typeof referralData.requestDate === 'string' && referralData.requestDate.trim())
+                    ? referralData.requestDate.trim()
+                    : (toKstDateString(referralData.externalReceivedAt) || todayKST());
+
+            const resolvedInitialNotes = (referralData.notes && referralData.notes.length > 0) ? referralData.notes : initialNotes;
+            lastSyncedNotesJsonRef.current = JSON.stringify(resolvedInitialNotes || []);
             setFormData({
-                requestDate: referralData.requestDate || (referralData.externalReceivedAt ? String(referralData.externalReceivedAt).split('T')[0].split(' ')[0] : new Date().toISOString().split('T')[0]),
-                team: (currentUser?.team || getTeams()[0]) as Team,
-                closureStatus: '미종결',
                 diagnosisProtectionRequest: false,
                 writtenRequest: false,
                 phoneRequest: false,
                 policeIntervention: false,
                 reply: false,
-                isWebsiteReferral: isExternal,
-                criLevel: 'c',
+                isWebsiteReferral: isMarkedNew,
                 attachments: [],
-                ...referralData, // spread incoming data
+                ...referralData,
+                requestDate: resolvedRequestDate,
+                referralPath: resolvedReferralPath,
+                team: (matchConfiguredTeam(referralData.team, configuredTeams) || referralData.team || defaultTeam) as Team,
+                closureStatus: referralData.closureStatus || '미종결',
+                criLevel: referralData.criLevel || 'c',
                 gender: validGender as any,
                 age: validAge as any,
-                notes: (referralData.notes && referralData.notes.length > 0) ? referralData.notes : initialNotes,
-                interventionContent: '',
-                requestAgency: referralData.agency || referralData.requestAgency || '',
+                notes: resolvedInitialNotes,
+                requestAgency: referralData.requestAgency || referralData.agency || '',
                 requesterName: referralData.requesterName || (referralData as any).requestorName || '',
                 requestorName: referralData.requesterName || (referralData as any).requestorName || '',
-                region: detectedRegion || referralData.region || getRegions()[0]
+                region: detectedRegion || referralData.region || getRegions()[0] || ''
             });
 
             setPreviewFile(null);
 
-            // [NEW] Trigger PNG Summary Generation for new external imports
-            // Only trigger if it's a NEW import (not editing) and doesn't already have the summary
             const hasExistingSummary = referralData.attachments?.some((a: any) => a.name && a.name.startsWith('[홈페이지의뢰요약]'));
-            if (referralData.externalIdx && !hasExistingSummary && (!isEditing || !referralData.refNo)) {
+            if (referralData.externalIdx && referralData.source !== 'mail' && !hasExistingSummary && (!isEditing || !referralData.refNo)) {
                 setTimeout(() => setIsGeneratingImage(true), 1000);
             }
         } else if (!isEditing) {
+            lastSyncedNotesJsonRef.current = '[]';
+            const configuredTeams = getTeams();
+            const defaultTeam = (matchConfiguredTeam(currentUser?.team, configuredTeams) || configuredTeams[0]) as Team;
+            const availablePaths = getReferralPaths();
+            const defaultReferralPath = availablePaths.includes('기타') ? '기타' : (availablePaths[0] || '기타');
             setFormData({
-                requestDate: new Date().toISOString().split('T')[0],
-                team: (currentUser?.team || getTeams()[0]) as Team,
-                gender: '',
-                region: getRegions()[0],
+                requestDate: todayKST(),
+                referralPath: defaultReferralPath,
+                team: defaultTeam,
+                region: getRegions()[0] || '',
                 closureStatus: '미종결',
                 diagnosisProtectionRequest: false,
                 writtenRequest: false,
@@ -297,7 +290,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 notes: []
             });
         }
-    }, [isEditing, referralData, currentUser]);
+    }, [isEditing, referralData, currentUser, reloadToken]);
 
     // [NEW] Effect to capture the hidden summary div and convert to PNG
     useEffect(() => {
@@ -371,21 +364,27 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         isSavingRef.current = true;
         setSaveStatus('saving');
         try {
-            // Call the onSubmit function strictly for background syncing
-            const saved = await onSubmit(dataToSave, dataToSave.refNo);
+            const sentNotesJson = JSON.stringify(dataToSave.notes || []);
+            const saved = await onSubmit(dataToSave, dataToSave.refNo, { autoSave: true });
 
-            // [CRITICAL] 최신 버전 및 서버 상태 즉각 동기화
             if (saved && saved.version !== undefined) {
-                setFormData(prev => ({
-                    ...prev,
-                    version: saved.version,
-                    notes: saved.notes || prev.notes,
-                    updatedAt: saved.updatedAt
-                }));
+                const serverNotes = saved.notes || dataToSave.notes || [];
+                lastSyncedNotesJsonRef.current = JSON.stringify(serverNotes);
+                setFormData(prev => {
+                    const prevNotesJson = JSON.stringify(prev.notes || []);
+                    const nextNotes = prevNotesJson === sentNotesJson ? (saved.notes || prev.notes) : prev.notes;
+                    return {
+                        ...prev,
+                        version: saved.version,
+                        notes: nextNotes,
+                        updatedAt: saved.updatedAt
+                    };
+                });
+                const latestNotesJson = JSON.stringify(latestFormDataRef.current.notes || []);
                 latestFormDataRef.current = {
                     ...latestFormDataRef.current,
                     version: saved.version,
-                    notes: saved.notes || latestFormDataRef.current.notes,
+                    notes: latestNotesJson === sentNotesJson ? (saved.notes || latestFormDataRef.current.notes) : latestFormDataRef.current.notes,
                     updatedAt: saved.updatedAt
                 };
             }
@@ -393,9 +392,15 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             setSaveStatus('saved');
             setTimeout(() => setSaveStatus('idle'), 2500);
             return saved;
-        } catch (err) {
+        } catch (err: any) {
             console.error("Auto-save failed", err);
             setSaveStatus('error');
+            if (err?.code === 'VERSION_CONFLICT_UNRESOLVED') {
+                lastInitializedRef.current = null;
+                keepDraftOnReloadRef.current = true;
+                setReloadToken(t => t + 1);
+                setSaveStatus('idle');
+            }
         } finally {
             isSavingRef.current = false;
         }
@@ -441,8 +446,16 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         if (onCancel) onCancel();
     };
 
-    // Generate staff list from registered users
-    const staffList = users.map(u => ({ name: u.name, team: u.team }));
+    const staffList = users.map(u => ({
+        id: u.id,
+        name: u.name,
+        team: u.team,
+        assignedBusinesses: u.assignedBusinesses,
+    }));
+    const configuredTeams = getTeams();
+    const matchedFormTeam = matchConfiguredTeam(formData.team, configuredTeams);
+    const effectiveTeam = matchedFormTeam || configuredTeams[0] || formData.team || '';
+    const filteredStaffList = filterStaffByTeam(staffList, effectiveTeam, configuredTeams);
 
     // Official Document Attachment Handlers
     const officialDocInputRef = useRef<HTMLInputElement>(null);
@@ -488,9 +501,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                     }
                 };
                 reader.onerror = reject;
+                reader.readAsDataURL(file);
             });
-
-            reader.readAsDataURL(file);
 
             setFormData(prev => {
                 const updated = {
@@ -525,8 +537,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             if (file.url && file.url.startsWith('/attachments/')) {
                 const parts = file.url.split('/');
                 if (parts.length >= 4) {
-                    folder = parts[2];
-                    fileId = parts[3];
+                    folder = safeDecodeURIComponent(parts[2]);
+                    fileId = safeDecodeURIComponent(parts[3].split('?')[0]);
                 }
             }
 
@@ -551,47 +563,24 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         }
     };
 
-    // Helper for GAS calls
-    const runGAS = (funcName: string, ...args: any[]) => {
-        return new Promise<any>((resolve, reject) => {
-            if (!(window as any).google || !(window as any).google.script) {
-                console.warn('GAS environment not detected. Mocking response.');
-                setTimeout(() => resolve({ status: 'success' }), 500);
-                return;
-            }
 
-            try {
-                const runner = ((window as any).google.script.run as any);
-                if (!runner || typeof runner.withSuccessHandler !== 'function') {
-                    reject(new Error('GAS runner invalid in ReferralEditor'));
-                    return;
-                }
-                runner.withSuccessHandler(resolve).withFailureHandler(reject)[funcName](...args);
-            } catch (e) {
-                console.error('GAS Call Error in ReferralEditor:', e);
-                reject(e);
-            }
-        });
-    };
-
-    // 입력 필드(input, select, textarea) 값 변경 핸들러
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
         const { name, value } = e.target;
 
         setFormData(prev => {
             const updated = { ...prev, [name]: value };
 
-            // [NEW] Auto-populate requestAgency for '가족' or '본인' per user request
             if (name === 'referralPath' && (value === '가족' || value === '본인')) {
                 updated.requestAgency = value;
             }
 
-            // [NEW] Clear subTeam if team is changed away from the sub-team parent team
-            if (name === 'team' && getSubTeamsFor(value).length === 0) {
-                updated.subTeam = '';
+            if (name === 'team') {
+                if (getSubTeamsFor(value).length === 0) {
+                    updated.subTeam = '';
+                }
+                updated.assignee = resolveAssigneeForTeam(prev.assignee, value, staffList, configuredTeams);
             }
 
-            // Auto-save logic
             if (isEditing) {
                 triggerAutoSave(updated);
             }
@@ -638,6 +627,15 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             }
             if (value === null || value === undefined || value === '') {
                 setError(`${field.label} 은(는) 필수 항목입니다.`);
+                return;
+            }
+        }
+
+        if (!isEditing && suspectedDuplicateMatches.length > 0) {
+            const summary = suspectedDuplicateMatches
+                .map(match => `${match.name || '-'} · 의뢰일 ${match.requestDate || '-'} · 담당자 ${match.assignee || '미지정'}`)
+                .join('\n');
+            if (!window.confirm(`이미 등록된 분이 있어요.\n${summary}\n\n그래도 등록을 진행하시겠습니까?`)) {
                 return;
             }
         }
@@ -698,15 +696,6 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             setSaveStatus('saved');
             setTimeout(() => setSaveStatus('idle'), 2500);
 
-            if (!isEditing) {
-                // PDF background generation if needed
-                runGAS('saveReferralPdf', formData)
-                    .then(res => {
-                        if (res.status === 'success') {
-                            showToast('PDF가 드라이브에 생성되었습니다.');
-                        }
-                    }).catch(() => {});
-            }
         } catch (err: any) {
             console.error('Submit error in editor:', err);
             setSaveStatus('error');
@@ -742,8 +731,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             if (file.url && file.url.startsWith('/attachments/')) {
                 const parts = file.url.split('/');
                 if (parts.length >= 4) {
-                    folder = parts[2];
-                    fileId = parts[3];
+                    folder = safeDecodeURIComponent(parts[2]);
+                    fileId = safeDecodeURIComponent(parts[3].split('?')[0]);
                 }
             }
 
@@ -752,10 +741,11 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 await apiClient.deleteFile(folder, fileId);
             }
 
-            setFormData(prev => ({
-                ...prev,
-                attachments: prev.attachments?.filter(att => att.id !== file.id)
-            }));
+            setFormData(prev => {
+                const updated = { ...prev, attachments: prev.attachments?.filter(att => att.id !== file.id) };
+                if (isEditing) triggerAutoSave(updated, true);
+                return updated;
+            });
 
             if (previewFile?.id === file.id) {
                 setPreviewFile(null);
@@ -815,7 +805,16 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         });
     };
 
-    const handleAddNewNote = () => {
+    useEffect(() => {
+        const reason = currentNote.trim()
+            ? '작성 중인 상담 기록이 아직 추가되지 않았습니다.'
+            : saveStatus === 'error' ? '마지막 변경 내용이 저장되지 않았습니다.' : null;
+        setUnsavedChanges(reason);
+    }, [currentNote, saveStatus]);
+
+    useEffect(() => () => setUnsavedChanges(null), []);
+
+    const handleAddNewNote = async () => {
         if (!currentNote.trim()) {
             showToast('기록할 내용을 입력해주세요.');
             return;
@@ -829,19 +828,18 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             author: currentUser.name,
         };
 
-        setFormData(prev => {
-            const updatedData = {
-                ...prev,
-                notes: [newNote, ...(prev.notes || [])],
-                latestNote: currentNote,
-                latestNoteDate: timestamp
-            };
-            // [Modified] Immediate save when a note is explicitly added via button
-            if (isEditing) triggerAutoSave(updatedData, true);
-            return updatedData;
-        });
+        const updatedData = {
+            ...latestFormDataRef.current,
+            notes: [newNote, ...(latestFormDataRef.current.notes || [])],
+            latestNote: currentNote,
+            latestNoteDate: timestamp
+        };
+        setFormData(updatedData);
+        latestFormDataRef.current = updatedData;
         setCurrentNote('');
-        showToast('기록이 추가 및 자동 저장되었습니다.');
+        if (!isEditing) return;
+        const saved = await performSave(updatedData);
+        showToast(saved ? '기록이 추가되어 저장되었습니다.' : '기록을 저장하지 못했습니다. 상단의 저장 버튼을 눌러 다시 저장해 주세요.');
     };
 
     const inputClass = "w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-bold focus:ring-2 focus:ring-blue-500/10 focus:bg-white transition-all outline-none text-xs";
@@ -851,12 +849,12 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
     const getHeaderTheme = (level?: string) => {
         const lv = (level || 'c').toLowerCase();
         switch (lv) {
-            case 'a': return { bg: 'bg-red-50', border: 'border-red-200', text: 'text-red-900', accent: 'bg-red-500', badge: 'bg-red-100 text-red-600' };
-            case 'b': return { bg: 'bg-orange-50', border: 'border-orange-200', text: 'text-orange-900', accent: 'bg-orange-500', badge: 'bg-orange-100 text-orange-600' };
-            case 'c': return { bg: 'bg-amber-50', border: 'border-amber-200', text: 'text-amber-900', accent: 'bg-amber-500', badge: 'bg-amber-100 text-amber-600' };
+            case 'a': return { bg: 'bg-red-50', border: 'border-red-200', divider: 'border-red-200/60', badgeBorder: 'border-red-200/50', text: 'text-red-900', accent: 'bg-red-500', badge: 'bg-red-100 text-red-600' };
+            case 'b': return { bg: 'bg-orange-50', border: 'border-orange-200', divider: 'border-orange-200/60', badgeBorder: 'border-orange-200/50', text: 'text-orange-900', accent: 'bg-orange-500', badge: 'bg-orange-100 text-orange-600' };
+            case 'c': return { bg: 'bg-amber-50', border: 'border-amber-200', divider: 'border-amber-200/60', badgeBorder: 'border-amber-200/50', text: 'text-amber-900', accent: 'bg-amber-500', badge: 'bg-amber-100 text-amber-600' };
             case 'd':
-            case 'e': return { bg: 'bg-emerald-50', border: 'border-emerald-200', text: 'text-emerald-900', accent: 'bg-emerald-500', badge: 'bg-emerald-100 text-emerald-600' };
-            default: return { bg: 'bg-slate-50', border: 'border-slate-200', text: 'text-slate-900', accent: 'bg-slate-500', badge: 'bg-slate-100 text-slate-600' };
+            case 'e': return { bg: 'bg-emerald-50', border: 'border-emerald-200', divider: 'border-emerald-200/60', badgeBorder: 'border-emerald-200/50', text: 'text-emerald-900', accent: 'bg-emerald-500', badge: 'bg-emerald-100 text-emerald-600' };
+            default: return { bg: 'bg-slate-50', border: 'border-slate-200', divider: 'border-slate-200/60', badgeBorder: 'border-slate-200/50', text: 'text-slate-900', accent: 'bg-slate-500', badge: 'bg-slate-100 text-slate-600' };
         }
     };
 
@@ -866,14 +864,14 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         <form onSubmit={handleSubmit} className={`relative flex flex-col flex-1 h-full bg-white ${mode === 'workspace' ? '' : 'rounded-[2.5rem] overflow-hidden'}`}>
             {/* Header / Command Bar - Unified for Workspace or Modal */}
             <div className={`relative z-30 ${theme.bg} border-b ${theme.border} shadow-sm flex flex-col px-6 py-4 shrink-0 transition-all duration-500`}>
-                <div className={`flex items-center justify-between mb-3 border-b ${theme.border}/60 pb-3`}>
-                    <div className="flex items-center gap-3">
-                        <div className={`w-1.5 h-5 ${theme.accent} rounded-full shadow-sm`}></div>
-                        <h2 className="text-xl font-black text-slate-800 leading-none">
+                <div className={`flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-3 border-b ${theme.divider} pb-3`}>
+                    <div className={`flex items-center gap-3 w-full md:w-auto min-w-0 ${mode === 'modal' ? 'pr-10 md:pr-0' : ''}`}>
+                        <div className={`w-1.5 h-5 ${theme.accent} rounded-full shadow-sm shrink-0`}></div>
+                        <h2 className="text-xl font-black text-slate-800 leading-tight md:leading-none break-keep">
                             {isEditing ? (formData.name || '대상자 정보') : '신규 의뢰 등록'}
                             {isEditing && (
-                                <div className="inline-flex items-center gap-1.5 ml-3 align-middle">
-                                    <span className={`px-2 py-0.5 ${theme.badge} text-[10px] font-bold rounded-md shadow-sm border ${theme.border}/50`}>
+                                <div className="inline-flex flex-wrap items-center gap-1.5 ml-3 align-middle">
+                                    <span className={`px-2 py-0.5 ${theme.badge} text-[10px] font-bold rounded-md shadow-sm border ${theme.badgeBorder}`}>
                                         의뢰번호: {formData.refNo || 'NO ID'}
                                     </span>
                                     {formData.externalIdx && (
@@ -890,8 +888,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                             )}
                         </h2>
                     </div>
-                    <div className="flex items-start gap-2 pt-1 h-[56px]">
-                        <div className="flex flex-col items-end justify-center mr-2 h-[38px]">
+                    <div className={`flex flex-wrap items-center justify-end md:items-start gap-2 md:pt-1 md:h-[56px] w-full md:w-auto ${mode === 'modal' ? 'md:pr-12' : ''}`}>
+                        <div className="hidden md:flex flex-col items-end justify-center mr-2 h-[38px]">
                             {/* Status moved below manual save button */}
                         </div>
 
@@ -909,22 +907,23 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                             <button
                                 type="button"
                                 onClick={handleDelete}
-                                className={`flex items-center gap-1.5 px-3 py-1.5 h-9 ${theme.text} hover:bg-white/50 rounded-lg font-black text-xs transition-all`}
+                                className={`flex items-center gap-1.5 px-3 py-1.5 h-9 ${theme.text} hover:bg-white/50 rounded-lg font-black text-xs transition-all shrink-0 whitespace-nowrap`}
                             >
-                                <Trash2 size={14} />
+                                <Trash2 size={14} className="shrink-0" />
                                 <span>기록 삭제</span>
                             </button>
                         )}
+                        {isEditing && (formData.referralId || formData.refNo) && <MhisFillButton referralId={(formData.referralId || formData.refNo) as string} />}
                         {onCancel && (
                             <button
                                 type="button"
                                 onClick={handleCancelWithSave}
-                                className="px-4 py-1.5 h-9 text-slate-500 hover:bg-slate-100/50 rounded-lg font-black text-xs transition-all"
+                                className="px-4 py-1.5 h-9 text-slate-500 hover:bg-slate-100/50 rounded-lg font-black text-xs transition-all shrink-0 whitespace-nowrap"
                             >
                                 취소
                             </button>
                         )}
-                        <div className="relative flex flex-col items-center justify-start ml-2 w-[130px] shrink-0">
+                        <div className="relative flex flex-col items-center justify-start md:ml-2 w-[130px] shrink-0">
                             <button
                                 type="submit"
                                 disabled={isSubmitting}
@@ -970,12 +969,12 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                     </div>
                     <div className="col-span-2 lg:col-span-1">
                         <label className={`${labelClass} text-rose-800`}>연령 <span className="text-rose-500">*</span></label>
-                        <input type="number" name="age" value={formData.age || ''} onChange={handleInputChange} className={`${inputClass} border-rose-200 focus:ring-rose-500/20 shadow-sm`} placeholder="세" />
+                        <input type="number" name="age" value={formData.age ?? ''} onChange={handleInputChange} className={`${inputClass} border-rose-200 focus:ring-rose-500/20 shadow-sm`} placeholder="세" />
                     </div>
                     <div className="col-span-2 lg:col-span-2">
                         <label className={`${labelClass} text-rose-800`}>거주 지역 <span className="text-rose-500">*</span></label>
-                        <select name="region" value={formData.region || getRegions()[0]} onChange={handleInputChange} className={`${inputClass} border-rose-200 focus:ring-rose-500/20 shadow-sm`}>
-                            {getRegions().map(r => <option key={r} value={r}>{r}</option>)}
+                        <select name="region" value={formData.region || getRegions()[0] || ''} onChange={handleInputChange} className={`${inputClass} border-rose-200 focus:ring-rose-500/20 shadow-sm`}>
+                            {getRegions().length > 0 ? getRegions().map(r => <option key={r} value={r}>{r}</option>) : <option value="">미지정</option>}
                         </select>
                     </div>
 
@@ -984,20 +983,24 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                         <div className="flex gap-2">
                             <select
                                 name="diagnosisName"
-                                value={DIAGNOSIS_OPTIONS.includes(formData.diagnosisName || '') ? formData.diagnosisName : '기타질환'}
+                                value={isCustomDiagnosis ? CUSTOM_DIAGNOSIS : (formData.diagnosisName || '')}
                                 onChange={(e) => {
                                     const val = e.target.value;
+                                    const typedByHand = val === CUSTOM_DIAGNOSIS;
+                                    setDiagnosisTypedByHand(typedByHand);
                                     setFormData(prev => {
-                                        const updated = { ...prev, diagnosisName: val === '기타질환' ? '' : val };
+                                        const updated = { ...prev, diagnosisName: typedByHand ? '' : val };
                                         if (isEditing) triggerAutoSave(updated);
                                         return updated;
                                     });
                                 }}
                                 className={`${inputClass} !w-1/2 border-rose-200 focus:ring-rose-500/20 shadow-sm`}
                             >
+                                <option value="" disabled>선택하세요</option>
                                 {DIAGNOSIS_OPTIONS.map(d => <option key={d} value={d}>{d}</option>)}
+                                <option value={CUSTOM_DIAGNOSIS}>직접 입력…</option>
                             </select>
-                            {(formData.diagnosisName === '' || !DIAGNOSIS_OPTIONS.includes(formData.diagnosisName || '')) && (
+                            {isCustomDiagnosis && (
                                 <input
                                     type="text"
                                     value={formData.diagnosisName || ''}
@@ -1010,7 +1013,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                         });
                                     }}
                                     className={`${inputClass} !flex-1 animate-in slide-in-from-left-2 border-rose-200 focus:ring-rose-500/20 shadow-sm`}
-                                    placeholder="직접 입력"
+                                    placeholder="진단명 직접 입력"
                                 />
                             )}
                         </div>
@@ -1020,8 +1023,65 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
 
             {/* Scrollable Body */}
             <div className="flex-1 overflow-y-auto custom-scrollbar p-6 space-y-4 bg-slate-50/20">
-                {/* 유효성 검사 오류 메시지 표시 영역 */}
-                {error && <div className="bg-red-50 p-3 rounded-xl border border-red-100 animate-shake"><p className="text-red-600 text-[11px] font-bold flex items-center gap-2"><i className="fas fa-exclamation-circle"></i> {error}</p></div>}
+                {isEditing && siblingReferrals && siblingReferrals.length > 0 && (
+                    <div data-testid="collapsed-duplicate-notice" className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3 space-y-2">
+                        <p className="text-indigo-950 text-xs font-black flex items-center gap-1.5">
+                            <AlertCircle size={14} className="text-indigo-600 shrink-0" />
+                            <span>같은 분 기록이 {siblingReferrals.length}건 더 있어요</span>
+                        </p>
+                        <div className="space-y-1.5">
+                            {siblingReferrals.map((sibling) => (
+                                <div key={getReferralKey(sibling)} className="flex flex-wrap items-center justify-between gap-2 bg-white/90 border border-indigo-100 rounded-lg px-3 py-2 text-xs">
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-700 font-bold">
+                                        {!isPlaceholderRefNo(sibling.refNo) && (
+                                            <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded text-[10px] font-black">{sibling.refNo}</span>
+                                        )}
+                                        <span>의뢰일: {sibling.requestDate || '-'}</span>
+                                        <span className="text-slate-300">·</span>
+                                        <span>담당자: {sibling.assignee || '미지정'}</span>
+                                    </div>
+                                    {onSelectReferral && (
+                                        <button
+                                            type="button"
+                                            onClick={() => onSelectReferral(sibling)}
+                                            className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-black transition-colors shrink-0"
+                                        >
+                                            기록 열기
+                                        </button>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {!isEditing && suspectedDuplicateMatches.length > 0 && (
+                    <div data-testid="duplicate-registration-warning" role="status" className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2">
+                        <div className="flex items-start gap-2">
+                            <AlertCircle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                            <div className="space-y-0.5">
+                                <p className="text-amber-950 text-xs font-black">이미 등록된 분이 있어요</p>
+                                <p className="text-amber-800 text-[11px] font-semibold">같은 이름·연령·연락처·의뢰일 기록이 있습니다. 확인 후 계속 등록할 수 있습니다.</p>
+                            </div>
+                        </div>
+                        <div className="space-y-1.5">
+                            {suspectedDuplicateMatches.map((match) => (
+                                <div key={getReferralKey(match)} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 bg-white/90 border border-amber-200 rounded-lg px-3 py-2 text-xs font-bold text-slate-700">
+                                    {!isPlaceholderRefNo(match.refNo) && (
+                                        <span className="px-1.5 py-0.5 bg-amber-100 text-amber-800 rounded text-[10px] font-black">{match.refNo}</span>
+                                    )}
+                                    <span>이름: {match.name || '-'}</span>
+                                    <span className="text-slate-300">·</span>
+                                    <span>의뢰일: {match.requestDate || '-'}</span>
+                                    <span className="text-slate-300">·</span>
+                                    <span>담당자: {match.assignee || '미지정'}</span>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {error && <div className="bg-red-50 p-3 rounded-xl border border-red-100 animate-shake"><p className="text-red-600 text-[11px] font-bold flex items-center gap-2"><AlertCircleIcon className="inline-block w-[1em] h-[1em]" /> {error}</p></div>}
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
                     {/* 의뢰 상세가 앞으로 옴 */}
@@ -1042,6 +1102,9 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 <label className={labelClass}>의뢰 경로</label>
                                 <select name="referralPath" value={formData.referralPath || '기타'} onChange={handleInputChange} className={inputClass}>
                                     {getReferralPaths().map(o => <option key={o} value={o}>{o}</option>)}
+                                    {formData.referralPath && !getReferralPaths().includes(formData.referralPath) && (
+                                        <option value={formData.referralPath}>{formData.referralPath}</option>
+                                    )}
                                 </select>
                             </div>
                         </div>
@@ -1068,7 +1131,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 <ToggleSwitch checked={!!formData.policeIntervention} onChange={(val) => handleToggleChange('policeIntervention', val)} />
                             </div>
                             <div className="flex items-center justify-between py-1">
-                                <span className="text-[11px] font-black text-indigo-700">홈페이지 의뢰</span>
+                                <span className="text-[11px] font-black text-indigo-700">신규 의뢰로 표시</span>
                                 <ToggleSwitch checked={!!formData.isWebsiteReferral} onChange={(val) => handleToggleChange('isWebsiteReferral', val)} />
                             </div>
                         </div>
@@ -1085,16 +1148,16 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                         <div className="grid grid-cols-2 gap-3">
                             <div>
                                 <label className={labelClass}>담당팀 <span className="text-red-500">*</span></label>
-                                <select name="team" value={formData.team || getTeams()[0]} onChange={handleInputChange} className={inputClass}>
-                                    {getTeams().map(t => <option key={t} value={t}>{t}</option>)}
+                                <select name="team" value={effectiveTeam} onChange={handleInputChange} className={inputClass}>
+                                    {configuredTeams.map(t => <option key={t} value={t}>{t}</option>)}
                                 </select>
                             </div>
-                            {getSubTeamsFor(formData.team).length > 0 && (
+                            {getSubTeamsFor(effectiveTeam).length > 0 && (
                                 <div className="animate-in slide-in-from-top-1 duration-300">
-                                    <label className={labelClass}>{formData.team} 세부 분류 <span className="text-red-500">*</span></label>
+                                    <label className={labelClass}>{effectiveTeam} 세부 분류 <span className="text-red-500">*</span></label>
                                     <select name="subTeam" value={formData.subTeam || ''} onChange={handleInputChange} className={`${inputClass} border-indigo-200 bg-indigo-50/30`}>
                                         <option value="">분류 선택</option>
-                                        {getSubTeamsFor(formData.team).map(st => <option key={st} value={st}>{st}</option>)}
+                                        {getSubTeamsFor(effectiveTeam).map(st => <option key={st} value={st}>{st}</option>)}
                                     </select>
                                 </div>
                             )}
@@ -1102,7 +1165,19 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 <label className={labelClass}>담당자 <span className="text-red-500">*</span></label>
                                 <select name="assignee" value={formData.assignee || ''} onChange={handleInputChange} className={inputClass} required>
                                     <option value="">담당자 선택</option>
-                                    {staffList.map(s => <option key={s.name} value={s.name}>{s.name}</option>)}
+                                    {filteredStaffList.map(s => (
+                                        <option key={s.id || s.name} value={s.name}>
+                                            {formatStaffOptionLabel(s)}
+                                        </option>
+                                    ))}
+                                    {formData.assignee && !filteredStaffList.some(s => s.name === formData.assignee) && (
+                                        <option value={formData.assignee}>
+                                            {(() => {
+                                                const matched = staffList.find(s => s.name === formData.assignee);
+                                                return matched ? formatStaffOptionLabel(matched) : formData.assignee;
+                                            })()}
+                                        </option>
+                                    )}
                                 </select>
                             </div>
                             <div>
@@ -1133,6 +1208,10 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                     <option value="">선택</option>
                                     {ACTION_RESULT_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
                                 </select>
+                            </div>
+                            <div>
+                                <label className={labelClass}>다음 연락일</label>
+                                <input type="date" name="nextContactDate" value={formData.nextContactDate || ''} onChange={handleInputChange} className={inputClass} />
                             </div>
                         </div>
 
@@ -1166,7 +1245,83 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                     </div>
                 </div>
 
-                {/* 상담/개입 이력 (고성능 오밀조밀 버전) */}
+                <div
+                    data-testid="referral-suicide-fields-section"
+                    className={`p-3.5 rounded-2xl border transition-colors ${
+                        formData.suicideCategory && formData.suicideCategory !== '해당없음'
+                            ? 'bg-rose-50/50 border-rose-200'
+                            : 'bg-slate-50/60 border-slate-200/80'
+                    }`}
+                >
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                        <div className="flex items-center gap-2">
+                            <div className="w-1 h-3.5 bg-rose-500 rounded-full"></div>
+                            <h3 className="text-xs font-black text-slate-900">자살 전용 항목 (선택)</h3>
+                            {formData.suicideCategory && formData.suicideCategory !== '해당없음' && (
+                                <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-black">
+                                    자살 통계 집계 대상
+                                </span>
+                            )}
+                        </div>
+                        <span className="text-[10px] font-bold text-slate-400">
+                            자살 구분을 지정하면 자살 통계(퇴원 연계·고위험군 서비스 등록율·65세 이상 의뢰)에 반영됩니다.
+                        </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                            <label htmlFor="referral-suicide-category" className={labelClass}>자살 구분</label>
+                            <select
+                                id="referral-suicide-category"
+                                data-testid="referral-suicide-category"
+                                name="suicideCategory"
+                                value={formData.suicideCategory || '해당없음'}
+                                onChange={handleInputChange}
+                                className={inputClass}
+                            >
+                                {SUICIDE_CATEGORY_OPTIONS.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                        {opt === '해당없음' ? '해당없음 (기본)' : opt}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                        <div>
+                            <label htmlFor="referral-suicide-risk-level" className={labelClass}>위험도 (자살)</label>
+                            <select
+                                id="referral-suicide-risk-level"
+                                data-testid="referral-suicide-risk-level"
+                                name="suicideRiskLevel"
+                                value={formData.suicideRiskLevel || '미평가'}
+                                onChange={handleInputChange}
+                                className={inputClass}
+                            >
+                                {SUICIDE_RISK_LEVEL_OPTIONS.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                        {opt === '미평가' ? '미평가 (기본)' : opt}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                        <div>
+                            <label htmlFor="referral-suicide-linkage-path" className={labelClass}>연계 경로 (자살)</label>
+                            <select
+                                id="referral-suicide-linkage-path"
+                                data-testid="referral-suicide-linkage-path"
+                                name="suicideLinkagePath"
+                                value={formData.suicideLinkagePath || '미지정'}
+                                onChange={handleInputChange}
+                                className={inputClass}
+                            >
+                                {SUICIDE_LINKAGE_PATH_OPTIONS.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                        {opt === '미지정' ? '미지정 (기본)' : opt}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
                 <div className="space-y-3 pt-4 border-t border-slate-100">
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -1324,7 +1479,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                         base64: base64Data,
                                         filename: file.name,
                                         mimeType: file.type,
-                                        referralId: formData.refNo || referralData?.refNo || 'temp',
+                                        referralId: formData.refNo || referralData?.refNo || `C-${Date.now()}`,
                                         referralName: formData.name || 'unknown'
                                     });
                                     if (response && response.success) {
@@ -1333,7 +1488,6 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                             name: file.name,
                                             type: file.type,
                                             size: file.size,
-                                            content: base64Content,
                                             url: response.fileUrl,
                                             uploadedAt: new Date().toISOString()
                                         };
@@ -1342,13 +1496,13 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                             if (isEditing) triggerAutoSave(updated);
                                             return updated;
                                         });
-                                        setPreviewFile(newAttachment);
+                                        setPreviewFile({ ...newAttachment, content: base64Content });
                                         showToast('파일이 업로드되었습니다.');
                                     } else {
                                         alert('파일 업로드 실패: ' + (response?.error || 'Unknown error'));
                                     }
-                                } catch (error) {
-                                    alert('파일 업로드 중 오류가 발생했습니다.');
+                                } catch (error: any) {
+                                    alert(`파일 업로드 중 오류가 발생했습니다: ${error?.message || '네트워크 오류'}`);
                                 }
                             };
                             reader.readAsDataURL(file);
@@ -1385,44 +1539,45 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                         </div>
                         <div className="aspect-[16/10] w-full bg-slate-100 relative">
                             {(() => {
-                                const isHwp = previewFile.name.toLowerCase().endsWith('.hwp') || previewFile.name.toLowerCase().endsWith('.hwpx');
-                                const isDriveFile = previewFile.id && !previewFile.id.includes('_') && !previewFile.url?.startsWith('/attachments');
                                 const isPdf = previewFile.type === 'application/pdf' || previewFile.type?.includes('pdf') || previewFile.name.toLowerCase().endsWith('.pdf');
+                                const isImage = Boolean(previewFile.type?.startsWith('image/') || previewFile.name.toLowerCase().match(/\.(jpg|jpeg|png|gif|webp)$/));
 
-                                if (isDriveFile && isHwp) {
-                                    return <iframe src={`https://drive.google.com/file/d/${previewFile.id}/preview`} className="w-full h-full border-none" title="Document Preview" />;
-                                }
-
-                                // [NEW] Image Preview Support
-                                if (previewFile.type?.startsWith('image/') || previewFile.name.toLowerCase().match(/\.(jpg|jpeg|png|gif|webp)$/)) {
-                                    let srcUrl = previewFile.url || '';
-                                    if (previewFile.content && previewFile.content.startsWith('data:')) {
-                                        srcUrl = previewFile.content;
+                                let candidateUrl = previewFile.url || '';
+                                if (previewFile.content) {
+                                    if (previewFile.content.startsWith('data:')) {
+                                        candidateUrl = previewFile.content;
+                                    } else if (isPdf) {
+                                        candidateUrl = `data:application/pdf;base64,${previewFile.content}`;
+                                    } else if (isImage && previewFile.type) {
+                                        candidateUrl = `data:${previewFile.type};base64,${previewFile.content}`;
                                     }
+                                }
+                                const safePreviewUrl = isAllowedPreviewUrl(candidateUrl) ? candidateUrl : '';
+                                const safeDownloadUrl = previewFile.url && isAllowedPreviewUrl(previewFile.url) ? previewFile.url : '';
+
+                                if (isImage && safePreviewUrl) {
                                     return (
                                         <div className="w-full h-full bg-slate-50 flex items-center justify-center overflow-auto p-4">
-                                            <img src={srcUrl} alt={previewFile.name} className="max-w-full max-h-full object-contain shadow-md rounded-lg" />
+                                            <img src={safePreviewUrl} alt={previewFile.name} className="max-w-full max-h-full object-contain shadow-md rounded-lg" />
                                         </div>
                                     );
                                 }
 
-                                if (isPdf && (previewFile.content || (previewFile.url && previewFile.url !== '#' && previewFile.url !== ''))) {
-                                    let srcUrl = previewFile.url || '';
-                                    if (previewFile.content && previewFile.content.startsWith('data:')) {
-                                        srcUrl = previewFile.content;
-                                    }
+                                if (isPdf && safePreviewUrl) {
                                     return (
                                         <div className="w-full h-full bg-slate-50 flex flex-col overflow-hidden">
-                                            <iframe src={srcUrl} className="w-full h-full border-none" title="PDF Preview" />
+                                            <iframe src={safePreviewUrl} className="w-full h-full border-none" title="PDF Preview" />
                                         </div>
                                     );
                                 }
                                 return (
                                     <div className="flex flex-col items-center justify-center h-full bg-slate-50 text-slate-400 p-8 rounded-2xl">
-                                        <p className="mb-4 font-bold text-center text-xs">미리보기를 불러올 수 없거나 지원하지 않는 형식입니다.</p>
-                                        <a href={previewFile.url} download={previewFile.name} className="flex items-center gap-2 px-6 py-2 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors font-bold text-xs shadow-lg">
-                                            <Download size={14} /> 파일 다운로드
-                                        </a>
+                                        <p className="mb-4 font-bold text-center text-xs">미리보기를 불러올 수 없거나 허용되지 않는 경로입니다.</p>
+                                        {safeDownloadUrl && (
+                                            <a href={safeDownloadUrl} download={previewFile.name} className="flex items-center gap-2 px-6 py-2 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors font-bold text-xs shadow-lg">
+                                                <Download size={14} /> 파일 다운로드
+                                            </a>
+                                        )}
                                     </div>
                                 );
                             })()}
@@ -1431,19 +1586,6 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 )}
                 </div>
 
-            {/* 첨부파일 모달 렌더링 */}
-            {isAttachmentModalOpen && (
-                <DocumentAttachmentModal
-                    isOpen={isAttachmentModalOpen}
-                    onClose={() => setIsAttachmentModalOpen(false)}
-                    referralId={formData.refNo || 'new-referral'}
-                    currentUser={currentUser}
-                    onUpdateAttachments={handleUpdateAttachments}
-                    initialAttachments={formData.attachments || []}
-                    folderType="referral"
-                    referralName={formData.name}
-                />
-            )}
 
             {/* FilePreviewModal is now only for modal mode if needed, but we keep it here as a safety fallback or remove if we prefer purely inline.
                 Let's keep it but only trigger if NOT in workspace mode?

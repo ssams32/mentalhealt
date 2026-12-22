@@ -8,12 +8,10 @@ WORKDIR /app
 # 환경변수 증가로 메모리 부족 방지
 ENV NODE_OPTIONS="--max-old-space-size=4096"
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 COPY . .
 # .agents 와 skills 폴더 및 로컬 데이터 폴더 삭제 (데이터 오염 방지)
 RUN rm -rf .agents skills app/data
-ARG VITE_TRACK_A_BASE_URL
-ENV VITE_TRACK_A_BASE_URL=${VITE_TRACK_A_BASE_URL}
 RUN npm run build:local
 
 FROM node:20-alpine AS runner
@@ -29,12 +27,16 @@ RUN apk add --no-cache \
     harfbuzz \
     ca-certificates \
     ttf-freefont \
-    udev
+    udev \
+    libc++ \
+    llvm-libunwind
+# [mail-intake] LiteParse musl native module needs libc++ (libc++.so.1, libc++abi.so.1) and llvm-libunwind (libunwind.so.1).
+# Without them PDF parsing fails silently (PDF_PARSER_UNAVAILABLE) and mail items arrive empty.
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
 # Copy package files for production deps only
 COPY package*.json ./
-RUN npm install --omit=dev
+RUN npm ci --omit=dev
 
 # 빌드된 프론트엔드 복사
 COPY --from=builder /app/dist-local ./dist
@@ -42,6 +44,7 @@ COPY --from=builder /app/dist-local ./dist
 # Copy backend source
 COPY server.js ./
 COPY server/ ./server/
+COPY shared/ ./shared/
 
 # Create directories for data persistence
 RUN mkdir -p /app/data

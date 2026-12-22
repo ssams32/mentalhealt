@@ -541,15 +541,32 @@ describe("payloadValidator", () => {
     assert.strictEqual(result.status, "valid");
   });
 
-  test("validateReferralItem quarantines invalid field types", () => {
-    const result = validator.validateReferralItem({
+  test("validateReferralItem quarantines invalid field types and accepts integer age", () => {
+    const invalidName = validator.validateReferralItem({
       externalId: "REF-001",
       receivedAt: "2024-01-01T00:00:00Z",
       name: "Test",
-      age: 123, // should be string
+      address: 123,
     });
-    assert.strictEqual(result.status, "quarantined");
-    assert.ok(result.reason.includes("타입 불일치"));
+    assert.strictEqual(invalidName.status, "quarantined");
+    assert.ok(invalidName.reason.includes("타입 불일치"));
+
+    const invalidAge = validator.validateReferralItem({
+      externalId: "REF-001",
+      receivedAt: "2024-01-01T00:00:00Z",
+      name: "Test",
+      age: "서른살",
+    });
+    assert.strictEqual(invalidAge.status, "quarantined");
+
+    const numericAge = validator.validateReferralItem({
+      externalId: "REF-001",
+      receivedAt: "2024-01-01T00:00:00Z",
+      name: "Test",
+      age: 35,
+    });
+    assert.strictEqual(numericAge.status, "valid");
+    assert.strictEqual(numericAge.normalized.age, "35");
   });
 
   test("validateReferralItem quarantines length overflow", () => {
@@ -697,10 +714,14 @@ describe("payloadValidator", () => {
   });
 });
 
-// Summary test count
-describe("Test Suite Summary", () => {
-  test("All test groups defined", () => {
-    // This test just confirms the test file structure
-    assert.ok(true);
+describe("Foundation public module exports", () => {
+  test("exports complete error, URL, config, client, and validator contracts", () => {
+    assert.equal(typeof engineErrors.HomepageIntegrationError, "function");
+    assert.equal(typeof engineErrors.maskForLog, "function");
+    assert.equal(typeof urlValidator.validateHomepageBaseUrl, "function");
+    assert.equal(typeof engineConfig.loadEnvConfig, "function");
+    assert.equal(typeof engineConfig.validateConfig, "function");
+    assert.equal(typeof homepageClient.HomepageClient, "function");
+    assert.equal(typeof payloadValidator.HomepagePayloadValidator, "function");
   });
 });

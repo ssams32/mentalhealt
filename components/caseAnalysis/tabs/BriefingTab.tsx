@@ -30,27 +30,39 @@ import {
     PanelLeftOpen
 } from 'lucide-react';
 
+import { StaffEntry } from '../StaffSettingsPanel';
+
 interface BriefingTabProps {
     analysisResult: AnalysisResult;
     dateRange: { start: string; end: string };
     currentUser?: any;
+    systemStaff?: StaffEntry[];
+    extraStaff?: StaffEntry[];
 }
 
 export const BriefingTab: React.FC<BriefingTabProps> = ({
     analysisResult,
     dateRange,
-    currentUser
+    currentUser,
+    systemStaff,
+    extraStaff
 }) => {
-    // 1. 상담사 매핑 (counselorPerformance로부터 부서 매핑 구성)
+    // 1. 상담사 매핑 (systemStaff + extraStaff + counselorPerformance 통합 구성)
     const counselorMap = useMemo(() => {
         const map: Record<string, string> = {};
+        (systemStaff || []).forEach(s => {
+            if (s?.name) map[String(s.name).trim()] = s.team || '부서정보없음';
+        });
+        (extraStaff || []).forEach(s => {
+            if (s?.name) map[String(s.name).trim()] = s.team || '부서정보없음';
+        });
         (analysisResult?.counselorPerformance || []).forEach(c => {
-            if (c.counselorName) {
+            if (c.counselorName && (!map[c.counselorName] || map[c.counselorName] === '부서정보없음')) {
                 map[c.counselorName] = c.department || '부서정보없음';
             }
         });
         return map;
-    }, [analysisResult]);
+    }, [analysisResult, systemStaff, extraStaff]);
 
     // 2. 조인된 브리핑 전체 데이터 (순수 함수)
     const allJoinedMembers = useMemo(() => {
@@ -66,9 +78,22 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
 
     // 3. 필터 및 검색 상태
     const [searchQuery, setSearchQuery] = useState('');
-    const [suitabilityFilter, setSuitabilityFilter] = useState<'전체' | '적정' | '부족' | '개입없음'>('전체');
+    const [suitabilityFilter, setSuitabilityFilter] = useState<'전체' | '적정' | '부족' | '개입없음' | '판정제외' | '동명이인_확인필요'>('전체');
     const [categoryFilter, setCategoryFilter] = useState<string>('전체');
     const [departmentFilter, setDepartmentFilter] = useState<string>('전체');
+
+    const hasAmbiguousHomonyms = useMemo(
+        () => allJoinedMembers.some(m => m.joinStatus === '동명이인_확인필요'),
+        [allJoinedMembers]
+    );
+    const isLegacySavedData = useMemo(
+        () => Boolean(
+            analysisResult &&
+            !Array.isArray(analysisResult.briefingMembers) &&
+            ((analysisResult.ispPlans?.length || 0) > 0 || (analysisResult.counselorPerformance?.length || 0) > 0)
+        ),
+        [analysisResult]
+    );
 
     // 사용 가능한 부서 목록
     const departments = useMemo(() => {
@@ -84,18 +109,24 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
         const cleanQuery = searchQuery.trim().replace(/\s+/g, '').toLowerCase();
 
         return allJoinedMembers.filter(member => {
-            // 검색: 대상자명 또는 담당자명 부분일치 (공백 무시)
+            // 검색: 대상자명, 담당자(현 주상담자 + ISP 등록자), 회원등록번호(뒷자리 포함) 부분일치
             if (cleanQuery) {
                 const nameMatch = member.normalizedName.toLowerCase().includes(cleanQuery);
                 const counselorMatch = normalizePersonName(member.counselor).toLowerCase().includes(cleanQuery);
-                if (!nameMatch && !counselorMatch) return false;
+                const activeMatch = normalizePersonName(member.activeCounselor).toLowerCase().includes(cleanQuery);
+                const registrantMatch = normalizePersonName(member.ispRegistrant || member.registrant).toLowerCase().includes(cleanQuery);
+                const regNoClean = String(member.registrationNo || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+                const regNoMatch = Boolean(regNoClean && regNoClean.includes(cleanQuery.replace(/^…/, '')));
+                if (!nameMatch && !counselorMatch && !activeMatch && !registrantMatch && !regNoMatch) return false;
             }
 
-            // 적절성 필터
+            // 적절성/상태 필터
             if (suitabilityFilter !== '전체') {
-                if (suitabilityFilter === '개입없음' && member.suitability !== '개입없음') return false;
-                if (suitabilityFilter === '부족' && member.suitability !== '부족') return false;
-                if (suitabilityFilter === '적정' && member.suitability !== '적정') return false;
+                if (suitabilityFilter === '동명이인_확인필요') {
+                    if (member.joinStatus !== '동명이인_확인필요') return false;
+                } else if (member.suitability !== suitabilityFilter) {
+                    return false;
+                }
             }
 
             // 관리구분 필터
@@ -166,9 +197,9 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
     }, [analysisResult?.briefingComments]);
 
     const [commentInput, setCommentInput] = useState('');
-    // 대상자별 임시저장 (저장 없이 대상자를 오가도 작성 내용이 유지됨)
     const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
     const [savedFlash, setSavedFlash] = useState(false);
+    const [commentError, setCommentError] = useState<string | null>(null);
     // 전체 화면 모드
     const rootRef = useRef<HTMLDivElement>(null);
     const [isFullscreen, setIsFullscreen] = useState(false);
@@ -243,7 +274,9 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
 
     const currentMemberComments = useMemo(() => {
         if (!selectedMember) return [];
-        return commentsMap[selectedMember.id] || [];
+        const direct = commentsMap[selectedMember.id] || [];
+        if (direct.length > 0) return direct;
+        return (selectedMember.legacyIds || []).flatMap(lid => commentsMap[lid] || []);
     }, [commentsMap, selectedMember]);
 
     // 수립 이력 표시값: 칩으로 과거 건을 고르면 목표·ISP결과·욕구가 그 건으로 바뀐다 (판정은 항상 최근 기준)
@@ -258,36 +291,21 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
     const goalShort = displayPlan ? displayPlan.shortTermGoal : (selectedMember?.shortTermGoal || '');
     const goalRaw = displayPlan ? displayPlan.longTermGoal : (selectedMember?.goalsRaw || '');
 
-    // 코멘트 저장 핸들러
     const handleSaveComment = async () => {
         if (!selectedMember || !commentInput.trim()) return;
         const text = commentInput.trim();
         setIsSavingComment(true);
-
-        const currentAuthor = currentUser?.name || currentUser?.username || '상담사';
+        setCommentError(null);
 
         try {
-            // 서버 세션 사용자 기준 API 호출
             const res = await apiClient.addBriefingComment(selectedMember.id, text);
-            if (res && res.success && res.comments) {
-                setCommentsMap(prev => ({
-                    ...prev,
-                    [selectedMember.id]: res.comments
-                }));
-            } else {
-                // 로컬 폴백
-                const fallbackComment: BriefingComment = {
-                    id: `c_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-                    text,
-                    author: currentAuthor,
-                    createdAt: new Date().toISOString(),
-                    updatedAt: new Date().toISOString()
-                };
-                setCommentsMap(prev => ({
-                    ...prev,
-                    [selectedMember.id]: [...(prev[selectedMember.id] || []), fallbackComment]
-                }));
+            if (!res || !res.success || !Array.isArray(res.comments)) {
+                throw new Error('서버에서 코멘트 저장 응답을 받지 못했습니다.');
             }
+            setCommentsMap(prev => ({
+                ...prev,
+                [selectedMember.id]: res.comments
+            }));
             setCommentInput('');
             setCommentDrafts(d => {
                 const next = { ...d };
@@ -296,68 +314,44 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
             });
             setSavedFlash(true);
             setTimeout(() => setSavedFlash(false), 2000);
-        } catch (err) {
-            console.warn('[BriefingTab] 코멘트 서버 저장 실패, 로컬 반영:', err);
-            const fallbackComment: BriefingComment = {
-                id: `c_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-                text,
-                author: currentAuthor,
-                createdAt: new Date().toISOString(),
-                updatedAt: new Date().toISOString()
-            };
-            setCommentsMap(prev => ({
-                ...prev,
-                [selectedMember.id]: [...(prev[selectedMember.id] || []), fallbackComment]
-            }));
-            setCommentInput('');
+        } catch (err: any) {
+            console.warn('[BriefingTab] 코멘트 서버 저장 실패:', err);
+            setCommentError(`코멘트 저장 실패: ${err?.message || '서버 오류'} (작성한 내용은 그대로 유지됩니다)`);
         } finally {
             setIsSavingComment(false);
         }
     };
 
-    // 코멘트 수정 핸들러
     const handleUpdateComment = async (commentId: string) => {
         if (!selectedMember || !editingText.trim()) return;
+        setCommentError(null);
         try {
             const res = await apiClient.updateBriefingComment(selectedMember.id, commentId, editingText.trim());
-            if (res && res.success && res.comments) {
-                setCommentsMap(prev => ({ ...prev, [selectedMember.id]: res.comments }));
-            } else {
-                setCommentsMap(prev => {
-                    const list = prev[selectedMember.id] || [];
-                    return {
-                        ...prev,
-                        [selectedMember.id]: list.map(c => c.id === commentId ? { ...c, text: editingText.trim(), updatedAt: new Date().toISOString() } : c)
-                    };
-                });
+            if (!res || !res.success || !Array.isArray(res.comments)) {
+                throw new Error('서버에서 코멘트 수정 응답을 받지 못했습니다.');
             }
+            setCommentsMap(prev => ({ ...prev, [selectedMember.id]: res.comments }));
             setEditingCommentId(null);
             setEditingText('');
-        } catch (err) {
+        } catch (err: any) {
             console.warn('[BriefingTab] 코멘트 수정 실패:', err);
-            setEditingCommentId(null);
+            setCommentError(`코멘트 수정 실패: ${err?.message || '서버 오류'} (수정한 내용은 유지됩니다)`);
         }
     };
 
-    // 코멘트 삭제 핸들러
     const handleDeleteComment = async (commentId: string) => {
         if (!selectedMember) return;
         if (!window.confirm('이 수퍼비전 코멘트를 삭제하시겠습니까?')) return;
+        setCommentError(null);
         try {
             const res = await apiClient.deleteBriefingComment(selectedMember.id, commentId);
-            if (res && res.success && res.comments) {
-                setCommentsMap(prev => ({ ...prev, [selectedMember.id]: res.comments }));
-            } else {
-                setCommentsMap(prev => {
-                    const list = prev[selectedMember.id] || [];
-                    return {
-                        ...prev,
-                        [selectedMember.id]: list.filter(c => c.id !== commentId)
-                    };
-                });
+            if (!res || !res.success || !Array.isArray(res.comments)) {
+                throw new Error('서버에서 코멘트 삭제 응답을 받지 못했습니다.');
             }
-        } catch (err) {
+            setCommentsMap(prev => ({ ...prev, [selectedMember.id]: res.comments }));
+        } catch (err: any) {
             console.warn('[BriefingTab] 코멘트 삭제 실패:', err);
+            setCommentError(`코멘트 삭제 실패: ${err?.message || '서버 오류'}`);
         }
     };
 
@@ -419,6 +413,14 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                 </button>
             </div>
 
+            {/* 구버전 저장본 안내 배지 */}
+            {isLegacySavedData && (
+                <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-800">
+                    <AlertCircle size={15} className="text-amber-600 shrink-0" />
+                    <span>풀브리핑 상세 데이터가 없는 이전 저장본입니다. 엑셀 파일을 다시 업로드해 주세요.</span>
+                </div>
+            )}
+
             {/* 안내 뱃지 / 알림 */}
             <div className="flex flex-wrap items-center justify-between text-xs text-[#5C6B76] bg-[#F7F6F2] px-3.5 py-2 rounded-lg border border-[#E4E1D9]">
                 <div className="flex items-center gap-2">
@@ -479,7 +481,7 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                 type="text"
                                 value={searchQuery}
                                 onChange={e => setSearchQuery(e.target.value)}
-                                placeholder="대상자명 또는 담당자명 검색"
+                                placeholder="대상자명·담당자명·등록번호 검색"
                                 className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-[#E4E1D9] rounded-lg focus:outline-none focus:border-[#0E5E7E] placeholder:text-[#9AA7AF]"
                             />
                             {searchQuery && (
@@ -494,7 +496,7 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
 
                         {/* 필터 칩 */}
                         <div className="flex flex-wrap items-center gap-1.5">
-                            {(['전체', '개입없음', '부족', '적정'] as const).map(f => (
+                            {(['전체', '개입없음', '부족', '적정', '판정제외', ...(hasAmbiguousHomonyms ? (['동명이인_확인필요'] as const) : [])] as const).map(f => (
                                 <button
                                     key={f}
                                     type="button"
@@ -505,7 +507,7 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                             : 'bg-[#F0EFE9] text-[#5C6B76] border border-transparent hover:bg-[#EAE8E0]'
                                     }`}
                                 >
-                                    {f === '개입없음' ? '개입 없음' : f}
+                                    {f === '개입없음' ? '개입 없음' : f === '동명이인_확인필요' ? '동명이인 확인필요' : f}
                                 </button>
                             ))}
 
@@ -582,7 +584,13 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                             )}
                                         </div>
 
-                                        {/* 재수립 도래 표시 (해당 시) */}
+                                        {/* 재수립 도래 / 동명이인 확인필요 표시 (해당 시) */}
+                                        {member.joinStatus === '동명이인_확인필요' && (
+                                            <div className="mt-1 text-[10px] font-bold text-[#9A5410] flex items-center gap-1">
+                                                <AlertCircle size={11} />
+                                                동명이인 확인필요
+                                            </div>
+                                        )}
                                         {member.isExpiring && (
                                             <div className="mt-1 text-[10px] font-bold text-[#B3402C] flex items-center gap-1">
                                                 <Clock size={11} />
@@ -950,7 +958,7 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                                 </div>
                                             ) : (
                                                 currentMemberComments.map(c => {
-                                                    const isAuthor = currentUser && (c.author === currentUser.name || c.author === currentUser.username);
+                                                    const isAuthor = Boolean(currentUser && c.authorId && c.authorId === currentUser.id);
                                                     const isEditing = editingCommentId === c.id;
 
                                                     return (
@@ -1019,8 +1027,12 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                             )}
                                         </div>
 
-                                        {/* 새 코멘트 입력창 (전체 폭·확대) */}
                                         <div className="pt-1 space-y-2">
+                                            {commentError && (
+                                                <div role="alert" className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                                                    {commentError}
+                                                </div>
+                                            )}
                                             <textarea
                                                 value={commentInput}
                                                 onChange={e => setCommentInput(e.target.value)}

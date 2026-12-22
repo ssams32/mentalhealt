@@ -8,6 +8,7 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
+import { writeFileAtomicSync } from "../storage/atomicWriteSync.js";
 import { validateHomepageBaseUrl } from "./urlValidator.js";
 import {
   HomepageIntegrationError,
@@ -28,28 +29,34 @@ function getSettingsPath(dataDir) {
  * @returns {object} 환경변수 설정 객체
  */
 export function loadEnvConfig() {
+  const str = (name) => {
+    const v = process.env[name];
+    return typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
+  };
+  const int = (name) => {
+    const v = str(name);
+    if (v === undefined) return undefined;
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  const bool = (name) => {
+    const v = str(name);
+    if (v === undefined) return undefined;
+    return v.toLowerCase() === "true";
+  };
   return {
-    baseUrl: process.env.HOMEPAGE_API_BASE_URL?.trim(),
-    orgId: process.env.HOMEPAGE_ORG_ID?.trim(),
-    apiKeyHeader: process.env.HOMEPAGE_API_KEY_HEADER?.trim() || "X-Api-Key",
-    authScheme: process.env.HOMEPAGE_API_AUTH_SCHEME?.trim() || "api-key",
-    orgIdPlacement: process.env.HOMEPAGE_ORG_ID_PLACEMENT?.trim() || "header",
-    mode: (process.env.HOMEPAGE_API_MODE?.trim() || "mock").toLowerCase(),
-    pollEnabled: process.env.HOMEPAGE_POLL_ENABLED === "true",
-    pollIntervalSeconds: parseInt(
-      process.env.HOMEPAGE_POLL_INTERVAL_SECONDS || "60",
-      10,
-    ),
-    pollInitialDelaySeconds: parseInt(
-      process.env.HOMEPAGE_POLL_INITIAL_DELAY_SECONDS || "60",
-      10,
-    ),
-    requestTimeoutMs: parseInt(
-      process.env.HOMEPAGE_REQUEST_TIMEOUT_MS || "10000",
-      10,
-    ),
-    maxBatchSize: parseInt(process.env.HOMEPAGE_MAX_BATCH_SIZE || "50", 10),
-    keyFilePath: process.env.HOMEPAGE_API_KEY_FILE?.trim(),
+    baseUrl: str("HOMEPAGE_API_BASE_URL"),
+    orgId: str("HOMEPAGE_ORG_ID"),
+    apiKeyHeader: str("HOMEPAGE_API_KEY_HEADER"),
+    authScheme: str("HOMEPAGE_API_AUTH_SCHEME"),
+    orgIdPlacement: str("HOMEPAGE_ORG_ID_PLACEMENT"),
+    mode: str("HOMEPAGE_API_MODE")?.toLowerCase(),
+    pollEnabled: bool("HOMEPAGE_POLL_ENABLED"),
+    pollIntervalSeconds: int("HOMEPAGE_POLL_INTERVAL_SECONDS"),
+    pollInitialDelaySeconds: int("HOMEPAGE_POLL_INITIAL_DELAY_SECONDS"),
+    requestTimeoutMs: int("HOMEPAGE_REQUEST_TIMEOUT_MS"),
+    maxBatchSize: int("HOMEPAGE_MAX_BATCH_SIZE"),
+    keyFilePath: str("HOMEPAGE_API_KEY_FILE"),
   };
 }
 
@@ -163,15 +170,22 @@ export function validateConfig(config, mode) {
  * @param {string} [opts.dataDir] - 데이터 디렉터리 (선택적, 기본값: process.env.DATA_DIR 또는 cwd/app/data)
  * @returns {object} EngineConfig 객체
  */
+function loadStoredEngineSettings({ getData, dataDir } = {}) {
+  if (typeof getData === "function") {
+    const fromStore = getData("EngineSettings", null);
+    if (fromStore && typeof fromStore === "object" && !Array.isArray(fromStore) && Object.keys(fromStore).length > 0) {
+      return fromStore;
+    }
+  }
+  return dataDir ? loadJsonConfig(dataDir) : null;
+}
+
 export function loadEngineConfig({ getData, persistData, dataDir } = {}) {
   dataDir =
     dataDir || process.env.DATA_DIR || path.join(process.cwd(), "app", "data");
 
-  // 1. 환경변수 설정 (시드용)
   const envConfig = loadEnvConfig();
-
-  // 2. JSON 설정 (런타임 진실 원본)
-  const jsonConfig = loadJsonConfig(dataDir) || {};
+  const jsonConfig = loadStoredEngineSettings({ getData, dataDir }) || {};
 
   // 3. 병합: env 명시값 > JSON 설정값 > 기본값
   // 단, apiKey는 JSON에 둘 수 없음 (나중에 별도 처리)
@@ -259,14 +273,12 @@ export function getEngineConfigSummary(
 export async function saveEngineSettings(
   patch,
   actorUserId,
-  { getData, persistData } = {},
+  { getData, persistData, dataDir: explicitDataDir } = {},
 ) {
   const dataDir =
-    process.env.DATA_DIR || path.join(process.cwd(), "app", "data");
-  const settingsPath = getSettingsPath(dataDir);
+    explicitDataDir || process.env.DATA_DIR || path.join(process.cwd(), "app", "data");
 
-  // 현재 설정 로드
-  const current = loadJsonConfig(dataDir) || {};
+  const current = loadStoredEngineSettings({ getData, dataDir }) || {};
 
   // 허용된 필드만 업데이트 (키 필드 차단)
   const ALLOWED_FIELDS = new Set([
@@ -376,8 +388,12 @@ export async function saveEngineSettings(
   // 저장 전 검증
   const validated = validateConfig(updated, updated.mode);
 
-  // 저장
-  await persistData("EngineSettings", validated);
+  if (typeof persistData === "function") {
+    await persistData("EngineSettings", validated);
+  } else {
+    const settingsPath = getSettingsPath(dataDir);
+    writeFileAtomicSync(settingsPath, JSON.stringify(validated, null, 2), "utf8");
+  }
 
   // 키 제외 요약 반환
   const {
@@ -539,12 +555,7 @@ export async function saveEncryptedApiKey(key, { dataDir, masterKey } = {}) {
     updatedAt: now,
   };
 
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-
-  fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), {
+  writeFileAtomicSync(filePath, JSON.stringify(payload, null, 2), {
     encoding: "utf8",
     mode: 0o600,
   });

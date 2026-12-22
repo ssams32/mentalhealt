@@ -8,6 +8,7 @@ import html2canvas from 'html2canvas';
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { SurveyImportItem } from '../../types';
+import { sanitizeExcelRows, sanitizeWorksheetStrings } from '../../utils/excelSanitize';
 
 // --- Constants & Palette (ReportsPage.tsx:553 스펙 그대로) ---
 export const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d', '#ffc658', '#8dd1e1', '#a4de6c', '#d0ed57'];
@@ -369,7 +370,8 @@ export const downloadImage = async (elementId: string, fileName: string) => {
 };
 
 export const downloadExcel = (data: any[], fileName: string) => {
-    const ws = XLSX.utils.json_to_sheet(data);
+    const ws = XLSX.utils.json_to_sheet(sanitizeExcelRows(data));
+    sanitizeWorksheetStrings(ws as any);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
     const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
@@ -662,11 +664,33 @@ export const aggregateAgeBand = (validUniqueItems: SurveyImportItem[]): { name: 
 };
 
 
-/** ⑦ 성별 분포 (Pie) */
+export function normalizeSurveyGender(input: unknown): '남성' | '여성' | '기타' | '미상' {
+    const raw =
+        typeof input === 'string'
+            ? input
+            : (input && typeof input === 'object'
+                ? ((input as any).gender ?? (input as any).contact?.gender ?? (input as any).identity?.gender)
+                : null);
+    if (typeof raw !== 'string') return '미상';
+    const trimmed = raw.trim();
+    if (!trimmed) return '미상';
+    const upper = trimmed.toUpperCase();
+    if (upper === 'MALE' || upper === 'M' || trimmed === '남성' || trimmed === '남자' || trimmed === '남') {
+        return '남성';
+    }
+    if (upper === 'FEMALE' || upper === 'F' || trimmed === '여성' || trimmed === '여자' || trimmed === '여') {
+        return '여성';
+    }
+    if (upper === 'OTHER' || trimmed === '기타') {
+        return '기타';
+    }
+    return '미상';
+}
+
 export const aggregateGender = (validUniqueItems: SurveyImportItem[]): { name: string; value: number }[] => {
-    const counts: Record<string, number> = { '남성': 0, '여성': 0, '미상': 0 };
+    const counts: Record<string, number> = { '남성': 0, '여성': 0, '기타': 0, '미상': 0 };
     validUniqueItems.forEach(item => {
-        const g = (item as any).gender || '미상';
+        const g = normalizeSurveyGender(item);
         counts[g] = (counts[g] || 0) + 1;
     });
     return Object.keys(counts)

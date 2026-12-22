@@ -1,7 +1,23 @@
-import React, { useState, useMemo } from 'react';
-import { User as UserType } from '../../types';
-import { getTeams } from '../../services/orgConfig';
-import { AlertTriangle, Bell, User, Phone, Building2, ChevronRight, FileInput, Trash2, X } from 'lucide-react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { IntakeAssignmentInfo, User as UserType, WebsiteReferralSummary } from '../../types';
+import { apiClient } from '../../services/apiClient';
+import {
+    computeWebsiteReferralCounts,
+    formatWebsiteReferralSummary,
+    getUnseenSignature
+} from '../../utils/websiteReferralSummary';
+import { AlertTriangle, Bell, User, Phone, Building2, ChevronRight, FileInput, Trash2, X, RefreshCw } from 'lucide-react';
+import MailReferralDetails from './MailReferralDetails';
+import MailDocumentViewer, {
+    MailDraftFieldValues,
+    applyMailDraftFieldChange,
+    getMailAttachmentKey,
+    isPreviewableMailAttachment,
+    mergeMailDraftIntoItem,
+    resolveActiveMailAttachment,
+} from './MailDocumentViewer';
+import { AssignmentChip, AssignmentControls } from './PendingAssignment';
+import { isWebsiteReferralItem } from '../../shared/referralDomain';
 
 interface PendingReferral {
     id: string;
@@ -21,184 +37,410 @@ interface PendingReferral {
 
 interface ReferralInboxProps {
     pendingReferrals: PendingReferral[];
-    onAccept: (referral: PendingReferral, team: string, assignee: string) => Promise<void>;
+    mailIntakeEnabled?: boolean;
     onDismiss: (id: string) => void;
-    onImport: (referral: PendingReferral) => void;
-    users: { name: string; team: any }[];
+    onImport: (referral: PendingReferral | { targetReferralId: string; source: 'registered'; refNo?: string; referralId?: string }) => void;
+    currentUser: UserType;
+    users: UserType[];
+    assignment: IntakeAssignmentInfo | null;
+    onItemUpdated: (item: PendingReferral) => void;
+    onSyncComplete?: () => void | Promise<void>;
+    showToast?: (message: string) => void;
 }
 
+type InboxScope = 'all' | 'team' | 'mine';
+const SCOPES: { id: InboxScope; label: string }[] = [
+    { id: 'all', label: '전체' },
+    { id: 'team', label: '우리 팀' },
+    { id: 'mine', label: '내 담당' },
+];
 
-const ReferralInbox: React.FC<ReferralInboxProps> = ({ pendingReferrals, onAccept, onDismiss, onImport, users }) => {
+const ReferralInbox: React.FC<ReferralInboxProps> = ({
+    pendingReferrals,
+    mailIntakeEnabled = true,
+    onDismiss,
+    onImport,
+    currentUser,
+    users,
+    assignment,
+    onItemUpdated,
+    onSyncComplete,
+    showToast,
+}) => {
     const [expandedId, setExpandedId] = useState<string | null>(null);
-    const [selectedTeam, setSelectedTeam] = useState<string>(() => getTeams()[0] || '');
-    const [selectedAssignee, setSelectedAssignee] = useState('');
-    const [isProcessing, setIsProcessing] = useState(false);
+    const [selectedAttachmentByItem, setSelectedAttachmentByItem] = useState<Record<string, string | null>>({});
+    const [draftEditsByItem, setDraftEditsByItem] = useState<Record<string, MailDraftFieldValues>>({});
+    const [scope, setScope] = useState<InboxScope>('all');
+    const [summary, setSummary] = useState<WebsiteReferralSummary | null>(null);
+    const [isSyncing, setIsSyncing] = useState(false);
+    const markedSeenSignatureRef = useRef<string | null>(null);
+    const prevPendingKeyRef = useRef<string | null>(null);
+    const isMountedRef = useRef(true);
 
-    // [Security & Channel Isolation Filter] Ensure only website referrals are shown, strictly exclude surveys/voice/spam
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+        };
+    }, []);
+
+    const loadSummary = useCallback(async () => {
+        try {
+            const data = await apiClient.getWebsiteReferralsSummary();
+            setSummary(data);
+        } catch (err) {
+            console.error('[ReferralInbox] Failed to load summary:', err);
+        }
+    }, []);
+
+    useEffect(() => {
+        loadSummary();
+        const timer = setInterval(loadSummary, 60_000);
+        return () => clearInterval(timer);
+    }, [loadSummary]);
+
     const cleanReferrals = useMemo(() => {
-        return (pendingReferrals || []).filter(p => {
-            if (!p || typeof p !== 'object') return false;
-            // Strictly exclude online surveys
-            if (p.source === 'online_survey' || p.surveySubmissionId || p.submissionId || p.sourceSurveyId) return false;
-            if (p.referralPath === '온라인설문' || p.requestAgency === '온라인 자가검진') return false;
-            // Strictly exclude voice calls
-            if (p.source === 'voice_call' || p.voiceCallId || p.referralPath === '음성통화' || p.referralPath === '음성접수') return false;
-            // Exclude automated scanner probes or test spam
-            if (/sparrow|dast|<script|alert\(/i.test(`${p.name} ${p.phone} ${p.problem} ${p.reason}`)) return false;
-            // Explicit website channel requirement (fail-closed, externalIdx alone is not sufficient)
-            const isExplicitWeb = p.source === 'website' || p.source === 'homepage' || p.source === 'web' ||
-                p.referralPath === '홈페이지' || p.referralPath === '홈페이지 의뢰' || p.referralPath === '홈페이지 상담신청' ||
-                p.requestAgency === '홈페이지' || p.isWebsiteReferral === true;
-            return isExplicitWeb;
-        });
+        return (pendingReferrals || []).filter(p => isWebsiteReferralItem(p, { rejectSpam: true }));
     }, [pendingReferrals]);
 
-    const handleAccept = async (referral: PendingReferral) => {
-        if (!selectedAssignee) {
-            alert('담당자를 선택해주세요.');
+    const pendingIdsKey = useMemo(
+        () => cleanReferrals.map(item => item.id || item.externalIdx || '').join(','),
+        [cleanReferrals]
+    );
+
+    useEffect(() => {
+        if (prevPendingKeyRef.current === null) {
+            prevPendingKeyRef.current = pendingIdsKey;
             return;
         }
-        setIsProcessing(true);
+        if (prevPendingKeyRef.current !== pendingIdsKey) {
+            prevPendingKeyRef.current = pendingIdsKey;
+            loadSummary();
+        }
+    }, [pendingIdsKey, loadSummary]);
+
+    useEffect(() => {
+        const signature = getUnseenSignature(summary, mailIntakeEnabled);
+        if (!signature || markedSeenSignatureRef.current === signature) return;
+        markedSeenSignatureRef.current = signature;
+
+        apiClient.markWebsiteReferralsSeen()
+            .then((updated) => {
+                if (isMountedRef.current) {
+                    setSummary(updated);
+                }
+            })
+            .catch((err) => {
+                markedSeenSignatureRef.current = null;
+                console.error('[ReferralInbox] Failed to mark seen:', err);
+            });
+    }, [summary, mailIntakeEnabled]);
+
+    const handleSync = async () => {
+        if (isSyncing) return;
+        setIsSyncing(true);
         try {
-            await onAccept(referral, selectedTeam, selectedAssignee);
-            setExpandedId(null);
+            const [res] = await Promise.all([
+                apiClient.syncWebsiteReferrals(),
+                mailIntakeEnabled
+                    ? apiClient.refreshMailIntake().catch((mailErr) => {
+                        console.warn('[ReferralInbox] Mail refresh failed:', mailErr);
+                        return null;
+                    })
+                    : Promise.resolve(null),
+            ]);
+            setSummary(res);
+            if (onSyncComplete) await onSyncComplete();
+            if (showToast) {
+                showToast(res.scraperDisabled
+                    ? `🔄 신규 의뢰 목록을 새로 불러왔습니다 (전체 ${res.total}건, 미확인 ${res.unseen}건)`
+                    : `🌐 신규 의뢰 동기화 완료: 의뢰 ${res.total}건 (미확인 ${res.unseen}건)`);
+            }
+        } catch (err: any) {
+            console.error('[ReferralInbox] Sync error:', err);
+            if (showToast) {
+                showToast(`⚠️ 신규 의뢰 동기화 실패: ${err?.message || '네트워크 오류'}`);
+            }
+            await loadSummary();
         } finally {
-            setIsProcessing(false);
+            setIsSyncing(false);
         }
     };
 
-    const teamUsers = users.filter(u => u.team === selectedTeam);
+    const handleDraftFieldChange = useCallback((item: PendingReferral, field: string, value: string) => {
+        const rowKey = String(item.id || item.externalIdx || '');
+        if (!rowKey) return;
+        setDraftEditsByItem((prev) => ({
+            ...prev,
+            [rowKey]: applyMailDraftFieldChange(prev[rowKey], item, field, value),
+        }));
+    }, []);
+
+    const summaryCounts = useMemo(
+        () => computeWebsiteReferralCounts(cleanReferrals, summary, mailIntakeEnabled),
+        [cleanReferrals, summary, mailIntakeEnabled]
+    );
+    const summaryText = formatWebsiteReferralSummary(summaryCounts);
+    const hasItems = cleanReferrals.length > 0;
+
+    const shownReferrals = useMemo(() => cleanReferrals.filter(p => (
+        scope === 'all' || (scope === 'team' ? p.assignedTeam === currentUser.team : p.assignedStaffId === currentUser.id)
+    )), [cleanReferrals, scope, currentUser.team, currentUser.id]);
 
     return (
-        <div className={`rounded-3xl border-2 p-6 mb-6 shadow-lg ${cleanReferrals.length > 0
+        <div className={`rounded-3xl border-2 p-4 sm:p-6 shadow-lg ${hasItems
             ? 'bg-gradient-to-br from-amber-50 to-orange-50 border-amber-200'
             : 'bg-gradient-to-br from-slate-50 to-blue-50 border-slate-200'}`}>
-            <div className="flex items-center gap-3 mb-4">
-                <div className={`w-10 h-10 rounded-xl flex items-center justify-center shadow-lg ${cleanReferrals.length > 0 ? 'bg-amber-500 shadow-amber-200' : 'bg-slate-400 shadow-slate-200'
-                    }`}>
-                    {cleanReferrals.length > 0
-                        ? <AlertTriangle className="text-white" size={20} />
-                        : <Bell className="text-white" size={20} />
-                    }
-                </div>
-                <div>
-                    <h3 className={`text-lg font-black ${cleanReferrals.length > 0 ? 'text-amber-900' : 'text-slate-700'}`}>
-                        알림 / 신규 의뢰
-                    </h3>
-                    <p className={`text-xs font-bold ${cleanReferrals.length > 0 ? 'text-amber-600' : 'text-slate-400'}`}>
-                        {cleanReferrals.length > 0
-                            ? `홈페이지에서 ${cleanReferrals.length}건의 새로운 의뢰가 도착했습니다.`
-                            : '대기 중인 신규 의뢰가 없습니다.'
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-4">
+                <div className="flex items-start sm:items-center gap-3 min-w-0">
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-lg ${hasItems ? 'bg-amber-500 shadow-amber-200' : 'bg-slate-400 shadow-slate-200'
+                        }`}>
+                        {hasItems
+                            ? <AlertTriangle className="text-white" size={20} />
+                            : <Bell className="text-white" size={20} />
                         }
-                    </p>
+                    </div>
+                    <div className="min-w-0">
+                        <h3 className={`text-lg font-black break-keep ${hasItems ? 'text-amber-900' : 'text-slate-700'}`}>
+                            알림 / 신규 의뢰
+                        </h3>
+                        <p className={`text-xs font-bold mt-0.5 break-keep ${hasItems ? 'text-amber-700' : 'text-slate-500'}`}>
+                            {summaryText}
+                        </p>
+                    </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                        type="button"
+                        onClick={handleSync}
+                        disabled={isSyncing}
+                        className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all shrink-0 whitespace-nowrap ${isSyncing
+                            ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                            : hasItems
+                                ? 'bg-white hover:bg-amber-50 text-amber-800 border-amber-200 hover:border-amber-300 active:scale-95'
+                                : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300 active:scale-95'
+                            }`}
+                        title="최신 신규 의뢰를 즉시 가져옵니다"
+                    >
+                        <RefreshCw size={14} className={isSyncing ? 'animate-spin text-amber-600' : ''} />
+                        <span>{isSyncing ? '동기화 중...' : '새로고침'}</span>
+                    </button>
+                    <div className="flex gap-1 bg-white p-1 rounded-xl border border-amber-100 shrink-0" role="group" aria-label="신규 의뢰 보기 범위">
+                        {SCOPES.map(option => (
+                            <button
+                                key={option.id}
+                                type="button"
+                                onClick={() => setScope(option.id)}
+                                aria-pressed={scope === option.id}
+                                className={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-black whitespace-nowrap ${scope === option.id ? 'bg-amber-500 text-white' : 'text-slate-400 hover:text-slate-600'}`}
+                            >
+                                {option.label}
+                            </button>
+                        ))}
+                    </div>
                 </div>
             </div>
 
             <div className="space-y-3">
-                {cleanReferrals.map((referral, index) => {
+                {cleanReferrals.length === 0 && (
+                    <div className="bg-white/80 rounded-2xl border border-slate-200/80 px-4 py-6 text-center">
+                        <p className="text-sm font-bold text-slate-500">신규 의뢰가 없습니다</p>
+                    </div>
+                )}
+                {cleanReferrals.length > 0 && shownReferrals.length === 0 && (
+                    <p className="text-xs font-bold text-slate-400 bg-white rounded-2xl p-4 text-center">이 범위에 배정된 신규 의뢰가 없습니다.</p>
+                )}
+                {shownReferrals.map((referral, index) => {
                     const itemKey = referral.id || referral.externalIdx || `pending_ref_${index}`;
+                    const rowStateKey = String(referral.id || referral.externalIdx || itemKey);
+                    const rowDraft = draftEditsByItem[rowStateKey];
+                    const mergedReferral = mergeMailDraftIntoItem(referral, rowDraft);
+                    const isExpanded = expandedId === referral.id;
+                    const isSplitMailView = Boolean(
+                        referral.source === 'mail' ||
+                        referral.mail ||
+                        (Array.isArray(referral.attachments) && referral.attachments.length > 0)
+                    );
+                    const selectedAttachmentKey = selectedAttachmentByItem[rowStateKey] ?? null;
+                    const activeAttachment = resolveActiveMailAttachment(referral.attachments, selectedAttachmentKey);
+                    const activeAttachmentKey = activeAttachment ? getMailAttachmentKey(activeAttachment) : null;
+
+                    const actionButtons = (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                            <button
+                                type="button"
+                                onClick={() => setExpandedId(null)}
+                                className="px-4 py-3 bg-slate-100 text-slate-500 rounded-xl font-black text-sm hover:bg-slate-200 transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                            >
+                                <X size={16} />
+                                나중에
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => onDismiss(referral.id)}
+                                className="px-4 py-3 bg-rose-50 text-rose-500 rounded-xl font-black text-sm hover:bg-rose-100 transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                            >
+                                <Trash2 size={16} />
+                                제외
+                            </button>
+                            {Boolean(referral.source === 'registered' || referral.refNo || referral.referralId) ? (
+                                <button
+                                    type="button"
+                                    onClick={() => onImport({
+                                        targetReferralId: referral.refNo || referral.referralId,
+                                        source: 'registered',
+                                        refNo: referral.refNo,
+                                        referralId: referral.referralId
+                                    })}
+                                    className="flex-1 py-3 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-xl font-black text-sm transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                                >
+                                    <FileInput size={16} />
+                                    등록된 의뢰 보기
+                                </button>
+                            ) : (
+                                <button
+                                    type="button"
+                                    data-testid="referral-mail-register-btn"
+                                    onClick={() => onImport(mergedReferral)}
+                                    className="flex-1 py-3 bg-blue-500 text-white rounded-xl font-black text-sm shadow-lg shadow-blue-200 hover:bg-blue-600 transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                                >
+                                    <FileInput size={16} />
+                                    신규 의뢰 등록
+                                </button>
+                            )}
+                        </div>
+                    );
+
                     return (
                         <div
                             key={itemKey}
-                            className={`bg-white rounded-2xl border-2 transition-all duration-300 overflow-hidden ${expandedId === referral.id
+                            className={`bg-white rounded-2xl border-2 transition-all duration-300 overflow-hidden ${isExpanded
                                 ? 'border-amber-400 shadow-xl'
                                 : 'border-amber-100 hover:border-amber-300 hover:shadow-md'
                                 }`}
                         >
-                        {/* Header */}
-                        <div
-                            className="p-4 cursor-pointer flex items-center justify-between"
-                            onClick={() => setExpandedId(expandedId === referral.id ? null : referral.id)}
-                        >
-                            <div className="flex items-center gap-4">
-                                <div className="w-12 h-12 bg-gradient-to-br from-amber-100 to-orange-100 rounded-xl flex items-center justify-center">
-                                    <User className="text-amber-600" size={24} />
+                            <div
+                                data-testid="referral-inbox-row-header"
+                                className="p-4 cursor-pointer flex items-center justify-between gap-2"
+                                onClick={() => setExpandedId(isExpanded ? null : referral.id)}
+                            >
+                                <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                                    <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-amber-100 to-orange-100 rounded-xl flex items-center justify-center shrink-0">
+                                        <User className="text-amber-600" size={22} />
+                                    </div>
+                                    <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                                            <span className="text-base sm:text-lg font-black text-slate-900">{mergedReferral.name || '이름 미입력'}</span>
+                                            {referral.source === 'mail' && (
+                                                <span className="text-[10px] font-black text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded-full">메일</span>
+                                            )}
+                                            <AssignmentChip item={referral} />
+                                            <span className="text-xs font-bold text-slate-400">
+                                                ({mergedReferral.gender || '성별미상'}{mergedReferral.age ? `, ${String(mergedReferral.age).replace('세', '')}세` : ''})
+                                            </span>
+                                        </div>
+                                        {referral.source === 'mail' && !String(referral.name || '').trim() && (
+                                            <p className="text-[11px] font-bold text-amber-600 mt-0.5">
+                                                항목을 읽지 못했어요 · 원본 확인 필요
+                                            </p>
+                                        )}
+                                        <div className="flex items-center gap-2 sm:gap-3 flex-wrap text-xs font-bold text-slate-500">
+                                            {mergedReferral.phone && <span className="flex items-center gap-1"><Phone size={10} />{mergedReferral.phone}</span>}
+                                            {mergedReferral.agency && <span className="flex items-center gap-1"><Building2 size={10} />{mergedReferral.agency}</span>}
+                                        </div>
+                                    </div>
                                 </div>
-                                <div>
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-lg font-black text-slate-900">{referral.name || '이름 미입력'}</span>
-                                        <span className="text-xs font-bold text-slate-400">
-                                            ({referral.gender || '성별미상'}{referral.age ? `, ${String(referral.age).replace('세', '')}세` : ''})
-                                        </span>
-                                    </div>
-                                    <div className="flex items-center gap-3 text-xs font-bold text-slate-500">
-                                        {referral.phone && <span className="flex items-center gap-1"><Phone size={10} />{referral.phone}</span>}
-                                        {referral.agency && <span className="flex items-center gap-1"><Building2 size={10} />{referral.agency}</span>}
-                                    </div>
+                                <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                                    <span className="text-xs font-bold text-amber-600 bg-amber-50 px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap">
+                                        {referral.registrationDate || new Date(referral.createdAt).toLocaleDateString('ko-KR')}
+                                    </span>
+                                    <ChevronRight className={`text-slate-400 transition-transform ${isExpanded ? 'rotate-90' : ''}`} size={20} />
                                 </div>
                             </div>
-                            <div className="flex items-center gap-3">
-                                <span className="text-xs font-bold text-amber-600 bg-amber-50 px-3 py-1 rounded-full">
-                                    {referral.registrationDate || new Date(referral.createdAt).toLocaleDateString('ko-KR')}
-                                </span>
-                                <ChevronRight className={`text-slate-400 transition-transform ${expandedId === referral.id ? 'rotate-90' : ''}`} size={20} />
-                            </div>
-                        </div>
 
-                        {/* Expanded Content */}
-                        {expandedId === referral.id && (
-                            <div className="px-4 pb-4 border-t border-slate-100 animate-in slide-in-from-top-2 duration-200">
-                                {/* Details */}
-                                {referral.problem && (
-                                    <div className="mt-3 p-3 bg-slate-50 rounded-xl">
-                                        <span className="text-[10px] font-black text-slate-400 uppercase">주문제</span>
-                                        <p className="text-xs font-bold text-slate-700 mt-1">{referral.problem}</p>
-                                    </div>
-                                )}
-                                {referral.reason && (
-                                    <div className="mt-2 p-3 bg-slate-50 rounded-xl max-h-32 overflow-y-auto">
-                                        <span className="text-[10px] font-black text-slate-400 uppercase">의뢰 사유</span>
-                                        <p className="text-xs font-bold text-slate-600 mt-1 whitespace-pre-wrap">{referral.reason}</p>
-                                    </div>
-                                )}
-
-                                {/* Assignment Section Removed per user request */}
-
-                                <div className="flex gap-2 mt-4">
-                                    <button
-                                        onClick={() => setExpandedId(null)}
-                                        className="px-4 py-3 bg-slate-100 text-slate-500 rounded-xl font-black text-sm hover:bg-slate-200 transition-all flex items-center justify-center gap-2"
-                                    >
-                                        <X size={16} />
-                                        나중에
-                                    </button>
-                                    <button
-                                        onClick={() => onDismiss(referral.id)}
-                                        className="px-4 py-3 bg-rose-50 text-rose-500 rounded-xl font-black text-sm hover:bg-rose-100 transition-all flex items-center justify-center gap-2"
-                                    >
-                                        <Trash2 size={16} />
-                                        삭제
-                                    </button>
-                                    {Boolean(referral.source === 'registered' || referral.refNo || referral.referralId) ? (
-                                        <button
-                                            onClick={() => onImport({
-                                                targetReferralId: referral.refNo || referral.referralId,
-                                                source: 'registered',
-                                                refNo: referral.refNo,
-                                                referralId: referral.referralId
-                                            })}
-                                            className="flex-1 py-3 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-xl font-black text-sm transition-all flex items-center justify-center gap-2"
+                            {isExpanded && (
+                                <div className="px-4 pb-4 border-t border-slate-100 animate-in slide-in-from-top-2 duration-200">
+                                    {isSplitMailView ? (
+                                        <div
+                                            data-testid="referral-mail-split-view"
+                                            className="mt-3 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start"
                                         >
-                                            <FileInput size={16} />
-                                            등록된 의뢰 보기
-                                        </button>
+                                            <div className="lg:col-span-7 lg:sticky lg:top-4 min-w-0">
+                                                <MailDocumentViewer
+                                                    attachments={referral.attachments}
+                                                    selectedKey={selectedAttachmentKey}
+                                                    onSelectAttachment={(att) =>
+                                                        setSelectedAttachmentByItem((prev) => ({
+                                                            ...prev,
+                                                            [rowStateKey]: getMailAttachmentKey(att),
+                                                        }))
+                                                    }
+                                                />
+                                            </div>
+                                            <div className="lg:col-span-5 min-w-0 space-y-3">
+                                                {assignment && (
+                                                    <AssignmentControls
+                                                        item={referral}
+                                                        info={assignment}
+                                                        users={users}
+                                                        onUpdated={onItemUpdated as any}
+                                                        showToast={showToast}
+                                                    />
+                                                )}
+                                                {referral.mail && (
+                                                    <MailReferralDetails
+                                                        item={referral as any}
+                                                        activeAttachmentKey={activeAttachmentKey}
+                                                        onSelectAttachment={(att) =>
+                                                            setSelectedAttachmentByItem((prev) => ({
+                                                                ...prev,
+                                                                [rowStateKey]: getMailAttachmentKey(att),
+                                                            }))
+                                                        }
+                                                        isPreviewableAttachment={isPreviewableMailAttachment}
+                                                        getAttachmentKey={getMailAttachmentKey}
+                                                        draftValues={rowDraft}
+                                                        onFieldChange={(field, value) =>
+                                                            handleDraftFieldChange(referral, field, value)
+                                                        }
+                                                    />
+                                                )}
+                                                {actionButtons}
+                                            </div>
+                                        </div>
                                     ) : (
-                                        <button
-                                            onClick={() => onImport(referral)}
-                                            className="flex-1 py-3 bg-blue-500 text-white rounded-xl font-black text-sm shadow-lg shadow-blue-200 hover:bg-blue-600 transition-all flex items-center justify-center gap-2"
-                                        >
-                                            <FileInput size={16} />
-                                            신규 의뢰 등록
-                                        </button>
+                                        <>
+                                            {assignment && (
+                                                <AssignmentControls
+                                                    item={referral}
+                                                    info={assignment}
+                                                    users={users}
+                                                    onUpdated={onItemUpdated as any}
+                                                    showToast={showToast}
+                                                />
+                                            )}
+                                            {referral.problem && (
+                                                <div className="mt-3 p-3 bg-slate-50 rounded-xl">
+                                                    <span className="text-[10px] font-black text-slate-400">주문제</span>
+                                                    <p className="text-xs font-bold text-slate-700 mt-1">{referral.problem}</p>
+                                                </div>
+                                            )}
+                                            {referral.reason && (
+                                                <div className="mt-2 p-3 bg-slate-50 rounded-xl max-h-32 overflow-y-auto">
+                                                    <span className="text-[10px] font-black text-slate-400">의뢰 사유</span>
+                                                    <p className="text-xs font-bold text-slate-600 mt-1 whitespace-pre-wrap">{referral.reason}</p>
+                                                </div>
+                                            )}
+                                            <div className="mt-3">{actionButtons}</div>
+                                        </>
                                     )}
                                 </div>
-                            </div>
-                        )}
-                    </div>
+                            )}
+                        </div>
                     );
                 })}
             </div>
-        </div >
+        </div>
     );
 };
 

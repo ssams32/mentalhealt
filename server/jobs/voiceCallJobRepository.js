@@ -515,13 +515,14 @@ export class VoiceCallJobRepository {
         return found ? deepClone(found) : null;
     }
 
-    /**
-     * Find job by idempotency key.
-     */
     findByIdempotencyKey(idempotencyKey) {
+        if (!idempotencyKey || typeof idempotencyKey !== 'string') return null;
         const jobs = this._loadStore();
-        const found = jobs.find(j => j.id === idempotencyKey);
-        return found ? deepClone(found) : null;
+        const matches = jobs.filter(j => j.idempotencyKey === idempotencyKey);
+        if (matches.length === 0) return null;
+        const activeMatch = matches.find(j => ACTIVE_JOB_STATUSES.includes(j.status));
+        const target = activeMatch || matches[matches.length - 1];
+        return deepClone(target);
     }
 
     /**
@@ -696,9 +697,23 @@ export class VoiceCallJobRepository {
                     continue;
                 }
 
-                // Found executable job! Claim it.
+                if (candidate.attemptCount >= candidate.maxAttempts) {
+                    transitionJob(candidate, JOB_STATUS.FAILED, {
+                        failedAt: isoNow,
+                        lastErrorCode: JOB_ERROR_CODES.JOB_MAX_ATTEMPTS_EXCEEDED,
+                        lastErrorMessage: 'Max attempts already reached before claim',
+                        nextAttemptAt: null,
+                        leaseOwner: null,
+                        leaseTokenHash: null,
+                        leaseAcquiredAt: null,
+                        leaseExpiresAt: null
+                    }, now);
+                    storeMutated = true;
+                    continue;
+                }
+
                 claimedJob = candidate;
-                claimedJob.attemptCount += 1; // Monotonically incremented ONLY on successful claim
+                claimedJob.attemptCount += 1;
 
                 rawToken = crypto.randomBytes(32).toString('hex');
                 const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
@@ -1036,7 +1051,12 @@ export class VoiceCallJobRepository {
                 );
             }
 
+            const nextMaxAttempts = job.attemptCount >= job.maxAttempts
+                ? job.attemptCount + 1
+                : job.maxAttempts;
+
             transitionJob(job, JOB_STATUS.QUEUED, {
+                maxAttempts: nextMaxAttempts,
                 lastErrorCode: null,
                 lastErrorMessage: null,
                 nextAttemptAt: null,

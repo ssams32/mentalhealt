@@ -12,7 +12,10 @@ services:
       - PORT=3001
       - DATA_DIR=/app/data
       - ATTACHMENTS_DIR=/app/attachments
+      - PRIVATE_AUDIO_DIR=/app/private-audio
       - TZ=Asia/Seoul
+      - WATCHTOWER_API_URL=${WATCHTOWER_API_URL:-http://watchtower:8080}
+      - WATCHTOWER_API_TOKEN=${WATCHTOWER_API_TOKEN:-}
       # [백업 대상 지정 예시] 데이터 관리 화면에서 고를 백업 대상 (최대 3개, 필요할 때만 주석 해제)
       # - BACKUP_TARGET_1_NAME=volume1 시점 백업
       # - BACKUP_TARGET_1_PATH=/app/external-backup/volume1
@@ -24,6 +27,7 @@ services:
     volumes:
       - /volume2/docker/imhc/app/data:/app/data
       - /volume2/docker/imhc/app/attachments:/app/attachments
+      - /volume2/docker/imhc/app/private-audio:/app/private-audio
       # [백업 대상 볼륨 예시] 위 BACKUP_TARGET_N_PATH와 짝을 맞춰 주석 해제
       # - /volume1/의뢰대장-시점백업:/app/external-backup/volume1
       # - /volumeUSB1/usbshare:/app/external-backup/usb
@@ -39,11 +43,38 @@ services:
     container_name: watchtower
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+    env_file:
+      - path: /volume2/docker/imhc/app/data/watchtower-notify.env
+        required: false
     environment:
       - TZ=Asia/Seoul
-      - WATCHTOWER_CLEANUP=true
-      - WATCHTOWER_SCHEDULE="0 0 0 * * *"
-      # GHCR 이미지가 공개(public)라 인증 없이 pull 가능 — REPO_USER/REPO_PASS 불필요 (2026-10-21 제거)
+      # [롤백용 옛 이미지 보존] 문제 생긴 업데이트에서 손으로 이전 이미지로 되돌릴 수 있게
+      # 옛 이미지를 지우지 않는다 (WATCHTOWER_CLEANUP=false). Watchtower에는 자동 롤백 기능이 없다.
+      # 대신 한 달에 한 번 정도 아래 명령으로 30일 지난 이미지를 정리한다:
+      #   sudo docker image prune -a --filter "until=720h" --force
+      - WATCHTOWER_CLEANUP=false
+      - WATCHTOWER_SCHEDULE=0 0 0 * * *
+      - WATCHTOWER_HTTP_API_TOKEN=${WATCHTOWER_API_TOKEN:-}
+      # [업데이트 알림 설정 예시] 실제 비밀값은 같은 폴더의 .env(커밋 제외, chmod 600)에 넣고 사용할 채널 블록만 주석 해제 (상세: DEPLOY_GH_NAS.md)
+      # - WATCHTOWER_NOTIFICATIONS_HOSTNAME=${WATCHTOWER_NOTIFICATIONS_HOSTNAME:-icheon-nas}
+      # - WATCHTOWER_NOTIFICATION_REPORT=true
+      # [채널 1: 이메일(SMTP)] 수신 주소(TO)는 관리자 화면에서 등록(watchtower-notify.env), .env에는 발신 주소와 SMTP 서버·계정·비밀번호만 설정
+      # - WATCHTOWER_NOTIFICATIONS=email
+      # - WATCHTOWER_NOTIFICATION_EMAIL_FROM=${WATCHTOWER_NOTIFICATION_EMAIL_FROM}
+      # - WATCHTOWER_NOTIFICATION_EMAIL_SERVER=${WATCHTOWER_NOTIFICATION_EMAIL_SERVER}
+      # - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT=${WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT:-587}
+      # - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER=${WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER}
+      # - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD=${WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD}
+      # - WATCHTOWER_NOTIFICATION_EMAIL_SUBJECTTAG=${WATCHTOWER_NOTIFICATION_EMAIL_SUBJECTTAG:-IMHC-NAS}
+      # [채널 2: Slack(웹훅)] .env에 WATCHTOWER_NOTIFICATION_SLACK_HOOK_URL=여기에_슬랙_웹훅_주소_입력 설정
+      # - WATCHTOWER_NOTIFICATIONS=slack
+      # - WATCHTOWER_NOTIFICATION_SLACK_HOOK_URL=${WATCHTOWER_NOTIFICATION_SLACK_HOOK_URL}
+      # - WATCHTOWER_NOTIFICATION_SLACK_IDENTIFIER=${WATCHTOWER_NOTIFICATION_SLACK_IDENTIFIER:-referral-watchtower}
+      # [채널 3: Telegram(봇 토큰 + 채팅 ID)] .env에 WATCHTOWER_NOTIFICATION_URL=telegram://여기에_봇토큰@telegram?chats=여기에_채팅ID 설정
+      # - WATCHTOWER_NOTIFICATIONS=shoutrrr
+      # - WATCHTOWER_NOTIFICATION_URL=${WATCHTOWER_NOTIFICATION_URL}
+    # [보안] .env에 WATCHTOWER_API_TOKEN이 있을 때만 인증된 HTTP API를 켜고, 없으면 자정 스케줄 업데이트만 안전하게 유지한다.
+    command: ${WATCHTOWER_API_TOKEN:+--http-api-update --http-api-periodic-polls} referral-system-v3
     restart: always
 
 networks:

@@ -38,7 +38,7 @@ export const VOICE_ACCESS_CAPABILITIES = Object.freeze({
     SYSTEM_ACCESS: 'voice_system.access',
     MANAGE_ACCESS: 'voice_system.manage_access',
     VIEW: 'voice_call.view',
-    UPLOAD: 'voice_call.upload',
+    UPLOAD: VOICE_CAPABILITIES.UPLOAD,
     PLAY_AUDIO: VOICE_CAPABILITIES.PLAY_AUDIO,
     DOWNLOAD_AUDIO: VOICE_CAPABILITIES.DOWNLOAD_AUDIO,
     ASSIGN: VOICE_CAPABILITIES.ASSIGN,

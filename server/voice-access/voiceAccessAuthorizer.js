@@ -7,16 +7,69 @@
 import {
     GRANT_STATUS,
     ACCESS_SCOPE_TYPE,
-    VOICE_ACCESS_CAPABILITIES
+    VOICE_ACCESS_CAPABILITIES,
+    ALL_VOICE_ACCESS_CAPABILITIES
 } from './voiceAccessConstants.js';
 import { VoiceAccessError, VOICE_ACCESS_ERROR_CODES } from './voiceAccessErrors.js';
-import { getEffectiveVoiceCapabilities } from '../permissions/voiceCapabilities.js';
+import { getEffectiveVoiceCapabilities, isPermissionFlagGranted } from '../permissions/voiceCapabilities.js';
+
+function readExplicitVoicePermissionState(user) {
+    if (!user || typeof user !== 'object' || !user.permissions) return undefined;
+    if (Array.isArray(user.permissions)) {
+        return user.permissions.includes('VOICE_RECORDING_AI_ACCESS') ? true : undefined;
+    }
+    if (typeof user.permissions === 'object') {
+        if (user.permissions.VOICE_RECORDING_AI_ACCESS !== undefined) {
+            return isPermissionFlagGranted(user.permissions.VOICE_RECORDING_AI_ACCESS);
+        }
+    }
+    return undefined;
+}
+
+export function buildDefaultGrantForUser(targetUser, actorUserId = 'system') {
+    const role = targetUser?.role === 'staff' ? 'user' : (targetUser?.role || 'user');
+    const now = new Date().toISOString();
+    let scope = { type: ACCESS_SCOPE_TYPE.ASSIGNED_ONLY };
+    if (role === 'admin') {
+        scope = { type: ACCESS_SCOPE_TYPE.ALL };
+    } else if (role === 'manager' && targetUser?.team) {
+        scope = { type: ACCESS_SCOPE_TYPE.DEPARTMENT, departmentId: String(targetUser.team).trim() };
+    }
+
+    const baseCaps = new Set([
+        VOICE_ACCESS_CAPABILITIES.SYSTEM_ACCESS,
+        VOICE_ACCESS_CAPABILITIES.VIEW,
+        VOICE_ACCESS_CAPABILITIES.REVIEW,
+        VOICE_ACCESS_CAPABILITIES.NOTIFICATION_READ,
+        VOICE_ACCESS_CAPABILITIES.PLAY_AUDIO,
+        VOICE_ACCESS_CAPABILITIES.DOWNLOAD_AUDIO,
+    ]);
+    if (role === 'admin' || role === 'manager') {
+        baseCaps.add(VOICE_ACCESS_CAPABILITIES.ASSIGN);
+        baseCaps.add(VOICE_ACCESS_CAPABILITIES.REASSIGN);
+        baseCaps.add(VOICE_ACCESS_CAPABILITIES.UPLOAD);
+    }
+    if (role === 'admin') {
+        baseCaps.add(VOICE_ACCESS_CAPABILITIES.MANAGE_ACCESS);
+    }
+    const capabilities = Array.from(baseCaps).filter(c => ALL_VOICE_ACCESS_CAPABILITIES.includes(c));
+
+    return {
+        id: `grant_user_${String(targetUser?.id || 'unknown').replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+        userId: String(targetUser?.id || ''),
+        status: GRANT_STATUS.ACTIVE,
+        capabilities,
+        scope,
+        grantedBy: String(actorUserId || 'system'),
+        grantedAt: now,
+        updatedAt: now,
+        expiresAt: null,
+        version: 1,
+        reason: 'Synchronized voice access permission',
+    };
+}
 
 export class VoiceAccessAuthorizer {
-    /**
-     * @param {Object} deps
-     * @param {import('./voiceAccessRepository.js').VoiceAccessRepository} deps.voiceAccessRepo
-     */
     constructor(deps = {}) {
         const repo = deps.voiceAccessRepo || deps.repository;
         if (!repo) {
@@ -24,6 +77,7 @@ export class VoiceAccessAuthorizer {
         }
         this.voiceAccessRepo = repo;
         this.auditAdapter = deps.auditAdapter || deps.auditSink || null;
+        this.userLookup = typeof deps.userLookup === 'function' ? deps.userLookup : null;
     }
 
     /**
@@ -172,10 +226,18 @@ export class VoiceAccessAuthorizer {
             return { allowed: false, reason: acct.reason };
         }
 
-        // 2. Fetch Grant (Active or latest, Fail-Closed if corrupted)
+        const storedUser = this.userLookup ? this.userLookup(user.id) : null;
+        const explicitPerm = readExplicitVoicePermissionState(storedUser) ?? readExplicitVoicePermissionState(user);
+        if (explicitPerm === false) {
+            return { allowed: false, reason: 'GRANT_REVOKED' };
+        }
+
         let grant;
         try {
             grant = await this.voiceAccessRepo.findActiveByUserId(user.id, { includeExpired: true });
+            if (!grant && explicitPerm === true) {
+                grant = buildDefaultGrantForUser(storedUser || user, 'system');
+            }
             if (!grant) {
                 const userGrants = await this.voiceAccessRepo.findByUserId(user.id);
                 if (userGrants && userGrants.length > 0) {

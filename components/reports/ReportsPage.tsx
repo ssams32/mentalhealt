@@ -1,38 +1,50 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Referral, SuicideAttempterReferral, Team, User } from '../../types';
 import { DIAGNOSIS_OPTIONS } from '../../constants';
-import { getSubTeamParent } from '../../services/orgConfig';
+import { getOrgConfig, getOrgName, getSubTeamParent } from '../../services/orgConfig';
+import { branchWordOf, mentionsBranch } from '../../utils/branchName';
 import {
-    PieChart, Pie, Cell, Tooltip, Legend,
-    BarChart, Bar, XAxis, YAxis, CartesianGrid,
-    ResponsiveContainer, TooltipProps, LabelList,
-    AreaChart, Area
-} from 'recharts';
+    collapseSuspectedDuplicates,
+    deduplicateReferrals,
+    isSummaryReferral,
+    isSummarySuicideReferral,
+    normalizeAge,
+    normalizeFullReferral,
+    normalizeFullSuicideReferral,
+} from '../../utils/clientIdentity';
+import { todayKST } from '../../utils/date';
+import { buildReportsPrintSummary, resolveReportsBulkExport } from '../../utils/reportsExport';
+import {
+    buildRegionAgeExcelFileName,
+    buildRegionAgeTable,
+    buildRegionMonthExcelFileName,
+    buildRegionMonthTable,
+    emptyRegionAgeTable,
+    emptyRegionMonthTable,
+    extractRegionMonthYears,
+} from '../../utils/regionReportTables';
 import html2canvas from 'html2canvas';
-
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
-import { Printer, FileDown, LayoutDashboard, Calendar, Users, TrendingUp } from 'lucide-react';
-import ReportChart from './ReportChart';
-import { AlertCircle, CheckCircle2, XCircle } from 'lucide-react';
+import { Printer, FileDown, LayoutDashboard, Calendar, Users, TrendingUp, AlertCircle, X, ClipboardList } from 'lucide-react';
+import { sanitizeExcelRows, sanitizeWorksheetStrings } from '../../utils/excelSanitize';
+import { apiClient, ReferralNoteMetaEntry } from '../../services/apiClient';
+import PerformanceReportView from './PerformanceReportView';
+import CaseMeetingReportView from './CaseMeetingReportView';
+import ReportsPrintSummary from './ReportsPrintSummary';
+import SuicideStatsView from './SuicideStatsView';
+import {
+    AGE_BAR_CHART_COLOR,
+    ReportBarChart,
+    ReportPieChart,
+} from './ReportCharts';
 
-// --- Constants ---
-const POLICE_REGEX = /경찰|지구대|파출소|112|117|치안|순찰|수사|형사|공무원|순경|경장|경사|경위|경감|경정|김태헌/;
+const POLICE_REGEX = /경찰|지구대|파출소|112|117|치안|순찰|수사|형사|순경|경장|경사|경위|경감|경정/;
 const FIRE_REGEX = /소방|119/;
 
 const COLORS_PROCESS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444'];
 const COLORS_REG = ['#f472b6', '#3b82f6', '#fbbf24', '#9ca3af'];
-
-// --- Top-level Helper Functions for Readability ---
-function truncateLabel(label: string, maxLength = 6) {
-    if (!label) return '미입력';
-    const s = String(label).trim();
-    return s.length > maxLength ? `${s.slice(0, maxLength)}…` : s;
-}
-
-function shouldShowPieLabel(percent: number) {
-    return percent >= 0.05;
-}
 
 // --- Segment Classification Utility Functions ---
 function normalizeReportText(value: unknown): string {
@@ -43,8 +55,7 @@ function normalizeReportText(value: unknown): string {
 }
 
 function getNumericAge(record: any): number | null {
-  const age = Number(record?.age ?? record?.나이);
-  return Number.isFinite(age) ? age : null;
+  return normalizeAge(record?.age ?? record?.나이);
 }
 
 function isYouthAge(age: number | null): boolean {
@@ -82,7 +93,7 @@ function getAssigneeTeam(record: any, userTeamMap: Map<string, string>): string 
 }
 
 // --- Referral Segment Classifier ---
-function isSouthReferral(record: any): boolean {
+function isSouthReferral(record: any, branchTeam: string): boolean {
   const text = [
     record?.team,
     record?.subTeam,
@@ -95,7 +106,7 @@ function isSouthReferral(record: any): boolean {
     record?.지역
   ].map(normalizeReportText).join(' ');
 
-  return text.includes('남부') || text.includes('남부분소');
+  return mentionsBranch(text, branchTeam);
 }
 
 function isRecoveryReferral(record: any): boolean {
@@ -163,7 +174,7 @@ function isChildYouthReferral(record: any): boolean {
 }
 
 // --- Suicide Attempter Segment Classifier ---
-function isSouthSuicideAttempter(record: any, userTeamMap: Map<string, string>): boolean {
+function isSouthSuicideAttempter(record: any, userTeamMap: Map<string, string>, branchTeam: string): boolean {
   const team = normalizeReportText(getAssigneeTeam(record, userTeamMap));
 
   const text = [
@@ -174,7 +185,7 @@ function isSouthSuicideAttempter(record: any, userTeamMap: Map<string, string>):
     record?.지역
   ].map(normalizeReportText).join(' ');
 
-  return text.includes('남부') || text.includes('남부분소');
+  return mentionsBranch(text, branchTeam);
 }
 
 function isRecoverySuicideAttempter(record: any, userTeamMap: Map<string, string>): boolean {
@@ -211,9 +222,9 @@ function isChildYouthSuicideAttempter(record: any, userTeamMap: Map<string, stri
 }
 
 // --- Summary Builders ---
-function buildReferralSegmentSummary(records: any[]) {
+function buildReferralSegmentSummary(records: any[], branchTeam: string) {
   const safeRecords = Array.isArray(records) ? records : [];
-  const southRecords = safeRecords.filter(isSouthReferral);
+  const southRecords = safeRecords.filter((record) => isSouthReferral(record, branchTeam));
 
   return {
     total: southRecords.length,
@@ -227,11 +238,12 @@ function buildReferralSegmentSummary(records: any[]) {
 
 function buildSuicideSegmentSummary(
   records: any[],
-  userTeamMap: Map<string, string>
+  userTeamMap: Map<string, string>,
+  branchTeam: string
 ) {
   const safeRecords = Array.isArray(records) ? records : [];
   const southRecords = safeRecords.filter((record) =>
-    isSouthSuicideAttempter(record, userTeamMap)
+    isSouthSuicideAttempter(record, userTeamMap, branchTeam)
   );
 
   return {
@@ -247,76 +259,6 @@ function buildSuicideSegmentSummary(
     ).length
   };
 }
-
-// --- Memoized Sub-components ---
-
-const SuicideDonutChart = React.memo(({ title, data, colors, chartId, downloadImage, downloadExcel }: any) => {
-    const totalN = useMemo(() => data ? data.reduce((acc: number, curr: any) => acc + (curr.value || 0), 0) : 0, [data]);
-    const isEmpty = !data || data.length === 0 || totalN === 0;
-    
-    return (
-        <div id={chartId} className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100 flex flex-col h-[400px]">
-            <div className="w-full flex justify-between items-center mb-4">
-                <div className="flex items-center gap-2">
-                    <h4 className="text-sm font-bold text-slate-700">{title}</h4>
-                    {!isEmpty && <span className="text-[10px] font-black text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">N={totalN}</span>}
-                </div>
-                {!isEmpty && (
-                    <div className="flex gap-2">
-                        <button onClick={() => downloadImage(chartId, title)} className="text-xs text-slate-400 hover:text-slate-600">📷</button>
-                        <button onClick={() => downloadExcel(data, title)} className="text-xs text-slate-400 hover:text-slate-600">📥</button>
-                    </div>
-                )}
-            </div>
-            <div className="flex-1 min-h-0 relative flex items-center justify-center">
-                {isEmpty ? (
-                    <div className="flex flex-col items-center justify-center text-slate-400 text-sm gap-2">
-                        <span>📊</span>
-                        <span>표시할 통계 데이터가 없습니다.</span>
-                    </div>
-                ) : (
-                    <div className="w-full h-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <PieChart margin={{ top: 10, right: 10, bottom: 30, left: 10 }}>
-                                <Pie
-                                    data={data}
-                                    cx="50%"
-                                    cy="40%"
-                                    innerRadius={40}
-                                    outerRadius={65}
-                                    paddingAngle={5}
-                                    dataKey="value"
-                                    label={({ name, percent }) => 
-                                        shouldShowPieLabel(percent) 
-                                            ? `${truncateLabel(name, 6)} ${(percent * 100).toFixed(0)}%` 
-                                            : ""
-                                    }
-                                    labelLine={true}
-                                >
-                                    {data.map((entry: any, index: number) => (
-                                        <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />
-                                    ))}
-                                </Pie>
-                                <Tooltip content={<CustomTooltip />} />
-                                <Legend 
-                                    verticalAlign="bottom" 
-                                    align="center" 
-                                    iconSize={8} 
-                                    formatter={(value) => truncateLabel(value, 8)}
-                                    wrapperStyle={{ 
-                                        fontSize: '11px',
-                                        paddingTop: 10,
-                                        lineHeight: '16px'
-                                    }} 
-                                />
-                            </PieChart>
-                        </ResponsiveContainer>
-                    </div>
-                )}
-            </div>
-        </div>
-    );
-});
 
 const SuicideStatRow = React.memo(({ label, data, isQuarter = false }: any) => {
     const totalCount = data.total;
@@ -383,9 +325,25 @@ const SuicideReportDashboard = React.memo(({ stats, downloadImage, downloadExcel
 
     return (
         <div className="space-y-[34px]">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-[13px]">
-                <SuicideDonutChart title="처리구분별 분포" data={processingDistribution} colors={COLORS_PROCESS} chartId="suicide-chart-processing" downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                <SuicideDonutChart title="등록 여부별 분포" data={registrationDistribution} colors={COLORS_REG} chartId="suicide-chart-registration" downloadImage={downloadImage} downloadExcel={downloadExcel} />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-[13px] items-stretch">
+                <ReportPieChart
+                    id="suicide-chart-processing"
+                    title="처리구분별 분포"
+                    subtitle="서비스 동의·파기·처리중 비중"
+                    data={processingDistribution}
+                    colors={COLORS_PROCESS}
+                    downloadImage={downloadImage}
+                    downloadExcel={downloadExcel}
+                />
+                <ReportPieChart
+                    id="suicide-chart-registration"
+                    title="등록 여부별 분포"
+                    subtitle="센터 등록·기등록·미등록 비중"
+                    data={registrationDistribution}
+                    colors={COLORS_REG}
+                    downloadImage={downloadImage}
+                    downloadExcel={downloadExcel}
+                />
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-[13px]">
@@ -482,21 +440,23 @@ interface SegmentSummary {
 const SegmentSummaryPanel = React.memo(({
   referralSummary,
   suicideSummary,
-  hasUsersMap
+  hasUsersMap,
+  branch
 }: {
   referralSummary: SegmentSummary;
   suicideSummary: SegmentSummary;
   hasUsersMap: boolean;
+  branch: string;
 }) => {
   return (
     <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm mb-[34px] animate-load no-print" style={{ animationDelay: '0.35s' }}>
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
         <div>
-          <h3 className="text-xl font-black text-slate-800 tracking-tight">남부 의뢰 대상자 세부분류 통계</h3>
-          <p className="text-xs font-bold text-slate-400 mt-1">남부 의뢰 대상자 중 회복·자살·청년·아청 해당 건수입니다.</p>
+          <h3 className="text-xl font-black text-slate-800 tracking-tight">{branch} 의뢰 대상자 세부분류 통계</h3>
+          <p className="text-xs font-bold text-slate-400 mt-1">{branch} 의뢰 대상자 중 회복·자살·청년·아청 해당 건수입니다.</p>
         </div>
         <div className="text-[10px] text-slate-400 bg-slate-50 px-3 py-1.5 rounded-xl font-bold leading-relaxed max-w-md">
-          * 각 항목은 중복 포함 기준입니다. 예: 남부 청년 대상자는 남부 전체와 청년 항목에 함께 포함될 수 있습니다.
+          * 각 항목은 중복 포함 기준입니다. 예: {branch} 청년 대상자는 {branch} 전체와 청년 항목에 함께 포함될 수 있습니다.
         </div>
       </div>
 
@@ -505,7 +465,7 @@ const SegmentSummaryPanel = React.memo(({
           <thead>
             <tr className="bg-slate-50 text-slate-500 font-black border-b border-slate-100">
               <th className="py-3 px-4 text-left font-bold border-r border-slate-100">구분</th>
-              <th className="py-3 px-4 font-bold border-r border-slate-100 bg-slate-100/50">남부 전체</th>
+              <th className="py-3 px-4 font-bold border-r border-slate-100 bg-slate-100/50">{branch} 전체</th>
               <th className="py-3 px-4 font-bold border-r border-slate-100 text-emerald-600 bg-emerald-50/20">회복</th>
               <th className="py-3 px-4 font-bold border-r border-slate-100 text-rose-600 bg-rose-50/20">자살</th>
               <th className="py-3 px-4 font-bold border-r border-slate-100 text-amber-600 bg-amber-50/20">청년 (만19~34세)</th>
@@ -534,8 +494,8 @@ const SegmentSummaryPanel = React.memo(({
       </div>
       <p className="text-[10px] text-slate-400 font-bold mt-3 text-right">
         {hasUsersMap
-          ? "* 자살시도자의 남부/회복 분류는 담당자 소속팀 기준으로 집계됩니다."
-          : "* 자살시도자의 남부/회복 분류는 담당자 팀 정보 연동 시 더 정확해질 수 있습니다."}
+          ? `* 자살시도자의 ${branch}/회복 분류는 담당자 소속팀 기준으로 집계됩니다.`
+          : `* 자살시도자의 ${branch}/회복 분류는 담당자 팀 정보 연동 시 더 정확해질 수 있습니다.`}
       </p>
     </div>
   );
@@ -546,12 +506,12 @@ interface ReportsPageProps {
     suicideAttempterReferrals: SuicideAttempterReferral[];
     sortedTeamTabs: Team[];
     users?: User[];
+    currentUser?: User | null;
+    onEnsureFullReferrals?: () => Promise<Referral[]>;
+    onEnsureFullSuicideAttempters?: () => Promise<SuicideAttempterReferral[]>;
 }
 
-// --- Reports Page ---
-type TabType = 'all' | 'team' | 'suicide' | 'nambu';
-
-const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d', '#ffc658', '#8dd1e1', '#a4de6c', '#d0ed57'];
+type TabType = 'all' | 'team' | 'suicide' | 'suicideStats' | 'nambu';
 
 const AGE_LABEL_MAP: Record<string, string> = {
     'tens': '10대',
@@ -565,144 +525,16 @@ const AGE_LABEL_MAP: Record<string, string> = {
     'unknown': '미상'
 };
 
-const CustomTooltip = React.memo(({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-        const dataItem = payload[0];
-        const name = dataItem.name || label || '미입력';
-        const value = dataItem.value ?? 0;
-        
-        let percentStr = '';
-        if (dataItem.percent !== undefined) {
-            percentStr = ` (${(dataItem.percent * 100).toFixed(1)}%)`;
-        } else if (dataItem.payload && dataItem.payload.percent !== undefined) {
-            percentStr = ` (${(dataItem.payload.percent * 100).toFixed(1)}%)`;
-        }
-
-        return (
-            <div className="bg-white p-3 border border-slate-200 shadow-lg rounded-xl">
-                <p className="font-bold text-slate-800 text-sm mb-1">{name}</p>
-                <p className="text-sm font-semibold text-indigo-600">
-                    {`건수 : ${value}건${percentStr}`}
-                </p>
-            </div>
-        );
-    }
-    return null;
-});
-
-const ReportPieChart = React.memo(({ title, data, colorIndexOffset = 0, downloadImage, downloadExcel }: any) => {
-    const chartId = `chart-${title.replace(/\s+/g, '-')}`;
-    const isEmpty = !data || data.length === 0;
-
-    return (
-        <div id={chartId} className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-200 flex flex-col h-[400px] chart-wrapper max-w-[100vw] overflow-hidden">
-            <div className="flex justify-between items-center mb-4">
-                <h3 className="text-sm md:text-lg font-bold text-slate-700 truncate">{title}</h3>
-                {!isEmpty && (
-                    <div className="flex gap-2">
-                        <button onClick={() => downloadImage(chartId, title)} className="text-xs text-slate-400 hover:text-slate-600">📷</button>
-                        <button onClick={() => downloadExcel(data, title)} className="text-xs text-slate-400 hover:text-slate-600">📥</button>
-                    </div>
-                )}
-            </div>
-            <div className="flex-1 min-h-0 relative flex items-center justify-center">
-                {isEmpty ? (
-                    <div className="flex flex-col items-center justify-center text-slate-400 text-sm gap-2">
-                        <span>📊</span>
-                        <span>표시할 통계 데이터가 없습니다.</span>
-                    </div>
-                ) : (
-                    <div className="w-full h-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <PieChart margin={{ top: 10, right: 10, bottom: 30, left: 10 }}>
-                                <Pie
-                                    data={data}
-                                    cx="50%"
-                                    cy="40%"
-                                    innerRadius="35%"
-                                    outerRadius="55%"
-                                    paddingAngle={5}
-                                    dataKey="value"
-                                    label={({ name, percent }) =>
-                                        shouldShowPieLabel(percent) ? `${truncateLabel(name, 6)} ${(percent * 100).toFixed(0)}%` : ""
-                                    }
-                                    labelLine={true}
-                                >
-                                    {data.map((entry: any, index: number) => (
-                                        <Cell key={`cell-${index}`} fill={COLORS[(index + colorIndexOffset) % COLORS.length]} />
-                                    ))}
-                                </Pie>
-                                <Tooltip content={<CustomTooltip />} />
-                                <Legend 
-                                    verticalAlign="bottom"
-                                    align="center"
-                                    iconSize={8}
-                                    formatter={(value) => truncateLabel(value, 8)}
-                                    wrapperStyle={{
-                                        fontSize: 11,
-                                        paddingTop: 10,
-                                        lineHeight: '16px'
-                                    }}
-                                />
-                            </PieChart>
-                        </ResponsiveContainer>
-                    </div>
-                )}
-            </div>
-        </div>
-    );
-});
-
-const ReportBarChart = React.memo(({ title, data, color = "#8884d8", downloadImage, downloadExcel }: any) => {
-    const chartId = `chart-${title.replace(/\s+/g, '-')}`;
-    const isEmpty = !data || data.length === 0;
-
-    return (
-        <div id={chartId} className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-200 flex flex-col h-[400px]">
-            <div className="flex justify-between items-center mb-4">
-                <h3 className="text-sm md:text-lg font-bold text-slate-700 truncate">{title}</h3>
-                {!isEmpty && (
-                    <div className="flex gap-2">
-                        <button onClick={() => downloadImage(chartId, title)} className="text-xs text-slate-400 hover:text-slate-600">📷</button>
-                        <button onClick={() => downloadExcel(data, title)} className="text-xs text-slate-400 hover:text-slate-600">📥</button>
-                    </div>
-                )}
-            </div>
-            <div className="flex-1 min-h-0 relative flex items-center justify-center">
-                {isEmpty ? (
-                    <div className="flex flex-col items-center justify-center text-slate-400 text-sm gap-2">
-                        <span>📊</span>
-                        <span>표시할 통계 데이터가 없습니다.</span>
-                    </div>
-                ) : (
-                    <div className="w-full h-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={data} layout="vertical" margin={{ top: 10, right: 45, left: 10, bottom: 10 }}>
-                                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
-                                <XAxis type="number" tick={{ fontSize: 10, fill: '#64748b' }} axisLine={{ stroke: '#cbd5e1' }} />
-                                <YAxis 
-                                    dataKey="name" 
-                                    type="category" 
-                                    width={110} 
-                                    tick={{ fontSize: 11, fill: '#475569', fontWeight: 600 }} 
-                                    interval={0} 
-                                    tickFormatter={(val) => truncateLabel(val, 12)}
-                                    axisLine={{ stroke: '#cbd5e1' }}
-                                />
-                                <Tooltip content={<CustomTooltip />} />
-                                <Bar dataKey="value" fill={color} barSize={16} radius={[0, 4, 4, 0]}>
-                                    <LabelList dataKey="value" position="right" fontSize={11} fontWeight="bold" fill="#334155" formatter={(v: number) => `${v}건`} />
-                                </Bar>
-                            </BarChart>
-                        </ResponsiveContainer>
-                    </div>
-                )}
-            </div>
-        </div>
-    );
-});
-
-export default function ReportsPage({ referrals, suicideAttempterReferrals, sortedTeamTabs, users }: ReportsPageProps) {
+export default function ReportsPage({
+    referrals,
+    suicideAttempterReferrals,
+    sortedTeamTabs,
+    users,
+    currentUser,
+    onEnsureFullReferrals,
+    onEnsureFullSuicideAttempters,
+}: ReportsPageProps) {
+    const isAdmin = currentUser?.role === 'admin';
     const downloadImage = async (elementId: string, fileName: string) => {
         const element = document.getElementById(elementId);
         if (!element) return;
@@ -718,68 +550,162 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         }
     };
 
+    const [exportNotice, setExportNotice] = useState<string>('');
+
     const downloadExcel = (data: any[], fileName: string) => {
-        const ws = XLSX.utils.json_to_sheet(data);
+        if (!Array.isArray(data) || data.length === 0) {
+            setExportNotice('내보낼 데이터가 없습니다.');
+            return;
+        }
+        const ws = XLSX.utils.json_to_sheet(sanitizeExcelRows(data));
+        sanitizeWorksheetStrings(ws as any);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
         const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
         saveAs(new Blob([wbout], { type: 'application/octet-stream' }), `${fileName}.xlsx`);
     };
 
-    const downloadTableAsExcel = (tableId: string, fileName: string) => {
+    const downloadTableAsExcel = (tableId: string, fileName: string, hasData = true) => {
+        if (!hasData) {
+            setExportNotice('내보낼 데이터가 없습니다.');
+            return;
+        }
         const table = document.getElementById(tableId);
         if (!table) return;
+        setExportNotice('');
         const wb = XLSX.utils.table_to_book(table);
+        wb.SheetNames.forEach(name => sanitizeWorksheetStrings(wb.Sheets[name]));
         const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
         saveAs(new Blob([wbout], { type: 'application/octet-stream' }), `${fileName}.xlsx`);
     };
     const [activeTab, setActiveTab] = useState<TabType>('all');
+    const [showPerformanceReport, setShowPerformanceReport] = useState(false);
+    const [performanceNotesMeta, setPerformanceNotesMeta] = useState<ReferralNoteMetaEntry[] | null>(null);
+    const [isLoadingPerformanceDetails, setIsLoadingPerformanceDetails] = useState(false);
+    const [showCaseMeetingReport, setShowCaseMeetingReport] = useState(false);
     const [selectedTeam, setSelectedTeam] = useState<string>('전체');
 
-    // 기간 필터 상태 (대시보드와 정합성을 위해 기본값은 빈 값 = 전체 기간)
     const [startDate, setStartDate] = useState<string>('');
     const [endDate, setEndDate] = useState<string>('');
+    const [selectedSaStatsYear, setSelectedSaStatsYear] = useState<string>('');
 
-    // 데이터 필터링 및 중복 제거 로직 (ReferralDashboardV2와 일치)
-    const filteredReferrals = useMemo(() => {
-        if (activeTab === 'suicide') return []; // Short-circuit
-        if (!referrals || referrals.length === 0) return [];
+    useEffect(() => {
+        setExportNotice('');
+    }, [activeTab, selectedTeam, startDate, endDate]);
 
-        // 1. 중복 제거 (clientId 또는 refNo_name_date 기준)
-        const seen = new Set();
-        const uniqueData = referrals
-            .filter(r => {
-                const key = r.clientId || `${r.refNo}_${r.name}_${r.requestDate}`;
-                if (!key || key.startsWith('NO ID')) return true;
-                if (seen.has(key)) return false;
-                seen.add(key);
-                return true;
+    useEffect(() => {
+        if (!exportNotice) return undefined;
+        const timer = window.setTimeout(() => setExportNotice(''), 5000);
+        return () => window.clearTimeout(timer);
+    }, [exportNotice]);
+
+    const collapsedReferrals = useMemo(
+        () => (!referrals || referrals.length === 0 ? [] : collapseSuspectedDuplicates(deduplicateReferrals(referrals))),
+        [referrals],
+    );
+
+    const hasSummaryReferrals = useMemo(
+        () => collapsedReferrals.some(isSummaryReferral),
+        [collapsedReferrals],
+    );
+
+    useEffect(() => {
+        if (!showPerformanceReport) {
+            setPerformanceNotesMeta(null);
+            setIsLoadingPerformanceDetails(false);
+            return;
+        }
+        if (!hasSummaryReferrals) {
+            setPerformanceNotesMeta(null);
+            setIsLoadingPerformanceDetails(false);
+            return;
+        }
+        let active = true;
+        setIsLoadingPerformanceDetails(true);
+        const metaLoader = typeof apiClient.getReferralNotesMeta === 'function'
+            ? apiClient.getReferralNotesMeta()
+            : (onEnsureFullReferrals
+                ? onEnsureFullReferrals()
+                : apiClient.getReferrals().then(list => list.map(normalizeFullReferral))
+            ).then(full => full.map(r => ({
+                referralId: r.referralId || '',
+                refNo: r.refNo || '',
+                clientId: r.clientId || '',
+                notes: (r.notes || []).map(n => ({ createdAt: n.createdAt || '', author: n.author || '' })),
+            })));
+        metaLoader
+            .then(meta => {
+                if (!active) return;
+                setPerformanceNotesMeta(Array.isArray(meta) ? meta : []);
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (active) setIsLoadingPerformanceDetails(false);
             });
+        return () => { active = false; };
+    }, [showPerformanceReport, hasSummaryReferrals]);
 
-        let data = [...uniqueData];
+    const hydratedPerformanceReferrals = useMemo(() => {
+        if (!performanceNotesMeta) return collapsedReferrals;
+        const byReferralId = new Map<string, ReferralNoteMetaEntry>();
+        const byRefNo = new Map<string, ReferralNoteMetaEntry>();
+        const byClientId = new Map<string, ReferralNoteMetaEntry>();
+        for (const entry of performanceNotesMeta) {
+            if (!entry) continue;
+            if (entry.referralId) byReferralId.set(entry.referralId, entry);
+            if (entry.refNo) byRefNo.set(entry.refNo, entry);
+            if (entry.clientId) byClientId.set(entry.clientId, entry);
+        }
+        return collapsedReferrals.map(r => {
+            if (!isSummaryReferral(r)) return r;
+            const matched = (r.referralId && byReferralId.get(r.referralId))
+                || (r.refNo && byRefNo.get(r.refNo))
+                || (r.clientId && byClientId.get(r.clientId));
+            if (!matched) return r;
+            return {
+                ...r,
+                notes: matched.notes.map((n, idx) => ({
+                    id: `meta_${idx}`,
+                    content: '',
+                    createdAt: n.createdAt,
+                    author: n.author,
+                })),
+            };
+        });
+    }, [collapsedReferrals, performanceNotesMeta]);
 
-        // 2. 기간 필터 적용
+    const periodReferrals = useMemo(() => {
+        if (collapsedReferrals.length === 0) return [];
+
+        let data = [...collapsedReferrals];
+
         if (startDate) {
             data = data.filter(r => r.requestDate >= startDate);
         }
         if (endDate) {
             data = data.filter(r => r.requestDate <= endDate);
         }
+        return data;
+    }, [collapsedReferrals, startDate, endDate]);
 
-        // 3. 탭/팀 필터 적용
+    const filteredReferrals = useMemo(() => {
+        if (activeTab === 'suicide' || activeTab === 'suicideStats') return [];
+        let data = periodReferrals;
         if (activeTab === 'team' && selectedTeam !== '전체') {
             data = data.filter(r =>
                 r.team === selectedTeam ||
                 (r.team === getSubTeamParent() && r.subTeam === selectedTeam)
             );
         }
+        if (activeTab === 'nambu') {
+            data = data.filter(r => r.team === getSubTeamParent());
+        }
 
         return data;
-    }, [referrals, activeTab, selectedTeam, startDate, endDate]);
+    }, [periodReferrals, activeTab, selectedTeam]);
 
     // 자살시도자 데이터 (탭에 따라 필터링) - Optimized short-circuit
-    const filteredSaReferrals = useMemo(() => {
-        if (activeTab !== 'suicide' && activeTab !== 'all' && activeTab !== 'nambu') return [];
+    const periodSaReferrals = useMemo(() => {
         if (!suicideAttempterReferrals || suicideAttempterReferrals.length === 0) return [];
         let data = [...suicideAttempterReferrals];
 
@@ -791,32 +717,26 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             data = data.filter(r => (r.receiptDate || '') <= endDate);
         }
 
-        if (activeTab === 'nambu') {
-            data = data.filter(r => (r.region || '').includes('남부'));
-        }
         return data;
-    }, [suicideAttempterReferrals, activeTab, startDate, endDate]);
+    }, [suicideAttempterReferrals, startDate, endDate]);
 
     const userTeamMap = useMemo(() => {
         return buildUserTeamMap(users || []);
     }, [users]);
 
-    const referralSegmentSummary = useMemo(() => {
-        const summary = buildReferralSegmentSummary(filteredReferrals);
-        console.log('[Referral Segment Summary]', summary);
-        return summary;
-    }, [filteredReferrals]);
+    const branchTeam = getSubTeamParent();
 
-    const suicideSegmentSummary = useMemo(() => {
-        const summary = buildSuicideSegmentSummary(filteredSaReferrals, userTeamMap);
-        console.log('[Suicide Attempter Segment Summary]', summary);
-        return summary;
-    }, [filteredSaReferrals, userTeamMap]);
+    const filteredSaReferrals = useMemo(() => {
+        if (activeTab !== 'suicide' && activeTab !== 'all' && activeTab !== 'nambu') return [];
+        if (activeTab === 'nambu') return periodSaReferrals.filter(r => isSouthSuicideAttempter(r, userTeamMap, branchTeam));
+        return periodSaReferrals;
+    }, [periodSaReferrals, activeTab, userTeamMap, branchTeam]);
+    const referralSegmentSummary = useMemo(() => buildReferralSegmentSummary(periodReferrals, branchTeam), [periodReferrals, branchTeam]);
 
-    // 12. 진단명 현황 (실제 데이터 집계 + 정규화)
+    const suicideSegmentSummary = useMemo(() => buildSuicideSegmentSummary(periodSaReferrals, userTeamMap, branchTeam), [periodSaReferrals, userTeamMap, branchTeam]);
+
     const diagnosisData = useMemo(() => {
-        if (activeTab === 'suicide') return []; // Short-circuit
-        // 1. 모든 표준 진단명에 대해 초기값 0 설정
+        if (activeTab === 'suicide' || activeTab === 'suicideStats') return [];
         const counts: Record<string, number> = {};
         DIAGNOSIS_OPTIONS.forEach(option => {
             counts[option] = 0;
@@ -881,16 +801,26 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
     }, [filteredReferrals]);
 
 
-    // --- 차트 데이터 생성 (filteredReferrals 기반) ---
-
-    // 1. 팀별 의뢰 건수
     const teamData = useMemo(() => {
         const counts: Record<string, number> = {};
         filteredReferrals.forEach(r => {
             const teamName = r.team || '미지정';
             counts[teamName] = (counts[teamName] || 0) + 1;
         });
-        return Object.keys(counts).map(team => ({ name: team, value: counts[team] }));
+        return Object.keys(counts)
+            .map(team => ({ name: team, value: counts[team] }))
+            .sort((a, b) => b.value - a.value);
+    }, [filteredReferrals]);
+
+    const subTeamData = useMemo(() => {
+        const counts: Record<string, number> = {};
+        filteredReferrals.forEach(r => {
+            const name = r.subTeam || '세부팀 미지정';
+            counts[name] = (counts[name] || 0) + 1;
+        });
+        return Object.keys(counts)
+            .map(name => ({ name, value: counts[name] }))
+            .sort((a, b) => b.value - a.value);
     }, [filteredReferrals]);
 
     // 2. 월별 의뢰 추이
@@ -917,14 +847,15 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             .sort((a, b) => b.value - a.value);
     }, [filteredReferrals]);
 
-    // 4. 성별 분포
     const genderData = useMemo(() => {
         const counts: Record<string, number> = {};
         filteredReferrals.forEach(r => {
             const gender = r.gender || '미상';
             counts[gender] = (counts[gender] || 0) + 1;
         });
-        return Object.keys(counts).map(g => ({ name: g, value: counts[g] }));
+        return Object.keys(counts)
+            .map(g => ({ name: g, value: counts[g] }))
+            .sort((a, b) => b.value - a.value);
     }, [filteredReferrals]);
 
     // 5. 연령대 분포 (Binned: 10대, 20대, 30대, 40대, 50대, 60대, 65세 이상)
@@ -934,21 +865,8 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         AGE_BINS.forEach(bin => { counts[bin] = 0; });
 
         filteredReferrals.forEach(r => {
-            const raw = r.age;
-            let label = '미상';
-            if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
-                const s = String(raw).trim();
-                if (s.includes('대')) {
-                    label = s;
-                } else {
-                    const n = Number(s.replace(/[^0-9.-]/g, ''));
-                    if (!isNaN(n)) {
-                        if (n < 10) label = '10대 미만';
-                        else if (n >= 65) label = '65세 이상';
-                        else label = `${Math.floor(n / 10) * 10}대`;
-                    }
-                }
-            }
+            const n = normalizeAge(r.age);
+            const label = n === null ? '미상' : n < 10 ? '10대 미만' : n >= 65 ? '65세 이상' : `${Math.floor(n / 10) * 10}대`;
             counts[label] = (counts[label] || 0) + 1;
         });
 
@@ -1025,22 +943,33 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
         return Object.keys(counts).map(status => ({ name: status, value: counts[status] }));
     }, [filteredSaReferrals]);
 
-    // 11. 조치 결과 (일반 의뢰) - '등록관리' 관련 항목 정규화
     const actionResultData = useMemo(() => {
         const counts: Record<string, number> = {};
         filteredReferrals.forEach(r => {
             let result = r.actionResult || '미입력';
-            // '등록관리'가 포함된 모든 결과(예: 등록관리(기등록 포함))를 '등록관리'로 통합하여 통계 산출
             if (result.includes('등록관리')) {
                 result = '등록관리';
             }
             counts[result] = (counts[result] || 0) + 1;
         });
-        return Object.keys(counts).map(r => ({ name: r, value: counts[r] }));
+        return Object.keys(counts)
+            .map(r => ({ name: r, value: counts[r] }))
+            .sort((a, b) => b.value - a.value);
     }, [filteredReferrals]);
 
 
     // --- 자살시도자 통계 전용 로직 ---
+    const saYearOf = (r: { receiptDate?: string }): string | null => {
+        const m = String(r.receiptDate || '').trim().match(/^(\d{4})\D/);
+        return m ? m[1] : null;
+    };
+    const saYearOptions = useMemo(() => {
+        const years = new Set<string>();
+        filteredSaReferrals.forEach(r => { const y = saYearOf(r); if (y) years.add(y); });
+        return Array.from(years).sort((a, b) => b.localeCompare(a));
+    }, [filteredSaReferrals]);
+    const effectiveSaYear = saYearOptions.includes(selectedSaStatsYear) ? selectedSaStatsYear : (saYearOptions[0] || '');
+
     const suicideStats = useMemo(() => {
         if (activeTab !== 'suicide') return null;
 
@@ -1067,17 +996,16 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
 
         // 데이터 집계
         filteredSaReferrals.forEach(r => {
-            // 처리구분별 분포 (processingStatus)
+            const recordYear = saYearOf(r);
+            if (!recordYear || (effectiveSaYear && recordYear !== effectiveSaYear)) return;
+            const month = Number(String(r.receiptDate || '').match(/^\d{4}[-./](\d{1,2})/)?.[1]);
+            if (!month || month < 1 || month > 12) return;
+
             const pStatus = r.processingStatus || '미상';
             processingCounts[pStatus] = (processingCounts[pStatus] || 0) + 1;
 
-            // 등록 여부별 분포 (registrationStatus)
             const rStatus = r.registrationStatus || '미상';
             registrationCounts[rStatus] = (registrationCounts[rStatus] || 0) + 1;
-
-            if (!r.receiptDate) return;
-            const month = parseInt(r.receiptDate.split('-')[1]);
-            if (isNaN(month) || month < 1 || month > 12) return;
 
             const monthIndex = month - 1;
             const stat = monthlyStats[monthIndex];
@@ -1096,10 +1024,9 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             else if (gender === '여성' || gender === '여') stat.gender.female++;
             else stat.gender.unknown++;
 
-            // 대상 (infoTarget)
             if (r.infoTarget === '자살시도자' || r.infoTarget === '본인') stat.target.self++;
-            else if (r.infoTarget === '가족') stat.target.family++;
-            else if (r.infoTarget === '유족') stat.target.bereaved++;
+            else if (r.infoTarget === '자살시도자 가족' || r.infoTarget === '가족') stat.target.family++;
+            else if (r.infoTarget === '자살유족' || r.infoTarget === '유족') stat.target.bereaved++;
             else stat.target.unknown++;
 
             // 연령대
@@ -1147,8 +1074,12 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             else if (r.disposalReason === '기타') stat.destroyReason.other++;
         });
 
-        const processingDistribution = Object.entries(processingCounts).map(([name, value]) => ({ name, value }));
-        const registrationDistribution = Object.entries(registrationCounts).map(([name, value]) => ({ name, value }));
+        const processingDistribution = Object.entries(processingCounts)
+            .map(([name, value]) => ({ name, value }))
+            .sort((a, b) => b.value - a.value);
+        const registrationDistribution = Object.entries(registrationCounts)
+            .map(([name, value]) => ({ name, value }))
+            .sort((a, b) => b.value - a.value);
 
         const getQuarterStats = (startMonth: number, endMonth: number) => {
             const quarterData = monthlyStats.slice(startMonth - 1, endMonth).reduce((acc, curr) => {
@@ -1177,125 +1108,126 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
             monthly: monthlyStats,
             q1: getQuarterStats(1, 3), q2: getQuarterStats(4, 6), q3: getQuarterStats(7, 9), q4: getQuarterStats(10, 12),
             total: getQuarterStats(1, 12),
-            processingDistribution, registrationDistribution
+            processingDistribution, registrationDistribution,
+            year: effectiveSaYear
         };
-    }, [filteredSaReferrals, activeTab]);
+    }, [filteredSaReferrals, activeTab, effectiveSaYear]);
 
 
-    // SuicideReportDashboard component moved outside
+    const regionMonthYears = useMemo(() => extractRegionMonthYears(filteredReferrals), [filteredReferrals]);
+    const [selectedRegionMonthYear, setSelectedRegionMonthYear] = useState<string>('');
+    const effectiveRegionMonthYear = regionMonthYears.includes(selectedRegionMonthYear) ? selectedRegionMonthYear : (regionMonthYears[0] || '');
 
-    // --- 테이블 데이터 생성 ---
+    const regionMonthData = useMemo(
+        () => (activeTab === 'suicide' || activeTab === 'suicideStats' ? emptyRegionMonthTable() : buildRegionMonthTable(filteredReferrals, effectiveRegionMonthYear)),
+        [activeTab, filteredReferrals, effectiveRegionMonthYear],
+    );
 
-    // 지역 / 월별 현황 데이터 (Optimized O(N))
-    const regionMonthData = useMemo(() => {
-        if (activeTab === 'suicide') return { data: [], totalRow: {}, months: [] }; // Short-circuit
-        const regions = Array.from(new Set(filteredReferrals.map(r => r.region || '미상'))) as string[];
-        regions.sort((a, b) => {
-            if (a === '기타' || a === '미상') return 1;
-            if (b === '기타' || b === '미상') return -1;
-            return a.localeCompare(b);
-        });
-        
-        const allMonths = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
-        
-        // Single pass aggregation
-        const counts: Record<string, Record<string, number>> = {};
-        regions.forEach(r => {
-            counts[r] = {};
-            allMonths.forEach(m => { counts[r][m] = 0; });
-        });
+    const regionAgeData = useMemo(
+        () => (activeTab === 'suicide' || activeTab === 'suicideStats' ? emptyRegionAgeTable() : buildRegionAgeTable(filteredReferrals, effectiveRegionMonthYear)),
+        [activeTab, filteredReferrals, effectiveRegionMonthYear],
+    );
 
-        filteredReferrals.forEach(r => {
-            const region = r.region || '미상';
-            const month = r.requestDate ? r.requestDate.substring(5, 7) : null;
-            if (month && counts[region]) {
-                counts[region][month]++;
-            }
-        });
-
-        const data = regions.map(region => {
-            const row: any = { region };
-            let total = 0;
-            allMonths.forEach(month => {
-                const count = counts[region][month] || 0;
-                row[month] = count;
-                total += count;
+    const handleBulkExport = async () => {
+        if (!isAdmin) return;
+        let exportTargetReferrals = filteredReferrals;
+        if (activeTab !== 'suicide' && filteredReferrals.some(isSummaryReferral)) {
+            const fullBase = onEnsureFullReferrals
+                ? await onEnsureFullReferrals()
+                : (await apiClient.getReferrals()).map(normalizeFullReferral);
+            const fullCollapsed = collapseSuspectedDuplicates(deduplicateReferrals(fullBase));
+            exportTargetReferrals = fullCollapsed.filter(r => {
+                if (startDate && r.requestDate < startDate) return false;
+                if (endDate && r.requestDate > endDate) return false;
+                if (activeTab === 'team' && selectedTeam !== '전체') {
+                    return r.team === selectedTeam || (r.team === getSubTeamParent() && r.subTeam === selectedTeam);
+                }
+                if (activeTab === 'nambu') {
+                    return r.team === getSubTeamParent();
+                }
+                return true;
             });
-            row.total = total;
-            return row;
-        });
-
-        const totalRow: any = { region: '월별 총합' };
-        let grandTotal = 0;
-        allMonths.forEach(month => {
-            const sum = data.reduce((acc, curr) => acc + (curr[month] || 0), 0);
-            totalRow[month] = sum;
-            grandTotal += sum;
-        });
-        totalRow.total = grandTotal;
-
-        return { data, totalRow, months: allMonths };
-    }, [filteredReferrals]);
-
-    // 지역 / 연령별 현황 데이터 (Optimized O(N))
-    const regionAgeData = useMemo(() => {
-        if (activeTab === 'suicide') return { data: [], totalRow: {}, ageGroups: [] }; // Short-circuit
-        const regions = Array.from(new Set(filteredReferrals.map(r => r.region || '미상'))) as string[];
-        regions.sort((a, b) => {
-            if (a === '기타' || a === '미상') return 1;
-            if (b === '기타' || b === '미상') return -1;
-            return a.localeCompare(b);
-        });
-        const ageGroups = ['10대', '20대', '30대', '40대', '50대', '60대', '65세 이상', '아동', '미상'];
-
-        // Single pass aggregation
-        const counts: Record<string, Record<string, number>> = {};
-        regions.forEach(r => {
-            counts[r] = {};
-            ageGroups.forEach(g => { counts[r][g] = 0; });
-        });
-
-        filteredReferrals.forEach(r => {
-            const region = r.region || '미상';
-            if (!counts[region]) return;
-
-            let ageGroup = '미상';
-            if (!r.age) ageGroup = '미상';
-            else if (r.age < 10) ageGroup = '아동';
-            else if (r.age >= 65) ageGroup = '65세 이상';
-            else ageGroup = Math.floor(r.age / 10) * 10 + '대';
-
-            if (counts[region][ageGroup] !== undefined) {
-                counts[region][ageGroup]++;
-            }
-        });
-
-        const data = regions.map(region => {
-            const row: any = { region };
-            let total = 0;
-            ageGroups.forEach(group => {
-                const count = counts[region][group] || 0;
-                row[group] = count;
-                total += count;
+        }
+        let exportTargetSaReferrals = filteredSaReferrals;
+        if (activeTab === 'suicide' && filteredSaReferrals.some(isSummarySuicideReferral)) {
+            const fullSa = onEnsureFullSuicideAttempters
+                ? await onEnsureFullSuicideAttempters()
+                : (await apiClient.getSuicideAttempters()).map(normalizeFullSuicideReferral);
+            exportTargetSaReferrals = fullSa.filter(r => {
+                if (startDate && (r.receiptDate || '') < startDate) return false;
+                if (endDate && (r.receiptDate || '') > endDate) return false;
+                return true;
             });
-            row.total = total;
-            return row;
+        }
+        const plan = resolveReportsBulkExport({
+            activeTab,
+            selectedTeam,
+            branchTeam,
+            filteredReferrals: exportTargetReferrals,
+            filteredSaReferrals: exportTargetSaReferrals,
+            anonymizeDestroyedSuicide: getOrgConfig()?.anonymizeDestroyedSuicide === true,
         });
+        if (plan.kind === 'empty') {
+            setExportNotice(plan.message);
+            return;
+        }
+        setExportNotice('');
+        downloadExcel(plan.rows, plan.fileName);
+        try {
+            await apiClient.logActivity(
+                '통계 및 보고서',
+                plan.logAction,
+                plan.logDetail
+            );
+        } catch (err) {
+            console.warn('감사 로그 전송 실패:', err);
+        }
+    };
 
-        const totalRow: any = { region: '연령별 총합' };
-        let grandTotal = 0;
-        ageGroups.forEach(group => {
-            const sum = data.reduce((acc, curr) => acc + (curr[group] || 0), 0);
-            totalRow[group] = sum;
-            grandTotal += sum;
-        });
-        totalRow.total = grandTotal;
-
-        return { data, totalRow, ageGroups };
-    }, [filteredReferrals]);
-
-    // Chart wrappers removed from component body and moved to top level as memoized components
-
+    const printSummary = useMemo(
+        () =>
+            buildReportsPrintSummary({
+                centerName: getOrgName(),
+                activeTab,
+                selectedTeam,
+                branchTeam,
+                startDate,
+                endDate,
+                printedDate: todayKST(),
+                totalReferrals: filteredReferrals.length,
+                closedReferrals: filteredReferrals.filter(r => r.closureStatus === '종결').length,
+                suicideReferralsCount: filteredSaReferrals.length,
+                pathData,
+                teamData,
+                subTeamData,
+                criData,
+                diagnosisData,
+                regionData,
+                ageData,
+                genderData,
+                actionResultData,
+                suicideStats,
+            }),
+        [
+            activeTab,
+            selectedTeam,
+            branchTeam,
+            startDate,
+            endDate,
+            filteredReferrals,
+            filteredSaReferrals,
+            pathData,
+            teamData,
+            subTeamData,
+            criData,
+            diagnosisData,
+            regionData,
+            ageData,
+            genderData,
+            actionResultData,
+            suicideStats,
+        ]
+    );
 
     return (
         <div className="h-full w-full overflow-y-auto bg-[#f1f5f9]/50 p-6 md:p-10 custom-scrollbar lg:max-w-7xl lg:mx-auto">
@@ -1315,27 +1247,42 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                 </div>
 
                 <div className="flex flex-col md:flex-row items-center gap-4 animate-load" style={{ animationDelay: '0.1s' }}>
-                    {/* Period Filter */}
-                    <div className="flex items-center gap-4 bg-white/80 backdrop-blur-xl p-3 px-5 rounded-[2rem] border-2 border-slate-50 shadow-xl shadow-slate-200/50 group transition-all hover:border-indigo-100">
-                        <Calendar size={18} className="text-slate-300 group-hover:text-indigo-500 transition-colors" />
-                        <div className="flex items-center gap-3">
-                            <input
-                                type="date"
-                                value={startDate}
-                                onChange={(e) => setStartDate(e.target.value)}
-                                className="bg-transparent border-none text-sm font-black text-slate-700 outline-none focus:ring-0 cursor-pointer"
-                            />
-                            <span className="text-slate-200 font-black">/</span>
-                            <input
-                                type="date"
-                                value={endDate}
-                                onChange={(e) => setEndDate(e.target.value)}
-                                className="bg-transparent border-none text-sm font-black text-slate-700 outline-none focus:ring-0 cursor-pointer"
-                            />
+                    {activeTab !== 'suicideStats' && (
+                        <div className="flex items-center gap-4 bg-white/80 backdrop-blur-xl p-3 px-5 rounded-[2rem] border-2 border-slate-50 shadow-xl shadow-slate-200/50 group transition-all hover:border-indigo-100">
+                            <Calendar size={18} className="text-slate-300 group-hover:text-indigo-500 transition-colors" />
+                            <div className="flex items-center gap-3">
+                                <input
+                                    type="date"
+                                    value={startDate}
+                                    onChange={(e) => setStartDate(e.target.value)}
+                                    className="bg-transparent border-none text-sm font-black text-slate-700 outline-none focus:ring-0 cursor-pointer"
+                                />
+                                <span className="text-slate-200 font-black">/</span>
+                                <input
+                                    type="date"
+                                    value={endDate}
+                                    onChange={(e) => setEndDate(e.target.value)}
+                                    className="bg-transparent border-none text-sm font-black text-slate-700 outline-none focus:ring-0 cursor-pointer"
+                                />
+                            </div>
                         </div>
-                    </div>
+                    )}
 
                     <div className="flex items-center gap-2">
+                        <button
+                            onClick={() => setShowCaseMeetingReport(true)}
+                            className="flex items-center gap-3 px-6 py-4 bg-blue-900 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-blue-100 hover:bg-blue-800 transition-all hover:-translate-y-1 active:scale-95"
+                        >
+                            <ClipboardList size={20} />
+                            <span>사례회의 결과보고</span>
+                        </button>
+                        <button
+                            onClick={() => setShowPerformanceReport(true)}
+                            className="flex items-center gap-3 px-6 py-4 bg-emerald-600 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-emerald-100 hover:bg-emerald-700 transition-all hover:-translate-y-1 active:scale-95"
+                        >
+                            <ClipboardList size={20} />
+                            <span>실적 보고서</span>
+                        </button>
                         <button
                             onClick={() => window.print()}
                             className="flex items-center gap-3 px-6 py-4 bg-white text-slate-600 rounded-[1.5rem] font-black text-sm border-2 border-slate-50 shadow-lg shadow-slate-100 hover:bg-slate-50 transition-all hover:-translate-y-1 active:scale-95"
@@ -1343,66 +1290,118 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                             <Printer size={20} />
                             <span>인쇄</span>
                         </button>
-                        <button
-                            onClick={() => downloadExcel(filteredReferrals, '전체데이터')}
-                            className="flex items-center gap-3 px-6 py-4 bg-indigo-600 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-indigo-100 hover:bg-indigo-700 transition-all hover:-translate-y-1 active:scale-95"
-                        >
-                            <FileDown size={20} />
-                            <span>엑셀 다운로드</span>
-                        </button>
+                        {isAdmin && activeTab !== 'suicideStats' && (
+                            <button
+                                onClick={handleBulkExport}
+                                className="flex items-center gap-3 px-6 py-4 bg-indigo-600 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-indigo-100 hover:bg-indigo-700 transition-all hover:-translate-y-1 active:scale-95"
+                            >
+                                <FileDown size={20} />
+                                <span>엑셀 다운로드</span>
+                            </button>
+                        )}
                     </div>
                 </div>
             </div>
 
-            {/* Quick Stats Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-[13px] mb-[34px] animate-load no-print" style={{ animationDelay: '0.2s' }}>
-                <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-indigo-100 transition-all duration-500">
-                    <div>
-                        <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">전체 의뢰</p>
-                        <h4 className="text-3xl font-black text-slate-900 tracking-tighter">{filteredReferrals.length}</h4>
+            {exportNotice && (
+                <div
+                    role="alert"
+                    className="mb-8 px-5 py-3.5 bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl flex items-center justify-between gap-3 text-sm font-bold no-print"
+                >
+                    <div className="flex items-center gap-2">
+                        <AlertCircle size={18} className="text-amber-600 shrink-0" />
+                        <span>{exportNotice}</span>
                     </div>
-                    <div className="p-4 bg-indigo-50 rounded-2xl text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white transition-all duration-500">
-                        <Users size={24} />
-                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setExportNotice('')}
+                        aria-label="안내 닫기"
+                        className="p-1 rounded-lg text-amber-600 hover:bg-amber-100 transition-colors"
+                    >
+                        <X size={16} />
+                    </button>
                 </div>
-                <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-rose-100 transition-all duration-500">
-                    <div>
-                        <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">자살 시도자</p>
-                        <h4 className="text-3xl font-black text-slate-900 tracking-tighter">{filteredSaReferrals.length}</h4>
-                    </div>
-                    <div className="p-4 bg-rose-50 rounded-2xl text-rose-600 group-hover:bg-rose-600 group-hover:text-white transition-all duration-500">
-                        <TrendingUp size={24} />
-                    </div>
-                </div>
-                <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-emerald-100 transition-all duration-500">
-                    <div>
-                        <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">종결율</p>
-                        <h4 className="text-3xl font-black text-slate-900 tracking-tighter">
-                            {filteredReferrals.length > 0 ? Math.round((filteredReferrals.filter(r => r.closureStatus === '종결').length / filteredReferrals.length) * 100) : 0}%
-                        </h4>
-                    </div>
-                    <div className="p-4 bg-emerald-50 rounded-2xl text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white transition-all duration-500">
-                        <div className="font-black">OK</div>
-                    </div>
-                </div>
-            </div>
+            )}
 
-            <SegmentSummaryPanel
-                referralSummary={referralSegmentSummary}
-                suicideSummary={suicideSegmentSummary}
-                hasUsersMap={!!users && users.length > 0}
-            />
+            {showCaseMeetingReport && (
+                <CaseMeetingReportView
+                    referrals={collapsedReferrals}
+                    suicideAttempters={suicideAttempterReferrals}
+                    users={users}
+                    onClose={() => setShowCaseMeetingReport(false)}
+                />
+            )}
+            {showPerformanceReport && (
+                <PerformanceReportView
+                    referrals={hydratedPerformanceReferrals}
+                    suicideAttempters={suicideAttempterReferrals}
+                    isLoadingDetails={isLoadingPerformanceDetails}
+                    onClose={() => setShowPerformanceReport(false)}
+                />
+            )}
+            {!showCaseMeetingReport && !showPerformanceReport && typeof document !== 'undefined' && createPortal(
+                <div className="print-only">
+                    <ReportsPrintSummary summary={printSummary} />
+                </div>,
+                document.body
+            )}
 
-            {/* Navigation Tabs */}
-            <div className="flex items-center gap-2 bg-slate-200/50 backdrop-blur-md p-1.5 rounded-[2rem] border-2 border-white/50 w-fit mb-[34px] animate-load no-print" style={{ animationDelay: '0.3s' }}>
+            {activeTab !== 'suicideStats' && (
+                <>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-[13px] mb-[34px] animate-load no-print" style={{ animationDelay: '0.2s' }}>
+                        <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-indigo-100 transition-all duration-500">
+                            <div>
+                                <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">전체 의뢰</p>
+                                <h4 className="text-3xl font-black text-slate-900 tracking-tighter">{filteredReferrals.length}</h4>
+                            </div>
+                            <div className="p-4 bg-indigo-50 rounded-2xl text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white transition-all duration-500">
+                                <Users size={24} />
+                            </div>
+                        </div>
+                        <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-rose-100 transition-all duration-500">
+                            <div>
+                                <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">자살 시도자</p>
+                                <h4 className="text-3xl font-black text-slate-900 tracking-tighter">{filteredSaReferrals.length}</h4>
+                            </div>
+                            <div className="p-4 bg-rose-50 rounded-2xl text-rose-600 group-hover:bg-rose-600 group-hover:text-white transition-all duration-500">
+                                <TrendingUp size={24} />
+                            </div>
+                        </div>
+                        <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-emerald-100 transition-all duration-500">
+                            <div>
+                                <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">종결율</p>
+                                <h4 className="text-3xl font-black text-slate-900 tracking-tighter">
+                                    {filteredReferrals.length > 0 ? Math.round((filteredReferrals.filter(r => r.closureStatus === '종결').length / filteredReferrals.length) * 100) : 0}%
+                                </h4>
+                            </div>
+                            <div className="p-4 bg-emerald-50 rounded-2xl text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white transition-all duration-500">
+                                <div className="font-black">OK</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    {branchTeam && (
+                        <SegmentSummaryPanel
+                            referralSummary={referralSegmentSummary}
+                            suicideSummary={suicideSegmentSummary}
+                            hasUsersMap={!!users && users.length > 0}
+                            branch={branchWordOf(branchTeam)}
+                        />
+                    )}
+                </>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 bg-slate-200/50 backdrop-blur-md p-1.5 rounded-[2rem] border-2 border-white/50 w-fit mb-[34px] animate-load no-print" style={{ animationDelay: '0.3s' }}>
                 {[
                     { id: 'all', label: '일반 의뢰', icon: '📊' },
                     { id: 'suicide', label: '자살시도자', icon: '🚨' },
+                    { id: 'suicideStats', label: '자살 통계', icon: '📈' },
                     ...(getSubTeamParent() ? [{ id: 'nambu', label: getSubTeamParent(), icon: '📍' }] : []),
                     { id: 'team', label: '팀별 분석', icon: '👥' }
                 ].map((tab) => (
                     <button
                         key={tab.id}
+                        data-testid={`reports-tab-${tab.id}`}
                         onClick={() => setActiveTab(tab.id as TabType)}
                         className={`flex items-center gap-3 px-8 py-3 rounded-2xl text-sm font-black transition-all duration-300 ${activeTab === tab.id
                             ? 'bg-white text-indigo-700 shadow-xl shadow-indigo-100/50'
@@ -1432,7 +1431,30 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
 
             {/* Content Area */}
             <div className="animate-load" style={{ animationDelay: '0.4s' }}>
-                {activeTab === 'suicide' ? (
+                {activeTab === 'suicide' && saYearOptions.length > 0 && (
+                    <div className="flex items-center gap-3 mb-4 print:hidden">
+                        <label htmlFor="sa-stats-year" className="text-xs font-black text-slate-500">통계 기준 연도</label>
+                        <select
+                            id="sa-stats-year"
+                            value={effectiveSaYear}
+                            onChange={(e) => setSelectedSaStatsYear(e.target.value)}
+                            className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:border-indigo-500"
+                        >
+                            {saYearOptions.map(y => <option key={y} value={y}>{y}년</option>)}
+                        </select>
+                        {saYearOptions.length > 1 && (
+                            <span className="text-[11px] font-bold text-slate-400">월별·분기 통계는 선택한 한 해만 집계합니다.</span>
+                        )}
+                    </div>
+                )}
+                {activeTab === 'suicideStats' ? (
+                    <SuicideStatsView
+                        referrals={collapsedReferrals}
+                        suicideAttempterReferrals={suicideAttempterReferrals}
+                        users={users}
+                        anonymizeDestroyed={getOrgConfig()?.anonymizeDestroyedSuicide === true}
+                    />
+                ) : activeTab === 'suicide' ? (
                     <SuicideReportDashboard 
                         stats={suicideStats} 
                         filteredSaReferrals={filteredSaReferrals}
@@ -1442,18 +1464,122 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                     />
                 ) : (
                     <div className="space-y-[34px] pb-20">
-                        {/* Interactive Chart Grid */}
-                        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-[13px]">
+                        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-6 gap-[13px] items-stretch">
                             {activeTab === 'nambu' && (
-                                <ReportPieChart title={`${getSubTeamParent()} 세부 분류 현황`} data={filteredReferrals} dataKey="subTeam" type="pie" downloadImage={downloadImage} downloadExcel={downloadExcel} />
+                                <ReportPieChart
+                                    title={`${getSubTeamParent()} 세부 분류 현황`}
+                                    subtitle="분소 세부팀별 배정 건수 및 비중"
+                                    data={subTeamData}
+                                    downloadImage={downloadImage}
+                                    downloadExcel={downloadExcel}
+                                    className="xl:col-span-2"
+                                />
                             )}
-                            <ReportPieChart title="의뢰 사유/경로 분석" data={pathData} colorIndexOffset={0} downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                            <ReportPieChart title="진단명 분포 (전문가용)" data={diagnosisData} downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                            <ReportPieChart title="위기 등급 현황" data={criData} colorIndexOffset={2} downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                            <ReportPieChart title="팀별 의뢰 점유율" data={teamData} colorIndexOffset={4} downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                            <ReportBarChart title="연령대별 분포" data={ageData} color="#10b981" downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                            <ReportPieChart title="성별 분포" data={genderData} colorIndexOffset={8} downloadImage={downloadImage} downloadExcel={downloadExcel} />
-                            <ReportBarChart title="조치결과 분석" data={actionResultData} color="#f59e0b" downloadImage={downloadImage} downloadExcel={downloadExcel} />
+                            <ReportPieChart
+                                title="의뢰 사유/경로 분석"
+                                subtitle="유입 경로별 의뢰 건수 및 비중"
+                                data={pathData}
+                                colorIndexOffset={0}
+                                downloadImage={downloadImage}
+                                downloadExcel={downloadExcel}
+                                className="xl:col-span-2"
+                            />
+                            <ReportPieChart
+                                title="진단명 분포 (전문가용)"
+                                subtitle="표준 진단 분류별 분포 현황"
+                                data={diagnosisData}
+                                downloadImage={downloadImage}
+                                downloadExcel={downloadExcel}
+                                className="xl:col-span-2"
+                            />
+                            <ReportPieChart
+                                title="팀별 의뢰 점유율"
+                                subtitle="담당 팀별 의뢰 배정 현황"
+                                data={teamData}
+                                colorIndexOffset={4}
+                                downloadImage={downloadImage}
+                                downloadExcel={downloadExcel}
+                                className="xl:col-span-2"
+                            />
+                            {activeTab === 'nambu' ? (
+                                <>
+                                    <ReportPieChart
+                                        title="위기 등급 현황"
+                                        subtitle="위험도(CRI) 등급별 의뢰 분포"
+                                        data={criData}
+                                        colorIndexOffset={2}
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-2"
+                                    />
+                                    <ReportPieChart
+                                        title="성별 분포"
+                                        subtitle="성별 의뢰 건수 및 비율"
+                                        data={genderData}
+                                        colorIndexOffset={8}
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-2"
+                                    />
+                                    <ReportBarChart
+                                        title="연령대별 분포"
+                                        subtitle="연령 구간별 의뢰 건수 및 비중"
+                                        data={ageData}
+                                        color={AGE_BAR_CHART_COLOR}
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-3"
+                                    />
+                                    <ReportBarChart
+                                        title="조치결과 분석"
+                                        subtitle="초기·지속 개입 조치결과 분포"
+                                        data={actionResultData}
+                                        color="#f59e0b"
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-3"
+                                    />
+                                </>
+                            ) : (
+                                <>
+                                    <ReportBarChart
+                                        title="연령대별 분포"
+                                        subtitle="연령 구간별 의뢰 건수 및 비중"
+                                        data={ageData}
+                                        color={AGE_BAR_CHART_COLOR}
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-3"
+                                    />
+                                    <ReportPieChart
+                                        title="성별 분포"
+                                        subtitle="성별 의뢰 건수 및 비율"
+                                        data={genderData}
+                                        colorIndexOffset={8}
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-3"
+                                    />
+                                    <ReportPieChart
+                                        title="위기 등급 현황"
+                                        subtitle="위험도(CRI) 등급별 의뢰 분포"
+                                        data={criData}
+                                        colorIndexOffset={2}
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-3"
+                                    />
+                                    <ReportBarChart
+                                        title="조치결과 분석"
+                                        subtitle="초기·지속 개입 조치결과 분포"
+                                        data={actionResultData}
+                                        color="#f59e0b"
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="lg:col-span-2 xl:col-span-3"
+                                    />
+                                </>
+                            )}
                         </div>
 
 
@@ -1503,9 +1629,38 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                             </div>
 
                             <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm overflow-hidden">
-                                <h3 className="text-2xl font-black text-slate-900 mb-10 tracking-tight">지역 / 월별 추이 분석</h3>
+                                <div className="flex items-center justify-between gap-4 mb-10">
+                                    <h3 className="text-2xl font-black text-slate-900 tracking-tight">지역 / 월별 추이 분석</h3>
+                                    <div className="flex items-center gap-2">
+                                        {regionMonthYears.length > 0 && (
+                                            <select
+                                                value={effectiveRegionMonthYear}
+                                                onChange={(e) => setSelectedRegionMonthYear(e.target.value)}
+                                                className="px-3 py-2 text-sm font-bold border border-slate-200 rounded-xl bg-white"
+                                                aria-label="지역/월별 표 기준 연도"
+                                            >
+                                                {regionMonthYears.map(y => <option key={y} value={y}>{y}년</option>)}
+                                            </select>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                downloadTableAsExcel(
+                                                    'region-month-table',
+                                                    buildRegionMonthExcelFileName(effectiveRegionMonthYear, todayKST().slice(0, 4)),
+                                                    regionMonthData.data.length > 0 && regionMonthData.totalRow.total > 0,
+                                                )
+                                            }
+                                            aria-label="지역 / 월별 추이 분석 엑셀 다운로드"
+                                            title="엑셀 다운로드"
+                                            className="text-xs text-slate-400 hover:text-slate-600"
+                                        >
+                                            📥
+                                        </button>
+                                    </div>
+                                </div>
                                 <div className="overflow-x-auto">
-                                    <table className="w-full text-[11px] border-collapse">
+                                    <table id="region-month-table" className="w-full text-[11px] border-collapse">
                                         <thead>
                                             <tr className="bg-indigo-900 text-white font-black tracking-tighter">
                                                 <th className="px-4 py-5 text-left first:rounded-tl-2xl">지역 구분</th>
@@ -1514,8 +1669,8 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
-                                            {regionMonthData.data.map((row: any, i) => (
-                                                <tr key={i} className="hover:bg-indigo-50/30 transition-colors">
+                                            {regionMonthData.data.map((row) => (
+                                                <tr key={row.region} className="hover:bg-indigo-50/30 transition-colors">
                                                     <td className="px-4 py-5 font-black text-slate-700">{row.region}</td>
                                                     {regionMonthData.months.map(m => (
                                                         <td key={m} className={`px-2 py-5 text-center ${row[m] > 5 ? 'font-black text-indigo-600' : 'text-slate-400'}`}>
@@ -1540,14 +1695,37 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                             </div>
                         </div>
 
-                        {/* 지역 / 연령별 현황 테이블 */}
                         <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-200">
-                            <h3 className="text-lg font-bold text-slate-700 mb-4">지역 / 연령별 현황</h3>
+                            <div className="flex justify-between items-center mb-4">
+                                <h3 className="text-lg font-bold text-slate-700">지역 / 연령별 현황</h3>
+                                <div className="flex gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            downloadTableAsExcel(
+                                                'region-age-table',
+                                                buildRegionAgeExcelFileName({
+                                                    startDate,
+                                                    endDate,
+                                                    referrals: filteredReferrals,
+                                                    fallbackYear: todayKST().slice(0, 4),
+                                                }),
+                                                regionAgeData.data.length > 0 && regionAgeData.totalRow.total > 0,
+                                            )
+                                        }
+                                        aria-label="지역 / 연령별 현황 엑셀 다운로드"
+                                        title="엑셀 다운로드"
+                                        className="text-xs text-slate-400 hover:text-slate-600"
+                                    >
+                                        📥
+                                    </button>
+                                </div>
+                            </div>
                             <div className="overflow-x-auto pb-2 -mx-4 px-4 md:mx-0 md:px-0">
                                 <div className="md:hidden text-right text-xs text-slate-400 mb-1 flex items-center justify-end gap-1">
                                     <span>👉 옆으로 스크롤하여 확인</span>
                                 </div>
-                                <table className="w-full text-xs text-center text-slate-500 border-collapse">
+                                <table id="region-age-table" className="w-full text-xs text-center text-slate-500 border-collapse">
                                     <thead className="text-xs text-slate-700 uppercase bg-slate-100">
                                         <tr>
                                             <th className="px-3 py-2 border border-slate-200 text-center">지역 / 구분</th>
@@ -1558,7 +1736,7 @@ export default function ReportsPage({ referrals, suicideAttempterReferrals, sort
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {regionAgeData.data.map((row: any) => (
+                                        {regionAgeData.data.map((row) => (
                                             <tr key={row.region} className="bg-white hover:bg-slate-50">
                                                 <td className="px-3 py-2 border border-slate-200 font-medium text-slate-900 text-center">{row.region}</td>
                                                 {regionAgeData.ageGroups.map(age => (

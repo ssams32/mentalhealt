@@ -1,6 +1,18 @@
-import { User, Log, Referral, SuicideAttempterReferral, ToDo, CalendarEvent, Note, ActivityLog, WebsiteReferralSummary,
-    ExternalApiConfig, ExternalApiStatus, ExternalApiHistoryItem, ExternalApiTestResult, ExternalApiSyncJob
+import { User, Log, Referral, SuicideAttempterReferral, Note, ActivityLog, ActivityEntry, ActivityFilters, WebsiteReferralSummary,
+    ExternalApiConfig, ExternalApiStatus, ExternalApiHistoryItem, ExternalApiTestResult, ExternalApiSyncJob, MailIntakeStatus, MailProviderId, MailProviderStatus,
+    IntakeAssignmentInfo, IntakeAssignmentSettings, CaseMeetingOverview, CaseMeetingReportInput,
+    ManualUpdateStatus, ManualUpdateTriggerResult
 } from '../types';
+import {
+    classifyIncomingReferral,
+    normalizeFullReferral,
+    normalizeFullSuicideReferral,
+    prepareReferralForUpdate,
+    prepareSuicideReferralForUpdate,
+    ReferralCompositeIndex,
+    ReferralMatchKind,
+    shouldDisplayUnnamedMailReferral,
+} from '../utils/clientIdentity';
 
 import {
     IspAchievementYearlyResponse,
@@ -24,6 +36,59 @@ export function notifySessionExpired() {
     }
 }
 
+export const ANALYSIS_CURRENT_TIMEOUT_MS = 120_000;
+export const ANALYSIS_UPLOAD_CHUNK_CHARS = 250_000;
+export const ANALYSIS_SAVE_RETRY_DELAYS_MS = [800, 1600] as const;
+
+export function splitUtf16SafeChunks(input: string, maxChars: number): string[] {
+    const safeMax = Math.max(2, Math.floor(maxChars));
+    if (input.length <= safeMax) return [input];
+    const chunks: string[] = [];
+    let start = 0;
+    while (start < input.length) {
+        let end = Math.min(start + safeMax, input.length);
+        if (end < input.length && end > start + 1) {
+            const lastCode = input.charCodeAt(end - 1);
+            if (lastCode >= 0xD800 && lastCode <= 0xDBFF) {
+                end -= 1;
+            }
+        }
+        chunks.push(input.slice(start, end));
+        start = end;
+    }
+    return chunks;
+}
+
+function isRetryableAnalysisSaveError(error: any): boolean {
+    if (!error) return false;
+    const status = error.status;
+    if (
+        status === 400 ||
+        status === 401 ||
+        status === 403 ||
+        status === 404 ||
+        status === 409 ||
+        status === 413 ||
+        status === 422
+    ) {
+        return false;
+    }
+    if (error.code === 'REQUEST_TIMEOUT' || error.name === 'TimeoutError') {
+        return true;
+    }
+    if (status === undefined) {
+        return true;
+    }
+    return status === 408 || status === 429 || status >= 500;
+}
+
+export interface ReferralNoteMetaEntry {
+    referralId?: string;
+    refNo?: string;
+    clientId?: string;
+    notes: Array<{ createdAt: string; author: string }>;
+}
+
 export function resetSessionExpiredGuard() {
     isSessionExpiredNotified = false;
 }
@@ -34,9 +99,26 @@ export function resetSessionExpiredGuard() {
  * 408 타임아웃 방지를 위한 지수 백오프 재시도 로직과 중앙집중형 에러 핸들링을 포함합니다.
  */
 class ApiClient {
-    private baseUrl = import.meta.env.VITE_API_BASE_URL || '/api';
+    private baseUrl = (import.meta as any)?.env?.VITE_API_BASE_URL || '/api';
     private loadingListeners: ((isLoading: boolean) => void)[] = [];
     private activeRequests = 0;
+    private resourceVersions: Record<string, number> = {};
+    private inflightGetRequests = new Map<string, Promise<any>>();
+
+    private resolveVersionedStoreKey(url: string): string | null {
+        const cleanPath = url.split('?')[0];
+        if (cleanPath === '/budget/plans' || cleanPath.startsWith('/budget/plans/')) return '/budget/plans';
+        if (cleanPath === '/budget/transactions' && !cleanPath.endsWith('/years')) return '/budget/transactions';
+        if (cleanPath.startsWith('/budget/transactions/') && cleanPath !== '/budget/transactions/years') return '/budget/transactions';
+        if (cleanPath === '/budget/metadata') return '/budget/metadata';
+        if (cleanPath === '/budget/item-mappings') return '/budget/item-mappings';
+        if (cleanPath === '/pcassets' || cleanPath.startsWith('/pcassets/')) return '/pcassets';
+        return null;
+    }
+
+    getTrackedResourceVersion(resourceKey: string): number | undefined {
+        return this.resourceVersions[resourceKey];
+    }
 
 
     addLoadingListener(listener: (isLoading: boolean) => void) {
@@ -71,49 +153,109 @@ class ApiClient {
         return headers;
     }
 
-    /**
-     * 중앙집중형 요청 처리 함수
-     * @param timeoutMs fetch 타임아웃 (기본 30000ms). 장시간 폴링 대상이 아닌
-     *                  요청에서만 상향 조정할 것.
-     */
+    private isHeavyFullCollectionGet(url: string, method: string): boolean {
+        if (method !== 'GET') return false;
+        const [cleanPath, rawQuery = ''] = url.split('?');
+        const params = new URLSearchParams(rawQuery);
+        const view = params.get('view');
+        if (cleanPath === '/referrals') {
+            return view !== 'summary' && view !== 'notes-meta';
+        }
+        if (cleanPath === '/suicideattempters' || cleanPath === '/unregistered') {
+            return view !== 'summary';
+        }
+        if (cleanPath === '/analysis/current') {
+            return view !== 'case-meeting';
+        }
+        return false;
+    }
+
     private async request<T>(url: string, options: RequestInit = {}, retryCount = 0, timeoutMs: number = 30000): Promise<T> {
+        const method = (options.method || 'GET').toUpperCase();
+        const canDedupGet = method === 'GET' && !options.signal && retryCount === 0;
+        if (canDedupGet) {
+            const auth = this.getAuthHeaders();
+            const authKey = `${auth['x-user-id'] || ''}:${auth['x-user-role'] || ''}:${auth['x-user-team'] || ''}`;
+            const dedupKey = `${authKey}::${this.baseUrl}${url}`;
+            const existing = this.inflightGetRequests.get(dedupKey);
+            if (existing) {
+                return existing as Promise<T>;
+            }
+            const pending = this.executeRequest<T>(url, options, retryCount, timeoutMs);
+            this.inflightGetRequests.set(dedupKey, pending);
+            pending.finally(() => {
+                if (this.inflightGetRequests.get(dedupKey) === pending) {
+                    this.inflightGetRequests.delete(dedupKey);
+                }
+            }).catch(() => {});
+            return pending;
+        }
+        return this.executeRequest<T>(url, options, retryCount, timeoutMs);
+    }
+
+    private async executeRequest<T>(url: string, options: RequestInit = {}, retryCount = 0, timeoutMs: number = 30000): Promise<T> {
         if (this.activeRequests === 0) this.notifyLoading(true);
         this.activeRequests++;
 
         let response: Response | null = null;
         const fullUrl = `${this.baseUrl}${url}`;
+        const method = (options.method || 'GET').toUpperCase();
+        let timedOutByClient = false;
 
         try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), timeoutMs); // 기본 30s 타임아웃
+            const timeoutId = setTimeout(() => {
+                timedOutByClient = true;
+                controller.abort();
+            }, timeoutMs);
+            const callerSignal = options.signal;
+            const onCallerAbort = () => controller.abort();
+            if (callerSignal) {
+                if (callerSignal.aborted) controller.abort();
+                else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+            }
 
-            response = await fetch(fullUrl, {
-                credentials: 'include',
-                ...options,
-                headers: {
-                    'Content-Type': 'application/json',
-                    ...this.getAuthHeaders(),
-                    ...options.headers,
-                },
-                signal: controller.signal
-            });
+            try {
+                response = await fetch(fullUrl, {
+                    credentials: 'include',
+                    ...options,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...this.getAuthHeaders(),
+                        ...options.headers,
+                    },
+                    signal: controller.signal
+                });
+            } catch (fetchErr: any) {
+                if (timedOutByClient && !callerSignal?.aborted) {
+                    const timeoutErr = new Error('요청 시간이 초과되었습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.') as any;
+                    timeoutErr.name = 'TimeoutError';
+                    timeoutErr.code = 'REQUEST_TIMEOUT';
+                    throw timeoutErr;
+                }
+                throw fetchErr;
+            } finally {
+                clearTimeout(timeoutId);
+                if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
+            }
 
-            clearTimeout(timeoutId);
-
-            // 408 Request Timeout 처리:
-            // GET 요청이거나 Idempotency-Key 헤더가 명시된 경우에만 안전하게 재시도 (최대 3회)
-            const isIdempotent = !options.method || options.method === 'GET' || (options.headers && (options.headers as any)['Idempotency-Key']);
-            if (response.status === 408 && isIdempotent && retryCount < 3) {
-                console.warn(`[API] 408 Timeout detected on idempotent request. Retrying... (${retryCount + 1}/3)`);
+            const isIdempotent = method === 'GET' || Boolean(options.headers && (options.headers as any)['Idempotency-Key']);
+            const maxRetries = this.isHeavyFullCollectionGet(url, method) ? 0 : 3;
+            if (response.status === 408 && isIdempotent && retryCount < maxRetries) {
+                console.warn(`[API] 408 Timeout detected on idempotent request. Retrying... (${retryCount + 1}/${maxRetries})`);
                 this.activeRequests--;
                 const delay = Math.pow(2, retryCount) * 1000 + Math.floor(Math.random() * 200);
                 await this.wait(delay);
-                return this.request<T>(url, options, retryCount + 1, timeoutMs);
+                return this.executeRequest<T>(url, options, retryCount + 1, timeoutMs);
             }
 
             if (!response.ok) {
                 if (response.status === 401) {
-                    const isAuthBypassUrl = url === '/auth/login' || url === '/auth/logout' || url === '/auth/me';
+                    const isAuthBypassUrl =
+                        url === '/auth/login' ||
+                        url === '/auth/logout' ||
+                        url === '/auth/me' ||
+                        url.startsWith('/suicide-share/public/');
                     if (!isAuthBypassUrl) {
                         notifySessionExpired();
                     }
@@ -139,11 +281,29 @@ class ApiClient {
                 err.status = response.status;
                 err.code = structuredError?.code || errorBody?.code;
                 err.serverItem = structuredError?.serverItem || errorBody?.serverItem;
+                err.latestRecord = structuredError?.latestRecord || errorBody?.latestRecord;
                 err.currentVersion = structuredError?.currentVersion || errorBody?.currentVersion;
+                err.remainingAttempts = errorBody?.remainingAttempts;
+                err.retryAfterSeconds = errorBody?.retryAfterSeconds;
                 throw err;
             }
 
+            const headerVersion = response.headers?.get?.('x-resource-version');
+            const storeKey = this.resolveVersionedStoreKey(url);
+            if (storeKey && headerVersion !== null && headerVersion !== undefined && headerVersion !== '') {
+                const parsedHeaderVer = Number(headerVersion);
+                if (Number.isFinite(parsedHeaderVer) && parsedHeaderVer > 0) {
+                    this.resourceVersions[storeKey] = parsedHeaderVer;
+                }
+            }
+
             const data = await response.json();
+            if (storeKey && data && typeof data === 'object' && !Array.isArray(data)) {
+                const nextVer = Number((data as any).storeVersion ?? (data as any).version);
+                if (Number.isFinite(nextVer) && nextVer > 0) {
+                    this.resourceVersions[storeKey] = nextVer;
+                }
+            }
             return data as T;
 
         } catch (error: any) {
@@ -201,6 +361,12 @@ class ApiClient {
             body: JSON.stringify({ granted })
         });
     }
+    async patchUserAssignedBusinesses(userId: string, assignedBusinesses: string[]): Promise<{ success: boolean; user: User }> {
+        return this.request<{ success: boolean; user: User }>(`/users/${encodeURIComponent(userId)}/assigned-businesses`, {
+            method: 'PATCH',
+            body: JSON.stringify({ assignedBusinesses })
+        });
+    }
 
     // Referrals
     async getReferrals(params?: { team?: string; closureStatus?: string; registrationStatus?: string; view?: string }): Promise<Referral[]> {
@@ -214,7 +380,12 @@ class ApiClient {
             const qs = searchParams.toString();
             if (qs) query = `?${qs}`;
         }
-        return this.request<Referral[]>(`/referrals${query}`);
+        const isLightweightView = params?.view === 'summary' || params?.view === 'notes-meta';
+        return this.request<Referral[]>(`/referrals${query}`, {}, 0, isLightweightView ? 30000 : ANALYSIS_CURRENT_TIMEOUT_MS);
+    }
+
+    async getReferralNotesMeta(): Promise<ReferralNoteMetaEntry[]> {
+        return this.request<ReferralNoteMetaEntry[]>('/referrals?view=notes-meta');
     }
 
     async createReferral(referral: Partial<Referral>, idempotencyKey?: string): Promise<{ success: boolean; data: Referral }> {
@@ -229,18 +400,40 @@ class ApiClient {
         });
     }
 
+    async deletePendingReferral(id: string): Promise<any> {
+        return this.request(`/pending-referrals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    }
+
+    async getDismissedPendingReferrals(): Promise<any[]> {
+        return this.request<any[]>('/pending-referrals/dismissed');
+    }
+
+    async restorePendingReferral(id: string): Promise<{ success: boolean; item: any }> {
+        return this.request(`/pending-referrals/${encodeURIComponent(id)}/restore`, { method: 'POST' });
+    }
+
+    async getReferral(id: string): Promise<Referral> {
+        const record = await this.request<Referral>(`/referrals/${encodeURIComponent(id)}`);
+        return normalizeFullReferral(record);
+    }
+
     async updateReferral(referral: Partial<Referral>, idempotencyKey?: string): Promise<{ success: boolean; data: Referral }> {
-        const targetId = referral.referralId || referral.refNo || referral.clientId;
+        const sanitizedPayload = prepareReferralForUpdate(referral);
+        const targetId = sanitizedPayload.referralId || sanitizedPayload.refNo || sanitizedPayload.clientId;
         const url = targetId ? `/referrals/${encodeURIComponent(targetId)}` : '/referrals';
         const headers: Record<string, string> = {};
         if (idempotencyKey) {
             headers['Idempotency-Key'] = idempotencyKey;
         }
-        return this.request<{ success: boolean; data: Referral }>(url, {
+        const res = await this.request<{ success: boolean; data: Referral }>(url, {
             method: 'PUT',
             headers,
-            body: JSON.stringify(referral)
+            body: JSON.stringify(sanitizedPayload)
         });
+        if (res && res.data) {
+            return { ...res, data: normalizeFullReferral(res.data) };
+        }
+        return res;
     }
 
     async deleteReferral(id: string): Promise<any> {
@@ -263,19 +456,41 @@ class ApiClient {
         });
     }
 
-    // Unregistered (Monitoring)
-    async getUnregistered(): Promise<Referral[]> { return this.request<Referral[]>('/unregistered'); }
-    async createUnregistered(data: Referral): Promise<any> { return this.request('/unregistered', { method: 'POST', body: JSON.stringify(data) }); }
-    async updateUnregistered(data: Referral): Promise<any> { return this.request('/unregistered', { method: 'PUT', body: JSON.stringify(data) }); }
+    async getUnregistered(params?: { view?: 'summary' | 'full' }): Promise<Referral[]> {
+        const isSummary = params?.view === 'summary';
+        const query = isSummary ? '?view=summary' : '';
+        return this.request<Referral[]>(`/unregistered${query}`, {}, 0, isSummary ? 30000 : ANALYSIS_CURRENT_TIMEOUT_MS);
+    }
+    async createUnregistered(data: Referral): Promise<{ success: boolean; data?: Referral; record?: Referral }> { return this.request('/unregistered', { method: 'POST', body: JSON.stringify(data) }); }
+    async updateUnregistered(data: Referral): Promise<{ success: boolean; data?: Referral; record?: Referral }> {
+        const sanitized = prepareReferralForUpdate(data);
+        return this.request('/unregistered', { method: 'PUT', body: JSON.stringify(sanitized) });
+    }
+    async patchUnregistered(id: string, patch: Partial<Referral>): Promise<{ success: boolean; data?: Referral; record?: Referral }> {
+        const sanitized = prepareReferralForUpdate(patch as Referral);
+        return this.request(`/unregistered/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(sanitized) });
+    }
     async deleteUnregistered(id: string): Promise<any> { return this.request(`/unregistered/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
 
-    // Pending Referrals (Website)
     async getPendingReferrals(): Promise<any[]> {
         const rawData = await this.request<any[]>('/pending-referrals');
         return (rawData || []).map(item => ({
             ...item,
             id: item.id || item.externalIdx || `pend_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-            name: item.name || item.SameName || item.requesterName || '이름 미입력',
+            name: item.source === 'mail' ? (item.name || '') : (item.name || item.SameName || item.requesterName || '이름 미입력'),
+            phone: item.phone || item.agencyPhone || item.phoneNumber || '',
+            age: item.age || '',
+            gender: item.gender || '미상',
+            createdAt: item.createdAt || new Date().toISOString()
+        }));
+    }
+
+    async getPendingSuicideMailCandidates(): Promise<any[]> {
+        const rawData = await this.request<any[]>('/pending-referrals/suicide-candidates');
+        return (rawData || []).map(item => ({
+            ...item,
+            id: item.id || item.externalIdx || `pend_sa_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+            name: item.name || '',
             phone: item.phone || item.agencyPhone || item.phoneNumber || '',
             age: item.age || '',
             gender: item.gender || '미상',
@@ -302,14 +517,73 @@ class ApiClient {
     }
 
     // Budget
-    async getBudgetHierarchy(): Promise<any[]> { return this.request<any[]>('/budget/hierarchy'); }
-    async saveBudgetHierarchy(hierarchy: any[]): Promise<any> { return this.request('/budget/hierarchy', { method: 'POST', body: JSON.stringify(hierarchy) }); }
+    async getBudgetHierarchy(year: number): Promise<{ year: number; tree: any[]; sourceYear: number }> { return this.request(`/budget/hierarchy?year=${year}`); }
+    async saveBudgetHierarchy(hierarchy: any[], year: number): Promise<any> { return this.request(`/budget/hierarchy?year=${year}`, { method: 'POST', body: JSON.stringify(hierarchy) }); }
     async getBudgetPlans(): Promise<Record<string, any>> { return this.request<Record<string, any>>('/budget/plans'); }
-    async saveBudgetPlans(plans: Record<string, any>): Promise<any> { return this.request('/budget/plans', { method: 'POST', body: JSON.stringify(plans) }); }
-    async getBudgetTransactions(): Promise<any[]> { return this.request<any[]>('/budget/transactions'); }
-    async saveBudgetTransactions(transactions: any[]): Promise<any> { return this.request('/budget/transactions', { method: 'POST', body: JSON.stringify(transactions) }); }
+    async saveBudgetPlans(plans: Record<string, any>, expectedVersion?: number): Promise<any> {
+        const headers: Record<string, string> = {};
+        const resolvedVersion = expectedVersion ?? this.resourceVersions['/budget/plans'];
+        if (resolvedVersion !== undefined) headers['X-Expected-Version'] = String(resolvedVersion);
+        return this.request('/budget/plans', { method: 'POST', headers, body: JSON.stringify(plans) });
+    }
+    async patchBudgetPlan(key: string, plan: Record<string, any>, expectedVersion?: number): Promise<{ success: boolean; key: string; plan: any }> {
+        const body = expectedVersion !== undefined && plan.version === undefined ? { ...plan, version: expectedVersion } : plan;
+        return this.request(`/budget/plans/${encodeURIComponent(key)}`, { method: 'PATCH', body: JSON.stringify(body) });
+    }
+    async getBudgetTransactions(
+        year?: number,
+        options?: { docType?: 'proposal' | 'resolution'; fallbackDocType?: 'proposal' | 'resolution' }
+    ): Promise<any[]> {
+        const params = new URLSearchParams();
+        if (year !== undefined) params.set('year', String(year));
+        if (options?.docType) params.set('docType', options.docType);
+        if (options?.fallbackDocType) params.set('fallbackDocType', options.fallbackDocType);
+        const query = params.toString();
+        return this.request<any[]>(`/budget/transactions${query ? `?${query}` : ''}`);
+    }
+    async getBudgetTransactionYears(): Promise<{ years: number[]; countsByYear?: Record<string, number> }> {
+        return this.request<{ years: number[]; countsByYear?: Record<string, number> }>('/budget/transactions/years');
+    }
+    async createBudgetTransaction(transaction: Record<string, any>): Promise<{ success: boolean; data: any }> {
+        return this.request('/budget/transactions/item', {
+            method: 'POST',
+            body: JSON.stringify(transaction),
+        });
+    }
+    async saveBudgetTransactions(transactions: any[], expectedVersion?: number): Promise<any> {
+        const headers: Record<string, string> = {};
+        const resolvedVersion = expectedVersion ?? this.resourceVersions['/budget/transactions'];
+        if (resolvedVersion !== undefined) headers['X-Expected-Version'] = String(resolvedVersion);
+        return this.request('/budget/transactions', { method: 'POST', headers, body: JSON.stringify(transactions) });
+    }
+    async updateBudgetTransaction(id: string, changes: Record<string, any>, expectedVersion?: number): Promise<{ success: boolean; data: any }> {
+        const body = expectedVersion !== undefined && changes.version === undefined
+            ? { ...changes, version: expectedVersion }
+            : changes;
+        return this.request(`/budget/transactions/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify(body),
+        });
+    }
+    async deleteBudgetTransaction(id: string): Promise<{ success: boolean }> {
+        return this.request(`/budget/transactions/${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+        });
+    }
     async getBudgetMetadata(): Promise<any> { return this.request('/budget/metadata'); }
-    async saveBudgetMetadata(metadata: any): Promise<any> { return this.request('/budget/metadata', { method: 'POST', body: JSON.stringify(metadata) }); }
+    async saveBudgetMetadata(metadata: any, expectedVersion?: number): Promise<any> {
+        const headers: Record<string, string> = {};
+        const resolvedVersion = expectedVersion ?? this.resourceVersions['/budget/metadata'];
+        if (resolvedVersion !== undefined) headers['X-Expected-Version'] = String(resolvedVersion);
+        return this.request('/budget/metadata', { method: 'POST', headers, body: JSON.stringify(metadata) });
+    }
+    async getBudgetItemMappings(): Promise<any> { return this.request('/budget/item-mappings'); }
+    async saveBudgetItemMappings(mappings: any, expectedVersion?: number): Promise<any> {
+        const headers: Record<string, string> = {};
+        const resolvedVersion = expectedVersion ?? this.resourceVersions['/budget/item-mappings'];
+        if (resolvedVersion !== undefined) headers['X-Expected-Version'] = String(resolvedVersion);
+        return this.request('/budget/item-mappings', { method: 'PUT', headers, body: JSON.stringify(mappings) });
+    }
 
     // Trash
     async getTrash(): Promise<any[]> { return this.request<any[]>('/trash'); }
@@ -319,33 +593,242 @@ class ApiClient {
 
     // Logs
     async getLogs(): Promise<Log[]> { return this.request<Log[]>('/logs'); }
-    async createLog(log: Log | ActivityLog): Promise<any> { return this.request('/logs', { method: 'POST', body: JSON.stringify(log) }); }
-    async updateLog(log: Log): Promise<any> { return this.request('/logs', { method: 'PUT', body: JSON.stringify(log) }); }
-    async logActivity(user: string, action: string, details: string): Promise<any> {
-        const activityLog: ActivityLog = {
-            id: `act_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-            user, action, details,
-            timestamp: new Date().toLocaleString('ko-KR')
-        };
-        // Dual audit logging: /activity (dedicated ActivityLogs.json) & /logs fallback
-        try {
-            await this.request('/activity', { method: 'POST', body: JSON.stringify({ user, action, details }) });
-        } catch (e) {
-            console.warn('[AuditLog] /activity failed, falling back to /logs:', e);
-        }
-        return this.createLog(activityLog);
+    async logActivity(menu: string, action: string, details: string): Promise<any> {
+        return this.request('/activity', { method: 'POST', body: JSON.stringify({ menu, action, details }) });
     }
 
-    // Suicide Attempters
-    async getSuicideAttempters(): Promise<SuicideAttempterReferral[]> { return this.request<SuicideAttempterReferral[]>('/suicideattempters'); }
-    async createSuicideAttempter(sa: SuicideAttempterReferral): Promise<any> { return this.request('/suicideattempters', { method: 'POST', body: JSON.stringify(sa) }); }
-    async updateSuicideAttempter(sa: SuicideAttempterReferral): Promise<any> { return this.request('/suicideattempters', { method: 'PUT', body: JSON.stringify(sa) }); }
+    async getActivity(filters: ActivityFilters): Promise<{ total: number; entries: ActivityEntry[] }> {
+        const params = new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== '' && v !== undefined).map(([k, v]) => [k, String(v)]));
+        return this.request(`/activity?${params}`);
+    }
+
+    async getSuicideAttempters(params?: { view?: 'summary' | 'full' }): Promise<SuicideAttempterReferral[]> {
+        const isSummary = params?.view === 'summary';
+        const query = isSummary ? '?view=summary' : '';
+        return this.request<SuicideAttempterReferral[]>(`/suicideattempters${query}`, {}, 0, isSummary ? 30000 : ANALYSIS_CURRENT_TIMEOUT_MS);
+    }
+    async getSuicideAttempter(uid: string): Promise<SuicideAttempterReferral> {
+        const record = await this.request<SuicideAttempterReferral>(`/suicideattempters/${encodeURIComponent(uid)}`);
+        return normalizeFullSuicideReferral(record);
+    }
+    async getMyOpenSuicideWorkQueue(): Promise<SuicideAttempterReferral[]> { return this.request<SuicideAttempterReferral[]>('/suicideattempters/my-open-work-queue'); }
+    async createSuicideAttempter(sa: SuicideAttempterReferral): Promise<{ success: boolean; record: SuicideAttempterReferral }> { return this.request('/suicideattempters', { method: 'POST', body: JSON.stringify(sa) }); }
+    async updateSuicideAttempter(sa: SuicideAttempterReferral): Promise<{ success: boolean; record: SuicideAttempterReferral }> {
+        const sanitized = prepareSuicideReferralForUpdate(sa);
+        const res = await this.request<{ success: boolean; record: SuicideAttempterReferral }>('/suicideattempters', { method: 'PUT', body: JSON.stringify(sanitized) });
+        if (res && res.record) {
+            return { ...res, record: normalizeFullSuicideReferral(res.record) };
+        }
+        return res;
+    }
+    async patchSuicideAttempter(uid: string, patch: Partial<SuicideAttempterReferral>): Promise<{ success: boolean; record: SuicideAttempterReferral }> {
+        const sanitized = prepareSuicideReferralForUpdate(patch);
+        const res = await this.request<{ success: boolean; record: SuicideAttempterReferral }>(`/suicideattempters/${encodeURIComponent(uid)}`, { method: 'PATCH', body: JSON.stringify(sanitized) });
+        if (res && res.record) {
+            return { ...res, record: normalizeFullSuicideReferral(res.record) };
+        }
+        return res;
+    }
     async deleteSuicideAttempter(id: string): Promise<any> { return this.request(`/suicideattempters/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
     async deleteSuicideAttemptersBulk(uids: string[]): Promise<any> { return this.request('/suicideattempters/bulk-delete', { method: 'POST', body: JSON.stringify({ uids }) }); }
 
-    // Misc
-    async getAnalysisCurrent(): Promise<any> { try { return await this.request('/analysis/current'); } catch { return null; } }
-    async saveAnalysisCurrent(data: any): Promise<any> { return this.request('/analysis/current', { method: 'POST', body: JSON.stringify({ data }) }); }
+    async getSuicideShareAdmin(): Promise<{
+        success: boolean;
+        enabled: boolean;
+        hasPassword: boolean;
+        token: string | null;
+        expiresAt: string | null;
+        isExpired: boolean;
+        updatedAt: string | null;
+    }> {
+        return this.request('/suicide-share/admin');
+    }
+
+    async updateSuicideShareAdmin(payload: {
+        enabled?: boolean;
+        password?: string;
+        regenerateToken?: boolean;
+        expiresInDays?: number | null;
+    }): Promise<{
+        success: boolean;
+        enabled: boolean;
+        hasPassword: boolean;
+        token: string | null;
+        expiresAt: string | null;
+        isExpired: boolean;
+        updatedAt: string | null;
+    }> {
+        return this.request('/suicide-share/admin', {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+        });
+    }
+
+    async getSuicideSharePublicStatus(token: string): Promise<{
+        success: boolean;
+        active: boolean;
+        orgName: string;
+        orgShortName: string;
+    }> {
+        return this.request(`/suicide-share/public/${encodeURIComponent(token)}/status`);
+    }
+
+    async verifySuicideSharePassword(token: string, password: string): Promise<{
+        success: boolean;
+        shareSessionToken: string;
+        expiresInMs: number;
+    }> {
+        return this.request(`/suicide-share/public/${encodeURIComponent(token)}/verify`, {
+            method: 'POST',
+            body: JSON.stringify({ password }),
+        });
+    }
+
+    async getSuicideShareBootstrap(token: string, shareSessionToken: string): Promise<{
+        success: boolean;
+        orgName: string;
+        orgShortName: string;
+        suicideAccessScope: 'suicide_team' | 'all_staff';
+        anonymizeDestroyedSuicide: boolean;
+        regions: string[];
+        eligibleUsers: Array<{ name: string; team: string }>;
+        records: SuicideAttempterReferral[];
+    }> {
+        return this.request(`/suicide-share/public/${encodeURIComponent(token)}/bootstrap`, {
+            headers: { 'x-suicide-share-session': shareSessionToken },
+        });
+    }
+
+    async getSuicideShareRecord(token: string, shareSessionToken: string, uid: string): Promise<{
+        success: boolean;
+        record: SuicideAttempterReferral;
+    }> {
+        return this.request(
+            `/suicide-share/public/${encodeURIComponent(token)}/records/${encodeURIComponent(uid)}`,
+            { headers: { 'x-suicide-share-session': shareSessionToken } },
+        );
+    }
+
+    async createSuicideShareRecord(
+        token: string,
+        shareSessionToken: string,
+        record: Partial<SuicideAttempterReferral>,
+    ): Promise<{ success: boolean; record: SuicideAttempterReferral }> {
+        return this.request(`/suicide-share/public/${encodeURIComponent(token)}/records`, {
+            method: 'POST',
+            headers: { 'x-suicide-share-session': shareSessionToken },
+            body: JSON.stringify(record),
+        });
+    }
+
+    async patchSuicideShareRecord(
+        token: string,
+        shareSessionToken: string,
+        uid: string,
+        patch: Partial<SuicideAttempterReferral>,
+    ): Promise<{ success: boolean; record: SuicideAttempterReferral }> {
+        const sanitized = prepareSuicideReferralForUpdate(patch);
+        return this.request(
+            `/suicide-share/public/${encodeURIComponent(token)}/records/${encodeURIComponent(uid)}`,
+            {
+                method: 'PATCH',
+                headers: { 'x-suicide-share-session': shareSessionToken },
+                body: JSON.stringify(sanitized),
+            },
+        );
+    }
+
+    async getAnalysisCurrent(options?: { view?: 'full' | 'case-meeting'; timeoutMs?: number; signal?: AbortSignal }): Promise<any> {
+        const query = options?.view === 'case-meeting' ? '?view=case-meeting' : '';
+        const effectiveTimeoutMs = options?.timeoutMs ?? (options?.view === 'case-meeting' ? 30_000 : ANALYSIS_CURRENT_TIMEOUT_MS);
+        return this.request(`/analysis/current${query}`, options?.signal ? { signal: options.signal } : {}, 0, effectiveTimeoutMs);
+    }
+    private async postAnalysisPayloadWithRetry(
+        bodyPayload: Record<string, any>,
+        retryDelaysMs: readonly number[],
+        timeoutMs: number,
+    ): Promise<any> {
+        let attempt = 0;
+        while (true) {
+            try {
+                return await this.request('/analysis/current', {
+                    method: 'POST',
+                    body: JSON.stringify(bodyPayload),
+                }, 0, timeoutMs);
+            } catch (err: any) {
+                if (attempt < retryDelaysMs.length && isRetryableAnalysisSaveError(err)) {
+                    const delayMs = retryDelaysMs[attempt];
+                    attempt += 1;
+                    await this.wait(delayMs);
+                    continue;
+                }
+                throw err;
+            }
+        }
+    }
+
+    private async uploadAnalysisInChunks(
+        serialized: string,
+        chunkMaxChars: number,
+        retryDelaysMs: readonly number[],
+        timeoutMs: number,
+    ): Promise<any> {
+        const chunks = splitUtf16SafeChunks(serialized, chunkMaxChars);
+        const uploadId = `ca_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        let lastResponse: any = { success: true };
+
+        try {
+            for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+                lastResponse = await this.postAnalysisPayloadWithRetry(
+                    {
+                        chunkUpload: {
+                            uploadId,
+                            chunkIndex,
+                            totalChunks: chunks.length,
+                            chunk: chunks[chunkIndex],
+                        },
+                    },
+                    retryDelaysMs,
+                    timeoutMs,
+                );
+            }
+            return lastResponse;
+        } catch (err) {
+            this.request('/analysis/current', {
+                method: 'POST',
+                body: JSON.stringify({ chunkUpload: { uploadId, abort: true } }),
+            }, 0, 10_000).catch(() => {});
+            throw err;
+        }
+    }
+
+    async saveAnalysisCurrent(
+        data: any,
+        options?: { chunkMaxChars?: number; retryDelaysMs?: readonly number[]; timeoutMs?: number },
+    ): Promise<any> {
+        const chunkMaxChars = options?.chunkMaxChars ?? ANALYSIS_UPLOAD_CHUNK_CHARS;
+        const retryDelaysMs = options?.retryDelaysMs ?? ANALYSIS_SAVE_RETRY_DELAYS_MS;
+        const timeoutMs = options?.timeoutMs ?? ANALYSIS_CURRENT_TIMEOUT_MS;
+
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            return this.postAnalysisPayloadWithRetry({ data }, [], timeoutMs);
+        }
+
+        const serialized = JSON.stringify(data);
+        if (serialized.length <= chunkMaxChars) {
+            try {
+                return await this.postAnalysisPayloadWithRetry({ data }, retryDelaysMs, timeoutMs);
+            } catch (err: any) {
+                if (err?.status === 413 && serialized.length > 32_000) {
+                    const fallbackChunkChars = Math.max(16_000, Math.floor(chunkMaxChars / 4));
+                    return this.uploadAnalysisInChunks(serialized, fallbackChunkChars, retryDelaysMs, timeoutMs);
+                }
+                throw err;
+            }
+        }
+
+        return this.uploadAnalysisInChunks(serialized, chunkMaxChars, retryDelaysMs, timeoutMs);
+    }
     async addBriefingComment(memberKey: string, text: string): Promise<any> {
         return this.request('/analysis/briefing-comments', { method: 'POST', body: JSON.stringify({ memberKey, text }) });
     }
@@ -377,110 +860,36 @@ class ApiClient {
         });
     }
 
-    // ToDos & Calendar
-    async getTodos(): Promise<ToDo[]> { return this.request<ToDo[]>('/todos'); }
-    async createTodo(todo: ToDo): Promise<any> { return this.request('/todos', { method: 'POST', body: JSON.stringify(todo) }); }
-    async updateTodo(todo: ToDo): Promise<any> { return this.request('/todos', { method: 'PUT', body: JSON.stringify(todo) }); }
-    async deleteTodo(id: string): Promise<any> { return this.request(`/todos/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
-
-    async getCalendarEvents(start: string, end: string): Promise<CalendarEvent[]> {
-        return this.request<CalendarEvent[]>(`/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
-    }
-    async createCalendarEvent(event: any): Promise<any> { return this.request('/calendar', { method: 'POST', body: JSON.stringify(event) }); }
-    async deleteCalendarEvent(id: string): Promise<any> { return this.request(`/calendar/${encodeURIComponent(id)}`, { method: 'DELETE' }); }
-
     // Files
     async uploadFile(data: any): Promise<any> { return this.request('/upload', { method: 'POST', body: JSON.stringify(data) }); }
     async deleteFile(folder: string, fileId: string): Promise<any> {
         return this.request(`/deleteFile/${encodeURIComponent(folder)}/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
     }
 
-    // Official Documents
-    async getOfficialDocuments(): Promise<any[]> { return this.request<any[]>('/official-documents'); }
-    async syncOfficialDocumentEmails(start: string, end: string): Promise<string> {
-        const result = await this.request<{ message: string }>('/official-documents/sync', {
-            method: 'POST',
-            body: JSON.stringify({ start, end })
-        });
-        return result.message;
-    }
-    async updateOfficialDocumentStatus(mailId: string, status: string): Promise<boolean> {
-        const result = await this.request<{ success: boolean }>('/official-documents/status', {
-            method: 'POST',
-            body: JSON.stringify({ mailId, status })
-        });
-        return result.success;
-    }
-
-    // AI
-    async callGeminiApi(prompt: string): Promise<string> {
-        const result = await this.request<{ response: string }>('/ai/gemini', {
-            method: 'POST',
-            body: JSON.stringify({ prompt })
-        });
-        return result.response;
-    }
-
-    /**
-     * Stage 2: Data Synchronization & Comparison Logic
-     * 홈페이지 인입 데이터와 기존 의뢰대장을 비교하여 동기화합니다.
-     */
-    async syncRequest(incoming: any, existingReferrals: Referral[]): Promise<{ updated: boolean; alert: boolean; error?: string }> {
+    async syncRequest(
+        incoming: any,
+        existingReferrals: Referral[] | ReferralCompositeIndex<Referral>
+    ): Promise<{ updated: boolean; alert: boolean; matchKind?: ReferralMatchKind; matchedRefNo?: string; error?: string }> {
         try {
-            // 이름조차 없는 완전 유효하지 않은 데이터만 필터링하도록 완화
-            if (!incoming || !incoming.name) {
-                console.warn('[Sync] 필수 데이터(이름)가 누락되어 동기화를 건너뜁니다:', incoming);
+            if (!incoming) {
                 return { updated: false, alert: false };
             }
-
-            const incomingName = incoming.name.trim();
-            const incomingAge = Number(incoming.age) || 0;
-            const incomingPhone = (incoming.phone || '').replace(/[^0-9]/g, '');
-            const incomingDate = incoming.requestDate || incoming.registrationDate;
-
-            // 1. 이름과 나이가 일치하는 기존 의뢰대장 기록 찾기 (나이/이름 대조)
-            // 나이가 0인 유효하지 않은 항목은 대조군에서 제외하여 중복 스킵 버그 방지
-            const samePersonMatches = existingReferrals.filter(r =>
-                r.name.trim() === incomingName &&
-                (incomingAge > 0 ? Number(r.age) === incomingAge : true)
-            );
-
-            if (samePersonMatches.length > 0 && incomingAge > 0) {
-                // 2. 이미 등록되어 있는 사람 중, 연락처가 같거나 30일(약 한 달) 이내에 이중 의뢰된 건이 있는지 체크
-                const isDuplicateOrRecent = samePersonMatches.some(r => {
-                    const existingPhone = (r.phone || '').replace(/[^0-9]/g, '');
-                    if (incomingPhone && existingPhone && incomingPhone === existingPhone) {
-                        return true;
-                    }
-
-                    if (r.requestDate && incomingDate) {
-                        const d1 = new Date(r.requestDate);
-                        const d2 = new Date(incomingDate);
-                        if (!isNaN(d1.getTime()) && !isNaN(d2.getTime())) {
-                            const diffTime = Math.abs(d2.getTime() - d1.getTime());
-                            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-                            if (diffDays <= 30) {
-                                return true;
-                            }
-                        }
-                    }
-                    return false;
-                });
-
-                if (isDuplicateOrRecent) {
-                    console.log(`[Sync] Skip alert for duplicate or recent referral within 30 days: ${incomingName}`);
-                    const match = samePersonMatches[0];
-                    await this.updateReferral({ ...match, ...incoming, refNo: match.refNo });
-                    return { updated: true, alert: false };
+            if (!String(incoming.name || '').trim()) {
+                if (shouldDisplayUnnamedMailReferral(incoming)) {
+                    return { updated: false, alert: true };
                 }
+                console.warn('[Sync] 필수 데이터(이름)가 누락되어 비교를 건너뜁니다.');
+                return { updated: false, alert: false };
             }
-
-            // 3. 신규 기록 또는 검증에 안 걸린 항목: 알림 생성 허용
-            console.log(`[Sync] Triggering alert for: ${incomingName}`);
-            return { updated: false, alert: true };
+            const result = classifyIncomingReferral(incoming, existingReferrals || []);
+            return {
+                updated: false,
+                alert: result.kind !== 'duplicate',
+                matchKind: result.kind,
+                matchedRefNo: result.match?.refNo,
+            };
         } catch (error) {
             console.error('[Sync] Error during syncRequest:', error);
-            // 에러 시 동기화를 차단하지 않고 무조건 알림창에 렌더링되도록 true 반환
             return { updated: false, alert: true, error: String(error) };
         }
     }
@@ -488,8 +897,8 @@ class ApiClient {
     // ──────────────────────────────────────────────────────────
     // [Track A1 & A2] Authentication & Capability API
     // ──────────────────────────────────────────────────────────
-    async login(username: string, password: string): Promise<{ success: boolean; user: User }> {
-        return this.request<{ success: boolean; user: User }>('/auth/login', {
+    async login(username: string, password: string): Promise<{ success: boolean; user: User; passwordChangeRecommended?: boolean }> {
+        return this.request<{ success: boolean; user: User; passwordChangeRecommended?: boolean }>('/auth/login', {
             method: 'POST',
             body: JSON.stringify({ username, password })
         });
@@ -642,6 +1051,13 @@ class ApiClient {
             method: 'POST',
             body: JSON.stringify(body)
         });
+    }
+
+    async getSurveyReadiness(): Promise<{
+        readiness: Record<'trackAUrlConfigured' | 'serviceAuthConfigured' | 'privateKeyReadableAndParseable' | 'workerIdConfigured', boolean>;
+        mode: string;
+    }> {
+        return this.request('/surveys/readiness');
     }
 
     async getSurveySyncStatus(): Promise<{
@@ -989,7 +1405,8 @@ class ApiClient {
         if (params.limit) query.append('limit', String(params.limit));
         if (params.includeRead !== undefined) query.append('includeRead', String(params.includeRead));
         const qs = query.toString();
-        return this.request(`/notifications${qs ? `?${qs}` : ''}`);
+        const res = await this.request<{ notifications: any[] }>(`/notifications${qs ? `?${qs}` : ''}`);
+        return { notifications: (res.notifications || []).map(n => ({ ...n, id: n.notificationId, isRead: Boolean(n.readAt) })) };
     }
 
     async getUnreadNotificationCount(): Promise<{ unreadCount: number }> {
@@ -1016,6 +1433,88 @@ class ApiClient {
 
     // 호환성 유지용 빈 함수
     isAvailable(): boolean { return true; }
+
+    // New referral assignment (team, then staff)
+    async getIntakeAssignment(): Promise<IntakeAssignmentInfo> {
+        return this.request<IntakeAssignmentInfo>('/intake-assignment/settings');
+    }
+
+    async saveIntakeAssignmentSettings(settings: IntakeAssignmentSettings): Promise<{ settings: IntakeAssignmentSettings }> {
+        return this.request('/intake-assignment/settings', { method: 'PUT', body: JSON.stringify(settings) });
+    }
+
+    async assignPendingTeam(id: string, team: string | null): Promise<{ item: any }> {
+        return this.request(`/intake-assignment/pending/${encodeURIComponent(id)}/team`, { method: 'PUT', body: JSON.stringify({ team }) });
+    }
+
+    async assignPendingStaff(id: string, userId: string | null): Promise<{ item: any }> {
+        return this.request(`/intake-assignment/pending/${encodeURIComponent(id)}/staff`, { method: 'PUT', body: JSON.stringify({ userId }) });
+    }
+
+    async claimPendingSuicide(id: string): Promise<{ item: any }> {
+        return this.request(`/intake-assignment/pending/${encodeURIComponent(id)}/claim`, { method: 'POST' });
+    }
+
+    async unclaimPendingSuicide(id: string): Promise<{ item: any }> {
+        return this.request(`/intake-assignment/pending/${encodeURIComponent(id)}/unclaim`, { method: 'POST' });
+    }
+
+    async reassignPendingSuicide(id: string, userId: string | null): Promise<{ item: any }> {
+        return this.request(`/intake-assignment/pending/${encodeURIComponent(id)}/reassign`, {
+            method: 'POST',
+            body: JSON.stringify({ userId }),
+        });
+    }
+
+    // Case-meeting report (hand-entered parts, per month)
+    async getCaseMeetingReport(month: string): Promise<{ report: CaseMeetingReportInput | null; carryOver: CaseMeetingOverview | null }> {
+        return this.request(`/case-meeting-reports/${month}`);
+    }
+
+    async saveCaseMeetingReport(month: string, input: CaseMeetingReportInput): Promise<{ report: CaseMeetingReportInput }> {
+        return this.request(`/case-meeting-reports/${month}`, { method: 'PUT', body: JSON.stringify(input) });
+    }
+
+    async patchCaseMeetingReport(month: string, patch: Partial<CaseMeetingReportInput>): Promise<{ report: CaseMeetingReportInput }> {
+        return this.request(`/case-meeting-reports/${month}`, { method: 'PATCH', body: JSON.stringify(patch) });
+    }
+
+    async getMailIntakeEnabled(): Promise<{ enabled: boolean }> {
+        return this.request<{ enabled: boolean }>('/mail-intake/enabled');
+    }
+
+    async refreshMailIntake(): Promise<{ ok: boolean; enabled: boolean; ran: boolean; shared?: boolean; throttled?: boolean; skipped?: string; fetched?: number; processed?: number }> {
+        return this.request('/mail-intake/refresh', { method: 'POST' }, 0, 300000);
+    }
+
+    // Mail Intake Admin
+    async getMailIntakeStatus(): Promise<MailIntakeStatus> {
+        return this.request<MailIntakeStatus>('/mail-intake/status');
+    }
+
+    async saveMailIntakeEnabled(enabled: boolean): Promise<{ enabled: boolean }> {
+        return this.request<{ enabled: boolean }>('/mail-intake/settings', { method: 'PUT', body: JSON.stringify({ enabled }) });
+    }
+
+    async saveMailProvider(id: MailProviderId, settings: { enabled: boolean; folder: string }): Promise<MailProviderStatus> {
+        return this.request<MailProviderStatus>(`/mail-intake/providers/${id}`, { method: 'PUT', body: JSON.stringify(settings) });
+    }
+
+    async saveGmailCredentials(credentials: { user: string; appPassword: string }): Promise<{ configured: boolean; account: string; source: 'ui' }> {
+        return this.request(`/mail-intake/providers/gmail/credentials`, { method: 'PUT', body: JSON.stringify(credentials) });
+    }
+
+    async deleteGmailCredentials(): Promise<MailProviderStatus> {
+        return this.request<MailProviderStatus>(`/mail-intake/providers/gmail/credentials`, { method: 'DELETE' });
+    }
+
+    async testMailProvider(id: MailProviderId): Promise<{ ok: boolean; messages?: number; error?: string }> {
+        return this.request(`/mail-intake/providers/${id}/test`, { method: 'POST' }, 0, 60000);
+    }
+
+    async runMailIntake(): Promise<MailIntakeStatus['lastRun']> {
+        return this.request(`/mail-intake/run`, { method: 'POST' }, 0, 300000);
+    }
 
     // External API Admin
     async getExternalApiConfig(): Promise<ExternalApiConfig> {
@@ -1066,27 +1565,31 @@ class ApiClient {
     async retryExternalApiHistoryItem(id: string): Promise<{ success: boolean }> {
         return this.request<{ success: boolean }>(`/external-api/retry/${encodeURIComponent(id)}`, { method: 'POST' });
     }
+
+    async getManualUpdateStatus(): Promise<ManualUpdateStatus> {
+        return this.request<ManualUpdateStatus>('/system/manual-update');
+    }
+
+    async triggerManualUpdate(): Promise<ManualUpdateTriggerResult> {
+        return this.request<ManualUpdateTriggerResult>('/system/manual-update', { method: 'POST' }, 0, 25000);
+    }
 }
 
 /**
  * [Campaign Link Helper]
  * Track A 설문 기본 URL과 캠페인 코드를 결합하여 배포 링크를 안전하게 생성합니다.
- * 환경 변수(VITE_TRACK_A_BASE_URL 등) 또는 전달된 기본 URL을 기반으로 생성하며,
+ * 센터별 설문 배포 주소(관리자 페이지 > 기관 설정)를 기반으로 생성하며,
  * 배포 주소가 미설정된 경우 빈 문자열을 반환합니다 (fail-closed).
  * 선택된 척도 목록(selectedAssessments)이 있으면 &scales= 파라미터를 추가합니다.
  * 예: ?c=CODE&scales=cape-15,ces-d (코드 순서대로 콤마 구분, URL 인코딩)
  */
-export function buildCampaignDistributionUrl(campaignCode: string, customBaseUrl?: string, selectedAssessments?: string[]): string {
+export function buildCampaignDistributionUrl(campaignCode: string, surveyBaseUrl: string, selectedAssessments?: string[]): string {
     if (!campaignCode || typeof campaignCode !== 'string') return '';
     const cleanCode = campaignCode.trim().toUpperCase();
     if (!cleanCode) return '';
     const encoded = encodeURIComponent(cleanCode);
 
-    let baseUrl = (customBaseUrl && customBaseUrl.trim()) ||
-        (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_TRACK_A_BASE_URL) ||
-        (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SURVEY_BASE_URL) ||
-        (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SURVEY_URL) ||
-        '';
+    let baseUrl = (surveyBaseUrl || '').trim();
 
     if (!baseUrl) return '';
 

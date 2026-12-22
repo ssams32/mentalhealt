@@ -405,7 +405,13 @@ export class SurveyImportService {
                     continue;
                 }
 
-                if ((isExistingCompleted || isAlreadyPersisted) && (existing?.requestType === 'CONSULTATION_REQUEST' || existing?.consultationRequested === true || existingSubmission)) {
+                const isAlreadyConsultation =
+                    existing?.requestType === 'CONSULTATION_REQUEST' ||
+                    existing?.consultationRequested === true ||
+                    existingSubmission?.requestType === 'CONSULTATION_REQUEST' ||
+                    existingSubmission?.consultationRequested === true;
+
+                if ((isExistingCompleted || isAlreadyPersisted) && isAlreadyConsultation) {
                     summary.duplicates++;
                     summary.reused++;
                     console.log(`ℹ️ [E2E_DEDUP] 이미 처리 완료된 설문입니다. 중복 생성 방지: submissionId=${subId}`);
@@ -616,7 +622,7 @@ export class SurveyImportService {
                             summary,
                             {
                                 internalSurveyId: sub?.internalSurveyId,
-                                referralId: refResult?.referral?.referralId,
+                                referralId: sub?.referralId || null,
                                 priority: validationResult?.priority || 'NORMAL'
                             }
                         );

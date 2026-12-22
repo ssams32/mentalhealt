@@ -3,8 +3,8 @@
  * Domain constants, enums, limits, and check codes for the A11 Persistent Audit Log.
  */
 
-export const AUDIT_STORAGE_FILE = 'AuditEntries.json';
-export const AUDIT_HEAD_STORAGE_FILE = 'AuditHead.json';
+export const AUDIT_STORAGE_FILE = 'AuditChainEntries';
+export const AUDIT_HEAD_STORAGE_FILE = 'AuditHead';
 export const AUDIT_SCHEMA_VERSION = 1;
 
 // 64-character lowercase zero hex string for Genesis block

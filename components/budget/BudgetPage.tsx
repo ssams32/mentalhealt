@@ -1,16 +1,131 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { User, BudgetTransaction, BudgetFilter, BudgetPreset } from '../../types';
 import {
-    Upload, Calculator, Filter, Save, RotateCcw, RotateCw,
+    Upload, Download, Calculator, Filter, Save, RotateCcw, RotateCw,
     Search, X, Edit2, Check, ChevronDown, ChevronRight, Plus, Trash2, ArrowUpDown, ArrowUp, ArrowDown,
     CreditCard, PieChart, TrendingUp, DollarSign, Settings
 } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
-import { getOrgShortName } from '../../services/orgConfig';
+import { getOrgShortName, getTeams, getSubTeamParent, getBudgetDocType } from '../../services/orgConfig';
+import type { BudgetDocType } from '../../services/orgConfig';
+import { getBudgetDocLabels, isResolutionDocType, resolveItemExecution } from './budgetDocType';
 import { safeLocalStorage } from '../../utils/safeLocalStorage';
+import { todayKST } from '../../utils/date';
 import sampleBudgetHierarchy from './sampleBudgetHierarchy.json';
+import {
+    createProposalMatchIndex,
+    matchManualEntriesWithIndex,
+    buildManualEntryFromProposal,
+    isProposalEntered,
+} from './proposalMatch';
+import type { ProposalMatchResult } from './proposalMatch';
+import {
+    isSelectableManualEntry,
+    createEmptyManualSelection,
+    applyManualRowSelection,
+    beginManualDragSelection,
+    applyManualDragSelection,
+    toggleSelectAllVisibleManualEntries,
+    removeIdFromManualSelection,
+    removeIdsFromManualSelection,
+    indexVisibleSelectableEntries,
+    computeIndexedSelectionSummary,
+} from './manualEntrySelection';
+import type { ManualSelectionState, ManualDragSelectionSession } from './manualEntrySelection';
+import {
+    buildProposalCandidatesFromSorted,
+    extractSortedProposals,
+    filterProposalImportCandidates,
+    getImportedProposalApprovalNo,
+    importProposalsIntoManualEntries,
+    undoImportedManualEntries,
+} from './manualProposalImport';
+import type { ProposalImportCandidate } from './manualProposalImport';
+import {
+    moveNode,
+    rollupAmount,
+    balanceAndRatio,
+    resolveOwnAmount,
+    withZeroAmounts,
+    findDepartmentOfNode,
+    collectSubtreeItemNames,
+    syncHierarchyTreeWithPlans,
+    migratePlansOnRename,
+} from './budgetTree';
+import type { DropPosition } from './budgetTree';
+import { resolveReconcileResult } from './reconcile';
+import type { ReconcilePlan } from './reconcile';
+import BudgetReconcileTab from './BudgetReconcileTab';
+import ResolutionUnclassifiedPanel from './ResolutionUnclassifiedPanel';
+import {
+    EMPTY_BUDGET_ITEM_MAPPINGS,
+    sanitizeBudgetItemMappings,
+    collectHierarchyCells,
+    classifyResolutionTransactions,
+    filterUnclassifiedByDepartments,
+    applyBundleMapping,
+    applyRowOverride,
+    removeGroupRule,
+    removeRowOverride,
+    appendNewBudgetItemToHierarchy,
+    computeBudgetSummaryTotals,
+    formatResolutionUploadSummary,
+} from './budgetClassification';
+import type { BudgetItemMappings, UnclassifiedBundle } from './budgetClassification';
+import {
+    parseAmount,
+    firstFilledEntry,
+    pasteIntoGrid,
+    buildBudgetUploadSampleRows,
+    parseBudgetUploadRows
+} from './budgetImport';
+import type { GridField } from './budgetImport';
+import {
+    computeUnloadedTransactionCount,
+    computeUnloadedTransactionYears,
+    createBudgetYearCache,
+    summarizeTransactionCountsByYear,
+    uploadTransactionsWithServerMerge,
+} from './budgetYearLoad';
+import type { BudgetYearCacheController } from './budgetYearLoad';
+import {
+    buildClearYearConfirmMessage,
+    clearYearTransactionsWorkflow,
+    countManualEntriesForYear,
+    countTotalBudgetRecords,
+    deleteTransactionWorkflow,
+    updateTransactionWorkflow,
+    deriveTransactionDateFields,
+} from './budgetTransactions';
+import type { BudgetTransactionEditDraft } from './budgetTransactions';
+import {
+    normalizeBudgetItem,
+    normalizeDepartmentName,
+    buildBudgetTeams,
+    inferDepartmentFromText,
+    toBudgetKey,
+    toBudgetKeyNoYear,
+    parseBudgetKey,
+    stripYearFromKey,
+    getTransactionYear,
+    getPlanYear,
+    availableYears,
+    resolveInitialYear,
+    encodeStoredYear,
+    decodeStoredYear,
+    copyPlansToYear,
+    migrateBudgetPlansMap,
+    normalizeHiddenItemKeys,
+    isBudgetItemHidden,
+    setBudgetItemHidden,
+    findLatestYearWithPlans,
+    countPlansForYear,
+    resolvePlanKey,
+    resolveTransactionDocType,
+    LEGACY_PLAN_YEAR
+} from './budgetYear';
 
-declare var XLSX: any;
+import * as XLSX from 'xlsx';
 
 interface BudgetPageProps {
     currentUser: User;
@@ -18,8 +133,6 @@ interface BudgetPageProps {
 }
 
 const INITIAL_FILTER: BudgetFilter = {};
-// 기본 팀 목록 (공통 반드시 포함)
-const TEAMS = ['공통', '회복', '증진', '자살', '남부'];
 
 export interface BudgetItem {
     id: string;
@@ -33,13 +146,16 @@ export interface BudgetItem {
     isFolder?: boolean;
 }
 
-interface ManualEntry {
+export interface ManualEntry {
     id: string;
     date: string;
     writer: string;
     amount: number;
     description: string;
     isPlaceholder?: boolean;
+    approvalNo?: string;
+    sourceApprovalNo?: string;
+    sourceProposalId?: string;
 }
 
 interface BudgetPlan {
@@ -53,69 +169,11 @@ interface BudgetPlan {
     budgetAmount: number;
     manualEntries: ManualEntry[];
     order?: number;
+    year?: number;
+    version?: number;
 }
 
-const normalizeBudgetItem = (name: string) => {
-    if (!name) return '';
-    let normalized = name.trim();
-    if (normalized.includes(' 외 ')) {
-        normalized = normalized.split(' 외 ')[0].trim();
-    } else {
-        normalized = normalized.replace(/[\s\u00A0]*외[\s\u00A0]*\d+[\s\u00A0]*건\s*$/, '').trim();
-    }
-    return normalized;
-};
-
-
-const normalizeDepartmentName = (name: string) => {
-    const text = (name || '').trim();
-    if (!text) return '';
-    if (text.includes('증진')) return '증진';
-    if (text.includes('회복')) return '회복';
-    if (text.includes('자살')) return '자살';
-    if (text.includes('남부')) return '남부';
-    if (text.includes('아동')) return '아동청소년';
-    return text.replace(/팀$/, '').trim();
-};
-
-const toBudgetKey = (department: string, item: string) => {
-    const dept = normalizeDepartmentName(department);
-    const normalizedItem = normalizeBudgetItem(item);
-    return dept && normalizedItem ? `${dept}_${normalizedItem}` : '';
-};
-
-const normalizeHiddenItemKeys = (hidden: string[]) => {
-    if (!Array.isArray(hidden)) return [];
-    const normalized = hidden
-        .map((key) => {
-            if (typeof key !== 'string') return '';
-            const idx = key.indexOf('_');
-            if (idx < 1) return '';
-            return toBudgetKey(key.slice(0, idx), key.slice(idx + 1));
-        })
-        .filter(Boolean);
-    return Array.from(new Set(normalized));
-};
-
-const normalizeBudgetPlansMap = (plans: Record<string, BudgetPlan>) => {
-    const normalized: Record<string, BudgetPlan> = {};
-    Object.values(plans || {}).forEach((plan: BudgetPlan) => {
-        if (!plan?.department || !plan?.budgetItem) return;
-        const key = toBudgetKey(plan.department, plan.budgetItem);
-        if (!key) return;
-        const [department, budgetItem] = key.split('_');
-        normalized[key] = {
-            ...plan,
-            categoryGroup: plan.categoryGroup || '미지정',
-            department,
-            budgetItem,
-            category2: plan.category2 || budgetItem,
-            budgetAmount: Number(plan.budgetAmount) || 0,
-            manualEntries: Array.isArray(plan.manualEntries) ? plan.manualEntries : []
-        };
-    });
-    return normalized;
-};
+// 예산 연도·키 정규화 로직은 components/budget/budgetYear.ts에 있다.
 
 const getBudgetItemEmoji = (name: string, customMap: Record<string, string> = {}) => {
     const n = name.toLowerCase().replace(/\s+/g, '');
@@ -221,8 +279,8 @@ const HCard = ({ children, className = '', ...props }: { children: React.ReactNo
     </div>
 );
 
-const HButton = ({ onClick, children, variant = 'primary', className = '', title = '' }: any) => {
-    const baseStyle = "px-4 py-2 rounded-lg font-bold text-sm transition-all duration-200 flex items-center justify-center gap-2";
+const HButton = ({ onClick, children, variant = 'primary', className = '', title = '', disabled = false, type = 'button' }: any) => {
+    const baseStyle = "px-4 py-2 rounded-lg font-bold text-sm transition-all duration-200 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed";
     const variants = {
         primary: "bg-black text-white hover:bg-gray-800 shadow-md hover:shadow-lg",
         secondary: "bg-gray-100 text-gray-700 hover:bg-gray-200",
@@ -231,7 +289,7 @@ const HButton = ({ onClick, children, variant = 'primary', className = '', title
         danger: "bg-red-50 text-red-600 hover:bg-red-100"
     };
     return (
-        <button onClick={onClick} className={`${baseStyle} ${variants[variant as keyof typeof variants]} ${className}`} title={title}>
+        <button type={type} disabled={disabled} onClick={onClick} className={`${baseStyle} ${variants[variant as keyof typeof variants]} ${className}`} title={title}>
             {children}
         </button>
     );
@@ -268,15 +326,21 @@ const BudgetGroupNameInput = ({ initialValue, onSave, placeholder = '미지정' 
         setLocalValue(initialValue || '');
     }, [initialValue]);
 
+    const commitIfChanged = (nextVal: string) => {
+        if (nextVal !== (initialValue || '')) {
+            onSave(nextVal);
+        }
+    };
+
     const handleBlur = () => {
         if (!isComposing.current) {
-            onSave(localValue);
+            commitIfChanged(localValue);
         }
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === 'Enter' && !isComposing.current) {
-            onSave(localValue);
+            commitIfChanged(localValue);
             (e.target as HTMLInputElement).blur();
         }
     };
@@ -301,16 +365,588 @@ const BudgetGroupNameInput = ({ initialValue, onSave, placeholder = '미지정' 
 
 };
 
+const BudgetAmountInput = ({ value, onCommit, disabled, title }: { value: number, onCommit: (val: number) => void, disabled: boolean, title: string }) => {
+    const [localValue, setLocalValue] = useState(String(value));
+
+    useEffect(() => {
+        setLocalValue(String(value));
+    }, [value]);
+
+    const commit = () => {
+        const parsed = parseAmount(localValue);
+        setLocalValue(String(parsed));
+        if (parsed !== value) onCommit(parsed);
+    };
+
+    return (
+        <input
+            type="text"
+            inputMode="numeric"
+            disabled={disabled}
+            title={title}
+            className={`border border-gray-300 rounded px-1 py-0.5 text-right text-xs w-24 ${disabled ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-white'}`}
+            value={localValue}
+            onChange={(e) => setLocalValue(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+            }}
+        />
+    );
+};
+
 // -------------------------------------
 
 
-function ManualEntryModal({
+function renderCrosscheckCell(match: ProposalMatchResult) {
+    if (match.status === 'skipped') {
+        return <span className="text-gray-300 px-1 text-center block font-mono">-</span>;
+    }
+    const badgeClass =
+        match.status === 'matched'
+            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            : match.status === 'other-item' || match.status === 'duplicate'
+                ? 'bg-orange-50 text-orange-700 border-orange-200'
+                : match.status === 'date-only' || match.status === 'amount-only'
+                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : 'bg-slate-100 text-slate-600 border-slate-200';
+    return (
+        <div className="flex items-center gap-1.5 min-w-0 max-w-[208px]">
+            <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border shrink-0 ${badgeClass}`}>
+                {match.badgeText}
+            </span>
+            {match.detailText && (
+                <span className="text-[11px] text-gray-600 truncate font-medium" title={match.detailText}>
+                    {match.detailText}
+                </span>
+            )}
+        </div>
+    );
+}
+
+const proposalCandidateKey = (p: BudgetTransaction) => String(p?.id || p?.approvalNo || '');
+const EMPTY_BUDGET_TRANSACTIONS: BudgetTransaction[] = [];
+const EMPTY_MANUAL_ENTRIES: ManualEntry[] = [];
+const EMPTY_MATCH_RESULT: ProposalMatchResult = {
+    status: 'skipped',
+    badgeText: '-',
+    detailText: '',
+    matchedCount: 0,
+};
+
+function sanitizeManualEntry(raw: Partial<ManualEntry> | null | undefined, fallbackIndex: number, fallbackWriter: string): ManualEntry {
+    const rawId = raw?.id != null ? String(raw.id) : '';
+    return {
+        ...raw,
+        id: rawId || `manual_fallback_${fallbackIndex}`,
+        date: raw?.date != null ? String(raw.date) : '',
+        writer: raw?.writer != null ? String(raw.writer) : fallbackWriter,
+        amount: Number(raw?.amount) || 0,
+        description: raw?.description != null ? String(raw.description) : '',
+        isPlaceholder: Boolean(raw?.isPlaceholder),
+        approvalNo: raw?.approvalNo != null ? String(raw.approvalNo) : undefined,
+        sourceApprovalNo: raw?.sourceApprovalNo != null ? String(raw.sourceApprovalNo) : undefined,
+        sourceProposalId: raw?.sourceProposalId != null ? String(raw.sourceProposalId) : undefined,
+    };
+}
+
+interface ManualEntryTableRowProps {
+    entry: ManualEntry;
+    resolutionMatch: ProposalMatchResult;
+    selectable: boolean;
+    isSelected: boolean;
+    onFieldChange: (id: string, field: keyof ManualEntry, value: string | number) => void;
+    onCellFocus: (id: string, field: keyof ManualEntry) => void;
+    onDelete: (id: string) => void;
+    onRowMouseDown: (e: React.MouseEvent<HTMLTableRowElement>, entry: ManualEntry) => void;
+    onRowMouseEnter: (entry: ManualEntry) => void;
+    onRowClick: (e: React.MouseEvent<HTMLTableRowElement>, entry: ManualEntry) => void;
+    onCheckboxMouseDown: (e: React.MouseEvent<HTMLElement>, entry: ManualEntry) => void;
+    onCheckboxClick: (e: React.MouseEvent<HTMLElement>, entry: ManualEntry) => void;
+}
+
+const ManualEntryTableRow = React.memo(function ManualEntryTableRow({
+    entry,
+    resolutionMatch,
+    selectable,
+    isSelected,
+    onFieldChange,
+    onCellFocus,
+    onDelete,
+    onRowMouseDown,
+    onRowMouseEnter,
+    onRowClick,
+    onCheckboxMouseDown,
+    onCheckboxClick,
+}: ManualEntryTableRowProps) {
+    const importedApprovalNo = getImportedProposalApprovalNo(entry);
+
+    return (
+        <tr
+            data-testid={`manual-entry-row-${entry.id}`}
+            data-manual-entry-id={entry.id}
+            data-selected={isSelected ? 'true' : 'false'}
+            onMouseDown={(e) => onRowMouseDown(e, entry)}
+            onMouseEnter={() => onRowMouseEnter(entry)}
+            onClick={(e) => onRowClick(e, entry)}
+            className={`transition-colors group ${
+                isSelected
+                    ? 'bg-blue-50/90 hover:bg-blue-100/80 shadow-[inset_3px_0_0_#2563eb]'
+                    : entry.isPlaceholder
+                        ? 'bg-gray-50/30'
+                        : 'hover:bg-blue-50/40 cursor-pointer'
+            }`}
+        >
+            <td
+                data-row-checkbox="true"
+                onMouseDown={(e) => onCheckboxMouseDown(e, entry)}
+                onClick={(e) => onCheckboxClick(e, entry)}
+                className={`p-1.5 border-r border-gray-200 col-select text-center align-middle select-none ${selectable ? 'cursor-pointer' : ''}`}
+            >
+                {selectable ? (
+                    <button
+                        type="button"
+                        role="checkbox"
+                        aria-label="행 선택"
+                        aria-checked={isSelected}
+                        data-row-checkbox="true"
+                        data-testid={`select-manual-entry-${entry.id}`}
+                        onMouseDown={(e) => onCheckboxMouseDown(e, entry)}
+                        onClick={(e) => onCheckboxClick(e, entry)}
+                        className={`w-4 h-4 mx-auto rounded border flex items-center justify-center transition-colors ${
+                            isSelected
+                                ? 'bg-blue-600 border-blue-600 text-white'
+                                : 'bg-white border-gray-300 hover:border-blue-500'
+                        }`}
+                    >
+                        {isSelected && <Check size={11} strokeWidth={3} />}
+                    </button>
+                ) : (
+                    <span className="text-gray-200 font-mono text-[10px] select-none">-</span>
+                )}
+            </td>
+            <td className="p-0 border-r border-gray-200 col-date">
+                <input
+                    type="date"
+                    value={entry.date}
+                    onChange={(e) => onFieldChange(entry.id, 'date', e.target.value)}
+                    onFocus={() => onCellFocus(entry.id, 'date')}
+                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-mono font-medium text-gray-700"
+                />
+            </td>
+            <td className="p-0 border-r border-gray-200 col-writer">
+                <input
+                    type="text"
+                    value={entry.writer}
+                    onChange={(e) => onFieldChange(entry.id, 'writer', e.target.value)}
+                    onFocus={() => onCellFocus(entry.id, 'writer')}
+                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none text-center font-bold text-gray-600"
+                />
+            </td>
+            <td className="p-0 border-r border-gray-200 col-amount bg-gray-50/10">
+                <input
+                    type="text"
+                    value={(Number(entry.amount) || 0) === 0 ? '' : (Number(entry.amount) || 0).toLocaleString()}
+                    onChange={(e) => onFieldChange(entry.id, 'amount', parseAmount(e.target.value))}
+                    onFocus={() => onCellFocus(entry.id, 'amount')}
+                    placeholder="0"
+                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none text-right font-mono tabular-nums font-bold text-black"
+                />
+            </td>
+            <td className="p-0 border-r border-gray-200 col-desc">
+                <div className="flex items-center gap-2 pr-2">
+                    <input
+                        type="text"
+                        value={entry.description}
+                        onChange={(e) => onFieldChange(entry.id, 'description', e.target.value)}
+                        onFocus={() => onCellFocus(entry.id, 'description')}
+                        placeholder="내역을 입력하세요..."
+                        className="flex-1 min-w-0 px-2.5 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-medium text-gray-800"
+                    />
+                    {importedApprovalNo && (
+                        <span
+                            data-testid={`imported-proposal-chip-${entry.id}`}
+                            data-approval-no={importedApprovalNo}
+                            title={`품의 ${importedApprovalNo}에서 가져옴`}
+                            className="inline-flex items-center px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold font-mono whitespace-nowrap shrink-0"
+                        >
+                            품의 {importedApprovalNo}에서 가져옴
+                        </span>
+                    )}
+                </div>
+            </td>
+            <td
+                data-testid={`resolution-crosscheck-${entry.id}`}
+                className="px-2 py-1.5 border-r border-gray-200 col-crosscheck align-middle"
+            >
+                {renderCrosscheckCell(resolutionMatch)}
+            </td>
+            <td className="p-1 col-action text-center align-middle">
+                {!entry.isPlaceholder && (
+                    <button
+                        type="button"
+                        data-testid={`delete-manual-entry-${entry.id}`}
+                        onClick={() => onDelete(entry.id)}
+                        className="p-1 text-gray-300 hover:text-red-500 transition-all transform hover:scale-125 rounded-md hover:bg-red-50"
+                        title="삭제"
+                    >
+                        <Trash2 size={14} />
+                    </button>
+                )}
+            </td>
+        </tr>
+    );
+});
+
+const PROPOSAL_VIRTUALIZE_THRESHOLD = 200;
+const PROPOSAL_ROW_HEIGHT = 64;
+const PROPOSAL_VIEWPORT_FALLBACK_HEIGHT = 560;
+const PROPOSAL_OVERSCAN = 10;
+
+const MANUAL_VIRTUALIZE_THRESHOLD = 250;
+const MANUAL_ROW_HEIGHT = 38;
+const MANUAL_VIEWPORT_FALLBACK_HEIGHT = 640;
+const MANUAL_OVERSCAN = 15;
+
+interface ProposalImportItemRowProps {
+    proposal: BudgetTransaction;
+    alreadyImported: boolean;
+    isChecked: boolean;
+    fixedHeight: boolean;
+    onToggleCandidate: (proposal: BudgetTransaction, alreadyImported: boolean) => void;
+}
+
+const ProposalImportItemRow = React.memo(function ProposalImportItemRow({
+    proposal,
+    alreadyImported,
+    isChecked,
+    fixedHeight,
+    onToggleCandidate,
+}: ProposalImportItemRowProps) {
+    const itemTestKey = String(proposal.approvalNo || proposal.id || '');
+    const rawDate = proposal.date != null ? String(proposal.date) : '';
+    const rawDept = proposal.department != null ? String(proposal.department) : '';
+    const rawApprovalNo = proposal.approvalNo != null ? String(proposal.approvalNo) : '';
+    const rawBudgetItem = proposal.budgetItem != null ? String(proposal.budgetItem) : '';
+    const rawDescription = proposal.description != null ? String(proposal.description) : '';
+
+    return (
+        <div
+            data-testid={`proposal-import-item-${itemTestKey}`}
+            data-proposal-id={proposal.id}
+            data-already-imported={alreadyImported ? 'true' : 'false'}
+            onClick={() => onToggleCandidate(proposal, alreadyImported)}
+            className={`px-3.5 py-2.5 flex items-start gap-2.5 transition-colors ${
+                fixedHeight ? 'h-[64px] border-b border-slate-100 overflow-hidden' : ''
+            } ${
+                alreadyImported
+                    ? 'bg-slate-50/90 opacity-65 cursor-not-allowed'
+                    : isChecked
+                        ? 'bg-indigo-50/70 hover:bg-indigo-50 cursor-pointer'
+                        : 'bg-white hover:bg-slate-50 cursor-pointer'
+            }`}
+        >
+            <button
+                type="button"
+                role="checkbox"
+                aria-label={`${rawApprovalNo || rawDescription} 선택`}
+                aria-checked={isChecked}
+                disabled={alreadyImported}
+                onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleCandidate(proposal, alreadyImported);
+                }}
+                className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                    alreadyImported
+                        ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed'
+                        : isChecked
+                            ? 'bg-indigo-600 border-indigo-600 text-white'
+                            : 'bg-white border-slate-300 hover:border-indigo-500'
+                }`}
+            >
+                {isChecked && <Check size={11} strokeWidth={3} />}
+            </button>
+
+            <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                    <div className={`flex items-center gap-1.5 min-w-0 ${fixedHeight ? 'flex-nowrap overflow-hidden' : 'flex-wrap'}`}>
+                        <span className="text-[11px] font-mono font-bold text-slate-500 shrink-0">
+                            {rawDate || '-'}
+                        </span>
+                        {rawDept && (
+                            <span
+                                data-testid={`proposal-import-dept-${itemTestKey}`}
+                                className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-100 text-[10px] font-bold text-indigo-700 whitespace-nowrap shrink-0"
+                            >
+                                {rawDept}
+                            </span>
+                        )}
+                        {rawApprovalNo && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-mono font-bold text-slate-800 whitespace-nowrap shrink-0">
+                                {rawApprovalNo}
+                            </span>
+                        )}
+                        {rawBudgetItem && (
+                            <span className="text-[10px] font-bold text-slate-400 truncate max-w-[110px]" title={rawBudgetItem}>
+                                {rawBudgetItem}
+                            </span>
+                        )}
+                    </div>
+                    <span className="text-xs font-mono tabular-nums font-black text-slate-900 shrink-0">
+                        {(Number(proposal.amount) || 0).toLocaleString()}원
+                    </span>
+                </div>
+
+                <div className="mt-1 flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-slate-700 truncate" title={rawDescription}>
+                        {rawDescription || '(적요 없음)'}
+                    </p>
+                    {alreadyImported && (
+                        <span
+                            data-testid={`proposal-already-imported-${itemTestKey}`}
+                            className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-200/90 text-slate-600 text-[10px] font-black whitespace-nowrap shrink-0"
+                        >
+                            이미 가져옴
+                        </span>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+});
+
+interface ProposalImportPanelProps {
+    allCandidatesCount: number;
+    availableCandidatesCount: number;
+    visibleCandidates: ReadonlyArray<ProposalImportCandidate>;
+    selectableVisibleCount: number;
+    allVisibleImportSelected: boolean;
+    selectedProposalIds: ReadonlySet<string>;
+    selectedImportCount: number;
+    selectedImportTotal: number;
+    importSearchTerm: string;
+    onClose: () => void;
+    onSearchChange: (value: string) => void;
+    onToggleAllVisible: () => void;
+    onToggleCandidate: (proposal: BudgetTransaction, alreadyImported: boolean) => void;
+    onConfirmImport: () => void;
+}
+
+const ProposalImportPanel = React.memo(function ProposalImportPanel({
+    allCandidatesCount,
+    availableCandidatesCount,
+    visibleCandidates,
+    selectableVisibleCount,
+    allVisibleImportSelected,
+    selectedProposalIds,
+    selectedImportCount,
+    selectedImportTotal,
+    importSearchTerm,
+    onClose,
+    onSearchChange,
+    onToggleAllVisible,
+    onToggleCandidate,
+    onConfirmImport,
+}: ProposalImportPanelProps) {
+    const listRef = useRef<HTMLDivElement | null>(null);
+    const [listScrollTop, setListScrollTop] = useState(0);
+    const [listViewportHeight, setListViewportHeight] = useState(PROPOSAL_VIEWPORT_FALLBACK_HEIGHT);
+
+    useEffect(() => {
+        setListScrollTop(0);
+        if (listRef.current) {
+            listRef.current.scrollTop = 0;
+            if (listRef.current.clientHeight > 0) {
+                setListViewportHeight(listRef.current.clientHeight);
+            }
+        }
+    }, [importSearchTerm]);
+
+    useEffect(() => {
+        if (listRef.current && listRef.current.clientHeight > 0) {
+            setListViewportHeight(listRef.current.clientHeight);
+        }
+    }, []);
+
+    const isVirtualized = visibleCandidates.length > PROPOSAL_VIRTUALIZE_THRESHOLD;
+    const startIndex = isVirtualized
+        ? Math.max(0, Math.floor(listScrollTop / PROPOSAL_ROW_HEIGHT) - PROPOSAL_OVERSCAN)
+        : 0;
+    const endIndex = isVirtualized
+        ? Math.min(
+            visibleCandidates.length,
+            Math.ceil((listScrollTop + listViewportHeight) / PROPOSAL_ROW_HEIGHT) + PROPOSAL_OVERSCAN
+        )
+        : visibleCandidates.length;
+    const renderedCandidates = isVirtualized
+        ? visibleCandidates.slice(startIndex, endIndex)
+        : visibleCandidates;
+    const topSpacerHeight = isVirtualized ? startIndex * PROPOSAL_ROW_HEIGHT : 0;
+    const bottomSpacerHeight = isVirtualized ? Math.max(0, (visibleCandidates.length - endIndex) * PROPOSAL_ROW_HEIGHT) : 0;
+
+    return (
+        <aside
+            data-testid="proposal-import-panel"
+            aria-label="품의에서 가져오기 목록"
+            className="w-full xl:w-[440px] shrink-0 bg-white rounded-xl shadow-sm border border-indigo-200/80 flex flex-col overflow-hidden max-h-[340px] xl:max-h-none"
+        >
+            <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                        <h4 className="font-black text-sm tracking-tight">품의에서 가져오기</h4>
+                        <span
+                            data-testid="proposal-import-scope"
+                            className="px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-bold text-slate-100 whitespace-nowrap"
+                        >
+                            전체 품의 {allCandidatesCount.toLocaleString()}건
+                        </span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 font-medium mt-0.5">
+                        전체 품의 {allCandidatesCount.toLocaleString()}건 중 가져올 수 있는 품의 {availableCandidatesCount.toLocaleString()}건
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    data-testid="close-proposal-import"
+                    aria-label="품의 가져오기 목록 닫기"
+                    onClick={onClose}
+                    className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+                >
+                    <X size={18} />
+                </button>
+            </div>
+
+            <div className="p-3 border-b border-slate-200 bg-slate-50/80 space-y-2 shrink-0">
+                <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-lg border border-slate-200 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/10">
+                    <Search size={14} className="text-slate-400 shrink-0" />
+                    <input
+                        type="text"
+                        data-testid="proposal-import-search"
+                        value={importSearchTerm}
+                        onChange={(e) => onSearchChange(e.target.value)}
+                        placeholder="품의번호·부서·세목·적요 검색..."
+                        className="w-full bg-transparent text-xs font-bold text-slate-800 outline-none placeholder:font-medium placeholder:text-slate-400"
+                    />
+                    {importSearchTerm && (
+                        <button
+                            type="button"
+                            onClick={() => onSearchChange('')}
+                            className="text-slate-400 hover:text-slate-600"
+                        >
+                            <X size={13} />
+                        </button>
+                    )}
+                </div>
+
+                {visibleCandidates.length > 0 && (
+                    <div className="flex items-center justify-between px-1 text-xs">
+                        <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={allVisibleImportSelected}
+                            disabled={selectableVisibleCount === 0}
+                            data-testid="select-all-import-proposals"
+                            onClick={onToggleAllVisible}
+                            className="inline-flex items-center gap-2 font-bold text-slate-700 hover:text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                            <span
+                                className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                                    allVisibleImportSelected
+                                        ? 'bg-indigo-600 border-indigo-600 text-white'
+                                        : 'bg-white border-slate-300'
+                                }`}
+                            >
+                                {allVisibleImportSelected && <Check size={11} strokeWidth={3} />}
+                            </span>
+                            <span>선택 가능 전체 선택 ({selectableVisibleCount.toLocaleString()}건)</span>
+                        </button>
+                        <span className="text-[11px] font-mono font-bold text-slate-500">
+                            표시 {visibleCandidates.length.toLocaleString()}건
+                        </span>
+                    </div>
+                )}
+            </div>
+
+            <div
+                ref={listRef}
+                data-testid="proposal-import-list"
+                onScroll={(e) => {
+                    const el = e.currentTarget;
+                    setListScrollTop(el.scrollTop);
+                    if (el.clientHeight > 0 && el.clientHeight !== listViewportHeight) {
+                        setListViewportHeight(el.clientHeight);
+                    }
+                }}
+                className={`flex-1 overflow-y-auto custom-scrollbar ${isVirtualized ? '' : 'divide-y divide-slate-100'}`}
+            >
+                {topSpacerHeight > 0 && <div style={{ height: topSpacerHeight }} aria-hidden="true" />}
+                {renderedCandidates.map(({ proposal, alreadyImported }, idx) => {
+                    const candidateKey = proposalCandidateKey(proposal);
+                    const isChecked = !alreadyImported && selectedProposalIds.has(candidateKey);
+                    return (
+                        <ProposalImportItemRow
+                            key={candidateKey || `proposal_row_${startIndex + idx}`}
+                            proposal={proposal}
+                            alreadyImported={alreadyImported}
+                            isChecked={isChecked}
+                            fixedHeight={isVirtualized}
+                            onToggleCandidate={onToggleCandidate}
+                        />
+                    );
+                })}
+                {bottomSpacerHeight > 0 && <div style={{ height: bottomSpacerHeight }} aria-hidden="true" />}
+
+                {allCandidatesCount === 0 && (
+                    <div className="p-8 text-center">
+                        <p className="text-xs font-bold text-slate-500">등록된 품의 내역이 없습니다.</p>
+                        <p className="text-[11px] text-slate-400 mt-1">상단 품의 업로드로 엑셀 파일을 먼저 올려 주세요.</p>
+                    </div>
+                )}
+
+                {allCandidatesCount > 0 && visibleCandidates.length === 0 && (
+                    <div className="p-8 text-center">
+                        <p className="text-xs font-bold text-slate-500">검색어와 일치하는 품의가 없습니다.</p>
+                    </div>
+                )}
+            </div>
+
+            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3 shrink-0">
+                <div className="text-xs font-bold text-slate-600 font-mono tabular-nums">
+                    {selectedImportCount > 0
+                        ? `선택 ${selectedImportCount.toLocaleString()}건 · ${selectedImportTotal.toLocaleString()}원`
+                        : '가져올 품의를 선택하세요'}
+                </div>
+                <button
+                    type="button"
+                    data-testid="confirm-proposal-import"
+                    disabled={selectedImportCount === 0}
+                    onClick={onConfirmImport}
+                    className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white text-xs font-black transition-colors whitespace-nowrap shadow-sm"
+                >
+                    선택 {selectedImportCount.toLocaleString()}건 가져오기
+                </button>
+            </div>
+        </aside>
+    );
+});
+
+export function ManualEntryModal({
     isOpen,
     onClose,
     title,
     entries,
     onSave,
-    currentUser
+    currentUser,
+    transactions = EMPTY_BUDGET_TRANSACTIONS,
+    proposalTransactions,
+    resolutionTransactions,
+    budgetItem,
+    department,
+    otherYearEntries = EMPTY_MANUAL_ENTRIES,
+    configuredTeams: configuredTeamsProp,
+    fallbackDocType = 'proposal',
+    singleEntryMode = false,
+    initialImportOpen = false,
 }: {
     isOpen: boolean;
     onClose: () => void;
@@ -318,40 +954,142 @@ function ManualEntryModal({
     entries: ManualEntry[];
     onSave: (entries: ManualEntry[]) => Promise<void>;
     currentUser: User;
+    transactions?: BudgetTransaction[];
+    proposalTransactions?: BudgetTransaction[];
+    resolutionTransactions?: BudgetTransaction[];
+    budgetItem?: string;
+    department?: string;
+    year?: number;
+    otherYearEntries?: ManualEntry[];
+    configuredTeams?: string[];
+    fallbackDocType?: BudgetDocType;
+    singleEntryMode?: boolean;
+    initialImportOpen?: boolean;
 }) {
-    const [localEntries, setLocalEntries] = useState<ManualEntry[]>([]);
+    const effectiveProposalTransactions = proposalTransactions ?? transactions;
+    const effectiveResolutionTransactions = resolutionTransactions ?? EMPTY_BUDGET_TRANSACTIONS;
+    const [localEntries, setLocalEntries] = useState<ManualEntry[]>(() => {
+        if (!isOpen) return [];
+        const safeInput = Array.isArray(entries) ? entries : [];
+        const populated = safeInput
+            .map((e, idx) => sanitizeManualEntry(e, idx, currentUser.name))
+            .filter(e => !e.isPlaceholder || (e.amount !== 0 || e.description.trim() !== ''));
+        const sorted = [...populated].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        const placeholders = Array.from({ length: 5 }).map((_, i) => ({
+            id: `empty_init_${i}`,
+            date: todayKST(),
+            writer: currentUser.name,
+            amount: 0,
+            description: '',
+            isPlaceholder: true,
+        }));
+        return [...placeholders, ...sorted];
+    });
+    const [selectionState, setSelectionState] = useState<ManualSelectionState>(() => createEmptyManualSelection());
+    const [isImportOpen, setIsImportOpen] = useState<boolean>(initialImportOpen);
+    const importOpenedAtRef = useRef<number>(0);
+    const [importSearchTerm, setImportSearchTerm] = useState('');
+    const [selectedProposalIds, setSelectedProposalIds] = useState<Set<string>>(() => new Set());
+    const [sessionImportedIds, setSessionImportedIds] = useState<Set<string>>(() => new Set());
     const [isSavingLocal, setIsSavingLocal] = useState(false);
     const [isAutoSaving, setIsAutoSaving] = useState(false);
     const [lastSaved, setLastSaved] = useState<Date | null>(null);
     const autoSaveTimerRef = useRef<NodeJS.Timeout | null>(null);
+    const inFlightSaveRef = useRef<Promise<void> | null>(null);
+    const isCancelledRef = useRef(false);
+    const baselineSerializedRef = useRef<string>('[]');
     const latestEntriesRef = useRef(localEntries);
     useEffect(() => { latestEntriesRef.current = localEntries; }, [localEntries]);
+
+    const serializeEntriesForDirtyCheck = (list: ManualEntry[]) =>
+        JSON.stringify(
+            list
+                .filter(e => !e.isPlaceholder || (Number(e.amount) || 0) !== 0 || (e.description || '').trim() !== '')
+                .map(e => ({
+                    id: e.id,
+                    date: e.date || '',
+                    writer: e.writer || '',
+                    amount: Number(e.amount) || 0,
+                    description: (e.description || '').trim(),
+                    approvalNo: e.approvalNo ?? '',
+                    sourceApprovalNo: e.sourceApprovalNo ?? '',
+                    sourceProposalId: e.sourceProposalId ?? '',
+                }))
+        );
 
     const [searchTerm, setSearchTerm] = useState('');
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
-    const [focusedCell, setFocusedCell] = useState<{ id: string, field: keyof ManualEntry } | null>(null);
+    const manualScrollRef = useRef<HTMLDivElement | null>(null);
+    const [manualScrollTop, setManualScrollTop] = useState(0);
+    const [manualViewportHeight, setManualViewportHeight] = useState(MANUAL_VIEWPORT_FALLBACK_HEIGHT);
+    const focusedCellRef = useRef<{ id: string; field: keyof ManualEntry } | null>(null);
 
-    // Ensure at least 5 rows for Excel-like experience
-    const padEntries = (entries: ManualEntry[]) => {
-        // 1. Filter out all empty rows (placeholders with 0 amount/empty description)
-        const populated = entries.filter(e => !e.isPlaceholder || (e.amount !== 0 || e.description.trim() !== ''));
-        
-        // 2. Sort by date DESC (Recent first)
-        const sorted = [...populated].sort((a, b) => b.date.localeCompare(a.date));
-        
-        // 3. Add exactly 5 empty rows
+    useEffect(() => {
+        setManualScrollTop(0);
+        if (manualScrollRef.current) {
+            manualScrollRef.current.scrollTop = 0;
+        }
+    }, [searchTerm, startDate, endDate]);
+
+    const padEntries = useCallback((rawEntries: ManualEntry[]) => {
+        const safeInput = Array.isArray(rawEntries) ? rawEntries : [];
+        const populated = safeInput
+            .map((e, idx) => sanitizeManualEntry(e, idx, currentUser.name))
+            .filter(e => !e.isPlaceholder || (e.amount !== 0 || e.description.trim() !== ''));
+        const sorted = [...populated].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
         const placeholders = Array.from({ length: 5 }).map((_, i) => ({
             id: `empty_${Date.now()}_${i}`,
-            date: new Date().toISOString().split('T')[0],
+            date: todayKST(),
             writer: currentUser.name,
             amount: 0,
             description: '',
             isPlaceholder: true
         }));
-        
         return [...placeholders, ...sorted];
-    };
+    }, [currentUser.name]);
+
+    const handleChange = useCallback((id: string, field: keyof ManualEntry, value: string | number) => {
+        setLocalEntries(prev => {
+            const next = prev.map(e => e.id === id ? { ...e, [field]: value, isPlaceholder: false } : e);
+            const emptyCount = next.filter(e => e.isPlaceholder && (Number(e.amount) || 0) === 0 && (e.description || '').trim() === '').length;
+            if (emptyCount < 5) {
+                const needed = 5 - emptyCount;
+                const newOnes = Array.from({ length: needed }).map((_, i) => ({
+                    id: `empty_${Date.now()}_${i}`,
+                    date: todayKST(),
+                    writer: currentUser.name,
+                    amount: 0,
+                    description: '',
+                    isPlaceholder: true
+                }));
+                const padded = [...newOnes, ...next];
+                latestEntriesRef.current = padded;
+                return padded;
+            }
+            if (emptyCount > 5) {
+                const result = [];
+                let blanksRemoved = 0;
+                const blanksToRemove = emptyCount - 5;
+                for (let i = 0; i < next.length; i++) {
+                    const item = next[i];
+                    if (item.isPlaceholder && (Number(item.amount) || 0) === 0 && (item.description || '').trim() === '' && blanksRemoved < blanksToRemove) {
+                        blanksRemoved++;
+                        continue;
+                    }
+                    result.push(item);
+                }
+                latestEntriesRef.current = result;
+                return result;
+            }
+            latestEntriesRef.current = next;
+            return next;
+        });
+    }, [currentUser.name]);
+
+    const handleCellFocus = useCallback((id: string, field: keyof ManualEntry) => {
+        focusedCellRef.current = { id, field };
+    }, []);
 
     const handlePaste = (e: React.ClipboardEvent) => {
         const text = e.clipboardData.getData('text');
@@ -360,59 +1098,48 @@ function ManualEntryModal({
         const lines = text.split(/\r?\n/).filter(line => line.trim());
         if (lines.length === 0) return;
 
-        // In-place paste logic
+        const focusedCell = focusedCellRef.current;
         if (focusedCell) {
-            e.preventDefault();
-            const startRowIndex = localEntries.findIndex(ent => ent.id === focusedCell.id);
-            if (startRowIndex === -1) return;
-
-            const updatedEntries = [...localEntries];
-            const fields: (keyof ManualEntry)[] = ['date', 'writer', 'amount', 'description'];
-            const startFieldIndex = fields.indexOf(focusedCell.field);
-
-            lines.forEach((line, rowOffset) => {
-                const rowIndex = startRowIndex + rowOffset;
-                if (rowIndex >= updatedEntries.length) {
-                    // Create new row if we exceed current grid
-                    updatedEntries.push({
-                        id: `pasted_${Date.now()}_${rowIndex}`,
-                        date: new Date().toISOString().split('T')[0],
-                        writer: currentUser.name,
-                        amount: 0,
-                        description: ''
-                    });
+            const isSingleCell = lines.length === 1 && !lines[0].includes('\t');
+            if (isSingleCell) {
+                if (focusedCell.field === 'amount') {
+                    e.preventDefault();
+                    handleChange(focusedCell.id, 'amount', parseAmount(lines[0]));
+                } else if (focusedCell.field === 'date') {
+                    e.preventDefault();
+                    handleChange(focusedCell.id, 'date', lines[0].trim());
                 }
+                return;
+            }
 
-                const parts = line.split('\t');
-                parts.forEach((val, colOffset) => {
-                    const fieldIndex = startFieldIndex + colOffset;
-                    if (fieldIndex < fields.length) {
-                        const field = fields[fieldIndex];
-                        let finalVal: any = val.trim();
-                        if (field === 'amount') {
-                            finalVal = Number(finalVal.replace(/[^0-9.-]+/g, '')) || 0;
-                        }
-                        updatedEntries[rowIndex] = {
-                            ...updatedEntries[rowIndex],
-                            [field]: finalVal,
-                            isPlaceholder: false // Mark as real data if it was a placeholder
-                        };
-                    }
-                });
-            });
-
-            setLocalEntries(padEntries(updatedEntries));
+            e.preventDefault();
+            const pastedAt = Date.now();
+            const updatedEntries = pasteIntoGrid(
+                localEntries,
+                focusedCell.id,
+                focusedCell.field as GridField,
+                lines,
+                (lineIndex) => ({
+                    id: `pasted_${pastedAt}_${lineIndex}`,
+                    date: todayKST(),
+                    writer: currentUser.name,
+                    amount: 0,
+                    description: ''
+                })
+            );
+            const padded = padEntries(updatedEntries);
+            latestEntriesRef.current = padded;
+            setLocalEntries(padded);
             return;
         }
 
-        // Fallback: Default bulk append paste (if no cell focused)
         const newEntries: ManualEntry[] = lines.map(line => {
             const parts = line.split('\t');
             return {
                 id: (Date.now() + Math.random()).toString(),
-                date: parts[0]?.trim() || new Date().toISOString().split('T')[0],
+                date: parts[0]?.trim() || todayKST(),
                 writer: parts[1]?.trim() || currentUser.name,
-                amount: Number(parts[2]?.replace(/[^0-9.-]+/g, '')) || 0,
+                amount: parseAmount(parts[2]),
                 description: parts[3]?.trim() || '',
                 isPlaceholder: false
             };
@@ -420,18 +1147,28 @@ function ManualEntryModal({
 
         if (newEntries.length > 0) {
             e.preventDefault();
-            const existingData = localEntries.filter(ent => !ent.isPlaceholder || (ent.amount !== 0 || ent.description !== ''));
+            const existingData = localEntries.filter(ent => !ent.isPlaceholder || ((Number(ent.amount) || 0) !== 0 || (ent.description || '') !== ''));
             const merged = [...newEntries, ...existingData];
-            setLocalEntries(padEntries(merged));
+            const padded = padEntries(merged);
+            latestEntriesRef.current = padded;
+            setLocalEntries(padded);
         }
     };
 
-    // Use a ref to track if the modal was just opened to prevent loops
     const initialLoadDone = useRef(false);
 
     useEffect(() => {
         if (isOpen && !initialLoadDone.current) {
-            setLocalEntries(padEntries(entries.map(e => ({ ...e }))));
+            const padded = padEntries(entries);
+            latestEntriesRef.current = padded;
+            setLocalEntries(padded);
+            setSelectionState(createEmptyManualSelection());
+            setIsImportOpen(initialImportOpen);
+            setImportSearchTerm('');
+            setSelectedProposalIds(new Set());
+            setSessionImportedIds(new Set());
+            baselineSerializedRef.current = serializeEntriesForDirtyCheck(padded);
+            isCancelledRef.current = false;
             setSearchTerm('');
             setStartDate('');
             setEndDate('');
@@ -440,195 +1177,653 @@ function ManualEntryModal({
         if (!isOpen) {
             initialLoadDone.current = false;
             setLastSaved(null);
+            setSelectionState(createEmptyManualSelection());
+            setIsImportOpen(false);
+            setImportSearchTerm('');
+            setSelectedProposalIds(new Set());
+            setSessionImportedIds(new Set());
         }
-    }, [isOpen, entries]);
+    }, [isOpen, entries, initialImportOpen, padEntries]);
 
     const handleAdd = () => {
         const newEntry: ManualEntry = {
             id: Date.now().toString(),
-            date: new Date().toISOString().split('T')[0],
+            date: todayKST(),
             writer: currentUser.name,
             amount: 0,
             description: '',
             isPlaceholder: false
         };
-        // Re-pad will sort this new entry (today's date) to the top area and ensure exactly 5 blanks remain at bottom
-        setLocalEntries(prev => padEntries([newEntry, ...prev]));
-    };
-
-    const handleChange = (id: string, field: keyof ManualEntry, value: any) => {
         setLocalEntries(prev => {
-            const next = prev.map(e => e.id === id ? { ...e, [field]: value, isPlaceholder: false } : e);
-            
-                // Maintain exactly 5 empty rows at the TOP
-                const emptyCount = next.filter(e => e.isPlaceholder && e.amount === 0 && e.description.trim() === '').length;
-                if (emptyCount < 5) {
-                    const needed = 5 - emptyCount;
-                    const newOnes = Array.from({ length: needed }).map((_, i) => ({
-                        id: `empty_${Date.now()}_${i}`,
-                        date: new Date().toISOString().split('T')[0],
-                        writer: currentUser.name,
-                        amount: 0,
-                        description: '',
-                        isPlaceholder: true
-                    }));
-                    return [...newOnes, ...next];
-                } else if (emptyCount > 5) {
-                    // Remove extra empty ones from the top
-                    const result = [];
-                    let blanksRemoved = 0;
-                    const totalBlanks = emptyCount;
-                    const blanksToKeep = 5;
-                    const blanksToRemove = totalBlanks - blanksToKeep;
-                    
-                    for (let i = 0; i < next.length; i++) {
-                        const item = next[i];
-                        if (item.isPlaceholder && item.amount === 0 && item.description.trim() === '' && blanksRemoved < blanksToRemove) {
-                            blanksRemoved++;
-                            continue;
-                        }
-                        result.push(item);
-                    }
-                    return result;
-                }
-                return next;
+            const padded = padEntries([newEntry, ...prev]);
+            latestEntriesRef.current = padded;
+            return padded;
         });
     };
 
-    const handleDelete = (id: string) => {
+    const handleDelete = useCallback((id: string) => {
         if (!window.confirm('정말 삭제하시겠습니까?')) return;
-        setLocalEntries(localEntries.filter(e => e.id !== id));
-    };
+        setLocalEntries(prev => {
+            const next = prev.filter(e => e.id !== id);
+            latestEntriesRef.current = next;
+            return next;
+        });
+        setSelectionState(prev => removeIdFromManualSelection(prev, id));
+        setSessionImportedIds(prev => {
+            if (!prev.has(id)) return prev;
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+        });
+    }, []);
 
     const performSave = async (silent = false) => {
+        if (autoSaveTimerRef.current) {
+            clearTimeout(autoSaveTimerRef.current);
+            autoSaveTimerRef.current = null;
+        }
+        if (inFlightSaveRef.current) {
+            if (silent) return;
+            setIsSavingLocal(true);
+            try {
+                await inFlightSaveRef.current;
+            } catch {}
+            if (serializeEntriesForDirtyCheck(latestEntriesRef.current) === baselineSerializedRef.current) {
+                setIsSavingLocal(false);
+                setSessionImportedIds(new Set());
+                onClose();
+                return;
+            }
+        }
         if (!silent) setIsSavingLocal(true);
         else setIsAutoSaving(true);
 
-        try {
-            await onSave(localEntries);
+        const saveTask = (async () => {
+            const snapshot = latestEntriesRef.current;
+            await onSave(snapshot);
+            baselineSerializedRef.current = serializeEntriesForDirtyCheck(snapshot);
             setLastSaved(new Date());
-            if (!silent) onClose();
+        })();
+        inFlightSaveRef.current = saveTask;
+
+        try {
+            await saveTask;
+            if (!silent) {
+                setSessionImportedIds(new Set());
+                onClose();
+            }
         } catch (error) {
             console.error('Save failed:', error);
             if (!silent) alert('저장에 실패했습니다. 다시 시도해 주세요.');
         } finally {
+            if (inFlightSaveRef.current === saveTask) {
+                inFlightSaveRef.current = null;
+            }
             setIsSavingLocal(false);
             setIsAutoSaving(false);
         }
     };
 
-    const handleSave = () => performSave(false);
+    const handleSave = () => {
+        if (singleEntryMode && !firstFilledEntry(localEntries)) {
+            alert('금액 또는 적요를 입력해 주세요.');
+            return;
+        }
+        return performSave(false);
+    };
+
+    const handleCancel = () => {
+        isCancelledRef.current = true;
+        if (autoSaveTimerRef.current) {
+            clearTimeout(autoSaveTimerRef.current);
+            autoSaveTimerRef.current = null;
+        }
+        onClose();
+    };
 
     const handleCloseWithSave = async () => {
-        if (autoSaveTimerRef.current) {
-            console.log("[ManualEntryModal] Closing: Triggering pending save");
+        if (autoSaveTimerRef.current && !isCancelledRef.current) {
             await performSave(true);
         }
         onClose();
     };
 
-    // Auto-save logic
     useEffect(() => {
+        if (singleEntryMode) return;
         if (!isOpen || localEntries.length === 0) return;
 
-        // Skip initial load save
-        const isInitial = entries.length === localEntries.filter(e => !e.isPlaceholder).length;
-        if (isInitial && !lastSaved) return;
+        const isDirty = serializeEntriesForDirtyCheck(localEntries) !== baselineSerializedRef.current;
+        if (!isDirty) {
+            if (autoSaveTimerRef.current) {
+                clearTimeout(autoSaveTimerRef.current);
+                autoSaveTimerRef.current = null;
+            }
+            return;
+        }
 
         if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
 
         autoSaveTimerRef.current = setTimeout(() => {
             performSave(true);
-        }, 2000); // 2 second debounce
+        }, 2000);
 
         return () => {
             if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
         };
     }, [localEntries, isOpen]);
 
-    // Cleanup on unmount
     useEffect(() => {
         return () => {
-            if (autoSaveTimerRef.current) {
-                console.log("[ManualEntryModal] Unmount: Triggering pending save");
+            if (autoSaveTimerRef.current && !isCancelledRef.current) {
+                clearTimeout(autoSaveTimerRef.current);
+                autoSaveTimerRef.current = null;
                 onSave(latestEntriesRef.current);
             }
         };
     }, []);
 
-    // Filter & Sort Logic
     const filteredEntries = useMemo(() => {
         return localEntries
             .filter(entry => {
-                // If it's a placeholder AND we are searching/filtering, hide it unless it has data
+                const descText = entry.description || '';
+                const dateText = entry.date || '';
+                const numAmt = Number(entry.amount) || 0;
                 if (entry.isPlaceholder && !searchTerm && !startDate && !endDate) return true;
                 if (entry.isPlaceholder && (searchTerm || startDate || endDate)) {
-                    const hasData = (entry.amount !== 0 || entry.description !== '');
+                    const hasData = (numAmt !== 0 || descText !== '');
                     if (!hasData) return false;
                 }
 
-                if (startDate && entry.date < startDate) return false;
-                if (endDate && entry.date > endDate) return false;
+                if (startDate && dateText < startDate) return false;
+                if (endDate && dateText > endDate) return false;
 
                 if (searchTerm) {
                     const term = searchTerm.toLowerCase();
                     const writer = (entry.writer || '').toLowerCase();
-                    const desc = (entry.description || '').toLowerCase();
-                    return writer.includes(term) || desc.includes(term);
+                    const desc = descText.toLowerCase();
+                    const sourceNo = (entry.sourceApprovalNo || '').toLowerCase();
+                    return writer.includes(term) || desc.includes(term) || sourceNo.includes(term);
                 }
                 return true;
             })
             .sort((a, b) => {
-                // Placeholders at the end
-                const aIsBlank = a.isPlaceholder && !a.description && a.amount === 0;
-                const bIsBlank = b.isPlaceholder && !b.description && b.amount === 0;
+                const aIsBlank = Boolean(a.isPlaceholder && !(a.description || '') && (Number(a.amount) || 0) === 0);
+                const bIsBlank = Boolean(b.isPlaceholder && !(b.description || '') && (Number(b.amount) || 0) === 0);
 
                 if (aIsBlank && !bIsBlank) return -1;
                 if (!aIsBlank && bIsBlank) return 1;
 
-                // For populated rows, sort by date DESC
-                return b.date.localeCompare(a.date);
+                return (b.date || '').localeCompare(a.date || '');
             });
     }, [localEntries, startDate, endDate, searchTerm]);
 
-    // Dynamic Sum based on FILTERED entries
-    const totalAmount = filteredEntries.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const configuredTeams = configuredTeamsProp ?? getTeams();
+
+    const allExistingImportRefs = useMemo(
+        () => [...localEntries, ...(Array.isArray(otherYearEntries) ? otherYearEntries.filter(Boolean) : [])],
+        [localEntries, otherYearEntries]
+    );
+
+    const sortedProposalPool = useMemo(
+        () => extractSortedProposals(effectiveProposalTransactions, fallbackDocType),
+        [effectiveProposalTransactions, fallbackDocType]
+    );
+
+    const allProposalCandidates = useMemo(
+        () => buildProposalCandidatesFromSorted(sortedProposalPool, allExistingImportRefs),
+        [sortedProposalPool, allExistingImportRefs]
+    );
+
+    const visibleProposalCandidates = useMemo(
+        () => filterProposalImportCandidates(allProposalCandidates, importSearchTerm, configuredTeams),
+        [allProposalCandidates, importSearchTerm, configuredTeams]
+    );
+
+    const availableProposalCandidates = useMemo(
+        () => allProposalCandidates.filter(c => !c.alreadyImported),
+        [allProposalCandidates]
+    );
+
+    const selectableVisibleCandidates = useMemo(
+        () => visibleProposalCandidates.filter(c => !c.alreadyImported),
+        [visibleProposalCandidates]
+    );
+
+    const selectedImportProposals = useMemo(
+        () => availableProposalCandidates
+            .filter(c => selectedProposalIds.has(proposalCandidateKey(c.proposal)))
+            .map(c => c.proposal),
+        [availableProposalCandidates, selectedProposalIds]
+    );
+
+    const selectedImportTotal = useMemo(
+        () => selectedImportProposals.reduce((sum, p) => sum + (Number(p.amount) || 0), 0),
+        [selectedImportProposals]
+    );
+
+    const allVisibleImportSelected =
+        selectableVisibleCandidates.length > 0 &&
+        selectableVisibleCandidates.every(c => selectedProposalIds.has(proposalCandidateKey(c.proposal)));
+
+    const handleToggleProposalCandidate = useCallback((proposal: BudgetTransaction, alreadyImported: boolean) => {
+        if (alreadyImported) return;
+        const key = proposalCandidateKey(proposal);
+        setSelectedProposalIds(prev => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+        });
+    }, []);
+
+    const handleToggleAllVisibleProposals = useCallback(() => {
+        if (selectableVisibleCandidates.length === 0) return;
+        setSelectedProposalIds(prev => {
+            const next = new Set(prev);
+            if (allVisibleImportSelected) {
+                for (const c of selectableVisibleCandidates) {
+                    next.delete(proposalCandidateKey(c.proposal));
+                }
+            } else {
+                for (const c of selectableVisibleCandidates) {
+                    next.add(proposalCandidateKey(c.proposal));
+                }
+            }
+            return next;
+        });
+    }, [selectableVisibleCandidates, allVisibleImportSelected]);
+
+    const handleConfirmProposalImport = useCallback(() => {
+        if (selectedImportProposals.length === 0) return;
+        const result = importProposalsIntoManualEntries({
+            currentEntries: localEntries,
+            selectedProposals: selectedImportProposals,
+            writerName: currentUser.name,
+            otherEntries: otherYearEntries,
+            candidatePool: sortedProposalPool,
+        });
+        if (result.addedEntries.length > 0) {
+            const padded = padEntries(result.entries as ManualEntry[]);
+            latestEntriesRef.current = padded;
+            setLocalEntries(padded);
+            setSessionImportedIds(prev => {
+                const next = new Set(prev);
+                for (const added of result.addedEntries) {
+                    next.add(added.id);
+                }
+                return next;
+            });
+        }
+        setSelectedProposalIds(new Set());
+    }, [selectedImportProposals, localEntries, currentUser.name, otherYearEntries, sortedProposalPool, padEntries]);
+
+    const undoableImportedIds = useMemo(() => {
+        if (sessionImportedIds.size === 0) return new Set<string>();
+        const activeIds = new Set<string>();
+        for (const entry of localEntries) {
+            if (sessionImportedIds.has(entry.id)) {
+                activeIds.add(entry.id);
+            }
+        }
+        return activeIds;
+    }, [localEntries, sessionImportedIds]);
+
+    const handleUndoProposalImport = useCallback(() => {
+        if (undoableImportedIds.size === 0) return;
+        const undone = undoImportedManualEntries(localEntries, undoableImportedIds);
+        if (undone.removedIds.length === 0) return;
+        const padded = padEntries(undone.entries);
+        latestEntriesRef.current = padded;
+        setLocalEntries(padded);
+        setSelectionState(prev => removeIdsFromManualSelection(prev, undoableImportedIds));
+        setSessionImportedIds(new Set());
+    }, [localEntries, undoableImportedIds, padEntries]);
+
+    const handleToggleImportPanel = useCallback(() => {
+        setIsImportOpen(prev => {
+            if (!prev) {
+                importOpenedAtRef.current = Date.now();
+                return true;
+            }
+            if (Date.now() - importOpenedAtRef.current < 400) {
+                return true;
+            }
+            return false;
+        });
+    }, []);
+
+    const handleCloseImportPanel = useCallback(() => {
+        importOpenedAtRef.current = 0;
+        setIsImportOpen(false);
+    }, []);
+
+    const resolutionMatchIndex = useMemo(
+        () => createProposalMatchIndex(
+            effectiveResolutionTransactions,
+            budgetItem,
+            department,
+            configuredTeams
+        ),
+        [effectiveResolutionTransactions, budgetItem, department, configuredTeams]
+    );
+
+    const resolutionMatchByEntryId = useMemo(() => {
+        const results = matchManualEntriesWithIndex(
+            localEntries,
+            resolutionMatchIndex,
+            '결의 없음'
+        );
+        return new Map(localEntries.map((entry, i) => [entry.id, results[i]]));
+    }, [localEntries, resolutionMatchIndex]);
+
+    const totalAmount = useMemo(
+        () => filteredEntries.reduce((sum, e) => sum + (Number(e.amount) || 0), 0),
+        [filteredEntries]
+    );
+    const visibleSelectableIndex = useMemo(
+        () => indexVisibleSelectableEntries(filteredEntries),
+        [filteredEntries]
+    );
+    const selectionSummary = useMemo(
+        () => computeIndexedSelectionSummary(selectionState.selectedIds, visibleSelectableIndex),
+        [selectionState.selectedIds, visibleSelectableIndex]
+    );
+
+    const filteredEntriesRef = useRef(filteredEntries);
+    filteredEntriesRef.current = filteredEntries;
+    const selectionStateRef = useRef(selectionState);
+    selectionStateRef.current = selectionState;
+
+    const dragSessionRef = useRef<{
+        session: ManualDragSelectionSession;
+        startY: number;
+        isDragging: boolean;
+    } | null>(null);
+    const suppressClickAfterDragRef = useRef(false);
+
+    const advanceDragToEntry = useCallback((targetId: string) => {
+        const active = dragSessionRef.current;
+        if (!active) return;
+        const { state: nextState, session: nextSession, changed } = applyManualDragSelection(
+            selectionStateRef.current,
+            active.session,
+            filteredEntriesRef.current,
+            targetId
+        );
+        active.isDragging = true;
+        active.session = nextSession;
+        suppressClickAfterDragRef.current = true;
+        if (changed) {
+            selectionStateRef.current = nextState;
+            setSelectionState(nextState);
+        }
+    }, []);
+
+    useEffect(() => {
+        if (!isOpen) {
+            dragSessionRef.current = null;
+            suppressClickAfterDragRef.current = false;
+            return;
+        }
+        const handleWindowMouseMove = (ev: MouseEvent) => {
+            const active = dragSessionRef.current;
+            if (!active) return;
+            if ((ev.buttons & 1) === 0) {
+                const wasDragging = active.isDragging;
+                dragSessionRef.current = null;
+                if (wasDragging) {
+                    setTimeout(() => { suppressClickAfterDragRef.current = false; }, 0);
+                }
+                return;
+            }
+            if (!active.isDragging && Math.abs(ev.clientY - active.startY) >= 4) {
+                advanceDragToEntry(active.session.currentId);
+            }
+            if (typeof document.elementFromPoint === 'function') {
+                const hovered = document.elementFromPoint(ev.clientX, ev.clientY);
+                const rowEl = hovered?.closest?.('tr[data-manual-entry-id]') as HTMLElement | null;
+                const rowId = rowEl?.getAttribute('data-manual-entry-id');
+                if (rowId && (active.isDragging || rowId !== active.session.startId)) {
+                    advanceDragToEntry(rowId);
+                }
+            }
+        };
+        const finishDrag = () => {
+            const active = dragSessionRef.current;
+            if (!active) return;
+            const wasDragging = active.isDragging;
+            dragSessionRef.current = null;
+            if (wasDragging) {
+                setTimeout(() => { suppressClickAfterDragRef.current = false; }, 0);
+            }
+        };
+        window.addEventListener('mousemove', handleWindowMouseMove);
+        window.addEventListener('mouseup', finishDrag);
+        window.addEventListener('blur', finishDrag);
+        return () => {
+            window.removeEventListener('mousemove', handleWindowMouseMove);
+            window.removeEventListener('mouseup', finishDrag);
+            window.removeEventListener('blur', finishDrag);
+        };
+    }, [isOpen, advanceDragToEntry]);
+
+    const startDragFromEntry = useCallback((entryId: string, clientY: number) => {
+        const session = beginManualDragSelection(
+            selectionStateRef.current,
+            filteredEntriesRef.current,
+            entryId
+        );
+        if (!session) return;
+        suppressClickAfterDragRef.current = false;
+        dragSessionRef.current = {
+            session,
+            startY: clientY,
+            isDragging: false,
+        };
+    }, []);
+
+    const handleRowMouseDown = useCallback((e: React.MouseEvent<HTMLTableRowElement>, entry: ManualEntry) => {
+        if (!isSelectableManualEntry(entry)) return;
+        const target = e.target as HTMLElement;
+        const interactiveInput = target.closest('input, textarea, select') as HTMLElement | null;
+        if (e.ctrlKey || e.metaKey || e.shiftKey) {
+            if (interactiveInput && e.shiftKey && !e.ctrlKey && !e.metaKey && document.activeElement === interactiveInput) {
+                return;
+            }
+            e.preventDefault();
+            return;
+        }
+        if (e.button !== 0) return;
+        if (interactiveInput) return;
+        if (target.closest('button, a, [data-row-checkbox]')) return;
+        e.preventDefault();
+        startDragFromEntry(entry.id, e.clientY);
+    }, [startDragFromEntry]);
+
+    const handleCheckboxMouseDown = useCallback((e: React.MouseEvent<HTMLElement>, entry: ManualEntry) => {
+        e.stopPropagation();
+        if (!isSelectableManualEntry(entry)) return;
+        if (e.ctrlKey || e.metaKey || e.shiftKey) {
+            e.preventDefault();
+            return;
+        }
+        if (e.button !== 0) return;
+        e.preventDefault();
+        startDragFromEntry(entry.id, e.clientY);
+    }, [startDragFromEntry]);
+
+    const handleRowMouseEnter = useCallback((entry: ManualEntry) => {
+        const active = dragSessionRef.current;
+        if (!active) return;
+        if (!active.isDragging && entry.id === active.session.startId) return;
+        advanceDragToEntry(entry.id);
+    }, [advanceDragToEntry]);
+
+    const handleRowClick = useCallback((e: React.MouseEvent<HTMLTableRowElement>, entry: ManualEntry) => {
+        if (suppressClickAfterDragRef.current) {
+            suppressClickAfterDragRef.current = false;
+            return;
+        }
+        if (!isSelectableManualEntry(entry)) return;
+        const target = e.target as HTMLElement;
+        if (target.closest('button, a, [data-row-checkbox]')) return;
+
+        const isModifierClick = e.shiftKey || e.ctrlKey || e.metaKey;
+        const interactiveInput = target.closest('input, textarea, select') as HTMLElement | null;
+        if (interactiveInput) {
+            if (!isModifierClick) return;
+            if (e.shiftKey && !e.ctrlKey && !e.metaKey && document.activeElement === interactiveInput) return;
+        }
+
+        if (e.shiftKey) {
+            window.getSelection()?.removeAllRanges();
+            setSelectionState(prev => {
+                const next = applyManualRowSelection(prev, filteredEntriesRef.current, entry.id, 'range');
+                selectionStateRef.current = next;
+                return next;
+            });
+            return;
+        }
+        if (e.ctrlKey || e.metaKey) {
+            setSelectionState(prev => {
+                const next = applyManualRowSelection(prev, filteredEntriesRef.current, entry.id, 'toggle');
+                selectionStateRef.current = next;
+                return next;
+            });
+            return;
+        }
+        setSelectionState(prev => {
+            const next = applyManualRowSelection(prev, filteredEntriesRef.current, entry.id, 'row');
+            selectionStateRef.current = next;
+            return next;
+        });
+    }, []);
+
+    const handleCheckboxCellClick = useCallback((e: React.MouseEvent<HTMLElement>, entry: ManualEntry) => {
+        e.stopPropagation();
+        if (suppressClickAfterDragRef.current) {
+            suppressClickAfterDragRef.current = false;
+            return;
+        }
+        if (!isSelectableManualEntry(entry)) return;
+        if (e.shiftKey) {
+            window.getSelection()?.removeAllRanges();
+            setSelectionState(prev => {
+                const next = applyManualRowSelection(prev, filteredEntriesRef.current, entry.id, 'range');
+                selectionStateRef.current = next;
+                return next;
+            });
+            return;
+        }
+        setSelectionState(prev => {
+            const next = applyManualRowSelection(prev, filteredEntriesRef.current, entry.id, 'checkbox');
+            selectionStateRef.current = next;
+            return next;
+        });
+    }, []);
 
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 font-sans p-[21px]">
-            <div className="bg-white rounded-2xl shadow-2xl budget-manual-modal-container flex flex-col overflow-hidden animate-scale-in w-full max-w-[912px] max-h-[calc(100vh-89px)]">
-                {/* Header */}
-                <div className="p-[21px] bg-black text-white flex justify-between items-center">
-                    <div>
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 font-sans p-3">
+            <div className="bg-white rounded-2xl shadow-2xl budget-manual-modal-container flex flex-col overflow-hidden animate-scale-in w-full max-w-[1640px] h-[calc(100vh-28px)] max-h-[calc(100vh-28px)]">
+                <div className="px-6 py-4 bg-black text-white flex justify-between items-center shrink-0">
+                    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                         <h3 className="font-black text-2xl tracking-tight">{title}</h3>
-                        <p className="text-gray-400 text-sm mt-1">지출 내역 수기 관리</p>
+                        <span className="text-gray-400 text-sm font-medium">지출 내역 수기 관리</span>
+                        <span
+                            data-testid="modal-doc-counts"
+                            className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-full bg-white/10 text-gray-200"
+                        >
+                            품의 {effectiveProposalTransactions.length.toLocaleString()}건 · 결의 {effectiveResolutionTransactions.length.toLocaleString()}건
+                        </span>
                     </div>
                     <button onClick={handleCloseWithSave} className="text-gray-400 hover:text-white transition-colors"><X size={24} /></button>
                 </div>
 
-                <div className="flex-1 flex flex-col overflow-hidden bg-gray-50">
-                    {/* Summary & Actions */}
-                    <div className="p-[21px] pb-2">
-                        <div className="flex justify-between items-center bg-white p-[21px] rounded-[24px] shadow-sm border border-gray-100 mb-4">
-                            <div>
-                                <span className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1">총 지출액 (현재 목록)</span>
-                                <div className="flex items-baseline gap-1">
-                                    <span className="font-black text-4xl text-gray-900 tracking-tighter transition-all duration-300">
-                                        {totalAmount.toLocaleString()}
-                                    </span>
-                                    <span className="text-sm font-bold text-gray-500">KRW</span>
+                <div className="flex-1 flex flex-col overflow-hidden bg-slate-50">
+                    <div className="px-5 pt-4 pb-2 shrink-0">
+                        <div className="flex flex-wrap justify-between items-center gap-4 bg-white px-5 py-3.5 rounded-2xl shadow-sm border border-gray-100 mb-3">
+                            <div className="flex flex-wrap items-center gap-5">
+                                <div>
+                                    <span className="text-xs font-bold text-gray-400 block mb-0.5">총 지출액 (현재 목록)</span>
+                                    <div className="flex items-baseline gap-1.5">
+                                        <span className="font-black text-3xl md:text-4xl font-mono tabular-nums text-gray-900 tracking-tighter transition-all duration-300">
+                                            {totalAmount.toLocaleString()}
+                                        </span>
+                                        <span className="text-sm font-bold text-gray-500">KRW</span>
+                                    </div>
                                 </div>
+
+                                {selectionSummary.count > 0 && (
+                                    <div
+                                        data-testid="manual-selection-summary"
+                                        className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-950"
+                                    >
+                                        <span className="text-sm md:text-base font-black font-mono tabular-nums tracking-tight">
+                                            선택 {selectionSummary.count.toLocaleString()}건 합계 {selectionSummary.totalAmount.toLocaleString()}원
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const empty = createEmptyManualSelection();
+                                                selectionStateRef.current = empty;
+                                                setSelectionState(empty);
+                                            }}
+                                            className="text-xs font-bold text-blue-700 hover:text-blue-950 px-2 py-0.5 rounded-md bg-white/80 hover:bg-white border border-blue-200 transition-colors"
+                                        >
+                                            선택 해제
+                                        </button>
+                                    </div>
+                                )}
                             </div>
-                            <HButton onClick={handleAdd} variant="primary" className="h-12 px-6 text-base shadow-md hover:shadow-lg transform active:scale-95 transition-all">
-                                <Plus size={20} /> 항목 추가
-                            </HButton>
+                            <div className="flex flex-wrap items-center gap-2.5">
+                                {!singleEntryMode && undoableImportedIds.size > 0 && (
+                                    <button
+                                        type="button"
+                                        data-testid="undo-proposal-import"
+                                        onClick={handleUndoProposalImport}
+                                        className="h-11 px-4 rounded-lg font-bold text-sm md:text-base transition-all duration-200 flex items-center justify-center gap-2 border bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100 hover:border-amber-400 shadow-sm"
+                                    >
+                                        <RotateCcw size={16} />
+                                        <span>가져온 내역 취소</span>
+                                        <span className="px-1.5 py-0.5 rounded-md text-xs font-mono tabular-nums bg-amber-200/80 text-amber-950">
+                                            {undoableImportedIds.size.toLocaleString()}
+                                        </span>
+                                    </button>
+                                )}
+                                {!singleEntryMode && (
+                                    <button
+                                        type="button"
+                                        data-testid="open-proposal-import"
+                                        onClick={handleToggleImportPanel}
+                                        className={`h-11 px-4 rounded-lg font-bold text-sm md:text-base transition-all duration-200 flex items-center justify-center gap-2 border ${
+                                            isImportOpen
+                                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-md hover:bg-indigo-700'
+                                                : 'bg-white text-slate-800 border-slate-300 hover:border-slate-900 hover:bg-slate-50 shadow-sm'
+                                        }`}
+                                    >
+                                        <Download size={17} />
+                                        <span>품의에서 가져오기</span>
+                                        <span
+                                            className={`px-1.5 py-0.5 rounded-md text-xs font-mono tabular-nums ${
+                                                isImportOpen
+                                                    ? 'bg-white/20 text-white'
+                                                    : 'bg-indigo-50 text-indigo-700'
+                                            }`}
+                                        >
+                                            {availableProposalCandidates.length.toLocaleString()}
+                                        </span>
+                                    </button>
+                                )}
+                                <HButton onClick={handleAdd} variant="primary" className="h-11 px-5 text-sm md:text-base shadow-md hover:shadow-lg transform active:scale-95 transition-all">
+                                    <Plus size={18} /> 항목 추가
+                                </HButton>
+                            </div>
                         </div>
 
-                        {/* Search Controller */}
-                        <div className="flex gap-3 items-center bg-white p-3 rounded-xl border border-gray-200 shadow-sm">
-                            <div className="flex items-center gap-2 bg-gray-50 px-3 py-2 rounded-lg border border-gray-200">
+                        <div className="flex flex-wrap gap-3 items-center bg-white p-2.5 rounded-xl border border-gray-200 shadow-sm">
+                            <div className="flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200">
                                 <span className="text-xs font-bold text-gray-500 whitespace-nowrap">기간</span>
                                 <input
                                     type="date"
@@ -645,13 +1840,13 @@ function ManualEntryModal({
                                 />
                             </div>
 
-                            <div className="flex-1 flex items-center gap-2 bg-gray-50 px-3 py-2 rounded-lg border border-gray-200 focus-within:ring-2 focus-within:ring-black/5 focus-within:border-black transition-all">
+                            <div className="flex-1 min-w-[220px] flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200 focus-within:ring-2 focus-within:ring-black/5 focus-within:border-black transition-all">
                                 <Search size={16} className="text-gray-400" />
                                 <input
                                     type="text"
                                     value={searchTerm}
                                     onChange={e => setSearchTerm(e.target.value)}
-                                    placeholder="작성자 또는 적요 검색..."
+                                    placeholder="작성자·적요·품의번호 검색..."
                                     className="bg-transparent w-full text-sm font-bold text-gray-700 outline-none placeholder:font-medium placeholder:text-gray-400"
                                 />
                                 {searchTerm && (
@@ -663,95 +1858,149 @@ function ManualEntryModal({
                         </div>
                     </div>
 
-                    {/* Table List */}
-                    <div className="px-6 pb-6 flex-1 flex flex-col overflow-hidden">
-                        <div className="bg-white rounded-xl shadow-sm border border-gray-200 manual-budget-table-scroll custom-scrollbar">
-                            <table className="w-full text-[11px] md:text-xs text-left border-collapse relative" onPaste={handlePaste}>
-                                <thead className="bg-gray-100 text-gray-600 font-black uppercase tracking-wider border-b border-gray-200 sticky top-0 z-10 transition-colors">
-                                    <tr>
-                                        <th className="p-2 border-r border-gray-200 col-date" style={{ width: '120px', minWidth: '120px' }}>날짜 (Date)</th>
-                                        <th className="p-2 border-r border-gray-200 col-writer text-center" style={{ width: '100px', minWidth: '100px' }}>작성자</th>
-                                        <th className="p-2 border-r border-gray-200 col-amount text-right" style={{ width: '140px', minWidth: '140px' }}>금액 (Amount)</th>
-                                        <th className="p-2 border-r border-gray-200 col-desc" style={{ minWidth: '320px' }}>적요 (Description)</th>
-                                        <th className="p-2 col-action text-center" style={{ width: '48px', minWidth: '48px' }}>
-                                            <Trash2 size={12} className="mx-auto opacity-20" />
-                                        </th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-gray-200">
-                                    {filteredEntries.map(entry => (
-                                        <tr key={entry.id} className={`hover:bg-blue-50/40 transition-colors group ${entry.isPlaceholder ? 'bg-gray-50/30' : ''}`}>
-                                            <td className="p-0 border-r border-gray-200 col-date" style={{ width: '120px', minWidth: '120px' }}>
-                                                <input
-                                                    type="date"
-                                                    value={entry.date}
-                                                    onChange={(e) => handleChange(entry.id, 'date', e.target.value)}
-                                                    onFocus={() => setFocusedCell({ id: entry.id, field: 'date' })}
-                                                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-medium text-gray-700"
-                                                />
-                                            </td>
-                                            <td className="p-0 border-r border-gray-200 col-writer" style={{ width: '100px', minWidth: '100px' }}>
-                                                <input
-                                                    type="text"
-                                                    value={entry.writer}
-                                                    onChange={(e) => handleChange(entry.id, 'writer', e.target.value)}
-                                                    onFocus={() => setFocusedCell({ id: entry.id, field: 'writer' })}
-                                                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none text-center font-bold text-gray-600"
-                                                />
-                                            </td>
-                                            <td className="p-0 border-r border-gray-200 col-amount bg-gray-50/10" style={{ width: '140px', minWidth: '140px' }}>
-                                                <input
-                                                    type="text"
-                                                    value={entry.amount === 0 ? '' : entry.amount.toLocaleString()}
-                                                    onChange={(e) => {
-                                                        const val = e.target.value.replace(/[^0-9.-]+/g, '');
-                                                        handleChange(entry.id, 'amount', Number(val) || 0);
-                                                    }}
-                                                    onFocus={() => setFocusedCell({ id: entry.id, field: 'amount' })}
-                                                    placeholder="0"
-                                                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none text-right font-mono font-bold text-black"
-                                                />
-                                            </td>
-                                            <td className="p-0 border-r border-gray-200 col-desc" style={{ minWidth: '320px' }}>
-                                                <input
-                                                    type="text"
-                                                    value={entry.description}
-                                                    onChange={(e) => handleChange(entry.id, 'description', e.target.value)}
-                                                    onFocus={() => setFocusedCell({ id: entry.id, field: 'description' })}
-                                                    placeholder="내역을 입력하세요..."
-                                                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-medium text-gray-800"
-                                                />
-                                            </td>
-                                            <td className="p-1 col-action text-center align-middle" style={{ width: '48px', minWidth: '48px' }}>
-                                                {!entry.isPlaceholder && (
-                                                    <button
-                                                        onClick={() => handleDelete(entry.id)}
-                                                        className="p-1 text-gray-300 hover:text-red-500 transition-all transform hover:scale-125 rounded-md hover:bg-red-50"
-                                                        title="삭제"
-                                                    >
-                                                        <Trash2 size={14} />
-                                                    </button>
-                                                )}
-                                            </td>
-                                        </tr>
-                                    ))}
-                                    {filteredEntries.length === 0 && (
+                    <div className="px-5 pb-4 flex-1 flex flex-col xl:flex-row gap-4 overflow-hidden min-h-0">
+                        <div className="flex-1 min-w-0 flex flex-col overflow-hidden min-h-0">
+                            <div
+                                ref={manualScrollRef}
+                                onScroll={(e) => {
+                                    const el = e.currentTarget;
+                                    setManualScrollTop(el.scrollTop);
+                                    if (el.clientHeight > 0 && el.clientHeight !== manualViewportHeight) {
+                                        setManualViewportHeight(el.clientHeight);
+                                    }
+                                }}
+                                className="bg-white rounded-xl shadow-sm border border-gray-200 manual-budget-table-scroll custom-scrollbar"
+                            >
+                                <table className="w-full text-[11px] md:text-xs text-left border-collapse relative" onPaste={handlePaste}>
+                                    <thead className="bg-gray-100 text-gray-600 font-black border-b border-gray-200 sticky top-0 z-10 transition-colors">
                                         <tr>
-                                            <td colSpan={5} className="p-12 text-center text-gray-300 bg-white">
-                                                <div className="flex flex-col items-center justify-center gap-3">
-                                                    <Search size={32} className="opacity-10" />
-                                                    <p className="font-bold text-gray-400 text-sm">일치하는 내역이 없습니다.</p>
-                                                </div>
-                                            </td>
+                                            <th className="p-2 border-r border-gray-200 col-select text-center">
+                                                <button
+                                                    type="button"
+                                                    role="checkbox"
+                                                    aria-label="현재 목록 전체 선택"
+                                                    aria-checked={selectionSummary.allVisibleSelected}
+                                                    disabled={selectionSummary.selectableVisibleCount === 0}
+                                                    data-testid="select-all-manual-entries"
+                                                    onClick={() => setSelectionState(prev => {
+                                                        const next = toggleSelectAllVisibleManualEntries(prev, filteredEntriesRef.current);
+                                                        selectionStateRef.current = next;
+                                                        return next;
+                                                    })}
+                                                    className={`w-4 h-4 mx-auto rounded border flex items-center justify-center transition-colors disabled:opacity-30 disabled:cursor-not-allowed ${
+                                                        selectionSummary.allVisibleSelected
+                                                            ? 'bg-blue-600 border-blue-600 text-white'
+                                                            : 'bg-white border-gray-300 hover:border-blue-500'
+                                                    }`}
+                                                >
+                                                    {selectionSummary.allVisibleSelected && <Check size={11} strokeWidth={3} />}
+                                                </button>
+                                            </th>
+                                            <th className="p-2 border-r border-gray-200 col-date">날짜</th>
+                                            <th className="p-2 border-r border-gray-200 col-writer text-center">작성자</th>
+                                            <th className="p-2 border-r border-gray-200 col-amount text-right">금액</th>
+                                            <th className="p-2 border-r border-gray-200 col-desc">적요</th>
+                                            <th data-testid="th-resolution-crosscheck" className="p-2 border-r border-gray-200 col-crosscheck">지출결의 대조</th>
+                                            <th className="p-2 col-action text-center">
+                                                <Trash2 size={12} className="mx-auto opacity-20" />
+                                            </th>
                                         </tr>
-                                    )}
-                                </tbody>
-                            </table>
+                                    </thead>
+                                    <tbody className="divide-y divide-gray-200">
+                                        {(() => {
+                                            const isManualVirtualized = filteredEntries.length > MANUAL_VIRTUALIZE_THRESHOLD;
+                                            const mStart = isManualVirtualized
+                                                ? Math.max(0, Math.floor(manualScrollTop / MANUAL_ROW_HEIGHT) - MANUAL_OVERSCAN)
+                                                : 0;
+                                            const mEnd = isManualVirtualized
+                                                ? Math.min(
+                                                    filteredEntries.length,
+                                                    Math.ceil((manualScrollTop + manualViewportHeight) / MANUAL_ROW_HEIGHT) + MANUAL_OVERSCAN
+                                                )
+                                                : filteredEntries.length;
+                                            const visibleSlice = isManualVirtualized
+                                                ? filteredEntries.slice(mStart, mEnd)
+                                                : filteredEntries;
+                                            const mTopHeight = isManualVirtualized ? mStart * MANUAL_ROW_HEIGHT : 0;
+                                            const mBottomHeight = isManualVirtualized
+                                                ? Math.max(0, (filteredEntries.length - mEnd) * MANUAL_ROW_HEIGHT)
+                                                : 0;
+
+                                            return (
+                                                <>
+                                                    {mTopHeight > 0 && (
+                                                        <tr aria-hidden="true">
+                                                            <td colSpan={7} style={{ height: mTopHeight, padding: 0, border: 'none' }} />
+                                                        </tr>
+                                                    )}
+                                                    {visibleSlice.map(entry => {
+                                                        const resolutionMatch = resolutionMatchByEntryId.get(entry.id) || EMPTY_MATCH_RESULT;
+                                                        const selectable = visibleSelectableIndex.amountById.has(entry.id);
+                                                        const isSelected = selectable && selectionState.selectedIds.has(entry.id);
+
+                                                        return (
+                                                            <ManualEntryTableRow
+                                                                key={entry.id}
+                                                                entry={entry}
+                                                                resolutionMatch={resolutionMatch}
+                                                                selectable={selectable}
+                                                                isSelected={isSelected}
+                                                                onFieldChange={handleChange}
+                                                                onCellFocus={handleCellFocus}
+                                                                onDelete={handleDelete}
+                                                                onRowMouseDown={handleRowMouseDown}
+                                                                onRowMouseEnter={handleRowMouseEnter}
+                                                                onRowClick={handleRowClick}
+                                                                onCheckboxMouseDown={handleCheckboxMouseDown}
+                                                                onCheckboxClick={handleCheckboxCellClick}
+                                                            />
+                                                        );
+                                                    })}
+                                                    {mBottomHeight > 0 && (
+                                                        <tr aria-hidden="true">
+                                                            <td colSpan={7} style={{ height: mBottomHeight, padding: 0, border: 'none' }} />
+                                                        </tr>
+                                                    )}
+                                                </>
+                                            );
+                                        })()}
+                                        {filteredEntries.length === 0 && (
+                                            <tr>
+                                                <td colSpan={7} className="p-12 text-center text-gray-300 bg-white">
+                                                    <div className="flex flex-col items-center justify-center gap-3">
+                                                        <Search size={32} className="opacity-10" />
+                                                        <p className="font-bold text-gray-400 text-sm">일치하는 내역이 없습니다.</p>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
                         </div>
+
+                        {!singleEntryMode && isImportOpen && (
+                            <ProposalImportPanel
+                                allCandidatesCount={allProposalCandidates.length}
+                                availableCandidatesCount={availableProposalCandidates.length}
+                                visibleCandidates={visibleProposalCandidates}
+                                selectableVisibleCount={selectableVisibleCandidates.length}
+                                allVisibleImportSelected={allVisibleImportSelected}
+                                selectedProposalIds={selectedProposalIds}
+                                selectedImportCount={selectedImportProposals.length}
+                                selectedImportTotal={selectedImportTotal}
+                                importSearchTerm={importSearchTerm}
+                                onClose={handleCloseImportPanel}
+                                onSearchChange={setImportSearchTerm}
+                                onToggleAllVisible={handleToggleAllVisibleProposals}
+                                onToggleCandidate={handleToggleProposalCandidate}
+                                onConfirmImport={handleConfirmProposalImport}
+                            />
+                        )}
                     </div>
                 </div>
 
-                <div className="p-[21px] border-t border-gray-100 bg-white flex items-center justify-between z-20 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
+                <div className="px-6 py-3.5 border-t border-gray-100 bg-white flex items-center justify-between z-20 shrink-0 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
                     <div className="flex items-center gap-2 text-[11px] font-bold">
                         {isAutoSaving ? (
                             <div className="flex items-center gap-1.5 text-blue-500 animate-pulse">
@@ -767,7 +2016,7 @@ function ManualEntryModal({
                     </div>
 
                     <div className="flex gap-3">
-                        <HButton onClick={onClose} variant="ghost" className="font-bold text-gray-500" disabled={isSavingLocal}>취소</HButton>
+                        <HButton onClick={handleCancel} variant="ghost" className="font-bold text-gray-500" disabled={isSavingLocal}>취소</HButton>
                         <HButton onClick={handleSave} variant="primary" className="bg-black hover:bg-gray-800 shadow-lg px-8" disabled={isSavingLocal || isAutoSaving}>
                             {isSavingLocal ? (
                                 <>
@@ -785,7 +2034,11 @@ function ManualEntryModal({
 
 export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const [transactions, setTransactions] = useState<BudgetTransaction[]>([]);
+    const [loadedYears, setLoadedYears] = useState<Set<number>>(() => new Set());
+    const [serverTransactionCounts, setServerTransactionCounts] = useState<Record<string, number>>({});
     const [isLoadingData, setIsLoadingData] = useState(false);
+    const [isLoadingPlans, setIsLoadingPlans] = useState(() => apiClient.isAvailable());
+    const [isLoadingHierarchy, setIsLoadingHierarchy] = useState(() => apiClient.isAvailable());
     const [filter, setFilter] = useState<BudgetFilter>(INITIAL_FILTER);
     const [presets, setPresets] = useState<BudgetPreset[]>([]);
     const [isLoading, setIsLoading] = useState(false);
@@ -796,12 +2049,17 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const budgetPlansRef = useRef(budgetPlans);
     useEffect(() => { budgetPlansRef.current = budgetPlans; }, [budgetPlans]);
     const [isSaving, setIsSaving] = useState(false);
+    // 1클릭 수기 입력 중인 품의 id (저장 중 이중 클릭 방지용)
+    const [oneClickSavingId, setOneClickSavingId] = useState<string | null>(null);
     const [editingCell, setEditingCell] = useState<{ id: string, field: keyof BudgetPlan } | null>(null);
     const [editValue, setEditValue] = useState('');
 
-    const [modalState, setModalState] = useState<{ isOpen: boolean; department: string; budgetItem: string } | null>(null);
+    const [modalState, setModalState] = useState<{ isOpen: boolean; department: string; budgetItem: string; seedAmount: number } | null>(null);
     const [uploadDate, setUploadDate] = useState<string | null>(null);
-    const [activeTab, setActiveTab] = useState<'status' | 'history' | 'manual'>('status');
+    const [activeTab, setActiveTab] = useState<'status' | 'history' | 'reconcile'>('status');
+    const [selectedYear, setSelectedYear] = useState<number>(() =>
+        resolveInitialYear(decodeStoredYear(safeLocalStorage.getItem('budget_selected_year'))));
+    const [treeReadyYear, setTreeReadyYear] = useState<number | null>(null);
     const [historySearch, setHistorySearch] = useState('');
     const [sortConfig, setSortConfig] = useState<{ key: keyof BudgetTransaction | null; direction: 'asc' | 'desc' }>({ key: null, direction: 'asc' });
     const [draggedItem, setDraggedItem] = useState<{ id: string, department: string, budgetItem: string, order: number } | null>(null);
@@ -813,17 +2071,113 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     const [hiddenItems, setHiddenItems] = useState<string[]>([]);
     const [itemSelectionModal, setItemSelectionModal] = useState<{ isOpen: boolean; department: string } | null>(null);
     const [customEmojis, setCustomEmojis] = useState<Record<string, string>>({});
+    const customEmojisRef = useRef(customEmojis);
+    useEffect(() => { customEmojisRef.current = customEmojis; }, [customEmojis]);
     const [customGroupNames, setCustomGroupNames] = useState<Record<string, string>>({});
+    const customGroupNamesRef = useRef(customGroupNames);
+    useEffect(() => { customGroupNamesRef.current = customGroupNames; }, [customGroupNames]);
     const [emojiModal, setEmojiModal] = useState<{ isOpen: boolean; item: string; currentEmoji: string } | null>(null);
     const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set());
     const [transactionModalOpen, setTransactionModalOpen] = useState(false);
+    const [isClearingTransactions, setIsClearingTransactions] = useState(false);
+    const [mutatingTransactionId, setMutatingTransactionId] = useState<string | null>(null);
+    const [editingTransaction, setEditingTransaction] = useState<{
+        id: string;
+        approvalNo: string;
+        draft: BudgetTransactionEditDraft;
+    } | null>(null);
+    const [editAmountText, setEditAmountText] = useState('');
 
-    // Hierarchy Budget Data
     const [hierarchyData, setHierarchyData] = useState<BudgetItem[]>([]);
+    const hierarchyDataRef = useRef<BudgetItem[]>(hierarchyData);
+    useEffect(() => { hierarchyDataRef.current = hierarchyData; }, [hierarchyData]);
+    const [itemMappings, setItemMappings] = useState<BudgetItemMappings>(EMPTY_BUDGET_ITEM_MAPPINGS);
+    const itemMappingsRef = useRef<BudgetItemMappings>(EMPTY_BUDGET_ITEM_MAPPINGS);
+    useEffect(() => { itemMappingsRef.current = itemMappings; }, [itemMappings]);
+    const [isUnclassifiedOpen, setIsUnclassifiedOpen] = useState(true);
+    const [zeroBudgetHint, setZeroBudgetHint] = useState<string | null>(null);
+    const unclassifiedPanelRef = useRef<HTMLDivElement | null>(null);
     const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
     const [isHierarchyEditMode, setIsHierarchyEditMode] = useState(false);
-    const [undoStack, setUndoStack] = useState<{ action: string; data: BudgetItem[]; timestamp: number }[]>([]);
-    const [redoStack, setRedoStack] = useState<{ action: string; data: BudgetItem[]; timestamp: number }[]>([]);
+    const canEditBudget = currentUser.role === 'admin' || currentUser.role === 'manager' || Boolean(currentUser.budgetEditor);
+    const configuredTeams = getTeams();
+    const budgetTeams = buildBudgetTeams(configuredTeams, getSubTeamParent());
+    const budgetDocType = getBudgetDocType();
+    const isResolution = isResolutionDocType(budgetDocType);
+    const docLabels = getBudgetDocLabels(budgetDocType);
+
+    useEffect(() => {
+        if (isResolution && activeTab === 'reconcile') {
+            setActiveTab('status');
+        }
+    }, [isResolution, activeTab]);
+    type HierarchyEditSnapshot = {
+        action: string;
+        data: BudgetItem[];
+        plans: Record<string, BudgetPlan>;
+        customGroupNames: Record<string, string>;
+        customEmojis: Record<string, string>;
+        timestamp: number;
+    };
+    const [undoStack, setUndoStack] = useState<HierarchyEditSnapshot[]>([]);
+    const [redoStack, setRedoStack] = useState<HierarchyEditSnapshot[]>([]);
+    const hierarchyEditBaselineRef = useRef<{
+        data: BudgetItem[];
+        plans: Record<string, BudgetPlan>;
+        customGroupNames: Record<string, string>;
+        customEmojis: Record<string, string>;
+    } | null>(null);
+
+    const captureCurrentEditSnapshot = (action: string): HierarchyEditSnapshot => ({
+        action,
+        data: JSON.parse(JSON.stringify(hierarchyDataRef.current)),
+        plans: JSON.parse(JSON.stringify(budgetPlansRef.current)),
+        customGroupNames: JSON.parse(JSON.stringify(customGroupNamesRef.current)),
+        customEmojis: JSON.parse(JSON.stringify(customEmojisRef.current)),
+        timestamp: Date.now(),
+    });
+
+    const restoreEditSnapshot = (snap: {
+        data: BudgetItem[];
+        plans: Record<string, BudgetPlan>;
+        customGroupNames: Record<string, string>;
+        customEmojis: Record<string, string>;
+    }) => {
+        const nextHierarchy = JSON.parse(JSON.stringify(snap.data));
+        const nextPlans = JSON.parse(JSON.stringify(snap.plans));
+        const nextGroupNames = JSON.parse(JSON.stringify(snap.customGroupNames));
+        const nextEmojis = JSON.parse(JSON.stringify(snap.customEmojis));
+        hierarchyDataRef.current = nextHierarchy;
+        setHierarchyData(nextHierarchy);
+        budgetPlansRef.current = nextPlans;
+        setBudgetPlans(nextPlans);
+        customGroupNamesRef.current = nextGroupNames;
+        setCustomGroupNames(nextGroupNames);
+        customEmojisRef.current = nextEmojis;
+        setCustomEmojis(nextEmojis);
+    };
+
+    const enterHierarchyEditMode = () => {
+        hierarchyEditBaselineRef.current = {
+            data: JSON.parse(JSON.stringify(hierarchyDataRef.current)),
+            plans: JSON.parse(JSON.stringify(budgetPlansRef.current)),
+            customGroupNames: JSON.parse(JSON.stringify(customGroupNamesRef.current)),
+            customEmojis: JSON.parse(JSON.stringify(customEmojisRef.current)),
+        };
+        setUndoStack([]);
+        setRedoStack([]);
+        setIsHierarchyEditMode(true);
+    };
+
+    const handleCancelHierarchyEdit = () => {
+        if (hierarchyEditBaselineRef.current) {
+            restoreEditSnapshot(hierarchyEditBaselineRef.current);
+            hierarchyEditBaselineRef.current = null;
+        }
+        setUndoStack([]);
+        setRedoStack([]);
+        setIsHierarchyEditMode(false);
+    };
 
     // Global Cursor Management
     useEffect(() => {
@@ -839,111 +2193,316 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
 
 
-    // 예산 데이터 및 계층 구조 로드 (서버 → localStorage 폴백)
-    useEffect(() => {
-        let isMounted = true;
-        
-        const loadAllData = async () => {
-            setIsLoadingData(true);
-            
-            async function withRetry<T>(fn: () => Promise<T>, name: string, retries = 3): Promise<T | null> {
-                let attempt = 0;
-                while (attempt < retries) {
-                    try {
-                        return await fn();
-                    } catch (e) {
-                        attempt++;
-                        if (attempt >= retries) {
-                            console.warn(`[BudgetPage] ${name} 로드 최종 실패 (시도: ${attempt})`);
-                            return null;
-                        }
-                        const delay = Math.pow(2, attempt) * 1000;
-                        console.log(`[BudgetPage] ${name} 로드 실패, ${delay}ms 후 재시도... (${attempt}/${retries})`);
-                        await new Promise(resolve => setTimeout(resolve, delay));
-                    }
-                }
-                return null;
-            };
+    const mountedRef = useRef(true);
+    const selectedYearRef = useRef(selectedYear);
+    selectedYearRef.current = selectedYear;
+    const loadedYearsRef = useRef(loadedYears);
+    loadedYearsRef.current = loadedYears;
+    const serverTransactionCountsRef = useRef(serverTransactionCounts);
+    serverTransactionCountsRef.current = serverTransactionCounts;
+    const unloadedTransactionCount = useMemo(
+        () => computeUnloadedTransactionCount(serverTransactionCounts, loadedYears),
+        [serverTransactionCounts, loadedYears],
+    );
+    const unloadedServerYears = useMemo(
+        () => computeUnloadedTransactionYears(Object.keys(serverTransactionCounts).map(Number), loadedYears),
+        [serverTransactionCounts, loadedYears],
+    );
 
+    const withRetry = async <T,>(fn: () => Promise<T>, name: string, retries = 3): Promise<T | null> => {
+        let attempt = 0;
+        while (attempt < retries) {
             try {
-                if (apiClient.isAvailable()) {
-                    // Parallel load with independent retries
-                    const [loadedTransactions, metadata, loadedHierarchy, loadedPlans] = await Promise.all([
-                        withRetry(() => apiClient.getBudgetTransactions(), 'Transactions'),
-                        withRetry(() => apiClient.getBudgetMetadata(), 'Metadata'),
-                        withRetry(() => apiClient.getBudgetHierarchy(), 'Hierarchy'),
-                        withRetry(() => apiClient.getBudgetPlans(), 'Plans')
-                    ]);
-
-                    if (!isMounted) return;
-
-                    if (loadedTransactions && loadedTransactions.length > 0) {
-                        setTransactions(loadedTransactions);
-                        safeLocalStorage.setItem('budget_transactions', JSON.stringify(loadedTransactions));
-                    } else {
-                        const saved = safeLocalStorage.getItem('budget_transactions');
-                        if (saved) setTransactions(JSON.parse(saved));
-                    }
-
-                    if (metadata && metadata.uploadDate) {
-                        setUploadDate(`${metadata.uploadDate} (업로더: ${metadata.uploader || '미상'})`);
-                        if (metadata.customEmojis) {
-                            try { setCustomEmojis(JSON.parse(metadata.customEmojis)); } catch (e) { }
-                        }
-                        if (metadata.customGroupNames) {
-                            try { setCustomGroupNames(JSON.parse(metadata.customGroupNames)); } catch (e) { }
-                        }
-                    }
-
-                    if (loadedHierarchy && Array.isArray(loadedHierarchy) && loadedHierarchy.length > 0) {
-                        setHierarchyData(loadedHierarchy);
-                    } else {
-                        const savedH = safeLocalStorage.getItem('budget_hierarchy_backup');
-                        if (savedH) setHierarchyData(JSON.parse(savedH));
-                        else setHierarchyData(sampleBudgetHierarchy as any);
-                    }
-
-                    if (loadedPlans && Object.keys(loadedPlans).length > 0) {
-                        const normalized = (typeof normalizeBudgetPlansMap === 'function') ? normalizeBudgetPlansMap(loadedPlans) : loadedPlans;
-                        setBudgetPlans(normalized);
-                        safeLocalStorage.setItem('budget_plans', JSON.stringify(normalized));
-                    } else {
-                        const savedP = safeLocalStorage.getItem('budget_plans');
-                        if (savedP) setBudgetPlans(JSON.parse(savedP));
-                    }
-                } else {
-                    const saved = safeLocalStorage.getItem('budget_transactions');
-                    if (saved) setTransactions(JSON.parse(saved));
-                    setHierarchyData(sampleBudgetHierarchy as any);
+                return await fn();
+            } catch {
+                attempt++;
+                if (attempt >= retries) {
+                    console.warn(`[BudgetPage] ${name} 로드 최종 실패 (시도: ${attempt})`);
+                    return null;
                 }
-            } catch (error) {
-                console.error('[BudgetPage] 전체 데이터 로딩 중 치명적 오류:', error);
-            } finally {
-                if (isMounted) setIsLoadingData(false);
+                const delay = Math.pow(2, attempt) * 1000;
+                await new Promise(resolve => setTimeout(resolve, delay));
+            }
+        }
+        return null;
+    };
+
+    const [extraProposalsByYear, setExtraProposalsByYear] = useState<Map<number, BudgetTransaction[]>>(() => new Map());
+    const extraProposalInFlightRef = useRef<Set<number>>(new Set());
+    const localStorageTxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const scheduleTransactionsLocalStorageSync = useCallback((nextTransactions: BudgetTransaction[], nextLoadedYears: Set<number>) => {
+        if (localStorageTxTimerRef.current) {
+            clearTimeout(localStorageTxTimerRef.current);
+        }
+        localStorageTxTimerRef.current = setTimeout(() => {
+            localStorageTxTimerRef.current = null;
+            if (nextTransactions.length > 0) {
+                safeLocalStorage.setItem('budget_transactions', JSON.stringify(nextTransactions));
+            } else if (computeUnloadedTransactionCount(serverTransactionCountsRef.current, nextLoadedYears) === 0) {
+                safeLocalStorage.removeItem('budget_transactions');
+            }
+        }, 250);
+    }, []);
+
+    const yearCacheRef = useRef<BudgetYearCacheController | null>(null);
+    if (!yearCacheRef.current) {
+        yearCacheRef.current = createBudgetYearCache({
+            fetchYearTransactions: (year) => withRetry(() => apiClient.getBudgetTransactions(year), `Transactions(${year})`),
+            onCacheChange: (nextTransactions, nextLoadedYears) => {
+                if (!mountedRef.current) return;
+                loadedYearsRef.current = nextLoadedYears;
+                setLoadedYears(nextLoadedYears);
+                setTransactions(nextTransactions);
+                scheduleTransactionsLocalStorageSync(nextTransactions, nextLoadedYears);
+            },
+        });
+    }
+
+    const backgroundRequestsRef = useRef<{
+        years: Promise<{ years: number[]; countsByYear?: Record<string, number> } | null>;
+        metadata: Promise<any>;
+        plans: Promise<Record<string, any> | null>;
+        mappings: Promise<any>;
+    } | null>(null);
+    const hierarchyRequestsRef = useRef<Map<number, Promise<{ year: number; tree: any[]; sourceYear: number }>>>(new Map());
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            if (localStorageTxTimerRef.current) {
+                clearTimeout(localStorageTxTimerRef.current);
+                localStorageTxTimerRef.current = null;
+            }
+        };
+    }, []);
+
+    useEffect(() => {
+        let active = true;
+
+        const hydratePlansFallback = () => {
+            const savedP = safeLocalStorage.getItem('budget_plans');
+            if (!savedP) return;
+            try {
+                const { map: normalized } = migrateBudgetPlansMap<BudgetPlan>(JSON.parse(savedP));
+                setBudgetPlans(normalized);
+                budgetPlansRef.current = normalized;
+            } catch (e) {
+                console.warn('[BudgetPage] 저장된 계획 파싱 실패:', e);
             }
         };
 
-        loadAllData();
-        return () => { isMounted = false; };
+        const hydrateMappingsFallback = () => {
+            const savedM = safeLocalStorage.getItem('budget_item_mappings');
+            if (!savedM) return;
+            try {
+                const cleanMappings = sanitizeBudgetItemMappings(JSON.parse(savedM));
+                setItemMappings(cleanMappings);
+                itemMappingsRef.current = cleanMappings;
+            } catch {}
+        };
+
+        if (!apiClient.isAvailable()) {
+            const saved = safeLocalStorage.getItem('budget_transactions');
+            if (saved) {
+                try {
+                    const parsed = JSON.parse(saved);
+                    if (Array.isArray(parsed)) {
+                        yearCacheRef.current?.replaceWithAllServerTransactions(parsed);
+                    }
+                } catch {}
+            }
+            hydratePlansFallback();
+            hydrateMappingsFallback();
+            setIsLoadingPlans(false);
+            setIsLoadingData(false);
+            return () => { active = false; };
+        }
+
+        if (!backgroundRequestsRef.current) {
+            backgroundRequestsRef.current = {
+                years: withRetry(() => apiClient.getBudgetTransactionYears(), 'TransactionYears'),
+                metadata: withRetry(() => apiClient.getBudgetMetadata(), 'Metadata'),
+                plans: withRetry(() => apiClient.getBudgetPlans(), 'Plans'),
+                mappings: withRetry(() => apiClient.getBudgetItemMappings(), 'ItemMappings'),
+            };
+        }
+        const requests = backgroundRequestsRef.current;
+
+        requests.years.then((yearSummary) => {
+            if (!active) return;
+            if (yearSummary && Array.isArray(yearSummary.years)) {
+                const nextCounts: Record<string, number> = {};
+                if (yearSummary.countsByYear && typeof yearSummary.countsByYear === 'object') {
+                    for (const [k, v] of Object.entries(yearSummary.countsByYear)) {
+                        nextCounts[k] = Number(v) || 0;
+                    }
+                } else {
+                    for (const y of yearSummary.years) {
+                        nextCounts[String(y)] = nextCounts[String(y)] || 1;
+                    }
+                }
+                setServerTransactionCounts(nextCounts);
+            }
+        });
+
+        requests.metadata.then((metadata) => {
+            if (!active || !metadata) return;
+            if (metadata.uploadDate) {
+                setUploadDate(`${metadata.uploadDate} (업로더: ${metadata.uploader || '미상'})`);
+            } else {
+                setUploadDate(null);
+            }
+            if (metadata.customEmojis) {
+                try { setCustomEmojis(JSON.parse(metadata.customEmojis)); } catch {}
+            }
+            if (metadata.customGroupNames) {
+                try { setCustomGroupNames(JSON.parse(metadata.customGroupNames)); } catch {}
+            }
+        });
+
+        requests.plans.then((loadedPlans) => {
+            if (!active) return;
+            if (loadedPlans && typeof loadedPlans === 'object') {
+                const { map: normalized, changed } = migrateBudgetPlansMap(loadedPlans);
+                setBudgetPlans(normalized);
+                budgetPlansRef.current = normalized;
+                safeLocalStorage.setItem('budget_plans', JSON.stringify(normalized));
+                if (changed && apiClient.isAvailable()) {
+                    apiClient.saveBudgetPlans(normalized).catch(e => console.warn('[BudgetPage] 이전된 계획 저장 실패:', e));
+                }
+            } else {
+                hydratePlansFallback();
+            }
+            setIsLoadingPlans(false);
+        });
+
+        requests.mappings.then((loadedMappings) => {
+            if (!active) return;
+            if (loadedMappings && typeof loadedMappings === 'object') {
+                const cleanMappings = sanitizeBudgetItemMappings(loadedMappings);
+                setItemMappings(cleanMappings);
+                itemMappingsRef.current = cleanMappings;
+                safeLocalStorage.setItem('budget_item_mappings', JSON.stringify(cleanMappings));
+            } else {
+                hydrateMappingsFallback();
+            }
+        });
+
+        return () => { active = false; };
     }, []);
 
-    // Get all unique budget items from transactions and current plans
+    useEffect(() => {
+        let active = true;
+        if (!apiClient.isAvailable()) {
+            setIsLoadingData(false);
+            return () => { active = false; };
+        }
+        const cache = yearCacheRef.current;
+        if (!cache) return () => { active = false; };
+
+        if (cache.isYearLoaded(selectedYear)) {
+            setIsLoadingData(false);
+            return () => { active = false; };
+        }
+
+        setIsLoadingData(true);
+        cache.loadYear(selectedYear).then((res) => {
+            if (!active) return;
+            if (!res.ok) {
+                const saved = safeLocalStorage.getItem('budget_transactions');
+                if (saved) {
+                    try {
+                        const parsed = JSON.parse(saved);
+                        if (Array.isArray(parsed)) {
+                            const yearFallback = parsed.filter((t: BudgetTransaction) => getTransactionYear(t) === selectedYear);
+                            cache.replaceLocalTransactions([
+                                ...cache.getTransactions().filter(t => getTransactionYear(t) !== selectedYear),
+                                ...yearFallback,
+                            ]);
+                        }
+                    } catch {}
+                }
+            }
+            if (selectedYearRef.current === selectedYear) {
+                setIsLoadingData(false);
+            }
+        });
+
+        return () => { active = false; };
+    }, [selectedYear]);
+
+    useEffect(() => {
+        let active = true;
+        setTreeReadyYear(null);
+        setHierarchyData([]);
+        setUndoStack([]);
+        const legacyFallback = () => {
+            const savedH = safeLocalStorage.getItem('budget_hierarchy_backup');
+            return savedH ? JSON.parse(savedH) : (sampleBudgetHierarchy as any);
+        };
+        if (!apiClient.isAvailable()) {
+            setHierarchyData(selectedYear === LEGACY_PLAN_YEAR ? legacyFallback() : []);
+            setIsLoadingHierarchy(false);
+            return;
+        }
+        setIsLoadingHierarchy(true);
+        let req = hierarchyRequestsRef.current.get(selectedYear);
+        if (!req) {
+            req = apiClient.getBudgetHierarchy(selectedYear).finally(() => {
+                hierarchyRequestsRef.current.delete(selectedYear);
+            });
+            hierarchyRequestsRef.current.set(selectedYear, req);
+        }
+        req.then(res => {
+            if (!active) return;
+            const tree = Array.isArray(res?.tree) ? res.tree : [];
+            setHierarchyData(tree.length > 0 || selectedYear !== LEGACY_PLAN_YEAR ? tree : legacyFallback());
+            setTreeReadyYear(selectedYear);
+            setIsLoadingHierarchy(false);
+        }).catch(err => {
+            console.error('[BudgetPage] 예산 구조 불러오기 실패:', err);
+            if (active) {
+                setIsLoadingHierarchy(false);
+                showToast('예산 구조를 불러오지 못했습니다. 새로고침해 주세요.');
+            }
+        });
+        return () => { active = false; };
+    }, [selectedYear]);
+
+    const handleYearChange = (year: number) => {
+        if (isHierarchyEditMode) {
+            handleCancelHierarchyEdit();
+        }
+        setSelectedYear(year);
+        safeLocalStorage.setItem('budget_selected_year', encodeStoredYear(year));
+    };
+
     const allBudgetItems = useMemo(() => {
         const items = new Set<string>();
-        // From transactions
         transactions.forEach(t => {
             if (t.budgetItem) items.add(normalizeBudgetItem(t.budgetItem));
         });
-        // From current plans
         (Object.values(budgetPlans) as BudgetPlan[]).forEach(p => {
             if (p.budgetItem) items.add(normalizeBudgetItem(p.budgetItem));
         });
-        // Ensure default items exist if empty (optional, but good for UX)
+        hierarchyData.forEach(root => {
+            collectSubtreeItemNames(root).forEach(name => {
+                const normalized = normalizeBudgetItem(name);
+                if (normalized) items.add(normalized);
+            });
+        });
+        hiddenItems.forEach(hiddenKey => {
+            const { budgetItem } = parseBudgetKey(hiddenKey);
+            const normalized = normalizeBudgetItem(budgetItem);
+            if (normalized) items.add(normalized);
+        });
         if (items.size === 0) {
             ['여비', '수용비', '운영비', '사업비'].forEach(i => items.add(i));
         }
-        return Array.from(items).sort();
-    }, [transactions, budgetPlans]);
+        return Array.from(items).filter(Boolean).sort();
+    }, [transactions, budgetPlans, hierarchyData, hiddenItems]);
 
     // Load presets
     useEffect(() => {
@@ -975,108 +2534,98 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
 
 
-    const syncHierarchyWithPlans = (plans: Record<string, BudgetPlan>) => {
+    const hasHierarchyItemInDepartment = useCallback((departmentName: string, itemName: string) => {
+        const targetDept = normalizeDepartmentName(departmentName, configuredTeams);
+        const targetItem = normalizeBudgetItem(itemName);
+        if (!targetDept || !targetItem) return false;
+        const root = hierarchyData.find(r => normalizeDepartmentName(r.name, configuredTeams) === targetDept);
+        if (!root) return false;
+        return collectSubtreeItemNames(root).some(name => normalizeBudgetItem(name) === targetItem);
+    }, [hierarchyData, configuredTeams]);
+
+    const syncHierarchyWithPlans = useCallback((
+        plans: Record<string, BudgetPlan>,
+        hiddenBaseKeys?: ReadonlySet<string>,
+        persistToServer = false
+    ) => {
         if (!plans) return;
 
         setHierarchyData(prev => {
-            const next = Array.isArray(prev) ? JSON.parse(JSON.stringify(prev)) : [];
-            let changed = false;
-
-            // 1. Create a set of valid keys currently present in plans
-            const validKeys = new Set(Object.keys(plans));
-
-            // 2. Add or Update items from plans
-            Object.values(plans).forEach(plan => {
-                if (!plan.department || !plan.budgetItem) return;
-
-                const dept = plan.department;
-                const itemName = plan.budgetItem;
-                const normalizedItemName = normalizeBudgetItem(itemName);
-                const targetDeptNorm = normalizeDepartmentName(dept);
-
-                let root = next.find((r: any) => normalizeDepartmentName(r.name) === targetDeptNorm);
-                if (!root) {
-                    root = {
-                        id: `root-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-                        name: dept,
-                        type: 'root',
-                        amount: 0,
-                        children: []
-                    };
-                    next.push(root);
-                    changed = true;
-                }
-
-                if (!root.children) root.children = [];
-                let mok = root.children.find((c: any) => normalizeBudgetItem(c.name) === normalizedItemName);
-                if (!mok) {
-                    mok = {
-                        id: `mok-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-                        name: itemName,
-                        type: 'mok',
-                        amount: plan.budgetAmount || 0,
-                        children: []
-                    };
-                    root.children.push(mok);
-                    changed = true;
-                } else {
-                    if (plan.budgetAmount !== undefined && (!mok.children || mok.children.length === 0)) {
-                        if (mok.amount !== plan.budgetAmount) {
-                            mok.amount = plan.budgetAmount;
-                            changed = true;
-                        }
-                    }
-                }
+            const { tree, changed } = syncHierarchyTreeWithPlans(prev, plans, {
+                normalizeDept: (name) => normalizeDepartmentName(name, configuredTeams),
+                normalizeItem: normalizeBudgetItem,
+                toBaseKey: toBudgetKeyNoYear,
+                stripYear: stripYearFromKey,
+                getPlanYear,
+                legacyYear: LEGACY_PLAN_YEAR,
+                hiddenBaseKeys,
             });
-
-            // 3. Cleanup: Remove items that are no longer in plans
-            next.forEach((root: any) => {
-                if (root.children && Array.isArray(root.children)) {
-                    const initialLength = root.children.length;
-                    
-                    // Filter children: Keep if key is valid OR if it has sub-children (to prevent accidental data loss)
-                    root.children = root.children.filter((child: any) => {
-                        const key = toBudgetKey(root.name, child.name);
-                        const hasPlans = validKeys.has(key);
-                        const hasDetails = child.children && child.children.length > 0;
-                        return hasPlans || hasDetails;
-                    });
-
-                    if (root.children.length !== initialLength) {
-                        changed = true;
-                    }
-                }
-            });
-
             if (changed) {
-                const calculateSummary = (items: BudgetItem[]): BudgetItem[] => {
-                    return items.map(item => {
-                        if (item.children && item.children.length > 0) {
-                            const updatedChildren = calculateSummary(item.children);
-                            const totalAmount = updatedChildren.reduce((sum, child) => sum + child.amount, 0);
-                            return { ...item, children: updatedChildren, amount: totalAmount };
-                        }
-                        return item;
+                hierarchyDataRef.current = tree;
+                if (persistToServer || !isHierarchyEditMode) {
+                    safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(tree));
+                    if (selectedYear === LEGACY_PLAN_YEAR) {
+                        safeLocalStorage.setItem('budget_hierarchy_backup', JSON.stringify(tree));
+                    }
+                }
+                if (persistToServer && apiClient.isAvailable() && treeReadyYear === selectedYear) {
+                    apiClient.saveBudgetHierarchy(tree, selectedYear).catch(err => {
+                        console.error('Failed to persist synced budget hierarchy', err);
                     });
-                };
-                const results = calculateSummary(next);
-                safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(results));
-                return results;
+                }
+                return tree;
             }
             return prev;
         });
-    };
+    }, [configuredTeams, selectedYear, treeReadyYear, isHierarchyEditMode]);
+
+    useEffect(() => {
+        if (isHierarchyEditMode) return;
+        if (isLoadingPlans || isLoadingHierarchy) return;
+        if (apiClient.isAvailable() && treeReadyYear !== selectedYear) return;
+
+        const yearPlansEntries = Object.entries(budgetPlans).filter(
+            ([key, plan]) => plan && getPlanYear(plan, key) === selectedYear
+        );
+        if (yearPlansEntries.length === 0) return;
+
+        const activeBaseKeys = new Set(
+            yearPlansEntries
+                .map(([, plan]) => toBudgetKeyNoYear(plan.department, plan.budgetItem))
+                .filter(Boolean)
+        );
+        setHiddenItems(prevHidden => {
+            const normalized = normalizeHiddenItemKeys(prevHidden);
+            const cleaned = normalized.filter(k => !activeBaseKeys.has(k));
+            if (cleaned.length === normalized.length) return prevHidden;
+            safeLocalStorage.setItem('budget_hidden_items', JSON.stringify(cleaned));
+            return cleaned;
+        });
+
+        syncHierarchyWithPlans(Object.fromEntries(yearPlansEntries), new Set(), true);
+    }, [isHierarchyEditMode, budgetPlans, selectedYear, isLoadingPlans, isLoadingHierarchy, treeReadyYear, syncHierarchyWithPlans]);
 
     const handleSaveHierarchy = async () => {
         setIsSaving(true);
         try {
+            const committedHierarchy = hierarchyDataRef.current;
+            const committedPlans = budgetPlansRef.current;
+            const committedGroupNames = customGroupNamesRef.current;
+            const committedEmojis = customEmojisRef.current;
+            const baselinePlans = hierarchyEditBaselineRef.current?.plans;
+            const plansChanged = baselinePlans !== undefined
+                && JSON.stringify(committedPlans) !== JSON.stringify(baselinePlans);
+
             if (apiClient.isAvailable()) {
-                const retrySave = async (fn: () => Promise<any>, name: string, retries = 3) => {
+                const retrySave = async (fn: () => Promise<any>, retries = 3) => {
                     let attempt = 0;
                     while (attempt < retries) {
                         try {
                             return await fn();
-                        } catch (e) {
+                        } catch (e: any) {
+                            if (e?.status >= 400 && e?.status < 500 && e?.status !== 408) {
+                                throw e;
+                            }
                             attempt++;
                             if (attempt >= retries) throw e;
                             await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
@@ -1084,33 +2633,55 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     }
                 };
 
-                await retrySave(() => apiClient.saveBudgetHierarchy(hierarchyData), 'Hierarchy');
+                if (treeReadyYear !== selectedYear) {
+                    throw new Error(`${selectedYear}년 예산 구조를 아직 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.`);
+                }
+                if (plansChanged) {
+                    await retrySave(() => apiClient.saveBudgetPlans(committedPlans));
+                }
+                await retrySave(() => apiClient.saveBudgetHierarchy(committedHierarchy, selectedYear));
                 await retrySave(() => apiClient.saveBudgetMetadata({
                     uploadDate: uploadDate?.split(' (')[0] || new Date().toLocaleString('ko-KR'),
                     uploader: currentUser.name,
-                    recordCount: transactions.length,
-                    customEmojis: JSON.stringify(customEmojis),
-                    customGroupNames: JSON.stringify(customGroupNames)
-                }), 'Metadata');
-                
-                // 로컬 백업
-                safeLocalStorage.setItem('budget_hierarchy_backup', JSON.stringify(hierarchyData));
-                showToast('예산 구조가 성공적으로 저장되었습니다.');
+                    recordCount: countTotalBudgetRecords(transactions, committedPlans, unloadedTransactionCount),
+                    customEmojis: JSON.stringify(committedEmojis),
+                    customGroupNames: JSON.stringify(committedGroupNames)
+                }));
             }
+
+            safeLocalStorage.setItem('budget_plans', JSON.stringify(committedPlans));
+            safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(committedHierarchy));
+            if (selectedYear === LEGACY_PLAN_YEAR) {
+                safeLocalStorage.setItem('budget_hierarchy_backup', JSON.stringify(committedHierarchy));
+            }
+            hierarchyEditBaselineRef.current = null;
+            setUndoStack([]);
+            setRedoStack([]);
             setIsHierarchyEditMode(false);
+            showToast('예산 구조가 성공적으로 저장되었습니다.');
         } catch (e: any) {
-            console.error('Failed to save hierarchy after retries', e);
-            showToast(`저장 실패: ${e.message || '서버 연결 상태를 확인해주세요.'}`);
+            if (e?.status === 409 && apiClient.isAvailable()) {
+                const latestPlans = await apiClient.getBudgetPlans().catch(() => null);
+                if (latestPlans) {
+                    const { map: normalized } = migrateBudgetPlansMap<BudgetPlan>(latestPlans);
+                    budgetPlansRef.current = normalized;
+                    setBudgetPlans(normalized);
+                    safeLocalStorage.setItem('budget_plans', JSON.stringify(normalized));
+                }
+                showToast('다른 직원이 먼저 예산을 수정했습니다. 최신 데이터를 불러왔으니 확인 후 다시 저장해 주세요.');
+            } else {
+                console.error('Failed to save hierarchy after retries', e);
+                showToast(`저장 실패: ${e.message || '서버 연결 상태를 확인해주세요.'}`);
+            }
         } finally {
             setIsSaving(false);
         }
     };
 
-    // Auto-expand all hierarchy rows on initial load
-    const hierarchyInitializedRef = useRef(false);
+    const expandedYearRef = useRef<number | null>(null);
     useEffect(() => {
-        if (!hierarchyInitializedRef.current && hierarchyData.length > 0) {
-            hierarchyInitializedRef.current = true;
+        if (expandedYearRef.current !== selectedYear && hierarchyData.length > 0) {
+            expandedYearRef.current = selectedYear;
             const allIds: string[] = [];
             const collectIds = (items: BudgetItem[]) => {
                 items.forEach(item => {
@@ -1123,16 +2694,24 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             collectIds(hierarchyData);
             setExpandedRowKeys(allIds);
         }
-    }, [hierarchyData]);
+    }, [hierarchyData, selectedYear]);
 
-    const saveBudgetPlan = async (department: string, budgetItem: string, field: keyof BudgetPlan, value: any) => {
+    const saveBudgetPlan = async (
+        year: number,
+        department: string,
+        budgetItem: string,
+        field: keyof BudgetPlan,
+        value: any,
+        seedAmount: number = 0,
+        options?: { suppressToast?: boolean; skipDelay?: boolean },
+    ) => {
         setIsSaving(true);
         const retryLimit = 3;
         let attempt = 0;
         
         try {
-            const key = toBudgetKey(department, budgetItem);
-            const currentPlan = budgetPlans[key] || {
+            const key = resolvePlanKey(budgetPlansRef.current, year, department, budgetItem);
+            const currentPlan = budgetPlansRef.current[key] || {
                 department,
                 budgetItem,
                 categoryGroup: '미지정',
@@ -1140,53 +2719,69 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 category1: '',
                 projectName: '',
                 category2: budgetItem,
-                budgetAmount: 0,
+                budgetAmount: seedAmount,
                 manualEntries: [],
-                order: 0
+                order: 0,
+                year
             };
 
-            const newPlan = { ...currentPlan, [field]: value };
-            
-            // 1. Immediate Local State Update
+            const expectedVersion = currentPlan.version;
+            const newPlan = { ...currentPlan, year, [field]: value };
+
             setBudgetPlans(prev => {
                 const updated = { ...prev, [key]: newPlan };
                 safeLocalStorage.setItem('budget_plans', JSON.stringify(updated));
                 budgetPlansRef.current = updated;
-                
-                // Sync with hierarchy if amount was changed
-                if (field === 'budgetAmount') {
-                    syncHierarchyWithPlans(updated);
-                }
-                
                 return updated;
             });
 
-            // 2. Sequential Server Save with Retry
             const saveToServer = async () => {
                 if (!apiClient.isAvailable()) return;
-                
+
                 while (attempt < retryLimit) {
                     try {
-                        const latestPlans = { ...budgetPlansRef.current, [key]: newPlan };
-                        await apiClient.saveBudgetPlans(latestPlans);
-                        return; // Success!
-                    } catch (e) {
+                        const res = await apiClient.patchBudgetPlan(key, newPlan, expectedVersion);
+                        if (res?.plan) {
+                            setBudgetPlans(prev => {
+                                const updated = { ...prev, [key]: res.plan };
+                                safeLocalStorage.setItem('budget_plans', JSON.stringify(updated));
+                                budgetPlansRef.current = updated;
+                                return updated;
+                            });
+                        }
+                        return;
+                    } catch (e: any) {
+                        if (e?.status === 409) {
+                            const refreshed = await apiClient.getBudgetPlans().catch(() => null);
+                            if (refreshed) {
+                                const { map: normalized } = migrateBudgetPlansMap<BudgetPlan>(refreshed);
+                                setBudgetPlans(normalized);
+                                safeLocalStorage.setItem('budget_plans', JSON.stringify(normalized));
+                                budgetPlansRef.current = normalized;
+                                e.refreshedPlans = normalized;
+                            }
+                            throw e;
+                        }
                         attempt++;
-                        console.warn(`Save attempt ${attempt} failed. Retrying...`, e);
                         if (attempt >= retryLimit) throw e;
-                        await new Promise(resolve => setTimeout(resolve, 1000 * attempt)); // Exponential backoff
+                        await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
                     }
                 }
             };
 
             await saveToServer();
-            
-            // Ensure "Saving" message stays long enough for user to see
-            await new Promise(resolve => setTimeout(resolve, 800));
-            
-        } catch (e) {
+            if (!options?.skipDelay) {
+                await new Promise(resolve => setTimeout(resolve, 800));
+            }
+        } catch (e: any) {
             console.error('Failed to save budget plans after retries', e);
-            showToast('서버 저장 실패: 인터넷 연결을 확인해주세요. (로컬에는 저장됨)');
+            if (!options?.suppressToast) {
+                if (e?.status === 409) {
+                    showToast('다른 직원이 먼저 수정한 예산 계획입니다. 최신 데이터로 새로고침했습니다.');
+                } else {
+                    showToast('서버 저장 실패: 인터넷 연결을 확인해주세요. (로컬에는 저장됨)');
+                }
+            }
             throw e;
         } finally {
             setIsSaving(false);
@@ -1194,24 +2789,30 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     };
 
     const handleEmojiClick = (e: React.MouseEvent, item: string) => {
+        if (!canEditBudget) return;
         e.stopPropagation();
         const current = getBudgetItemEmoji(item, customEmojis);
         setEmojiModal({ isOpen: true, item, currentEmoji: current });
     };
 
     const handleEmojiSave = (newItem: string, newEmoji: string) => {
-        const newEmojis = { ...customEmojis, [newItem]: newEmoji };
+        if (isHierarchyEditMode) {
+            const snap = captureCurrentEditSnapshot('Update Emoji');
+            setUndoStack(prev => [snap, ...prev].slice(0, 20));
+            setRedoStack([]);
+        }
+        const newEmojis = { ...customEmojisRef.current, [newItem]: newEmoji };
+        customEmojisRef.current = newEmojis;
         setCustomEmojis(newEmojis);
         setEmojiModal(null);
 
-        // Save to server
-        if (apiClient.isAvailable()) {
+        if (!isHierarchyEditMode && apiClient.isAvailable()) {
             apiClient.saveBudgetMetadata({
                 uploadDate: uploadDate?.split(' (')[0] || new Date().toLocaleString('ko-KR'),
                 uploader: currentUser.name,
-                recordCount: transactions.length,
+                recordCount: countTotalBudgetRecords(transactions, budgetPlansRef.current, unloadedTransactionCount),
                 customEmojis: JSON.stringify(newEmojis),
-                customGroupNames: JSON.stringify(customGroupNames)
+                customGroupNames: JSON.stringify(customGroupNamesRef.current)
             }).catch(err => console.error('Failed to save emoji metadata', err));
         }
     };
@@ -1222,21 +2823,17 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             return;
         }
 
-        const targetDepts = filter.department && filter.department.length > 0 ? filter.department : TEAMS;
+        const targetDepts = filter.department && filter.department.length > 0 ? filter.department : budgetTeams;
         const newPlans = { ...budgetPlans };
         let count = 0;
-        const newHiddenItems = [...hiddenItems];
+        let newHiddenItems = normalizeHiddenItemKeys(hiddenItems);
 
         targetDepts.forEach(dept => {
             filter.budgetItem?.forEach(item => {
                 const normItem = normalizeBudgetItem(item);
-                const key = `${dept}_${normItem}`;
+                const key = toBudgetKey(selectedYear, dept, normItem);
 
-                // Remove from hidden items if present
-                const hiddenIdx = newHiddenItems.indexOf(key);
-                if (hiddenIdx > -1) {
-                    newHiddenItems.splice(hiddenIdx, 1);
-                }
+                newHiddenItems = setBudgetItemHidden(newHiddenItems, dept, normItem, false);
 
                 if (!newPlans[key]) {
                     newPlans[key] = {
@@ -1249,7 +2846,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         category2: normItem,
                         budgetAmount: 0,
                         manualEntries: [],
-                        order: 0
+                        order: 0,
+                        year: selectedYear
                     };
                     count++;
                 }
@@ -1284,9 +2882,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         if (editingCell.field === 'department') {
             const newDept = String(value).trim();
             if (newDept && newDept !== department) {
-                // Migrate to new department key
-                const oldKey = `${department}_${budgetItem}`;
-                const newKey = `${newDept}_${budgetItem}`;
+                // Migrate to new department key (선택 연도 안에서만 이동)
+                const oldKey = toBudgetKey(selectedYear, department, budgetItem);
+                const newKey = toBudgetKey(selectedYear, newDept, budgetItem);
 
                 const oldPlan = budgetPlans[oldKey];
                 if (oldPlan) {
@@ -1306,153 +2904,249 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 }
             }
         } else {
-            saveBudgetPlan(department, budgetItem, editingCell.field, value);
+            saveBudgetPlan(selectedYear, department, budgetItem, editingCell.field, value);
         }
         setEditingCell(null);
     };
 
     const handleAddHierarchyGroup = () => {
         const deptName = filter.department?.[0] || '공통';
-        setHierarchyData(prev => {
-            const next = JSON.parse(JSON.stringify(prev));
-            let root = next.find((r: any) => normalizeDepartmentName(r.name) === normalizeDepartmentName(deptName));
-            
-            if (!root) {
-                root = {
-                    id: `root-${Date.now()}`,
-                    name: deptName,
-                    type: 'root',
-                    amount: 0,
-                    children: []
-                };
-                next.push(root);
-            }
+        const snap = captureCurrentEditSnapshot('Add Group');
+        const next = JSON.parse(JSON.stringify(hierarchyDataRef.current));
+        let root = next.find((r: any) => normalizeDepartmentName(r.name, configuredTeams) === normalizeDepartmentName(deptName, configuredTeams));
 
-            const newGroup: BudgetItem = {
-                id: `hang-${Date.now()}`,
-                name: '새 그룹 항목',
+        if (!root) {
+            root = {
+                id: `root-${Date.now()}`,
+                name: deptName,
+                type: 'root',
                 amount: 0,
-                type: 'hang',
                 children: []
             };
+            next.push(root);
+        }
 
-            if (!root.children) root.children = [];
-            root.children.push(newGroup);
+        const newGroup: BudgetItem = {
+            id: `hang-${Date.now()}`,
+            name: '새 그룹 항목',
+            amount: 0,
+            type: 'hang',
+            children: []
+        };
 
-            setUndoStack(prevStack => [{ action: 'Add Group', data: prev, timestamp: Date.now() }, ...prevStack].slice(0, 20));
-            setRedoStack([]);
-            return next;
-        });
+        if (!root.children) root.children = [];
+        root.children.push(newGroup);
+
+        hierarchyDataRef.current = next;
+        setHierarchyData(next);
+        setUndoStack(prevStack => [snap, ...prevStack].slice(0, 20));
+        setRedoStack([]);
     };
 
     const handleAddHierarchyRow = (parentId: string, type: 'hang' | 'mok' | 'semok' | 'detail') => {
-        setHierarchyData(prev => {
-            const next = JSON.parse(JSON.stringify(prev));
-            const newItem: BudgetItem = {
-                id: `${type}-${Date.now()}`,
-                name: type === 'hang' ? '새 항' : type === 'mok' ? '새 목' : type === 'semok' ? '새 세목' : '새 세부내역',
-                amount: 0,
-                type,
-                children: []
-            };
+        if (type === 'detail') {
+            showToast('예산 항목은 최대 3단계(부서 > 항/어미 > 새끼)까지만 추가할 수 있습니다.');
+            return;
+        }
+        const snap = captureCurrentEditSnapshot('Add Row');
+        const next = JSON.parse(JSON.stringify(hierarchyDataRef.current));
+        const newItem: BudgetItem = {
+            id: `${type}-${Date.now()}`,
+            name: type === 'hang' ? '새 항' : type === 'mok' ? '새 목' : '새 세목',
+            amount: 0,
+            type,
+            children: []
+        };
 
-            const addToParent = (items: BudgetItem[]): boolean => {
-                for (let i = 0; i < items.length; i++) {
-                    if (items[i].id === parentId) {
-                        if (!items[i].children) items[i].children = [];
-                        items[i].children!.push(newItem);
-                        return true;
-                    }
-                    if (items[i].children && addToParent(items[i].children!)) return true;
+        const addToParent = (items: BudgetItem[]): boolean => {
+            for (let i = 0; i < items.length; i++) {
+                if (items[i].id === parentId) {
+                    if (items[i].type === 'semok' || items[i].type === 'detail') return false;
+                    if (!items[i].children) items[i].children = [];
+                    items[i].children!.push(newItem);
+                    return true;
                 }
-                return false;
-            };
-
-            if (parentId === 'root') {
-                // If adding a team (root), we don't usually do this manually in this UI, 
-                // but if we did:
-                newItem.type = 'root';
-                next.push(newItem);
-            } else {
-                addToParent(next);
+                if (items[i].children && addToParent(items[i].children!)) return true;
             }
+            return false;
+        };
 
-            setUndoStack(prevStack => [{ action: 'Add Row', data: prev, timestamp: Date.now() }, ...prevStack].slice(0, 20));
-            setRedoStack([]);
-            return next;
-        });
+        let added = false;
+        if (parentId === 'root') {
+            newItem.type = 'root';
+            next.push(newItem);
+            added = true;
+        } else {
+            added = addToParent(next);
+        }
+        if (!added) return;
+
+        hierarchyDataRef.current = next;
+        setHierarchyData(next);
+        setUndoStack(prevStack => [snap, ...prevStack].slice(0, 20));
+        setRedoStack([]);
+    };
+
+    const findHierarchyNode = (items: BudgetItem[], targetId: string): BudgetItem | null => {
+        for (const item of items) {
+            if (item.id === targetId) return item;
+            if (item.children) {
+                const found = findHierarchyNode(item.children, targetId);
+                if (found) return found;
+            }
+        }
+        return null;
     };
 
     const handleUpdateHierarchyItem = (id: string, field: keyof BudgetItem, value: any) => {
         if (id.startsWith('loose-')) {
             if (field === 'name') {
                 const deptId = id.replace('loose-', '');
-                setCustomGroupNames(prev => ({ ...prev, [deptId]: value }));
-                
-                // Save to server immediately if possible
-                if (apiClient.isAvailable()) {
+                if (customGroupNamesRef.current[deptId] === value) return;
+                if (isHierarchyEditMode) {
+                    const snap = captureCurrentEditSnapshot('Rename Loose Group');
+                    setUndoStack(prev => [snap, ...prev].slice(0, 20));
+                    setRedoStack([]);
+                }
+                const nextGroupNames = { ...customGroupNamesRef.current, [deptId]: value };
+                customGroupNamesRef.current = nextGroupNames;
+                setCustomGroupNames(nextGroupNames);
+
+                if (!isHierarchyEditMode && apiClient.isAvailable()) {
                     apiClient.saveBudgetMetadata({
                         uploadDate: uploadDate?.split(' (')[0] || new Date().toLocaleString('ko-KR'),
                         uploader: currentUser.name,
-                        recordCount: transactions.length,
-                        customEmojis: JSON.stringify(customEmojis),
-                        customGroupNames: JSON.stringify({ ...customGroupNames, [deptId]: value })
+                        recordCount: countTotalBudgetRecords(transactions, budgetPlansRef.current, unloadedTransactionCount),
+                        customEmojis: JSON.stringify(customEmojisRef.current),
+                        customGroupNames: JSON.stringify(nextGroupNames)
                     }).catch(err => console.error('Failed to save custom group name', err));
                 }
             }
             return;
         }
 
-        setHierarchyData(prev => {
-            const next = JSON.parse(JSON.stringify(prev));
-            const updateInItems = (items: BudgetItem[]): boolean => {
+        const currentTree = hierarchyDataRef.current;
+        const targetNode = findHierarchyNode(currentTree, id);
+        if (!targetNode) return;
+
+        if (field === 'name') {
+            const newName = String(value || '').trim();
+            if (!newName || newName === targetNode.name) return;
+
+            const snap = captureCurrentEditSnapshot('Rename Item');
+            const deptRoot = findDepartmentOfNode(currentTree, id);
+            if (deptRoot) {
+                const isRootRename = targetNode.type === 'root';
+                const isItemRename = targetNode.type !== 'root' && targetNode.type !== 'hang';
+                if (isRootRename || isItemRename) {
+                    const migration = migratePlansOnRename<BudgetPlan>(
+                        budgetPlansRef.current,
+                        isRootRename
+                            ? { oldDepartment: deptRoot.name, newDepartment: newName }
+                            : {
+                                oldDepartment: deptRoot.name,
+                                newDepartment: deptRoot.name,
+                                oldItemName: targetNode.originalName || targetNode.name,
+                                newItemName: newName,
+                            },
+                        {
+                            normalizeDept: (n) => normalizeDepartmentName(n, configuredTeams),
+                            normalizeItem: normalizeBudgetItem,
+                            toPlanKey: toBudgetKey,
+                            getPlanYear,
+                        }
+                    );
+                    if (migration.changed) {
+                        budgetPlansRef.current = migration.plans;
+                        setBudgetPlans(migration.plans);
+                        if (!isHierarchyEditMode) {
+                            safeLocalStorage.setItem('budget_plans', JSON.stringify(migration.plans));
+                            if (apiClient.isAvailable()) {
+                                apiClient.saveBudgetPlans(migration.plans).catch(err => console.error('Failed to migrate renamed budget plans', err));
+                            }
+                        }
+                    }
+                }
+            }
+
+            const next = JSON.parse(JSON.stringify(currentTree));
+            const updateNameInItems = (items: BudgetItem[]): boolean => {
                 for (let i = 0; i < items.length; i++) {
                     if (items[i].id === id) {
-                        (items[i] as any)[field] = value;
+                        items[i].name = newName;
+                        items[i].originalName = newName;
                         return true;
                     }
-                    if (items[i].children && updateInItems(items[i].children!)) return true;
+                    if (items[i].children && updateNameInItems(items[i].children!)) return true;
                 }
                 return false;
             };
-            updateInItems(next);
-            return next;
-        });
+            updateNameInItems(next);
+            hierarchyDataRef.current = next;
+            setHierarchyData(next);
+            setUndoStack(prevStack => [snap, ...prevStack].slice(0, 20));
+            setRedoStack([]);
+            return;
+        }
+
+        if ((targetNode as any)[field] === value) return;
+        const snap = isHierarchyEditMode ? captureCurrentEditSnapshot(`Update ${String(field)}`) : null;
+        const next = JSON.parse(JSON.stringify(currentTree));
+        const updateInItems = (items: BudgetItem[]): boolean => {
+            for (let i = 0; i < items.length; i++) {
+                if (items[i].id === id) {
+                    (items[i] as any)[field] = value;
+                    return true;
+                }
+                if (items[i].children && updateInItems(items[i].children!)) return true;
+            }
+            return false;
+        };
+        updateInItems(next);
+        hierarchyDataRef.current = next;
+        setHierarchyData(next);
+        if (snap) {
+            setUndoStack(prevStack => [snap, ...prevStack].slice(0, 20));
+            setRedoStack([]);
+        }
     };
 
     const handleDeleteHierarchyItem = (id: string) => {
         if (!window.confirm('정말 삭제하시겠습니까? 관련 하위 항목도 모두 삭제됩니다.')) return;
-        setHierarchyData(prev => {
-            const next = JSON.parse(JSON.stringify(prev));
-            const deleteFromItems = (items: BudgetItem[]): boolean => {
-                for (let i = 0; i < items.length; i++) {
-                    if (items[i].id === id) {
-                        items.splice(i, 1);
-                        return true;
-                    }
-                    if (items[i].children && deleteFromItems(items[i].children!)) return true;
+        const snap = captureCurrentEditSnapshot('Delete Item');
+        const next = JSON.parse(JSON.stringify(hierarchyDataRef.current));
+        const deleteFromItems = (items: BudgetItem[]): boolean => {
+            for (let i = 0; i < items.length; i++) {
+                if (items[i].id === id) {
+                    items.splice(i, 1);
+                    return true;
                 }
-                return false;
-            };
-            deleteFromItems(next);
-            setUndoStack(prevStack => [{ action: 'Delete Item', data: prev, timestamp: Date.now() }, ...prevStack].slice(0, 20));
-            return next;
-        });
+                if (items[i].children && deleteFromItems(items[i].children!)) return true;
+            }
+            return false;
+        };
+        if (!deleteFromItems(next)) return;
+        hierarchyDataRef.current = next;
+        setHierarchyData(next);
+        setUndoStack(prevStack => [snap, ...prevStack].slice(0, 20));
+        setRedoStack([]);
     };
 
     const handleUndo = () => {
         if (undoStack.length === 0) return;
         const [last, ...rest] = undoStack;
-        setRedoStack(prev => [{ action: last.action, data: hierarchyData, timestamp: Date.now() }, ...prev]);
-        setHierarchyData(last.data);
+        const currentSnap = captureCurrentEditSnapshot(last.action);
+        setRedoStack(prev => [currentSnap, ...prev]);
+        restoreEditSnapshot(last);
         setUndoStack(rest);
     };
 
     const handleRedo = () => {
         if (redoStack.length === 0) return;
         const [last, ...rest] = redoStack;
-        setUndoStack(prev => [{ action: last.action, data: hierarchyData, timestamp: Date.now() }, ...prev]);
-        setHierarchyData(last.data);
+        const currentSnap = captureCurrentEditSnapshot(last.action);
+        setUndoStack(prev => [currentSnap, ...prev]);
+        restoreEditSnapshot(last);
         setRedoStack(rest);
     };
     const handleHierarchyDragStart = (e: React.DragEvent, id: string) => {
@@ -1463,9 +3157,14 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     };
 
     
-    const handleHierarchyDragOver = (e: React.DragEvent, id: string) => {
+    const handleHierarchyDragOver = (e: React.DragEvent, id: string, isGroupHeader: boolean) => {
         e.preventDefault();
         if (draggedHierarchyId && draggedHierarchyId !== id) {
+            if (isGroupHeader) {
+                setDragPosition('inside');
+                setDragOverHierarchyId(id);
+                return;
+            }
             const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
             const y = e.clientY - rect.top;
             const threshold = rect.height / 4;
@@ -1484,154 +3183,115 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
     const handleHierarchyDrop = (e: React.DragEvent, targetId: string) => {
         e.preventDefault();
-        const currentPosition = dragPosition;
+        const position: DropPosition = dragPosition || 'inside';
         setDragOverHierarchyId(null);
         setDragPosition(null);
-        
+        setDraggedHierarchyId(null);
+
         const sourceId = e.dataTransfer.getData('text/plain');
-        if (!sourceId || sourceId === targetId) {
-            setDraggedHierarchyId(null);
-            return;
+        if (!sourceId || sourceId === targetId) return;
+
+        const currentTree = hierarchyDataRef.current;
+        const oldDeptRoot = findDepartmentOfNode(currentTree, sourceId);
+        const movedSubtreeBefore = findHierarchyNode(currentTree, sourceId);
+        const result = moveNode(currentTree, sourceId, targetId, position);
+        showToast(result.message);
+        if (!result.ok) return;
+
+        const snap = captureCurrentEditSnapshot('Move Item');
+        const newDeptRoot = findDepartmentOfNode(result.tree, sourceId);
+        if (
+            oldDeptRoot &&
+            newDeptRoot &&
+            movedSubtreeBefore &&
+            normalizeDepartmentName(oldDeptRoot.name, configuredTeams) !== normalizeDepartmentName(newDeptRoot.name, configuredTeams)
+        ) {
+            const itemNames = collectSubtreeItemNames(movedSubtreeBefore);
+            let workingPlans = budgetPlansRef.current;
+            let anyPlanChanged = false;
+            for (const itemName of itemNames) {
+                const migration = migratePlansOnRename<BudgetPlan>(
+                    workingPlans,
+                    {
+                        oldDepartment: oldDeptRoot.name,
+                        newDepartment: newDeptRoot.name,
+                        oldItemName: itemName,
+                        newItemName: itemName,
+                    },
+                    {
+                        normalizeDept: (n) => normalizeDepartmentName(n, configuredTeams),
+                        normalizeItem: normalizeBudgetItem,
+                        toPlanKey: toBudgetKey,
+                        getPlanYear,
+                    }
+                );
+                if (migration.changed) {
+                    workingPlans = migration.plans;
+                    anyPlanChanged = true;
+                }
+            }
+            if (anyPlanChanged) {
+                budgetPlansRef.current = workingPlans;
+                setBudgetPlans(workingPlans);
+            }
         }
 
-        setHierarchyData(prev => {
-            const next = JSON.parse(JSON.stringify(prev));
-            let sourceItem: BudgetItem | null = null;
-            let sourceParent: BudgetItem[] | null = null;
-            let sourceIndex: number = -1;
+        hierarchyDataRef.current = result.tree;
+        setHierarchyData(result.tree);
+        setUndoStack(ps => [snap, ...ps].slice(0, 20));
+        setRedoStack([]);
+    };
 
-            let targetItem: BudgetItem | null = null;
-            let targetParent: BudgetItem[] | null = null;
-            let targetIndex: number = -1;
-
-            const findAndRemove = (items: BudgetItem[]): boolean => {
-                for (let i = 0; i < items.length; i++) {
-                    if (items[i].id === sourceId) {
-                        sourceItem = items[i];
-                        sourceParent = items;
-                        sourceIndex = i;
-                        return true;
-                    }
-                    if (items[i].children && findAndRemove(items[i].children)) return true;
-                }
-                return false;
-            };
-
-            const findTarget = (items: BudgetItem[]): boolean => {
-                for (let i = 0; i < items.length; i++) {
-                    if (items[i].id === targetId) {
-                        targetItem = items[i];
-                        targetParent = items;
-                        targetIndex = i;
-                        return true;
-                    }
-                    if (items[i].children && findTarget(items[i].children)) return true;
-                }
-                return false;
-            };
-
-            // Check for circular reference
-            const isDescendant = (parent: BudgetItem, childId: string): boolean => {
-                if (!parent.children) return false;
-                for (const child of parent.children) {
-                    if (child.id === childId) return true;
-                    if (isDescendant(child, childId)) return true;
-                }
-                return false;
-            };
-
-            findAndRemove(next);
-            
-            // Handle loose group targets (Unassigned groups)
-            if (targetId.startsWith('loose-')) {
-                const deptId = targetId.replace('loose-', '');
-                for (const node of next) {
-                    if (node.id === deptId) {
-                        targetItem = node;
-                        targetParent = next;
-                        targetIndex = next.indexOf(node);
-                        break;
-                    }
-                }
-            } else {
-                findTarget(next);
-            }
-
-            if (sourceItem && sourceParent && targetItem) {
-                if (isDescendant(sourceItem, targetId)) {
-                    showToast('자신의 하위 항목으로 이동할 수 없습니다.');
-                    return prev;
-                }
-
-                // --- Guardrails & Logic Branching ---
-                const isSourceL2 = sourceItem.type === 'mok';
-                const isSourceL3 = ['semok', 'detail'].includes(sourceItem.type);
-                const isTargetL1 = ['root', 'hang'].includes(targetItem.type);
-                const isTargetL2 = targetItem.type === 'mok';
-                const isTargetL3 = ['semok', 'detail'].includes(targetItem.type);
-
-                // L2 -> L2 Nesting 차단 (강제 reorder)
-                let effectivePosition = currentPosition;
-                if (isSourceL2 && isTargetL2 && effectivePosition === 'inside') {
-                    effectivePosition = 'after'; // L2끼리는 내부 귀속 대신 아래로 이동
-                }
-                
-                // L3 -> L3 Nesting 차단 (강제 reorder)
-                if (isSourceL3 && isTargetL3 && effectivePosition === 'inside') {
-                    effectivePosition = 'after';
-                }
-
-                // Remove from original
-                sourceParent.splice(sourceIndex, 1);
-
-                if (effectivePosition === 'inside') {
-                    // [Nesting Logic]
-                    if (isTargetL1) {
-                        // L3 -> L1 이동 시 L2로 승격
-                        if (isSourceL3) sourceItem.type = 'mok';
-                        if (!targetItem.children) targetItem.children = [];
-                        targetItem.children.push(sourceItem);
-                        showToast(`'${sourceItem.name}' 항목이 대분류 '${targetItem.name}'의 어미 항목으로 이동되었습니다.`);
-                    } else if (isTargetL2) {
-                        // L2 -> L2는 이미 reorder로 변환됨. 여기는 L3 -> L2 경우만 해당
-                        if (isSourceL2) sourceItem.type = 'semok'; // 만약 로직을 뚫고 들어온다면 강등 (안전장치)
-                        if (!targetItem.children) targetItem.children = [];
-                        targetItem.children.push(sourceItem);
-                        showToast(`'${sourceItem.name}' 항목이 어미 항목 '${targetItem.name}'의 새끼 항목으로 이동되었습니다.`);
-                    } else {
-                        // 기본 fallback: 순서 변경
-                        if (targetParent) targetParent.splice(targetIndex + 1, 0, sourceItem);
-                    }
-                } else {
-                    // [Reordering Logic]
-                    const insertIndex = effectivePosition === 'before' ? targetIndex : targetIndex + 1;
-                    if (targetParent) {
-                        targetParent.splice(insertIndex, 0, sourceItem);
-                        
-                        // 부모 레벨에 따라 타입 보정
-                        // targetParent가 root의 자식들이라면 L2여야 함
-                        const isTargetParentRoot = next.some((r: any) => r.children === targetParent);
-                        if (isTargetParentRoot && isSourceL3) {
-                            sourceItem.type = 'mok';
+    const handleAmountCommit = (row: { id: string, dept: string, originalName: string, hasPlan: boolean }, amount: number) => {
+        const isLegacyYear = selectedYear === LEGACY_PLAN_YEAR;
+        if (isHierarchyEditMode) {
+            const snap = captureCurrentEditSnapshot('Edit Amount');
+            if (isLegacyYear) {
+                const nextTree = JSON.parse(JSON.stringify(hierarchyDataRef.current));
+                const updateAmt = (items: BudgetItem[]): boolean => {
+                    for (let i = 0; i < items.length; i++) {
+                        if (items[i].id === row.id) {
+                            items[i].amount = amount;
+                            return true;
                         }
+                        if (items[i].children && updateAmt(items[i].children!)) return true;
                     }
-                }
-
-                setUndoStack(ps => [{ action: 'Move Item', data: prev, timestamp: Date.now() }, ...ps].slice(0, 20));
-                safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(next));
-                
-                if (apiClient.isAvailable()) {
-                    apiClient.saveBudgetHierarchy(next).catch(err => {
-                        console.error('Sync failed:', err);
-                        showToast('서버 저장 중 오류가 발생했습니다.');
-                    });
-                }
+                    return false;
+                };
+                updateAmt(nextTree);
+                hierarchyDataRef.current = nextTree;
+                setHierarchyData(nextTree);
             }
-
-            return next;
-        });
-
-        setDraggedHierarchyId(null);
+            if (row.hasPlan || !isLegacyYear) {
+                const key = resolvePlanKey(budgetPlansRef.current, selectedYear, row.dept, row.originalName);
+                const currentPlan = budgetPlansRef.current[key] || {
+                    department: row.dept,
+                    budgetItem: row.originalName,
+                    categoryGroup: '미지정',
+                    source: '',
+                    category1: '',
+                    projectName: '',
+                    category2: row.originalName,
+                    budgetAmount: 0,
+                    manualEntries: [],
+                    order: 0,
+                    year: selectedYear,
+                };
+                const nextPlans = {
+                    ...budgetPlansRef.current,
+                    [key]: { ...currentPlan, year: selectedYear, budgetAmount: amount },
+                };
+                budgetPlansRef.current = nextPlans;
+                setBudgetPlans(nextPlans);
+            }
+            setUndoStack(ps => [snap, ...ps].slice(0, 20));
+            setRedoStack([]);
+            return;
+        }
+        if (isLegacyYear) handleUpdateHierarchyItem(row.id, 'amount', amount);
+        if (row.hasPlan || !isLegacyYear) {
+            saveBudgetPlan(selectedYear, row.dept, row.originalName, 'budgetAmount', amount).catch(() => {});
+        }
     };
 
 
@@ -1772,11 +3432,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         // Looking at tableData mapping: id: `${department}_${budgetItem}`
 
         const newPlans = { ...budgetPlans };
-
-        // Add to hidden items
-        const newHiddenItems = [...hiddenItems];
-        if (!newHiddenItems.includes(itemId)) {
-            newHiddenItems.push(itemId);
+        const parsedDropped = parseBudgetKey(itemId);
+        const newHiddenItems = setBudgetItemHidden(hiddenItems, parsedDropped.department, parsedDropped.budgetItem, true);
+        if (newHiddenItems.length !== hiddenItems.length) {
             setHiddenItems(newHiddenItems);
             safeLocalStorage.setItem('budget_hidden_items', JSON.stringify(newHiddenItems));
         }
@@ -1793,12 +3451,108 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
     const handleManualEntrySave = async (entries: ManualEntry[]) => {
         if (!modalState) return;
-        // MUST strip placeholders before saving to prevent row bloat and preserve correct count
-        const cleanEntries = entries.filter(e => !e.isPlaceholder || (e.amount !== 0 || e.description.trim() !== ''));
-        await saveBudgetPlan(modalState.department, modalState.budgetItem, 'manualEntries', cleanEntries);
+        const cleanEntries = entries.filter(e => !e.isPlaceholder || ((Number(e.amount) || 0) !== 0 || (e.description || '').trim() !== ''));
+        await saveBudgetPlan(
+            selectedYear,
+            modalState.department,
+            modalState.budgetItem,
+            'manualEntries',
+            cleanEntries,
+            modalState.seedAmount,
+            { skipDelay: true }
+        );
     };
 
-    const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const sameCellProposalKey = (t: BudgetTransaction) =>
+        `${toBudgetKey(getTransactionYear(t), t.department, t.budgetItem)}|${t.date}|${t.amount}`;
+
+    const proposalsBySameCell = useMemo(() => {
+        const map = new Map<string, BudgetTransaction[]>();
+        for (const t of transactions) {
+            if (!t || t.type === '수기입력' || resolveTransactionDocType(t, budgetDocType) !== 'proposal') continue;
+            const key = sameCellProposalKey(t);
+            const bucket = map.get(key);
+            if (bucket) bucket.push(t);
+            else map.set(key, [t]);
+        }
+        return map;
+    }, [transactions, budgetDocType]);
+
+    const isEnteredInPlan = (t: BudgetTransaction, plan: BudgetPlan) =>
+        isProposalEntered(t, plan.manualEntries || [], proposalsBySameCell.get(sameCellProposalKey(t)) || []);
+
+    const getOneClickEntryState = (t: BudgetTransaction): 'ready' | 'entered' | 'no-plan' => {
+        const key = resolvePlanKey(budgetPlans, getTransactionYear(t), t.department, t.budgetItem);
+        const plan = key ? budgetPlans[key] : undefined;
+        if (!plan) return 'no-plan';
+        return isEnteredInPlan(t, plan) ? 'entered' : 'ready';
+    };
+
+    const handleOneClickManualEntry = async (t: BudgetTransaction) => {
+        const entryYear = getTransactionYear(t);
+        const key = resolvePlanKey(budgetPlans, entryYear, t.department, t.budgetItem);
+        if (!key) return;
+        const plan = budgetPlans[key];
+        if (!plan) return;
+        if (isEnteredInPlan(t, plan)) return;
+        const prevEntries = plan.manualEntries || [];
+        const newEntry = buildManualEntryFromProposal(t);
+        setOneClickSavingId(t.id);
+        try {
+            await saveBudgetPlan(entryYear, t.department, t.budgetItem, 'manualEntries', [...prevEntries, newEntry]);
+            showToast('수기 내역에 입력했습니다.');
+        } catch (e) {
+            const rollbackPlan = { ...plan, manualEntries: prevEntries };
+            setBudgetPlans(prev => {
+                const updated = { ...prev, [key]: rollbackPlan };
+                safeLocalStorage.setItem('budget_plans', JSON.stringify(updated));
+                budgetPlansRef.current = updated;
+                return updated;
+            });
+            showToast('수기 입력 저장에 실패했습니다. 다시 시도해주세요.');
+        } finally {
+            setOneClickSavingId(null);
+        }
+    };
+
+    const renderOneClickEntryButton = (t: BudgetTransaction, fullWidth = false) => {
+        const state = getOneClickEntryState(t);
+        const saving = oneClickSavingId === t.id;
+        if (state === 'entered') {
+            return (
+                <span className={`inline-flex items-center justify-center px-2.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 ${fullWidth ? 'w-full' : ''}`}>
+                    입력됨
+                </span>
+            );
+        }
+        if (state === 'no-plan') {
+            return (
+                <button
+                    type="button"
+                    disabled
+                    title="해당 과목의 수기 내역이 없습니다"
+                    className={`px-2.5 py-1.5 rounded-lg bg-gray-100 text-gray-400 text-xs font-bold cursor-not-allowed ${fullWidth ? 'w-full' : ''}`}
+                >
+                    수기 입력
+                </button>
+            );
+        }
+        return (
+            <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleOneClickManualEntry(t)}
+                className={`px-2.5 py-1.5 rounded-lg bg-black text-white text-xs font-bold hover:bg-gray-800 transition-colors disabled:opacity-50 ${fullWidth ? 'w-full' : ''}`}
+            >
+                {saving ? '입력 중...' : '수기 입력'}
+            </button>
+        );
+    };
+
+    const handleFileUpload = async (
+        e: React.ChangeEvent<HTMLInputElement>,
+        uploadDocType: BudgetDocType = budgetDocType
+    ) => {
         const file = e.target.files?.[0];
         if (!file) return;
 
@@ -1808,126 +3562,95 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             const workbook = XLSX.read(data);
             const sheetName = workbook.SheetNames[0];
             const sheet = workbook.Sheets[sheetName];
-            const jsonData = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+            const jsonData = XLSX.utils.sheet_to_json(sheet, { header: 1 }) as unknown[][];
+            const parsed = parseBudgetUploadRows(
+                jsonData,
+                uploadDocType,
+                (projectName, budgetItem) => inferDepartmentFromText(projectName, budgetItem, configuredTeams)
+            );
 
-            if (jsonData.length < 2) {
-                showToast('데이터가 없습니다.');
+            if (!('transactions' in parsed)) {
+                if (parsed.reason === 'no_data') {
+                    showToast('데이터가 없습니다.');
+                } else {
+                    showToast(`업로드를 멈췄습니다. 필수 열(${parsed.missingColumns.join(', ')})을 찾지 못했습니다. 기존 데이터는 그대로입니다.`);
+                }
                 return;
             }
 
-            const headers = jsonData[0] as string[];
-            const headerMap: Record<string, number> = {};
-            headers.forEach((h, i) => {
-                if (typeof h === 'string') headerMap[h.trim()] = i;
+            const newTransactions = parsed.transactions;
+            const uploadLabels = getBudgetDocLabels(uploadDocType);
+
+            if (newTransactions.length === 0) {
+                showToast(uploadLabels.emptyUploadToast);
+                return;
+            }
+
+            const nowLabel = new Date().toLocaleString('ko-KR');
+            const uploadResult = await uploadTransactionsWithServerMerge<BudgetPlan>({
+                localTransactions: transactions,
+                incomingTransactions: newTransactions,
+                plans: budgetPlansRef.current,
+                uploadDocType,
+                fallbackDocType: budgetDocType,
+                prevUploadDate: uploadDate,
+                nowLabel,
+                uploaderName: currentUser.name,
+                customEmojis,
+                customGroupNames,
+                applyLocal: (nextTransactions, nextUploadDate) => {
+                    if (apiClient.isAvailable()) {
+                        const nextCounts = summarizeTransactionCountsByYear(nextTransactions);
+                        serverTransactionCountsRef.current = nextCounts;
+                        setServerTransactionCounts(nextCounts);
+                        applyLocalTransactions(nextTransactions, nextUploadDate, {
+                            allServerYears: Object.keys(serverTransactionCountsRef.current).map(Number),
+                        });
+                    } else {
+                        applyLocalTransactions(nextTransactions, nextUploadDate, {
+                            markYears: Array.from(new Set(newTransactions.map(getTransactionYear))),
+                        });
+                    }
+                },
+                api: apiClient.isAvailable()
+                    ? {
+                        fetchAllTransactions: () => apiClient.getBudgetTransactions(),
+                        saveTransactions: (txs) => apiClient.saveBudgetTransactions(txs),
+                        saveMetadata: (meta) => apiClient.saveBudgetMetadata(meta),
+                    }
+                    : null,
             });
 
-            const getColIndex = (keywords: string[]) => {
-                for (const k of keywords) {
-                    if (headerMap[k] !== undefined) return headerMap[k];
-                }
-                return -1;
-            };
-
-            const idx = {
-                approvalNo: getColIndex(['품의번호']),
-                type: getColIndex(['품의유형']),
-                description: getColIndex(['적요', '적요(거래처)']),
-                amount: getColIndex(['품의금액', '금액']),
-                balance: getColIndex(['품의잔액', '잔액']),
-                resolutionLink: getColIndex(['결의연계']),
-                projectCode: getColIndex(['사업코드']),
-                projectName: getColIndex(['사업명']),
-                fundingSource: getColIndex(['자금원천']),
-                budgetItem: getColIndex(['예산과목']),
-                approvalStatus: getColIndex(['승인', '결재', '승인(결재)']),
-                writer: getColIndex(['작성자']),
-                department: getColIndex(['부서', '부서명'])
-            };
-
-            const newTransactions: BudgetTransaction[] = [];
-
-            for (let i = 1; i < jsonData.length; i++) {
-                const row = jsonData[i] as any[];
-                if (!row || row.length === 0) continue;
-
-                const approvalNo = String(row[idx.approvalNo] || '').trim();
-                if (!approvalNo) continue;
-
-                let dateStr = '';
-                if (approvalNo.length >= 8) {
-                    const yyyy = approvalNo.substring(0, 4);
-                    const mm = approvalNo.substring(4, 6);
-                    const dd = approvalNo.substring(6, 8);
-                    if (!isNaN(Number(yyyy)) && !isNaN(Number(mm)) && !isNaN(Number(dd))) {
-                        dateStr = `${yyyy}-${mm}-${dd}`;
-                    }
-                }
-                const dateObj = dateStr ? new Date(dateStr) : new Date();
-                const year = dateObj.getFullYear();
-                const month = dateObj.getMonth() + 1;
-                const quarter = Math.ceil(month / 3);
-
-                const desc = String(row[idx.description] || '');
-                let vendor = desc;
-                const match = desc.match(/\(([^)]+)\)/);
-                if (match) vendor = match[1];
-                else {
-                    const split = desc.split('-');
-                    if (split.length > 1) vendor = split[0];
-                }
-                vendor = vendor.replace('(주)', '').trim();
-
-                let dept = String(row[idx.department] || '').trim();
-                if (!dept) {
-                    const pName = String(row[idx.projectName] || '');
-                    const bItem = String(row[idx.budgetItem] || '');
-                    if (pName.includes('회복') || bItem.includes('회복')) dept = '회복';
-                    else if (pName.includes('증진') || bItem.includes('증진')) dept = '증진';
-                    else if (pName.includes('자살') || bItem.includes('자살')) dept = '자살';
-                    else if (pName.includes('남부') || bItem.includes('남부')) dept = '남부';
-                    else if (pName.includes('아동') || bItem.includes('아동')) dept = '아동청소년';
-                    else dept = '공통';
-                }
-
-                newTransactions.push({
-                    id: `trans_${approvalNo}_${i}`,
-                    approvalNo,
-                    type: String(row[idx.type] || ''),
-                    description: desc,
-                    amount: Number(String(row[idx.amount] || '0').replace(/,/g, '')),
-                    balance: Number(String(row[idx.balance] || '0').replace(/,/g, '')),
-                    resolutionLink: String(row[idx.resolutionLink] || ''),
-                    projectCode: String(row[idx.projectCode] || ''),
-                    projectName: String(row[idx.projectName] || ''),
-                    fundingSource: String(row[idx.fundingSource] || ''),
-                    budgetItem: String(row[idx.budgetItem] || ''),
-                    approvalStatus: String(row[idx.approvalStatus] || ''),
-                    writer: String(row[idx.writer] || ''),
-                    date: dateStr,
-                    year,
-                    month,
-                    quarter,
-                    vendor,
-                    department: dept
-                });
+            if (!uploadResult.ok) {
+                showToast(uploadResult.message || '업로드 저장에 실패했습니다.');
+                return;
             }
 
-            setTransactions(newTransactions);
-            const uploadDate = new Date().toLocaleString('ko-KR');
-            setUploadDate(`${uploadDate} (업로더: ${currentUser.name})`);
+            const { replacedYears, keptCount } = uploadResult;
 
-            if (apiClient.isAvailable()) {
-                await Promise.all([
-                    apiClient.saveBudgetTransactions(newTransactions),
-                    apiClient.saveBudgetMetadata({
-                        uploadDate: uploadDate,
-                        uploader: currentUser.name,
-                        recordCount: newTransactions.length
-                    })
-                ]);
+            if (isResolution && uploadDocType === 'resolution') {
+                const targetYearTx = newTransactions.filter(t => getTransactionYear(t) === selectedYear);
+                const summarySource = targetYearTx.length > 0 ? targetYearTx : newTransactions;
+                const uploadClassification = classifyResolutionTransactions(
+                    summarySource,
+                    hierarchyData,
+                    itemMappingsRef.current,
+                    configuredTeams
+                );
+                if (uploadClassification.unclassifiedCount > 0) {
+                    setIsUnclassifiedOpen(true);
+                }
+                showToast(
+                    formatResolutionUploadSummary(
+                        uploadClassification.totalCount,
+                        uploadClassification.matchedCount,
+                        uploadClassification.unclassifiedCount
+                    )
+                );
+            } else {
+                const docName = uploadDocType === 'resolution' ? '지출결의' : '품의';
+                showToast(`${docName} ${newTransactions.length}건을 불러왔습니다 (${replacedYears.join(', ')}년 교체, 기존 ${keptCount}건 유지).`);
             }
-
-            showToast(`${newTransactions.length}건의 데이터를 불러왔습니다.`);
 
         } catch (error) {
             console.error('Excel parsing error:', error);
@@ -1946,63 +3669,325 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         setSortConfig({ key, direction });
     };
 
-    const filteredData = useMemo(() => {
-        // Collect all manual entries from budgetPlans
-        const manualTrans: BudgetTransaction[] = (Object.values(budgetPlans) as BudgetPlan[]).flatMap((plan: BudgetPlan) =>
-            (plan.manualEntries || []).map(entry => ({
-                id: entry.id,
-                date: entry.date,
-                writer: entry.writer,
-                amount: entry.amount,
-                description: entry.description,
-                department: plan.department || '공통',
-                budgetItem: plan.budgetItem || '',
-                type: '수기입력',
-                approvalNo: '',
-                balance: 0,
-                vendor: '',
-                resolutionLink: '',
-                projectCode: '',
-                projectName: '',
-                fundingSource: '',
-                approvalStatus: '승인',
-                year: Number(entry.date.split('-')[0]) || new Date().getFullYear(),
-                month: Number(entry.date.split('-')[1]) || new Date().getMonth() + 1,
-                quarter: Math.ceil((Number(entry.date.split('-')[1]) || new Date().getMonth() + 1) / 3)
-            }))
-        );
+    const yearOptions = useMemo(
+        () => availableYears(transactions, budgetPlans, unloadedServerYears),
+        [transactions, budgetPlans, unloadedServerYears],
+    );
+    const prevYearTxCacheRef = useRef<{ year: number; list: BudgetTransaction[] }>({
+        year: selectedYear,
+        list: EMPTY_BUDGET_TRANSACTIONS,
+    });
+    const yearTransactions = useMemo(() => {
+        const nextList = transactions.filter(t => getTransactionYear(t) === selectedYear);
+        const prev = prevYearTxCacheRef.current;
+        if (
+            prev.year === selectedYear &&
+            prev.list.length === nextList.length &&
+            nextList.every((item, idx) => item === prev.list[idx])
+        ) {
+            return prev.list;
+        }
+        prevYearTxCacheRef.current = { year: selectedYear, list: nextList };
+        return nextList;
+    }, [transactions, selectedYear]);
 
-        // Decide source data based on active tab
-        let allData: BudgetTransaction[] = [];
-        if (activeTab === 'history') {
-            allData = transactions;
-        } else if (activeTab === 'manual') {
-            allData = manualTrans;
-        } else {
-            allData = [...transactions, ...manualTrans];
+    const allProposalTransactions = useMemo(() => {
+        const loadedProposals = transactions.filter(
+            t => t && t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'proposal'
+        );
+        if (extraProposalsByYear.size === 0) return loadedProposals;
+        const unloadedProposals: BudgetTransaction[] = [];
+        for (const [yr, list] of extraProposalsByYear.entries()) {
+            if (!loadedYears.has(yr) && Array.isArray(list) && list.length > 0) {
+                unloadedProposals.push(...list);
+            }
+        }
+        return unloadedProposals.length > 0 ? [...loadedProposals, ...unloadedProposals] : loadedProposals;
+    }, [transactions, budgetDocType, extraProposalsByYear, loadedYears]);
+
+    const yearProposalTransactions = useMemo(
+        () => yearTransactions.filter(t => t && t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'proposal'),
+        [yearTransactions, budgetDocType]
+    );
+
+    const activeModalPlanKey = useMemo(
+        () => (modalState ? resolvePlanKey(budgetPlans, selectedYear, modalState.department, modalState.budgetItem) : ''),
+        [budgetPlans, selectedYear, modalState]
+    );
+    const otherModalPlanEntries = useMemo(() => {
+        if (!modalState) return EMPTY_MANUAL_ENTRIES;
+        return Object.entries(budgetPlans)
+            .filter(([key]) => key !== activeModalPlanKey)
+            .flatMap(([, plan]) => plan.manualEntries || []);
+    }, [budgetPlans, activeModalPlanKey, modalState]);
+
+    useEffect(() => {
+        if (!modalState?.isOpen || !apiClient.isAvailable()) return;
+        const missingYears = unloadedServerYears.filter(
+            y => !extraProposalsByYear.has(y) && !extraProposalInFlightRef.current.has(y)
+        );
+        if (missingYears.length === 0) return;
+
+        for (const y of missingYears) {
+            extraProposalInFlightRef.current.add(y);
         }
 
-        let data = allData.filter(t => {
-            if (filter.department?.length && !filter.department.includes(t.department)) return false;
-            if (filter.startDate && t.date < filter.startDate) return false;
-            if (filter.endDate && t.date > filter.endDate) return false;
-            if (filter.budgetItem?.length && !filter.budgetItem.includes(normalizeBudgetItem(t.budgetItem))) return false;
+        Promise.all(
+            missingYears.map(async (y) => {
+                const fetched = await withRetry(
+                    () => apiClient.getBudgetTransactions(y, { docType: 'proposal', fallbackDocType: budgetDocType }),
+                    `Proposals(${y})`
+                );
+                return [y, Array.isArray(fetched) ? fetched : null] as const;
+            })
+        ).then((pairs) => {
+            for (const y of missingYears) {
+                extraProposalInFlightRef.current.delete(y);
+            }
+            if (!mountedRef.current) return;
+            const validPairs = pairs.filter((entry): entry is readonly [number, BudgetTransaction[]] => Array.isArray(entry[1]));
+            if (validPairs.length === 0) return;
+            setExtraProposalsByYear(prev => {
+                const next = new Map(prev);
+                for (const [y, list] of validPairs) {
+                    next.set(y, list.filter(t => t && t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'proposal'));
+                }
+                return next;
+            });
+        });
+    }, [modalState?.isOpen, unloadedServerYears, extraProposalsByYear, budgetDocType]);
+
+    const yearResolutionTransactions = useMemo(
+        () => yearTransactions.filter(t => t && t.type !== '수기입력' && resolveTransactionDocType(t, budgetDocType) === 'resolution'),
+        [yearTransactions, budgetDocType]
+    );
+    const yearHistoryTransactions = useMemo(
+        () => yearTransactions.filter(t => t && (t.type === '수기입력' || resolveTransactionDocType(t, budgetDocType) === budgetDocType)),
+        [yearTransactions, budgetDocType]
+    );
+    const selectedYearPlans = useMemo(() => (Object.values(budgetPlans) as BudgetPlan[]).filter(p => getPlanYear(p) === selectedYear), [budgetPlans, selectedYear]);
+    const yearManualEntryCount = useMemo(() => countManualEntriesForYear(budgetPlans, selectedYear), [budgetPlans, selectedYear]);
+    const reconcileResult = useMemo(
+        () => resolveReconcileResult(budgetDocType, selectedYear, yearProposalTransactions, selectedYearPlans, configuredTeams),
+        [budgetDocType, selectedYear, yearProposalTransactions, selectedYearPlans, configuredTeams]
+    );
+    const reconcileIssueCount = isResolution
+        ? 0
+        : reconcileResult.proposals.filter(r => r.status !== 'matched').length + reconcileResult.unlinkedSpendings.length;
+
+    const hierarchyCells = useMemo(
+        () => collectHierarchyCells(hierarchyData, configuredTeams),
+        [hierarchyData, configuredTeams]
+    );
+
+    const yearClassification = useMemo(
+        () => isResolution
+            ? classifyResolutionTransactions(yearResolutionTransactions, hierarchyData, itemMappings, configuredTeams)
+            : null,
+        [isResolution, yearResolutionTransactions, hierarchyData, itemMappings, configuredTeams]
+    );
+
+    const visibleUnclassified = useMemo(
+        () => yearClassification
+            ? filterUnclassifiedByDepartments(yearClassification, filter.department, configuredTeams)
+            : { bundles: [], count: 0, amount: 0, quarters: { q1: 0, q2: 0, q3: 0, q4: 0 } },
+        [yearClassification, filter.department, configuredTeams]
+    );
+
+    const persistItemMappings = async (nextMappings: BudgetItemMappings) => {
+        setItemMappings(nextMappings);
+        itemMappingsRef.current = nextMappings;
+        safeLocalStorage.setItem('budget_item_mappings', JSON.stringify(nextMappings));
+        if (apiClient.isAvailable()) {
+            await apiClient.saveBudgetItemMappings(nextMappings);
+        }
+    };
+
+    const handleFocusUnclassified = () => {
+        if (activeTab !== 'status') setActiveTab('status');
+        if (yearClassification && visibleUnclassified.count < yearClassification.unclassifiedCount) {
+            setFilter(prev => ({ ...prev, department: undefined }));
+        }
+        setIsUnclassifiedOpen(true);
+        setTimeout(() => {
+            unclassifiedPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 50);
+    };
+
+    const handleAssignBundle = async (bundle: UnclassifiedBundle, target: { department: string; budgetItem: string }) => {
+        const nextMappings = applyBundleMapping(itemMappingsRef.current, bundle, target);
+        try {
+            await persistItemMappings(nextMappings);
+            showToast(`'${bundle.displayTitle}' ${bundle.count}건을 [${target.department}] ${target.budgetItem}에 연결했습니다.`);
+        } catch {
+            showToast('과목 연결을 서버에 저장하지 못했습니다. 다시 시도해 주세요.');
+        }
+    };
+
+    const handleAssignRow = async (rowKey: string, t: BudgetTransaction, target: { department: string; budgetItem: string }) => {
+        const label = `${t.approvalNo || t.date || '행'} (${t.amount.toLocaleString()}원)`;
+        const nextMappings = applyRowOverride(itemMappingsRef.current, rowKey, target, label);
+        try {
+            await persistItemMappings(nextMappings);
+            showToast(`${label}을 [${target.department}] ${target.budgetItem}에 연결했습니다.`);
+        } catch {
+            showToast('행 연결을 서버에 저장하지 못했습니다. 다시 시도해 주세요.');
+        }
+    };
+
+    const createBudgetItemAndPersist = async (department: string, itemName: string) => {
+        const created = appendNewBudgetItemToHierarchy<BudgetItem, BudgetPlan>({
+            hierarchy: hierarchyData,
+            plans: budgetPlansRef.current,
+            year: selectedYear,
+            department,
+            itemName,
+            configuredTeams,
+        });
+        setHierarchyData(created.tree);
+        setBudgetPlans(created.plans);
+        budgetPlansRef.current = created.plans;
+        safeLocalStorage.setItem('budget_plans', JSON.stringify(created.plans));
+        safeLocalStorage.setItem('budget_hierarchy', JSON.stringify(created.tree));
+        if (selectedYear === LEGACY_PLAN_YEAR) {
+            safeLocalStorage.setItem('budget_hierarchy_backup', JSON.stringify(created.tree));
+        }
+        if (apiClient.isAvailable()) {
+            await Promise.all([
+                apiClient.saveBudgetHierarchy(created.tree, selectedYear),
+                apiClient.saveBudgetPlans(created.plans),
+            ]);
+            setTreeReadyYear(selectedYear);
+        }
+        setZeroBudgetHint(
+            `'[${created.departmentName}] ${created.itemName}' 과목을 예산 금액 0원으로 만들었습니다. 예산 금액은 나중에 부서 선택 후 톱니바퀴(예산 과목 설정)나 계층 편집 모드에서 채워 주세요.`
+        );
+        return created;
+    };
+
+    const handleCreateItemForBundle = async (bundle: UnclassifiedBundle, department: string, itemName: string) => {
+        try {
+            const created = await createBudgetItemAndPersist(department, itemName);
+            const nextMappings = applyBundleMapping(itemMappingsRef.current, bundle, {
+                department: created.departmentName,
+                budgetItem: created.itemName,
+            });
+            await persistItemMappings(nextMappings);
+            showToast(`'[${created.departmentName}] ${created.itemName}' 과목을 만들고 ${bundle.count}건을 연결했습니다 (예산액 0원).`);
+        } catch {
+            showToast('새 과목 생성·연결 중 오류가 발생했습니다.');
+        }
+    };
+
+    const handleCreateItemForRow = async (rowKey: string, t: BudgetTransaction, department: string, itemName: string) => {
+        try {
+            const created = await createBudgetItemAndPersist(department, itemName);
+            const label = `${t.approvalNo || t.date || '행'} (${t.amount.toLocaleString()}원)`;
+            const nextMappings = applyRowOverride(
+                itemMappingsRef.current,
+                rowKey,
+                { department: created.departmentName, budgetItem: created.itemName },
+                label
+            );
+            await persistItemMappings(nextMappings);
+            showToast(`'[${created.departmentName}] ${created.itemName}' 과목을 만들고 해당 행을 연결했습니다 (예산액 0원).`);
+        } catch {
+            showToast('새 과목 생성·연결 중 오류가 발생했습니다.');
+        }
+    };
+
+    const handleRemoveGroupRule = async (groupKey: string) => {
+        const nextMappings = removeGroupRule(itemMappingsRef.current, groupKey);
+        try {
+            await persistItemMappings(nextMappings);
+            showToast('과목 연결 규칙을 해제했습니다.');
+        } catch {
+            showToast('연결 규칙 해제 저장에 실패했습니다.');
+        }
+    };
+
+    const handleRemoveRowOverride = async (rowKey: string) => {
+        const nextMappings = removeRowOverride(itemMappingsRef.current, rowKey);
+        try {
+            await persistItemMappings(nextMappings);
+            showToast('개별 행 연결을 해제했습니다.');
+        } catch {
+            showToast('개별 행 연결 해제 저장에 실패했습니다.');
+        }
+    };
+
+    const handleLinkSpending = async (plan: ReconcilePlan, entryId: string, approvalNo: string) => {
+        const entries = (plan.manualEntries || []).map(e => e.id === entryId ? { ...e, approvalNo } : e);
+        try {
+            await saveBudgetPlan(getPlanYear(plan), plan.department, plan.budgetItem, 'manualEntries', entries);
+            showToast(approvalNo ? `품의 ${approvalNo}에 연결했습니다.` : '품의 연결을 해제했습니다.');
+        } catch {
+            return;
+        }
+    };
+    const copySourceYear = useMemo(() => findLatestYearWithPlans(budgetPlans, selectedYear), [budgetPlans, selectedYear]);
+    const hasSelectedYearPlans = selectedYearPlans.length > 0;
+    const hasSelectedYearContent = hasSelectedYearPlans || hierarchyData.length > 0 || (isResolution && yearTransactions.length > 0);
+
+    // 선택 연도에 계획이 없을 때 이전 해 과목 구조를 복사한다 (금액 0, 수기 빈 배열, 이월 없음)
+    const handleCopyPlansToYear = async () => {
+        if (copySourceYear == null) return;
+        const sourceCount = countPlansForYear(budgetPlans, copySourceYear);
+        if (!window.confirm(`${copySourceYear}년 과목 구조 ${sourceCount}개를 ${selectedYear}년으로 복사합니다. 금액은 0원으로 시작합니다.`)) return;
+        const copied = copyPlansToYear(budgetPlans, copySourceYear, selectedYear);
+        const newPlans = { ...budgetPlans, ...copied };
+        setBudgetPlans(newPlans);
+        safeLocalStorage.setItem('budget_plans', JSON.stringify(newPlans));
+        if (apiClient.isAvailable()) {
+            try {
+                const source = await apiClient.getBudgetHierarchy(copySourceYear);
+                const tree = withZeroAmounts(Array.isArray(source?.tree) ? source.tree : []);
+                await apiClient.saveBudgetPlans(newPlans);
+                await apiClient.saveBudgetHierarchy(tree, selectedYear);
+                setHierarchyData(tree);
+                setTreeReadyYear(selectedYear);
+            } catch (e) {
+                console.warn('[BudgetPage] 복사본 서버 저장 실패:', e);
+                showToast('복사본을 서버에 저장하지 못했습니다. 다시 시도해 주세요.');
+                return;
+            }
+        }
+        showToast(`${selectedYear}년 과목 구조 ${Object.keys(copied).length}개를 복사했습니다.`);
+    };
+
+    const filteredData = useMemo(() => {
+        if (activeTab !== 'history') return EMPTY_BUDGET_TRANSACTIONS;
+
+        let data = yearHistoryTransactions.filter(t => {
+            const resolved = isResolution && yearClassification ? yearClassification.resolvedByTransaction.get(t) : undefined;
+            const effectiveDepartment = resolved?.cell?.department || t.department;
+            const effectiveBudgetItem = resolved?.cell?.budgetItem || t.budgetItem;
+            if (
+                filter.department?.length &&
+                !filter.department.some(dept => normalizeDepartmentName(dept, configuredTeams) === normalizeDepartmentName(effectiveDepartment, configuredTeams))
+            ) {
+                return false;
+            }
+            if (filter.startDate && (t.date || '') < filter.startDate) return false;
+            if (filter.endDate && (t.date || '') > filter.endDate) return false;
+            if (filter.budgetItem?.length && !filter.budgetItem.includes(normalizeBudgetItem(effectiveBudgetItem))) return false;
 
             if (historySearch) {
                 const searchLower = historySearch.toLowerCase();
                 return (
-                    (t.description || '').toLowerCase().includes(searchLower) ||
-                    (t.budgetItem || '').toLowerCase().includes(searchLower) ||
-                    (t.writer || '').toLowerCase().includes(searchLower) ||
-                    (t.approvalNo || '').toLowerCase().includes(searchLower)
+                    String(t.description ?? '').toLowerCase().includes(searchLower) ||
+                    String(t.budgetItem ?? '').toLowerCase().includes(searchLower) ||
+                    String(t.projectName ?? '').toLowerCase().includes(searchLower) ||
+                    String(effectiveBudgetItem ?? '').toLowerCase().includes(searchLower) ||
+                    String(t.writer ?? '').toLowerCase().includes(searchLower) ||
+                    String(t.approvalNo ?? '').toLowerCase().includes(searchLower)
                 );
             }
             return true;
         });
-        
-        // Default sort by date DESC if no sort is active
+
         if (!sortConfig.key) {
-            data = [...data].sort((a, b) => b.date.localeCompare(a.date));
+            data = [...data].sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')));
         }
 
         if (sortConfig.key) {
@@ -2016,53 +4001,77 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         }
 
         return data;
-    }, [transactions, budgetPlans, filter, historySearch, sortConfig, activeTab]);
-
-    const budgetItemOptions = useMemo(() => {
-        return Array.from(new Set(transactions.map(t => normalizeBudgetItem(t.budgetItem)))).filter(Boolean).sort();
-    }, [transactions]);
+    }, [activeTab, yearHistoryTransactions, filter, historySearch, sortConfig, isResolution, yearClassification, configuredTeams]);
 
     const tableData = useMemo(() => {
-        // Filter hierarchyData based on selected team
         const filteredHierarchy = filter.department && filter.department.length > 0
             ? hierarchyData.filter(root =>
-                filter.department!.some(team => normalizeDepartmentName(root.name) === normalizeDepartmentName(team))
+                filter.department!.some(team => normalizeDepartmentName(root.name, configuredTeams) === normalizeDepartmentName(team, configuredTeams))
             )
             : hierarchyData;
+
+        const proposalSumsByCell = new Map<string, { total: number; q1: number; q2: number; q3: number; q4: number }>();
+        if (!(isResolution && yearClassification)) {
+            for (const t of yearProposalTransactions) {
+                const normItem = normalizeBudgetItem(t.budgetItem);
+                const normDept = normalizeDepartmentName(t.department, configuredTeams);
+                const cellKey = `${normDept}\u0000${normItem}`;
+                const amt = Number(t.amount) || 0;
+                let sums = proposalSumsByCell.get(cellKey);
+                if (!sums) {
+                    sums = { total: 0, q1: 0, q2: 0, q3: 0, q4: 0 };
+                    proposalSumsByCell.set(cellKey, sums);
+                }
+                sums.total += amt;
+                if (t.quarter === 1) sums.q1 += amt;
+                else if (t.quarter === 2) sums.q2 += amt;
+                else if (t.quarter === 3) sums.q3 += amt;
+                else if (t.quarter === 4) sums.q4 += amt;
+            }
+        }
 
         const flatList: any[] = [];
 
         const processItem = (item: BudgetItem, dept: string, hang: string, level: number): any => {
             const normName = normalizeBudgetItem(item.name);
-            const normalizedDept = normalizeDepartmentName(dept);
-
-            // Filter transactions by both item name AND department
-            const itemTransactions = transactions.filter(t =>
-                normalizeBudgetItem(t.budgetItem) === normName &&
-                normalizeDepartmentName(t.department) === normalizedDept
-            );
+            const normalizedDept = normalizeDepartmentName(dept, configuredTeams);
 
             const originalItemName = item.originalName || item.name;
-            const planKey = toBudgetKey(dept, originalItemName);
+            const planKey = resolvePlanKey(budgetPlans, selectedYear, dept, originalItemName);
             const plan = budgetPlans[planKey];
-            const manualEntries = plan?.manualEntries || [];
+            const manualEntries = Array.isArray(plan?.manualEntries) ? plan.manualEntries : [];
+            const ownAmount = resolveOwnAmount(plan, item.amount || 0, selectedYear === LEGACY_PLAN_YEAR);
 
-            const getQuarter = (dateStr: string) => {
-                if (!dateStr || dateStr.length < 5) return 0;
-                const month = Number(dateStr.split('-')[1]);
-                if (isNaN(month)) return 0;
-                return Math.floor((month - 1) / 3) + 1;
-            };
+            const manualExec = manualEntries.reduce((sum, e) => sum + (Number(e?.amount) || 0), 0);
 
-            const manualExec = manualEntries.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-            
-            const pumiExec = itemTransactions.reduce((sum, t) => sum + t.amount, 0);
-            const pumiQ1 = itemTransactions.filter(t => t.quarter === 1).reduce((sum, t) => sum + t.amount, 0);
-            const pumiQ2 = itemTransactions.filter(t => t.quarter === 2).reduce((sum, t) => sum + t.amount, 0);
-            const pumiQ3 = itemTransactions.filter(t => t.quarter === 3).reduce((sum, t) => sum + t.amount, 0);
-            const pumiQ4 = itemTransactions.filter(t => t.quarter === 4).reduce((sum, t) => sum + t.amount, 0);
+            let pumiExec = 0;
+            let pumiQ1 = 0;
+            let pumiQ2 = 0;
+            let pumiQ3 = 0;
+            let pumiQ4 = 0;
 
-            let execution = manualExec;
+            if (isResolution && yearClassification) {
+                const itemTransactions = yearClassification.matchedByItemId.get(item.id) || [];
+                for (const t of itemTransactions) {
+                    const amt = Number(t.amount) || 0;
+                    pumiExec += amt;
+                    if (t.quarter === 1) pumiQ1 += amt;
+                    else if (t.quarter === 2) pumiQ2 += amt;
+                    else if (t.quarter === 3) pumiQ3 += amt;
+                    else if (t.quarter === 4) pumiQ4 += amt;
+                }
+            } else {
+                const sums = proposalSumsByCell.get(`${normalizedDept}\u0000${normName}`);
+                if (sums) {
+                    pumiExec = sums.total;
+                    pumiQ1 = sums.q1;
+                    pumiQ2 = sums.q2;
+                    pumiQ3 = sums.q3;
+                    pumiQ4 = sums.q4;
+                }
+            }
+
+            let execution = resolveItemExecution(budgetDocType, manualExec, pumiExec);
             let q1 = pumiQ1;
             let q2 = pumiQ2;
             let q3 = pumiQ3;
@@ -2080,8 +4089,16 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 q4 += processedChildren.reduce((sum: number, c: any) => sum + (c.q4 || 0), 0);
             }
 
+            const childAmounts: number[] = (processedChildren || []).map((c: any) => c.amount);
+            const rolledAmount = rollupAmount(ownAmount, childAmounts);
+            const isAmountDerivedFromChildren = childAmounts.length > 0;
+
             return {
                 ...item,
+                amount: rolledAmount,
+                ownAmount,
+                hasPlan: !!plan,
+                isAmountDerivedFromChildren,
                 key: item.id,
                 level,
                 dept,
@@ -2091,40 +4108,42 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 pumiSum,
                 q1, q2, q3, q4,
                 children: processedChildren,
-                manualTotal: manualExec, // For display in leaf nodes if needed
-                balance: (item.amount || 0) - manualExec,
-                ratio: item.amount > 0 ? (manualExec / item.amount) * 100 : 0
+                manualTotal: manualExec,
+                ...balanceAndRatio(rolledAmount, execution)
             };
         };
 
-        const getDeepAmount = (item: any): number => {
-            if (item.type === 'root' || item.type === 'hang' || item.isFolder) {
-                if (item.children && item.children.length > 0) {
-                    return item.children.reduce((sum: number, c: any) => sum + getDeepAmount(c), 0);
-                }
-                return 0;
-            }
-            let total = item.amount || 0;
-            if (item.children && item.children.length > 0) {
-                total += item.children.reduce((sum: number, c: any) => sum + getDeepAmount(c), 0);
-            }
-            return total;
+        const summarizeGroup = (items: any[]) => {
+            const sumOf = (field: string) => items.reduce((sum: number, item: any) => sum + (item[field] || 0), 0);
+            const amount = sumOf('amount');
+            const execution = sumOf('execution');
+            return {
+                amount,
+                execution,
+                pumiSum: sumOf('pumiSum'),
+                q1: sumOf('q1'), q2: sumOf('q2'), q3: sumOf('q3'), q4: sumOf('q4'),
+                ...balanceAndRatio(amount, execution)
+            };
+        };
+
+        const hiddenBaseKeySet = new Set(normalizeHiddenItemKeys(hiddenItems));
+        const isLeafHidden = (item: BudgetItem, deptName: string) => {
+            if (item.children && item.children.length > 0) return false;
+            const originalItemName = item.originalName || item.name;
+            const planKey = resolvePlanKey(budgetPlans, selectedYear, deptName, originalItemName);
+            if (planKey && budgetPlans[planKey]) return false;
+            const baseKey = toBudgetKeyNoYear(deptName, originalItemName);
+            return Boolean(baseKey && hiddenBaseKeySet.has(baseKey));
         };
 
         filteredHierarchy.forEach(deptNode => {
             const groups = (deptNode.children || []).filter(c => c.type === 'hang');
 
             groups.forEach(group => {
-                const groupItems = (group.children || []).filter(c => c.type === 'mok');
+                const groupItems = (group.children || []).filter(
+                    c => c.type !== 'hang' && c.type !== 'root' && !isLeafHidden(c, deptNode.name)
+                );
                 const processedItems = groupItems.map(item => processItem(item, deptNode.name, group.name, 1));
-
-                const groupTotal = processedItems.reduce((sum, item) => sum + getDeepAmount(item), 0);
-                const groupExecution = processedItems.reduce((sum, item) => sum + (item.execution || 0), 0);
-                const groupPumiSum = processedItems.reduce((sum, item) => sum + (item.pumiSum || 0), 0);
-                const groupQ1 = processedItems.reduce((sum, item) => sum + (item.q1 || 0), 0);
-                const groupQ2 = processedItems.reduce((sum, item) => sum + (item.q2 || 0), 0);
-                const groupQ3 = processedItems.reduce((sum, item) => sum + (item.q3 || 0), 0);
-                const groupQ4 = processedItems.reduce((sum, item) => sum + (item.q4 || 0), 0);
 
                 flatList.push({
                     id: group.id,
@@ -2133,14 +4152,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     name: group.name,
                     dept: deptNode.name,
                     itemCount: groupItems.length,
-                    amount: groupTotal,
-                    execution: groupExecution,
-                    pumiSum: groupPumiSum,
-                    q1: groupQ1, q2: groupQ2, q3: groupQ3, q4: groupQ4,
+                    ...summarizeGroup(processedItems),
                     level: 0
                 });
 
-                // Flatten the tree for display, but only if expanded
                 const flatten = (items: any[]) => {
                     items.forEach(item => {
                         flatList.push(item);
@@ -2152,8 +4167,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 flatten(processedItems);
             });
 
-            // Handle loose Mok items (those directly under Root)
-            const looseMoks = (deptNode.children || []).filter(c => c.type === 'mok');
+            const looseMoks = (deptNode.children || []).filter(
+                c => c.type !== 'hang' && c.type !== 'root' && !isLeafHidden(c, deptNode.name)
+            );
             const processedLoose = looseMoks.map(item => processItem(item, deptNode.name, '미지정', 1));
 
             if (looseMoks.length > 0 || (groups.length === 0 && looseMoks.length === 0)) {
@@ -2164,13 +4180,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     name: customGroupNames[deptNode.id] ?? '미지정',
                     dept: deptNode.name,
                     itemCount: looseMoks.length,
-                    amount: processedLoose.reduce((sum, item) => sum + getDeepAmount(item), 0),
-                    execution: processedLoose.reduce((sum, item) => sum + (item.execution || 0), 0),
-                    pumiSum: processedLoose.reduce((sum, item) => sum + (item.pumiSum || 0), 0),
-                    q1: processedLoose.reduce((sum, item) => sum + (item.q1 || 0), 0),
-                    q2: processedLoose.reduce((sum, item) => sum + (item.q2 || 0), 0),
-                    q3: processedLoose.reduce((sum, item) => sum + (item.q3 || 0), 0),
-                    q4: processedLoose.reduce((sum, item) => sum + (item.q4 || 0), 0),
+                    ...summarizeGroup(processedLoose),
                     isLoose: true,
                     parentId: deptNode.id,
                     level: 0
@@ -2189,7 +4199,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         });
 
         return flatList;
-    }, [hierarchyData, transactions, filter.department, budgetPlans, expandedRowKeys, customGroupNames]);
+    }, [hierarchyData, yearProposalTransactions, filter.department, budgetPlans, hiddenItems, expandedRowKeys, customGroupNames, selectedYear, budgetDocType, isResolution, yearClassification, configuredTeams]);
 
     // Selection Logic
     const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2231,35 +4241,185 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         return { totalBudget, totalSpent, totalDrafts, balance, ratio };
     }, [selectedItems, tableData]);
 
-    const totalSummary = useMemo(() => {
-        let totalBudget = 0;
-        let totalSpent = 0;
-        let totalDrafts = 0;
+    const totalSummary = useMemo(
+        () => computeBudgetSummaryTotals(tableData, isResolution ? visibleUnclassified.amount : 0),
+        [tableData, isResolution, visibleUnclassified.amount]
+    );
 
-        tableData.forEach(row => {
-            if (row.level === 0) {
-                totalBudget += (row.amount || 0);
-                totalSpent += (row.execution || 0);
-                totalDrafts += (row.pumiSum || 0);
+
+    const applyLocalTransactions = (
+        nextTransactions: BudgetTransaction[],
+        nextUploadDate: string | null,
+        cacheSync?: { allServerYears?: Iterable<number>; markYears?: Iterable<number> },
+    ) => {
+        setUploadDate(nextUploadDate);
+        extraProposalInFlightRef.current.clear();
+        if (extraProposalsByYear.size > 0) {
+            setExtraProposalsByYear(new Map());
+        }
+        if (yearCacheRef.current) {
+            if (cacheSync?.allServerYears) {
+                yearCacheRef.current.replaceWithAllServerTransactions(nextTransactions, cacheSync.allServerYears);
+            } else {
+                yearCacheRef.current.replaceLocalTransactions(nextTransactions, cacheSync?.markYears);
             }
+            return;
+        }
+        setTransactions(nextTransactions);
+        scheduleTransactionsLocalStorageSync(nextTransactions, loadedYearsRef.current);
+    };
+
+    const applyLocalPlans = (nextPlans: Record<string, BudgetPlan>) => {
+        setBudgetPlans(nextPlans);
+        budgetPlansRef.current = nextPlans;
+        safeLocalStorage.setItem('budget_plans', JSON.stringify(nextPlans));
+    };
+
+    const canMutateTransaction = (t: BudgetTransaction) => canEditBudget || t.type === '수기입력';
+
+    const handleClearYearTransactions = async () => {
+        if (isClearingTransactions || (yearTransactions.length === 0 && yearManualEntryCount === 0)) return;
+        const confirmMessage = buildClearYearConfirmMessage(
+            selectedYear,
+            yearTransactions.length,
+            yearManualEntryCount,
+            docLabels.docShortName,
+        );
+        if (!window.confirm(confirmMessage)) {
+            return;
+        }
+        setIsClearingTransactions(true);
+        try {
+            const result = await clearYearTransactionsWorkflow<BudgetPlan>({
+                transactions,
+                plans: budgetPlansRef.current,
+                selectedYear,
+                uploadDate,
+                uploaderName: currentUser.name,
+                customEmojis,
+                customGroupNames,
+                unloadedTransactionCount,
+                applyLocal: applyLocalTransactions,
+                applyLocalPlans,
+                api: apiClient.isAvailable()
+                    ? {
+                        fetchAllTransactions: () => apiClient.getBudgetTransactions(),
+                        saveTransactions: (txs) => apiClient.saveBudgetTransactions(txs),
+                        patchPlan: (key, plan, expectedVersion) => apiClient.patchBudgetPlan(key, plan, expectedVersion),
+                        saveMetadata: (meta) => apiClient.saveBudgetMetadata(meta),
+                    }
+                    : null,
+            });
+            if (result.ok) {
+                if (apiClient.isAvailable()) {
+                    const prevKnownYears = [...Object.keys(serverTransactionCountsRef.current).map(Number), selectedYear];
+                    const nextCounts = summarizeTransactionCountsByYear(result.transactions);
+                    serverTransactionCountsRef.current = nextCounts;
+                    setServerTransactionCounts(nextCounts);
+                    yearCacheRef.current?.replaceWithAllServerTransactions(result.transactions, prevKnownYears);
+                } else {
+                    yearCacheRef.current?.replaceLocalTransactions(result.transactions, [selectedYear]);
+                }
+                setZeroBudgetHint(null);
+            }
+            showToast(result.message);
+        } finally {
+            setIsClearingTransactions(false);
+        }
+    };
+
+    const handleDeleteTransaction = async (t: BudgetTransaction) => {
+        if (!canMutateTransaction(t) || mutatingTransactionId === t.id || isClearingTransactions) return;
+        const summaryLabel = `${t.description || t.approvalNo || '항목'} (${t.amount.toLocaleString()}원)`;
+        if (!window.confirm(`선택한 내역 '${summaryLabel}'을(를) 삭제하시겠습니까?\n이 작업은 되돌릴 수 없습니다.`)) {
+            return;
+        }
+        setMutatingTransactionId(t.id);
+        try {
+            const result = await deleteTransactionWorkflow<BudgetPlan>({
+                transactions,
+                plans: budgetPlansRef.current,
+                unloadedTransactionCount,
+                targetId: t.id,
+                uploadDate,
+                customEmojis,
+                customGroupNames,
+                applyLocal: applyLocalTransactions,
+                api: apiClient.isAvailable()
+                    ? {
+                        deleteTransaction: (id) => apiClient.deleteBudgetTransaction(id),
+                        saveMetadata: canEditBudget ? (meta) => apiClient.saveBudgetMetadata(meta) : undefined,
+                    }
+                    : null,
+            });
+            showToast(result.message);
+        } finally {
+            setMutatingTransactionId(null);
+        }
+    };
+
+    const openEditTransactionModal = (t: BudgetTransaction) => {
+        if (!canMutateTransaction(t)) return;
+        setEditingTransaction({
+            id: t.id,
+            approvalNo: t.approvalNo || '',
+            draft: {
+                date: t.date || '',
+                writer: t.writer || '',
+                department: t.department || '공통',
+                budgetItem: t.budgetItem || '',
+                description: t.description || '',
+                vendor: t.vendor || '',
+                amount: t.amount,
+            },
         });
+        setEditAmountText(String(t.amount));
+    };
 
-        const balance = totalBudget - totalSpent;
-        const ratio = totalBudget > 0 ? (totalSpent / totalBudget) * 100 : 0;
+    const handleSaveTransactionEdit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!editingTransaction || mutatingTransactionId === editingTransaction.id) return;
+        const parsedAmount = parseAmount(editAmountText);
+        const draft: BudgetTransactionEditDraft = {
+            ...editingTransaction.draft,
+            amount: parsedAmount,
+        };
+        setMutatingTransactionId(editingTransaction.id);
+        try {
+            const result = await updateTransactionWorkflow({
+                transactions,
+                targetId: editingTransaction.id,
+                draft,
+                uploadDate,
+                applyLocal: applyLocalTransactions,
+                api: apiClient.isAvailable()
+                    ? {
+                        updateTransaction: (id, changes, expectedVersion) =>
+                            apiClient.updateBudgetTransaction(id, changes, expectedVersion),
+                    }
+                    : null,
+            });
+            showToast(result.message);
+            if (result.ok) {
+                setEditingTransaction(null);
+            }
+        } finally {
+            setMutatingTransactionId(null);
+        }
+    };
 
-        return { totalBudget, totalSpent, totalDrafts, balance, ratio };
-    }, [tableData]);
-
-
-    // History Logic
     const filteredTotalAmount = useMemo(() => {
         return filteredData.reduce((sum, t) => sum + t.amount, 0);
     }, [filteredData]);
 
-    const handleManualTransactionSave = async (entry: ManualEntry) => {
+    const handleManualTransactionSave = async (entries: ManualEntry[]) => {
+        const entry = firstFilledEntry(entries);
+        if (!entry) return;
+        const dateFields = deriveTransactionDateFields(entry.date, { year: selectedYear });
+        const nowTs = Date.now();
         const newTransaction: BudgetTransaction = {
-            id: `manual_${Date.now()}`,
-            approvalNo: `MANUAL-${Date.now()}`, // Temporary ID
+            id: `manual_${nowTs}`,
+            approvalNo: `MANUAL-${nowTs}`,
             type: '수기입력',
             description: entry.description,
             amount: Number(entry.amount),
@@ -2268,22 +4428,31 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
             projectCode: '',
             projectName: '',
             fundingSource: '',
-            budgetItem: '', // Optional or allow user to select? For now empty as per request format
+            budgetItem: '',
             approvalStatus: '완료',
             writer: entry.writer,
-            date: entry.date,
-            year: new Date(entry.date).getFullYear(),
-            month: new Date(entry.date).getMonth() + 1,
-            quarter: Math.ceil((new Date(entry.date).getMonth() + 1) / 3),
+            date: dateFields.date,
+            year: dateFields.year,
+            month: dateFields.month,
+            quarter: dateFields.quarter,
             vendor: '',
-            department: '공통' // Default
+            department: '공통'
         };
 
-        const updatedTransactions = [newTransaction, ...transactions];
-        setTransactions(updatedTransactions);
+        const prevTransactions = transactions;
+        const optimisticTransactions = [newTransaction, ...transactions];
+        applyLocalTransactions(optimisticTransactions, uploadDate);
 
         if (apiClient.isAvailable()) {
-            await apiClient.saveBudgetTransactions(updatedTransactions);
+            try {
+                const res = await apiClient.createBudgetTransaction(newTransaction);
+                if (res?.data) {
+                    applyLocalTransactions([res.data, ...prevTransactions], uploadDate);
+                }
+            } catch (error) {
+                applyLocalTransactions(prevTransactions, uploadDate);
+                throw error;
+            }
         }
         showToast('지출 내역이 추가되었습니다.');
         setTransactionModalOpen(false);
@@ -2326,13 +4495,19 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 예산관리
                             </h1>
                             <p className="text-[10px] md:text-xs font-bold text-gray-400 tracking-widest mt-1 uppercase">
-                                {getOrgShortName()} Management
+                                {getOrgShortName().trim() ? `${getOrgShortName().trim()} Management` : 'Budget Management'}
                             </p>
                         </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 md:gap-3 w-full md:w-auto justify-end">
-                        <div className="flex flex-col items-end mr-2">
+                    <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
+                        <div className="flex flex-col items-end gap-1 mr-1">
+                            <span
+                                data-testid="budget-doc-counts"
+                                className="px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 text-slate-800 text-xs font-bold font-mono tabular-nums whitespace-nowrap"
+                            >
+                                품의 {yearProposalTransactions.length.toLocaleString()}건 · 결의 {yearResolutionTransactions.length.toLocaleString()}건
+                            </span>
                             {isLoadingData ? (
                                 <span className="flex items-center gap-1 text-blue-600 text-xs font-bold">
                                     <span className="w-1.5 h-1.5 bg-blue-600 rounded-full animate-pulse"></span>
@@ -2340,50 +4515,101 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 </span>
                             ) : (
                                 uploadDate && (
-                                    <span className="text-[10px] md:text-xs font-bold text-gray-500 text-right">
+                                    <span className="text-[10px] md:text-[11px] font-bold text-gray-500 text-right">
                                         Last Update: <span className="text-black">{uploadDate}</span>
                                     </span>
                                 )
                             )}
                         </div>
 
-                        {transactions.length > 0 && (
+                        {canEditBudget && (yearTransactions.length > 0 || yearManualEntryCount > 0) && (
                             <button
-                                onClick={async () => {
-                                    if (confirm('모든 예산 내역을 초기화하시겠습니까?\n이 작업은 되돌릴 수 없습니다.')) {
-                                        setTransactions([]);
-                                        setUploadDate(null);
-                                        if (apiClient.isAvailable()) {
-                                            await apiClient.saveBudgetTransactions([]);
-                                            await apiClient.saveBudgetMetadata({ uploadDate: '', uploader: '', recordCount: 0 });
-                                        }
-                                        showToast('초기화되었습니다.');
-                                    }
-                                }}
-                                className="px-3 py-2 md:px-4 md:py-3 bg-red-50 text-red-600 text-[10px] md:text-xs font-bold rounded-lg hover:bg-red-100 transition-all flex items-center gap-1.5"
+                                type="button"
+                                data-testid="budget-clear-button"
+                                disabled={isClearingTransactions || isLoading || isLoadingData}
+                                onClick={handleClearYearTransactions}
+                                title={`${selectedYear}년 예산 내역 초기화`}
+                                className="px-3 py-2 md:px-3.5 md:py-2.5 bg-red-50 text-red-600 text-[10px] md:text-xs font-bold rounded-lg hover:bg-red-100 transition-all flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
                             >
-                                <Trash2 size={16} />
-                                <span className="hidden md:inline">CLEAR</span>
+                                <Trash2 size={15} />
+                                <span>{isClearingTransactions ? '초기화 중...' : 'CLEAR'}</span>
                             </button>
                         )}
 
-                        <label className="group relative overflow-hidden rounded-lg bg-black px-4 py-2 md:px-6 md:py-3 text-white font-bold text-xs md:text-sm transition-all hover:bg-gray-800 hover:shadow-lg cursor-pointer flex items-center gap-2">
-                            <Upload size={16} className="md:w-[18px] md:h-[18px]" />
-                            <span>UPLOAD</span>
-                            <div className="absolute inset-0 bg-white/10 translate-y-full group-hover:translate-y-0 transition-transform duration-300" />
-                            <input
-                                type="file"
-                                accept=".xlsx, .xls"
-                                onChange={handleFileUpload}
-                                className="hidden"
-                                disabled={isLoading || isLoadingData}
-                            />
-                        </label>
+                        {canEditBudget && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const rows = buildBudgetUploadSampleRows(selectedYear, budgetDocType);
+                                    const worksheet = XLSX.utils.aoa_to_sheet(rows);
+                                    worksheet['!cols'] = [
+                                        { wch: 16 }, { wch: 10 }, { wch: 28 }, { wch: 12 }, { wch: 12 },
+                                        { wch: 10 }, { wch: 10 }, { wch: 22 }, { wch: 10 }, { wch: 16 },
+                                        { wch: 8 }, { wch: 10 }, { wch: 10 },
+                                    ];
+                                    const workbook = XLSX.utils.book_new();
+                                    XLSX.utils.book_append_sheet(workbook, worksheet, docLabels.sampleSheetName);
+                                    XLSX.writeFile(workbook, docLabels.sampleFileName);
+                                    showToast(docLabels.sampleDownloadToast);
+                                }}
+                                className="px-3 py-2 md:px-3.5 md:py-2.5 bg-white border border-gray-200 text-gray-700 font-bold text-xs rounded-lg hover:bg-gray-50 transition-all flex items-center gap-1.5 whitespace-nowrap"
+                                title={docLabels.sampleButtonTitle}
+                            >
+                                <Download size={15} />
+                                <span>샘플 양식</span>
+                            </button>
+                        )}
+
+                        {canEditBudget && (
+                            <>
+                                <label
+                                    data-testid="upload-proposal-button"
+                                    className="group relative overflow-hidden rounded-lg bg-black px-3.5 py-2 md:px-4 md:py-2.5 text-white font-bold text-xs transition-all hover:bg-gray-800 hover:shadow-md cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                                >
+                                    <Upload size={15} />
+                                    <span>품의 업로드</span>
+                                    <input
+                                        type="file"
+                                        data-testid="upload-proposal-input"
+                                        accept=".xlsx, .xls"
+                                        onChange={(e) => handleFileUpload(e, 'proposal')}
+                                        className="hidden"
+                                        disabled={isLoading || isLoadingData}
+                                    />
+                                </label>
+                                <label
+                                    data-testid="upload-resolution-button"
+                                    className="group relative overflow-hidden rounded-lg bg-slate-800 px-3.5 py-2 md:px-4 md:py-2.5 text-white font-bold text-xs transition-all hover:bg-slate-700 hover:shadow-md cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                                >
+                                    <Upload size={15} />
+                                    <span>지출결의 업로드</span>
+                                    <input
+                                        type="file"
+                                        data-testid="upload-resolution-input"
+                                        accept=".xlsx, .xls"
+                                        onChange={(e) => handleFileUpload(e, 'resolution')}
+                                        className="hidden"
+                                        disabled={isLoading || isLoadingData}
+                                    />
+                                </label>
+                            </>
+                        )}
                     </div>
                 </div>
 
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-3">
-                    <div className="flex bg-gray-100 p-1 rounded-xl w-full md:w-auto">
+                <div className="flex flex-col md:flex-row md:flex-wrap justify-between items-start md:items-end gap-3">
+                    <div className="flex bg-gray-100 p-1 rounded-xl w-full md:w-auto shrink-0" role="group" aria-label="연도 선택">
+                        {yearOptions.map(y => (
+                            <button
+                                key={y}
+                                onClick={() => handleYearChange(y)}
+                                className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${y === selectedYear ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
+                            >
+                                {y}년
+                            </button>
+                        ))}
+                    </div>
+                    <div className="flex bg-gray-100 p-1 rounded-xl w-full md:w-auto shrink-0 max-w-full overflow-x-auto no-scrollbar">
                         <button
                             onClick={() => setActiveTab('status')}
                             className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'status' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
@@ -2400,19 +4626,19 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             }}
                             className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'history' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
                         >
-                            품의 내역 <span className="ml-1 opacity-50 text-[10px]">({transactions.length.toLocaleString()})</span>
+                            {docLabels.historyTab} <span className="ml-1 opacity-50 text-[10px]">({yearHistoryTransactions.length.toLocaleString()})</span>
                         </button>
-                        <button
-                            onClick={() => {
-                                setActiveTab('manual');
-                            }}
-                            className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'manual' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
-                        >
-                            수기 내역 <span className="ml-1 opacity-50 text-[10px]">({(Object.values(budgetPlans) as BudgetPlan[]).reduce((sum, p) => sum + (p.manualEntries?.length || 0), 0)})</span>
-                        </button>
+                        {!isResolution && (
+                            <button
+                                onClick={() => setActiveTab('reconcile')}
+                                className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'reconcile' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
+                            >
+                                품의 검수 {reconcileIssueCount > 0 && <span className="ml-1 px-1.5 rounded-full bg-rose-500 text-white text-[10px]">{reconcileIssueCount.toLocaleString()}</span>}
+                            </button>
+                        )}
                     </div>
 
-                    <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto pb-1 md:pb-0 no-scrollbar">
+                    <div className="flex items-center gap-2 w-full md:w-auto min-w-0 overflow-x-auto pb-1 md:pb-0 no-scrollbar">
                         <div className="flex gap-1">
                             <button
                                 onClick={() => setFilter({ ...filter, department: undefined })}
@@ -2420,7 +4646,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             >
                                 ALL
                             </button>
-                            {TEAMS.map(team => (
+                            {budgetTeams.map(team => (
                                 <button
                                     key={team}
                                     onClick={() => setFilter({ ...filter, department: [team] })}
@@ -2459,19 +4685,34 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         </div>
                     </div>
                 </div>
+            </div >
 
                 {/* Content */}
                 <div className="flex-1 flex overflow-hidden p-[21px] gap-[21px] relative">
+                    {!isResolution && activeTab === 'reconcile' &&
+                        <BudgetReconcileTab
+                            year={selectedYear}
+                            result={reconcileResult}
+                            departments={filter.department}
+                            savingProposalId={oneClickSavingId}
+                            onEnterProposal={handleOneClickManualEntry}
+                            onLinkSpending={handleLinkSpending}
+                        />
+                    }
                     {activeTab === 'status' &&
                         <div className="flex-1 flex flex-col gap-4 overflow-hidden min-h-0">
                             {/* Hierarchy Control Bar */}
                             <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 flex items-center justify-between z-20">
                                 <div className="flex items-center gap-3">
-                                    <div className="flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200">
+                                    {!canEditBudget && (
+                                        <span className="text-xs font-bold text-gray-500">{docLabels.readOnlyNotice}</span>
+                                    )}
+                                    <div className={`${canEditBudget ? 'flex' : 'hidden'} items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200`}>
                                         <div className={`w-2 h-2 rounded-full ${isHierarchyEditMode ? 'bg-green-500 animate-pulse' : 'bg-gray-300'}`} />
                                         <span className="text-xs font-bold text-gray-600">계층 편집 모드</span>
                                         <button
-                                            onClick={() => setIsHierarchyEditMode(!isHierarchyEditMode)}
+                                            data-testid="toggle-hierarchy-edit-mode"
+                                            onClick={() => (isHierarchyEditMode ? handleCancelHierarchyEdit() : enterHierarchyEditMode())}
                                             className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none ${isHierarchyEditMode ? 'bg-black' : 'bg-gray-200'}`}
                                         >
                                             <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${isHierarchyEditMode ? 'translate-x-5' : 'translate-x-0.5'}`} />
@@ -2490,14 +4731,24 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                             <HButton variant="primary" onClick={handleSaveHierarchy} className="ml-2">
                                                 <Save size={14} /> 저장
                                             </HButton>
+                                            <HButton variant="secondary" onClick={handleCancelHierarchyEdit}>
+                                                취소
+                                            </HButton>
                                             <div className="h-6 w-[1px] bg-gray-200 mx-1" />
                                             <HButton 
                                                 variant="ghost" 
-                                                onClick={() => setItemSelectionModal({ 
-                                                    isOpen: true, 
-                                                    department: filter.department?.[0] || '공통' 
-                                                })} 
-                                                title="품의 내역에서 항목 가져오기"
+                                                onClick={() => {
+                                                    if (isHierarchyEditMode) {
+                                                        const snap = captureCurrentEditSnapshot('Select Budget Items');
+                                                        setUndoStack(prev => [snap, ...prev].slice(0, 20));
+                                                        setRedoStack([]);
+                                                    }
+                                                    setItemSelectionModal({ 
+                                                        isOpen: true, 
+                                                        department: filter.department?.[0] || '공통' 
+                                                    });
+                                                }} 
+                                                title={docLabels.importFromHistoryTitle}
                                             >
                                                 <Settings size={14} />
                                             </HButton>
@@ -2531,7 +4782,70 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 </div>
                             </div>
 
-                            {/* Summary Cards */}
+                            {!hasSelectedYearContent && !isLoadingData && !isLoadingHierarchy && !isLoadingPlans ? (
+                                <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 flex flex-col items-center justify-center text-center gap-3 py-16">
+                                    <Calculator size={40} className="text-gray-300" />
+                                    <p className="text-lg font-black text-gray-800">{selectedYear}년 예산이 아직 없습니다.</p>
+                                    <p className="text-sm font-bold text-gray-500">
+                                        {copySourceYear != null
+                                            ? `${copySourceYear}년 과목 구조를 복사해서 ${selectedYear}년을 시작할 수 있습니다. 금액은 0원부터 시작합니다.`
+                                            : docLabels.emptyYearHint}
+                                    </p>
+                                    {copySourceYear != null && canEditBudget && (
+                                        <button
+                                            onClick={handleCopyPlansToYear}
+                                            className="mt-2 px-6 py-2.5 bg-black text-white text-sm font-bold rounded-xl hover:bg-gray-800 transition-all shadow-lg active:scale-95"
+                                        >
+                                            {copySourceYear}년 과목 구조 복사하기
+                                        </button>
+                                    )}
+                                </div>
+                            ) : (
+                            <>
+                            {!hasSelectedYearPlans && copySourceYear != null && canEditBudget && (
+                                <div className="bg-white rounded-2xl px-5 py-3 shadow-sm border border-gray-100 flex items-center justify-between gap-3 shrink-0">
+                                    <span className="text-xs font-bold text-gray-600">
+                                        {copySourceYear}년 과목 구조를 복사해서 {selectedYear}년 예산을 시작할 수 있습니다.
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={handleCopyPlansToYear}
+                                        className="px-4 py-1.5 bg-black text-white text-xs font-bold rounded-lg hover:bg-gray-800"
+                                    >
+                                        {copySourceYear}년 과목 구조 복사하기
+                                    </button>
+                                </div>
+                            )}
+
+                            {isResolution && yearClassification && (
+                                <ResolutionUnclassifiedPanel
+                                    year={selectedYear}
+                                    totalCount={yearClassification.totalCount}
+                                    matchedCount={yearClassification.matchedCount}
+                                    unclassifiedCount={yearClassification.unclassifiedCount}
+                                    unclassifiedAmount={yearClassification.unclassifiedAmount}
+                                    bundles={visibleUnclassified.bundles}
+                                    cells={hierarchyCells}
+                                    budgetTeams={budgetTeams}
+                                    mappings={itemMappings}
+                                    canEditBudget={canEditBudget}
+                                    isOpen={isUnclassifiedOpen}
+                                    onToggleOpen={() => setIsUnclassifiedOpen(prev => !prev)}
+                                    onViewUnclassified={handleFocusUnclassified}
+                                    onAssignBundle={handleAssignBundle}
+                                    onCreateItemForBundle={handleCreateItemForBundle}
+                                    onAssignRow={handleAssignRow}
+                                    onCreateItemForRow={handleCreateItemForRow}
+                                    onRemoveGroupRule={handleRemoveGroupRule}
+                                    onRemoveRowOverride={handleRemoveRowOverride}
+                                    onEditTransaction={canEditBudget ? openEditTransactionModal : undefined}
+                                    onDeleteTransaction={canEditBudget ? handleDeleteTransaction : undefined}
+                                    zeroBudgetHint={zeroBudgetHint}
+                                    onDismissZeroBudgetHint={() => setZeroBudgetHint(null)}
+                                    panelRef={unclassifiedPanelRef}
+                                />
+                            )}
+
                             <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 flex-none z-10 hidden md:block">
                                 <div className="flex items-center justify-between gap-4 mb-4 pb-4 border-b border-gray-100">
                                     <div className="flex items-center gap-4">
@@ -2563,7 +4877,14 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     </div>
                                     <div className="bg-gray-50 flex flex-col p-[21px] rounded-xl">
                                         <span className="text-xs font-bold mb-1 text-gray-400">총 지출액</span>
-                                        <span className="text-lg font-black font-mono tracking-tight text-red-500">{totalSummary.totalSpent.toLocaleString()}</span>
+                                        <span className="text-lg font-black font-mono tracking-tight text-red-500" data-testid="summary-total-spent">
+                                            {totalSummary.totalSpent.toLocaleString()}
+                                        </span>
+                                        {isResolution && totalSummary.unclassifiedSpent > 0 && (
+                                            <span className="text-[11px] font-bold text-amber-700 mt-0.5">
+                                                미분류 지출 {totalSummary.unclassifiedSpent.toLocaleString()}원 포함
+                                            </span>
+                                        )}
                                     </div>
                                     <div className="bg-gray-50 flex flex-col p-[21px] rounded-xl">
                                         <span className="text-xs font-bold mb-1 text-gray-400">잔액</span>
@@ -2587,9 +4908,12 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             </div>
 
                             {/* Main Budget Table */}
-                            <div className="flex-1 budget-management-wrapper custom-scrollbar min-h-0">
+                            <div className="flex-1 flex flex-col budget-management-wrapper custom-scrollbar min-h-0">
                                 <HCard className="flex-1 flex flex-col border-none shadow-sm bg-white overflow-hidden mb-6">
-                                    <div className="flex-1 overflow-auto custom-scrollbar" style={{ maxHeight: 'calc(100vh - 450px)' }}>
+                                    <div
+                                        className="flex-1 min-h-0 overflow-x-auto custom-scrollbar pb-6"
+                                        style={{ maxHeight: 'calc(100vh - 160px)', overflowY: 'auto' }}
+                                    >
                                         <table className="w-full text-sm border-collapse min-w-[1000px]">
                                             <thead className="bg-gray-50 sticky top-0 z-10 shadow-sm">
                                                 <tr>
@@ -2603,11 +4927,11 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                     <th className="px-4 py-3 text-right font-bold text-gray-400 text-xs w-[6%]">2Q</th>
                                                     <th className="px-4 py-3 text-right font-bold text-gray-400 text-xs w-[6%]">3Q</th>
                                                     <th className="px-4 py-3 text-right font-bold text-gray-400 text-xs w-[6%]">4Q</th>
-                                                    <th className="px-4 py-3 text-right font-bold text-gray-500 whitespace-nowrap w-[7%]">품의 합계</th>
+                                                    <th className="px-4 py-3 text-right font-bold text-gray-500 whitespace-nowrap w-[7%]">{docLabels.sumColumn}</th>
                                                 </tr>
                                             </thead>
                                             <tbody className="divide-y divide-gray-100">
-                                                {isLoadingData ? (
+                                                {(isLoadingData || (isLoadingHierarchy && tableData.length === 0 && !(isResolution && visibleUnclassified.count > 0))) ? (
                                                     // Skeleton Loading State
                                                     Array.from({ length: 10 }).map((_, i) => (
                                                         <tr key={`skeleton-${i}`} className="animate-pulse">
@@ -2624,8 +4948,52 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                             <td className="px-4 py-4"><div className="h-4 bg-gray-100 rounded w-full" /></td>
                                                         </tr>
                                                     ))
-                                                ) : tableData.length > 0 ? (
-                                                    tableData.map((row, index) => {
+                                                ) : (tableData.length > 0 || (isResolution && visibleUnclassified.count > 0)) ? (
+                                                    <>
+                                                    {isResolution && visibleUnclassified.count > 0 && (
+                                                        <tr
+                                                            data-testid="unclassified-spending-row"
+                                                            className="bg-amber-50/70 font-bold text-amber-950 border-l-4 border-l-amber-500"
+                                                        >
+                                                            <td className="px-4 py-3">
+                                                                <div className="flex items-center justify-between gap-2">
+                                                                    <div className="flex items-center gap-2 whitespace-nowrap">
+                                                                        <span className="text-base shrink-0">⚠️</span>
+                                                                        <span>미분류 지출</span>
+                                                                        <span className="px-2 py-0.5 rounded-full bg-amber-200/70 text-amber-900 text-[11px] font-bold">
+                                                                            {visibleUnclassified.count}건
+                                                                        </span>
+                                                                    </div>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={handleFocusUnclassified}
+                                                                        className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 whitespace-nowrap shrink-0"
+                                                                    >
+                                                                        과목 지정
+                                                                    </button>
+                                                                </div>
+                                                            </td>
+                                                            <td className="px-4 py-3 text-right font-mono text-gray-400">-</td>
+                                                            <td className="px-4 py-3 text-right font-mono font-bold text-red-600">
+                                                                {visibleUnclassified.amount.toLocaleString()}
+                                                            </td>
+                                                            <td className="px-4 py-3 text-right font-mono text-gray-400">-</td>
+                                                            <td className="px-4 py-3 text-center">
+                                                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">
+                                                                    미분류
+                                                                </span>
+                                                            </td>
+                                                            <td className="px-4 py-3 text-center font-mono text-gray-400">-</td>
+                                                            <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q1.toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q2.toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q3.toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q4.toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right font-mono font-black text-amber-950 bg-amber-100/40">
+                                                                {visibleUnclassified.amount.toLocaleString()}
+                                                            </td>
+                                                        </tr>
+                                                    )}
+                                                    {tableData.map((row) => {
                                                     const isGroup = row.type === 'group-header';
                                                     const hasChildren = row.children && row.children.length > 0;
                                                     const isExpanded = expandedRowKeys.includes(row.id);
@@ -2645,7 +5013,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                             key={row.key} 
                                                             draggable={isHierarchyEditMode && !isGroup} 
                                                             onDragStart={(e) => handleHierarchyDragStart(e, row.id)} 
-                                                            onDragOver={(e) => handleHierarchyDragOver(e, row.id)}
+                                                            onDragOver={(e) => handleHierarchyDragOver(e, row.id, isGroup)}
                                                             onDragLeave={() => { setDragOverHierarchyId(null); setDragPosition(null); }}
                                                             onDrop={(e) => handleHierarchyDrop(e, row.id)} 
                                                             className={`
@@ -2691,9 +5059,11 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                                     placeholder={row.type === 'root' ? '부서명' : '항목명'}
                                                                                 />
 
-                                                                                <button onClick={() => handleAddHierarchyRow(row.id, row.type === 'root' ? 'hang' : row.type === 'hang' ? 'mok' : row.type === 'mok' ? 'semok' : 'detail')} className="p-1 text-green-600 hover:bg-green-50 rounded" title="하위 항목 추가">
-                                                                                    <Plus size={14} />
-                                                                                </button>
+                                                                                {row.type !== 'semok' && row.type !== 'detail' && (
+                                                                                    <button onClick={() => handleAddHierarchyRow(row.id, row.type === 'root' ? 'hang' : row.type === 'hang' ? 'mok' : 'semok')} className="p-1 text-green-600 hover:bg-green-50 rounded" title="하위 항목 추가">
+                                                                                        <Plus size={14} />
+                                                                                    </button>
+                                                                                )}
                                                                                 <button onClick={() => handleDeleteHierarchyItem(row.id)} className="p-1 text-red-600 hover:bg-red-50 rounded" title="삭제">
                                                                                     <Trash2 size={14} />
                                                                                 </button>
@@ -2706,11 +5076,11 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                             </td>
                                                             <td className="px-4 py-3 text-right font-mono font-bold">
                                                                 {!isGroup && isHierarchyEditMode ? (
-                                                                    <input 
-                                                                        type="number" 
-                                                                        className="bg-white border border-gray-300 rounded px-1 py-0.5 text-right text-xs w-24"
+                                                                    <BudgetAmountInput
                                                                         value={row.amount}
-                                                                        onChange={(e) => handleUpdateHierarchyItem(row.id, 'amount', Number(e.target.value))}
+                                                                        disabled={row.isAmountDerivedFromChildren}
+                                                                        title={row.isAmountDerivedFromChildren ? '새끼 항목 금액의 합계입니다. 새끼 항목에서 고쳐 주세요.' : `${selectedYear}년 예산액`}
+                                                                        onCommit={(val) => handleAmountCommit(row, val)}
                                                                     />
                                                                 ) : (
                                                                     (row.amount || 0).toLocaleString()
@@ -2729,10 +5099,12 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                             </td>
                                                             <td className="px-4 py-3 text-center">
                                                                 {!isGroup && !isHierarchyEditMode && (
-                                                                    <button 
-                                                                        onClick={() => setModalState({ isOpen: true, department: row.dept, budgetItem: row.originalName })}
+                                                                    <button
+                                                                        type="button"
+                                                                        data-testid={`open-manual-modal-${row.dept}-${row.originalName}`}
+                                                                        onClick={() => setModalState({ isOpen: true, department: row.dept, budgetItem: row.originalName, seedAmount: row.ownAmount })}
                                                                         className="p-1.5 rounded-md text-red-500 hover:bg-red-50 active:scale-95 transition-all shadow-sm border border-red-100 bg-white mx-auto flex items-center justify-center"
-                                                                        title="품의내역 작성/수정"
+                                                                        title="지출 내역 수기 관리"
                                                                     >
                                                                         <Edit2 size={14} />
                                                                     </button>
@@ -2747,8 +5119,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                             </td>
                                                         </tr>
                                                     );
-                                                })
-                                            ) : (
+                                                    })}
+                                                    </>
+                                                ) : (
                                                     <tr>
                                                         <td colSpan={11} className="py-24 text-center">
                                                             <div className="flex flex-col items-center justify-center text-gray-400">
@@ -2764,6 +5137,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     </div>
                                 </HCard>
                             </div>
+                            </>
+                            )}
                         </div>
                     }
                     {/* Global Saving Indicator Overlay */}
@@ -2776,11 +5151,33 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         </div>
                     )}
 
-                    {(activeTab === 'history' || activeTab === 'manual') &&
-                        // History or Manual Tab
+                    {activeTab === 'history' &&
                         <div className="flex-1 flex flex-col gap-4 overflow-hidden min-h-0">
+                            {isResolution && yearClassification && yearClassification.totalCount > 0 && (
+                                <div
+                                    className={`rounded-2xl px-5 py-3 border flex flex-wrap items-center justify-between gap-3 shrink-0 ${
+                                        yearClassification.unclassifiedCount > 0
+                                            ? 'bg-amber-50 border-amber-200 text-amber-950'
+                                            : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                    }`}
+                                >
+                                    <span className="text-sm font-bold">
+                                        {yearClassification.unclassifiedCount > 0
+                                            ? `${selectedYear}년 결의서 ${yearClassification.totalCount}건 중 ${yearClassification.matchedCount}건은 과목에 잡혔고, ${yearClassification.unclassifiedCount}건(${yearClassification.unclassifiedAmount.toLocaleString()}원)은 미분류예요`
+                                            : `${selectedYear}년 결의서 ${yearClassification.totalCount}건 중 ${yearClassification.matchedCount}건 모두 과목에 잡혔어요.`}
+                                    </span>
+                                    {yearClassification.unclassifiedCount > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={handleFocusUnclassified}
+                                            className="px-3.5 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
+                                        >
+                                            목록 보기
+                                        </button>
+                                    )}
+                                </div>
+                            )}
 
-                            {/* 1. Real-time Summary Box */}
                             <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 shrink-0">
                                 <div className="flex justify-between items-end">
                                     <div>
@@ -2841,44 +5238,53 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                             </div>
 
                                             {/* Mobile Add Button (Visible here only on mobile to sit on same row) */}
-                                            <div className="md:hidden">
-                                                <HButton onClick={() => setTransactionModalOpen(true)} variant="primary" className="px-4 py-2 rounded-lg text-sm shadow-md">
-                                                    <Plus size={16} /> 추가
-                                                </HButton>
-                                            </div>
+                                            {!isResolution && (
+                                                <div className="md:hidden">
+                                                    <HButton onClick={() => setTransactionModalOpen(true)} variant="primary" className="px-4 py-2 rounded-lg text-sm shadow-md">
+                                                        <Plus size={16} /> 추가
+                                                    </HButton>
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
 
                                     {/* Desktop Add Button (Hidden on Mobile) */}
-                                    <div className="hidden md:flex w-full md:w-auto justify-end">
-                                        <HButton onClick={() => setTransactionModalOpen(true)} variant="primary" className="w-full md:w-auto justify-center">
-                                            <Plus size={16} /> 추가
-                                        </HButton>
-                                    </div>
+                                    {!isResolution && (
+                                        <div className="hidden md:flex w-full md:w-auto justify-end">
+                                            <HButton onClick={() => setTransactionModalOpen(true)} variant="primary" className="w-full md:w-auto justify-center">
+                                                <Plus size={16} /> 추가
+                                            </HButton>
+                                        </div>
+                                    )}
                                 </div>
 
-                                {/* Desktop Table */}
                                 <div className="hidden md:block flex-1 overflow-y-auto custom-scrollbar bg-white pb-40">
+                                    {(() => {
+                                        const showRowActions = canEditBudget || filteredData.some(t => canMutateTransaction(t));
+                                        const historyColumns = [
+                                            { key: 'date', label: '날짜', width: 'w-32', sortable: true },
+                                            { key: 'writer', label: '작성자', width: 'w-24', sortable: true },
+                                            { key: 'description', label: '적요 (내용)', width: 'w-auto', sortable: true },
+                                            { key: 'amount', label: '금액', width: 'w-32 text-right', sortable: true },
+                                            ...(!isResolution ? [{ key: 'manualEntry', label: '수기 입력', width: 'w-28 text-center', sortable: false }] : []),
+                                            ...(showRowActions ? [{ key: 'rowActions', label: '관리', width: 'w-24 text-center', sortable: false }] : []),
+                                        ];
+                                        return (
                                     <table className="w-full text-xs text-left whitespace-nowrap border-collapse">
                                         <thead className="bg-gray-50 sticky top-0 z-10 border-b border-gray-200">
                                             <tr>
-                                                {[
-                                                        { key: 'date', label: '날짜', width: 'w-32' },
-                                                        { key: 'writer', label: '작성자', width: 'w-24' },
-                                                        { key: 'description', label: '적요 (내용)', width: 'w-auto' },
-                                                        { key: 'amount', label: '금액', width: 'w-32 text-right' },
-                                                    ].map(col => (
+                                                {historyColumns.map(col => (
                                                         <th
                                                             key={col.key}
-                                                            className={`px-4 py-3 font-bold text-gray-500 cursor-pointer hover:bg-gray-100 transition-colors ${col.width}`}
-                                                            onClick={() => handleSort(col.key as keyof BudgetTransaction)}
+                                                            className={`px-4 py-3 font-bold text-gray-500 ${col.sortable ? 'cursor-pointer hover:bg-gray-100 transition-colors' : ''} ${col.width}`}
+                                                            onClick={col.sortable ? () => handleSort(col.key as keyof BudgetTransaction) : undefined}
                                                         >
-                                                            <div className={`flex items-center gap-1 ${col.key === 'amount' ? 'justify-end' : ''}`}>
+                                                            <div className={`flex items-center gap-1 ${col.key === 'amount' ? 'justify-end' : ''} ${col.key === 'manualEntry' || col.key === 'rowActions' ? 'justify-center' : ''}`}>
                                                                 {col.label}
-                                                                {sortConfig.key === col.key && (
+                                                                {col.sortable && sortConfig.key === col.key && (
                                                                     sortConfig.direction === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />
                                                                 )}
-                                                                {sortConfig.key !== col.key && <ArrowUpDown size={12} className="opacity-30" />}
+                                                                {col.sortable && sortConfig.key !== col.key && <ArrowUpDown size={12} className="opacity-30" />}
                                                             </div>
                                                         </th>
                                                     ))}
@@ -2891,27 +5297,78 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                         <td className="px-4 py-3 font-bold text-gray-800 border-r border-transparent group-hover:border-blue-100">
                                                             <div className="flex items-center gap-2">
                                                                 <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center text-[10px] font-black text-gray-500">
-                                                                    {t.writer.charAt(0)}
+                                                                    {(t.writer || '?').charAt(0)}
                                                                 </div>
-                                                                {t.writer}
+                                                                {t.writer || '-'}
                                                             </div>
                                                         </td>
                                                         <td className="px-4 py-3 text-gray-900 border-r border-transparent group-hover:border-blue-100">
                                                             <span className="font-medium">{t.description}</span>
-                                                            {t.department !== '공통' && (
-                                                                <span className="ml-2 text-[10px] bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">
-                                                                    {t.department}
-                                                                </span>
+                                                            {isResolution && yearClassification ? (() => {
+                                                                const resolved = yearClassification.resolvedByTransaction.get(t);
+                                                                if (resolved?.matched && resolved.cell) {
+                                                                    return (
+                                                                        <span className="ml-2 text-[10px] bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded font-bold">
+                                                                            [{resolved.cell.department}] {resolved.cell.budgetItem}
+                                                                        </span>
+                                                                    );
+                                                                }
+                                                                return (
+                                                                    <span className="ml-2 text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold">
+                                                                        미분류 · {resolved?.bundleTitle || t.budgetItem}
+                                                                    </span>
+                                                                );
+                                                            })() : (
+                                                                t.department !== '공통' && (
+                                                                    <span className="ml-2 text-[10px] bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">
+                                                                        {t.department}
+                                                                    </span>
+                                                                )
                                                             )}
                                                         </td>
                                                         <td className="px-4 py-3 text-right font-mono font-bold text-black group-hover:text-blue-600">
                                                             {t.amount.toLocaleString()}
                                                         </td>
+                                                        {!isResolution && (
+                                                            <td className="px-4 py-3 text-center">
+                                                                {renderOneClickEntryButton(t)}
+                                                            </td>
+                                                        )}
+                                                        {showRowActions && (
+                                                            <td className="px-4 py-3 text-center">
+                                                                {canMutateTransaction(t) && (
+                                                                    <div className="inline-flex items-center justify-center gap-1">
+                                                                        <button
+                                                                            type="button"
+                                                                            data-testid={`edit-transaction-${t.id}`}
+                                                                            disabled={mutatingTransactionId === t.id || isClearingTransactions}
+                                                                            onClick={() => openEditTransactionModal(t)}
+                                                                            className="p-1.5 rounded-lg text-gray-500 hover:text-black hover:bg-gray-100 transition-colors disabled:opacity-40"
+                                                                            title="내역 수정"
+                                                                            aria-label={`${t.approvalNo || t.description || '거래'} 수정`}
+                                                                        >
+                                                                            <Edit2 size={14} />
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            data-testid={`delete-transaction-${t.id}`}
+                                                                            disabled={mutatingTransactionId === t.id || isClearingTransactions}
+                                                                            onClick={() => handleDeleteTransaction(t)}
+                                                                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-40"
+                                                                            title="내역 삭제"
+                                                                            aria-label={`${t.approvalNo || t.description || '거래'} 삭제`}
+                                                                        >
+                                                                            <Trash2 size={14} />
+                                                                        </button>
+                                                                    </div>
+                                                                )}
+                                                            </td>
+                                                        )}
                                                     </tr>
                                                 ))}
                                                 {filteredData.length === 0 && (
                                                     <tr>
-                                                        <td colSpan={4} className="p-12 text-center">
+                                                        <td colSpan={historyColumns.length} className="p-12 text-center">
                                                             <div className="flex flex-col items-center justify-center text-gray-300">
                                                                 <Search size={48} className="mb-4 opacity-50" />
                                                                 <p className="text-lg font-bold">검색 결과가 없습니다.</p>
@@ -2922,32 +5379,58 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                 )}
                                             </tbody>
                                         </table>
+                                        );
+                                    })()}
                                     </div>
 
-                                {/* Mobile List View */}
                                 <div className="md:hidden flex-1 flex flex-col gap-3 pb-60 overflow-y-auto custom-scrollbar">
                                     {filteredData.map((t) => (
                                         <div key={t.id} className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col gap-3">
                                             <div className="flex justify-between items-start border-b border-gray-50 pb-2">
                                                 <div className="flex items-center gap-2">
                                                     <div className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-xs font-black text-gray-500">
-                                                        {t.writer.charAt(0)}
+                                                        {(t.writer || '?').charAt(0)}
                                                     </div>
                                                     <div>
-                                                        <p className="text-xs font-bold text-gray-900">{t.writer}</p>
+                                                        <p className="text-xs font-bold text-gray-900">{t.writer || '-'}</p>
                                                         <p className="text-[10px] text-gray-400 font-mono">{t.date}</p>
                                                     </div>
                                                 </div>
-                                                {t.department !== '공통' && (
-                                                    <span className="text-[10px] bg-blue-50 text-blue-600 px-2 py-1 rounded font-bold">
-                                                        {t.department}
-                                                    </span>
-                                                )}
+                                                <div className="flex items-center gap-1.5">
+                                                    {t.department !== '공통' && (
+                                                        <span className="text-[10px] bg-blue-50 text-blue-600 px-2 py-1 rounded font-bold">
+                                                            {t.department}
+                                                        </span>
+                                                    )}
+                                                    {canMutateTransaction(t) && (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                disabled={mutatingTransactionId === t.id || isClearingTransactions}
+                                                                onClick={() => openEditTransactionModal(t)}
+                                                                className="p-1.5 rounded-lg text-gray-500 hover:text-black hover:bg-gray-100 disabled:opacity-40"
+                                                                title="내역 수정"
+                                                                aria-label={`${t.approvalNo || t.description || '거래'} 수정`}
+                                                            >
+                                                                <Edit2 size={14} />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                disabled={mutatingTransactionId === t.id || isClearingTransactions}
+                                                                onClick={() => handleDeleteTransaction(t)}
+                                                                className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
+                                                                title="내역 삭제"
+                                                                aria-label={`${t.approvalNo || t.description || '거래'} 삭제`}
+                                                            >
+                                                                <Trash2 size={14} />
+                                                            </button>
+                                                        </>
+                                                    )}
+                                                </div>
                                             </div>
                                             <div>
                                                 <span className="block text-[10px] text-gray-400 font-bold mb-0.5">적요 (내용)</span>
                                                 <p className="text-sm font-medium text-gray-800 break-words leading-snug">{t.description}</p>
-                                                {/* Category 2 (BudgetItem) Display */}
                                                 {t.budgetItem && (
                                                     <div className="mt-2 text-xs">
                                                         <span className="text-[10px] text-gray-400 font-bold mr-1">세목:</span>
@@ -2959,6 +5442,11 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                 <span className="text-xs font-bold text-gray-500">집행금액</span>
                                                 <span className="font-mono font-bold text-lg text-black">{t.amount.toLocaleString()}</span>
                                             </div>
+                                            {!isResolution && (
+                                                <div className="mt-1">
+                                                    {renderOneClickEntryButton(t, true)}
+                                                </div>
+                                            )}
                                         </div>
                                     ))}
                                     {filteredData.length === 0 && (
@@ -2969,92 +5457,294 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 </div>
                             </HCard>
 
-                            {/* Transaction Modal */}
                             {transactionModalOpen && (
                                 <ManualEntryModal
                                     isOpen={transactionModalOpen}
                                     onClose={() => setTransactionModalOpen(false)}
                                     title="지출 내역 추가"
-                                    entries={[{ id: 'new', date: new Date().toISOString().split('T')[0], writer: currentUser.name, amount: 0, description: '' }]}
+                                    entries={[{ id: 'new', date: todayKST(), writer: currentUser.name, amount: 0, description: '' }]}
                                     onSave={async (entries) => {
-                                        if (entries.length > 0) await handleManualTransactionSave(entries[0]);
+                                        await handleManualTransactionSave(entries);
                                     }}
                                     currentUser={currentUser}
+                                    transactions={yearTransactions}
+                                    proposalTransactions={yearProposalTransactions}
+                                    resolutionTransactions={yearResolutionTransactions}
+                                    singleEntryMode
                                 />
                             )}
                         </div>
 
                     }
 
-                    {/* Manual Entry Modal */}
                     {
                         modalState && (
                             <ManualEntryModal
                                 isOpen={modalState.isOpen}
                                 onClose={() => setModalState(null)}
                                 title={`${modalState.department} - ${modalState.budgetItem}`}
-                                entries={
-                                    budgetPlans[toBudgetKey(modalState.department, modalState.budgetItem)]?.manualEntries || []
-                                }
+                                entries={budgetPlans[activeModalPlanKey]?.manualEntries || EMPTY_MANUAL_ENTRIES}
+                                otherYearEntries={otherModalPlanEntries}
                                 onSave={handleManualEntrySave}
                                 currentUser={currentUser}
+                                transactions={yearTransactions}
+                                proposalTransactions={allProposalTransactions}
+                                resolutionTransactions={yearResolutionTransactions}
+                                budgetItem={modalState.budgetItem}
+                                department={modalState.department}
+                                year={selectedYear}
+                                configuredTeams={configuredTeams}
+                                fallbackDocType={budgetDocType}
                             />
                         )
                     }
 
-                    {/* Emoji Edit Modal */}
-                    {
-                        emojiModal && (
-                            <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[100] animate-fade-in">
-                                <div className="bg-white rounded-2xl shadow-2xl w-96 overflow-hidden transform transition-all scale-100">
-                                    <div className="p-5 bg-black text-white flex justify-between items-center">
-                                        <h3 className="font-bold text-lg">이모지 변경</h3>
-                                        <button onClick={() => setEmojiModal(null)} className="text-gray-400 hover:text-white transition-colors">
-                                            <X size={20} />
-                                        </button>
+                    {editingTransaction && (
+                        <div
+                            className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[100] p-4 animate-fade-in"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby="edit-transaction-modal-title"
+                            data-testid="edit-transaction-modal"
+                        >
+                            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
+                                <div className="p-5 bg-black text-white flex justify-between items-center">
+                                    <div>
+                                        <h3 id="edit-transaction-modal-title" className="font-bold text-lg">
+                                            {docLabels.docShortName} 내역 수정
+                                        </h3>
+                                        {editingTransaction.approvalNo && (
+                                            <p className="text-xs text-gray-400 font-mono mt-0.5">{editingTransaction.approvalNo}</p>
+                                        )}
                                     </div>
-                                    <div className="p-6">
-                                        <p className="text-sm text-gray-500 mb-4 font-bold break-keep">
-                                            '{emojiModal.item}'의 이모지를 설정하세요.
-                                        </p>
-                                        <div className="flex gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditingTransaction(null)}
+                                        disabled={mutatingTransactionId === editingTransaction.id}
+                                        className="text-gray-400 hover:text-white transition-colors"
+                                    >
+                                        <X size={20} />
+                                    </button>
+                                </div>
+                                <form onSubmit={handleSaveTransactionEdit} className="p-6 flex flex-col gap-4">
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <label className="flex flex-col gap-1">
+                                            <span className="text-xs font-bold text-gray-500">날짜</span>
+                                            <input
+                                                type="date"
+                                                value={editingTransaction.draft.date}
+                                                onChange={(e) =>
+                                                    setEditingTransaction((prev) =>
+                                                        prev ? { ...prev, draft: { ...prev.draft, date: e.target.value } } : prev
+                                                    )
+                                                }
+                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-bold text-gray-800 focus:ring-2 focus:ring-black outline-none"
+                                            />
+                                        </label>
+                                        <label className="flex flex-col gap-1">
+                                            <span className="text-xs font-bold text-gray-500">작성자</span>
                                             <input
                                                 type="text"
-                                                defaultValue={emojiModal.currentEmoji}
-                                                className="flex-1 bg-gray-100 border-none rounded-lg px-4 py-3 text-2xl text-center focus:ring-2 focus:ring-black outline-none"
-                                                id="emojiInput"
-                                                onKeyDown={(e) => {
-                                                    if (e.key === 'Enter') {
-                                                        const val = e.currentTarget.value.trim();
-                                                        if (val) handleEmojiSave(emojiModal.item, val);
-                                                    }
-                                                }}
-                                                autoFocus
+                                                value={editingTransaction.draft.writer}
+                                                onChange={(e) =>
+                                                    setEditingTransaction((prev) =>
+                                                        prev ? { ...prev, draft: { ...prev.draft, writer: e.target.value } } : prev
+                                                    )
+                                                }
+                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-bold text-gray-800 focus:ring-2 focus:ring-black outline-none"
                                             />
-                                            <button
-                                                onClick={() => {
-                                                    const input = document.getElementById('emojiInput') as HTMLInputElement;
-                                                    if (input && input.value.trim()) {
-                                                        handleEmojiSave(emojiModal.item, input.value.trim());
-                                                    }
-                                                }}
-                                                className="bg-black text-white rounded-lg px-6 py-3 font-bold hover:bg-gray-800 transition-colors whitespace-nowrap"
+                                        </label>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <label className="flex flex-col gap-1">
+                                            <span className="text-xs font-bold text-gray-500">부서</span>
+                                            <select
+                                                value={editingTransaction.draft.department}
+                                                onChange={(e) =>
+                                                    setEditingTransaction((prev) =>
+                                                        prev ? { ...prev, draft: { ...prev.draft, department: e.target.value } } : prev
+                                                    )
+                                                }
+                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-bold text-gray-800 bg-white focus:ring-2 focus:ring-black outline-none"
                                             >
-                                                저장
+                                                {Array.from(new Set([...budgetTeams, editingTransaction.draft.department || '공통'])).map((team) => (
+                                                    <option key={team} value={team}>{team}</option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                        <label className="flex flex-col gap-1">
+                                            <span className="text-xs font-bold text-gray-500">예산과목</span>
+                                            <input
+                                                type="text"
+                                                value={editingTransaction.draft.budgetItem}
+                                                onChange={(e) =>
+                                                    setEditingTransaction((prev) =>
+                                                        prev ? { ...prev, draft: { ...prev.draft, budgetItem: e.target.value } } : prev
+                                                    )
+                                                }
+                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-bold text-gray-800 focus:ring-2 focus:ring-black outline-none"
+                                            />
+                                        </label>
+                                    </div>
+                                    <label className="flex flex-col gap-1">
+                                        <span className="text-xs font-bold text-gray-500">적요 (내용)</span>
+                                        <input
+                                            type="text"
+                                            value={editingTransaction.draft.description}
+                                            onChange={(e) =>
+                                                setEditingTransaction((prev) =>
+                                                    prev ? { ...prev, draft: { ...prev.draft, description: e.target.value } } : prev
+                                                )
+                                            }
+                                            className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-medium text-gray-800 focus:ring-2 focus:ring-black outline-none"
+                                        />
+                                    </label>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <label className="flex flex-col gap-1">
+                                            <span className="text-xs font-bold text-gray-500">거래처</span>
+                                            <input
+                                                type="text"
+                                                value={editingTransaction.draft.vendor}
+                                                onChange={(e) =>
+                                                    setEditingTransaction((prev) =>
+                                                        prev ? { ...prev, draft: { ...prev.draft, vendor: e.target.value } } : prev
+                                                    )
+                                                }
+                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-medium text-gray-800 focus:ring-2 focus:ring-black outline-none"
+                                            />
+                                        </label>
+                                        <label className="flex flex-col gap-1">
+                                            <span className="text-xs font-bold text-gray-500">금액 (원)</span>
+                                            <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                value={editAmountText}
+                                                onChange={(e) => setEditAmountText(e.target.value)}
+                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-mono font-bold text-right text-gray-900 focus:ring-2 focus:ring-black outline-none"
+                                            />
+                                        </label>
+                                    </div>
+                                    <div className="flex justify-end gap-2 pt-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setEditingTransaction(null)}
+                                            disabled={mutatingTransactionId === editingTransaction.id}
+                                            className="px-4 py-2.5 rounded-xl bg-gray-100 text-gray-700 text-sm font-bold hover:bg-gray-200 transition-colors disabled:opacity-50"
+                                        >
+                                            취소
+                                        </button>
+                                        <button
+                                            type="submit"
+                                            disabled={mutatingTransactionId === editingTransaction.id}
+                                            className="px-6 py-2.5 rounded-xl bg-black text-white text-sm font-bold hover:bg-gray-800 transition-colors disabled:opacity-50"
+                                        >
+                                            {mutatingTransactionId === editingTransaction.id ? '저장 중...' : '저장'}
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+
+                    {emojiModal && (
+                        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[100] animate-fade-in">
+                            <div className="bg-white rounded-2xl shadow-2xl w-96 overflow-hidden transform transition-all scale-100">
+                                <div className="p-5 bg-black text-white flex justify-between items-center">
+                                    <h3 className="font-bold text-lg">아이콘 변경</h3>
+                                    <button type="button" onClick={() => setEmojiModal(null)} className="text-gray-400 hover:text-white transition-colors">
+                                        <X size={20} />
+                                    </button>
+                                </div>
+                                <div className="p-6">
+                                    <p className="text-sm text-gray-500 mb-4 font-bold break-keep">
+                                        '{emojiModal.item}'의 이모지를 선택하거나 직접 입력하세요.
+                                    </p>
+                                    <div className="grid grid-cols-6 gap-2 mb-4 max-h-48 overflow-y-auto p-1">
+                                        {['📁', '💰', '💸', '💵', '🏦', '👷', '👨‍🏫', '🤝', '🛡️', '✏️', '📎', '🖨️', '📚', '📰', '📮', '📞', '🧾', '⚡', '🏠', '🧹', '🛠️', '⛽', '🚗', '🍚', '☕', '🍽️', '🌙', '💧', '🍓', '🍒', '📢', '🎓', '🚆', '🍏'].map(emoji => (
+                                            <button
+                                                type="button"
+                                                key={emoji}
+                                                onClick={() => handleEmojiSave(emojiModal.item, emoji)}
+                                                className={`text-xl p-2 rounded-xl transition-all hover:bg-blue-50 hover:scale-110 active:scale-95 ${emojiModal.currentEmoji === emoji ? 'bg-blue-100 ring-2 ring-blue-500' : 'bg-gray-50'}`}
+                                            >
+                                                {emoji}
                                             </button>
-                                        </div>
-                                        <p className="text-xs text-gray-400 mt-4 text-center">
-                                            Win + . 키를 눌러 이모지 패널을 여세요.
-                                        </p>
+                                        ))}
+                                    </div>
+                                    <div className="flex gap-2">
+                                        <input
+                                            type="text"
+                                            defaultValue={emojiModal.currentEmoji}
+                                            className="flex-1 bg-gray-100 border-none rounded-lg px-4 py-3 text-2xl text-center focus:ring-2 focus:ring-black outline-none"
+                                            id="emojiInput"
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                    const val = e.currentTarget.value.trim();
+                                                    if (val) handleEmojiSave(emojiModal.item, val);
+                                                }
+                                            }}
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const input = document.getElementById('emojiInput') as HTMLInputElement;
+                                                if (input && input.value.trim()) {
+                                                    handleEmojiSave(emojiModal.item, input.value.trim());
+                                                }
+                                            }}
+                                            className="bg-black text-white rounded-lg px-6 py-3 font-bold hover:bg-gray-800 transition-colors whitespace-nowrap"
+                                        >
+                                            저장
+                                        </button>
                                     </div>
                                 </div>
                             </div>
-                        )
-                    }
+                        </div>
+                    )}
 
-                    {/* Item Selection Modal */}
                     {
-                        itemSelectionModal && (
+                        itemSelectionModal && (() => {
+                            const finalizeItemSelection = (notifySaved: boolean) => {
+                                const normalizedPlans = migrateBudgetPlansMap(budgetPlansRef.current).map;
+                                const yearPlansEntries = Object.entries(normalizedPlans).filter(
+                                    ([key, plan]) => plan && getPlanYear(plan, key) === selectedYear
+                                );
+                                const activeBaseKeys = new Set(
+                                    yearPlansEntries
+                                        .map(([, plan]) => toBudgetKeyNoYear(plan.department, plan.budgetItem))
+                                        .filter(Boolean)
+                                );
+                                const normalizedHidden = normalizeHiddenItemKeys(hiddenItems).filter(
+                                    k => !activeBaseKeys.has(k)
+                                );
+
+                                budgetPlansRef.current = normalizedPlans;
+                                setBudgetPlans(normalizedPlans);
+                                setHiddenItems(normalizedHidden);
+
+                                syncHierarchyWithPlans(
+                                    Object.fromEntries(yearPlansEntries),
+                                    new Set(normalizedHidden),
+                                    !isHierarchyEditMode
+                                );
+
+                                safeLocalStorage.setItem('budget_hidden_items', JSON.stringify(normalizedHidden));
+                                if (!isHierarchyEditMode) {
+                                    safeLocalStorage.setItem('budget_plans', JSON.stringify(normalizedPlans));
+                                    if (apiClient.isAvailable()) {
+                                        apiClient.saveBudgetPlans(normalizedPlans).then(() => {
+                                            if (notifySaved) showToast('저장되었습니다.');
+                                        }).catch(console.error);
+                                    } else if (notifySaved) {
+                                        showToast('저장되었습니다 (로컬).');
+                                    }
+                                } else if (notifySaved) {
+                                    showToast('편집 중인 과목 목록에 반영되었습니다. [저장]을 누르면 확정됩니다.');
+                                }
+                                setItemSelectionModal(null);
+                            };
+
+                            return (
                             <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fade-in">
                                 <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
                                     <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
@@ -3065,7 +5755,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                             </p>
                                         </div>
                                         <button
-                                            onClick={() => setItemSelectionModal(null)}
+                                            onClick={() => finalizeItemSelection(false)}
                                             className="p-2 -mr-2 text-gray-400 hover:text-black hover:bg-gray-100 rounded-full transition-all"
                                         >
                                             <X size={20} />
@@ -3080,7 +5770,6 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                 placeholder="예산 과목 검색..."
                                                 className="w-full pl-10 pr-4 py-2 bg-gray-50 border-none rounded-xl text-sm font-bold focus:ring-2 focus:ring-black/5"
                                                 onChange={(e) => {
-                                                    // Simple local search implementation
                                                     const query = e.target.value.toLowerCase();
                                                     const items = document.querySelectorAll('.budget-item-checkbox');
                                                     items.forEach((item: any) => {
@@ -3099,8 +5788,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     <div className="flex-1 overflow-y-auto p-6 bg-gray-50/30">
                                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                                             {allBudgetItems.map(item => {
-                                                const key = toBudgetKey(itemSelectionModal.department, item);
-                                                const isSelected = !!budgetPlans[key];
+                                                const resolvedKey = resolvePlanKey(budgetPlans, selectedYear, itemSelectionModal.department, item);
+                                                const hasPlan = Boolean(resolvedKey && budgetPlans[resolvedKey]);
+                                                const isHidden = isBudgetItemHidden(hiddenItems, itemSelectionModal.department, item);
+                                                const isSelected = hasPlan || (!isHidden && hasHierarchyItemInDepartment(itemSelectionModal.department, item));
 
                                                 return (
                                                     <label
@@ -3117,16 +5808,16 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                             checked={isSelected}
                                                             onChange={(e) => {
                                                                 const checked = e.target.checked;
-                                                                const normalizedKey = toBudgetKey(itemSelectionModal.department, item);
+                                                                const normalizedKey = toBudgetKey(selectedYear, itemSelectionModal.department, item);
                                                                 if (!normalizedKey) return;
-                                                                const [normalizedDepartment, normalizedItem] = normalizedKey.split('_');
+                                                                const { department: normalizedDepartment, budgetItem: normalizedItem } = parseBudgetKey(normalizedKey);
 
                                                                 setBudgetPlans((prevPlans) => {
                                                                     const nextPlans = { ...prevPlans };
                                                                     Object.keys(nextPlans).forEach((planKey) => {
                                                                         const plan = nextPlans[planKey];
                                                                         if (!plan) return;
-                                                                        if (toBudgetKey(plan.department, plan.budgetItem) === normalizedKey && planKey !== normalizedKey) {
+                                                                        if (toBudgetKey(getPlanYear(plan, planKey), plan.department, plan.budgetItem) === normalizedKey && planKey !== normalizedKey) {
                                                                             delete nextPlans[planKey];
                                                                         }
                                                                     });
@@ -3143,26 +5834,29 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                                 categoryGroup: '미지정',
                                                                                 budgetAmount: 0,
                                                                                 manualEntries: [],
-                                                                                order: Object.keys(nextPlans).length
+                                                                                order: Object.keys(nextPlans).length,
+                                                                                year: selectedYear
                                                                             };
                                                                         }
                                                                     } else {
                                                                         Object.keys(nextPlans).forEach((planKey) => {
                                                                             const plan = nextPlans[planKey];
                                                                             if (!plan) return;
-                                                                            if (toBudgetKey(plan.department, plan.budgetItem) === normalizedKey) {
+                                                                            if (toBudgetKey(getPlanYear(plan, planKey), plan.department, plan.budgetItem) === normalizedKey) {
                                                                                 delete nextPlans[planKey];
                                                                             }
                                                                         });
                                                                     }
 
-                                                                    safeLocalStorage.setItem('budget_plans', JSON.stringify(nextPlans));
+                                                                    budgetPlansRef.current = nextPlans;
+                                                                    if (!isHierarchyEditMode) {
+                                                                        safeLocalStorage.setItem('budget_plans', JSON.stringify(nextPlans));
+                                                                    }
                                                                     return nextPlans;
                                                                 });
 
                                                                 setHiddenItems((prevHiddenItems) => {
-                                                                    const withoutCurrent = normalizeHiddenItemKeys(prevHiddenItems).filter((v) => v !== normalizedKey);
-                                                                    const nextHiddenItems = checked ? withoutCurrent : [...withoutCurrent, normalizedKey];
+                                                                    const nextHiddenItems = setBudgetItemHidden(prevHiddenItems, itemSelectionModal.department, item, !checked);
                                                                     safeLocalStorage.setItem('budget_hidden_items', JSON.stringify(nextHiddenItems));
                                                                     return nextHiddenItems;
                                                                 });
@@ -3177,26 +5871,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
                                     <div className="p-5 border-t border-gray-100 bg-white flex justify-end gap-3 rounded-b-2xl">
                                         <button
-                                            onClick={() => {
-                                                const normalizedPlans = normalizeBudgetPlansMap(budgetPlans);
-                                                const normalizedHidden = normalizeHiddenItemKeys(hiddenItems);
-                                                setBudgetPlans(normalizedPlans);
-                                                setHiddenItems(normalizedHidden);
-                                                
-                                                // Sync with hierarchy immediately
-                                                syncHierarchyWithPlans(normalizedPlans);
-                                                
-                                                safeLocalStorage.setItem('budget_plans', JSON.stringify(normalizedPlans));
-                                                safeLocalStorage.setItem('budget_hidden_items', JSON.stringify(normalizedHidden));
-                                                if (apiClient.isAvailable()) {
-                                                    apiClient.saveBudgetPlans(normalizedPlans).then(() => {
-                                                        showToast('저장되었습니다.');
-                                                    }).catch(console.error);
-                                                } else {
-                                                    showToast('저장되었습니다 (로컬).');
-                                                }
-                                                setItemSelectionModal(null);
-                                            }}
+                                            onClick={() => finalizeItemSelection(true)}
                                             className="px-6 py-2.5 bg-black text-white text-sm font-bold rounded-xl hover:bg-gray-800 transition-all shadow-lg hover:shadow-xl active:scale-95"
                                         >
                                             완료
@@ -3204,7 +5879,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     </div>
                                 </div>
                             </div>
-                        )
+                            );
+                        })()
                     }
 
                     {/* Trash Drop Zone - Only visible when dragging */}
@@ -3224,42 +5900,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         )
                     }
 
-                    {/* Emoji Selector Modal */}
-                    {emojiModal && (
-                        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] backdrop-blur-sm animate-in fade-in duration-200">
-                            <div className="bg-white rounded-2xl p-6 w-[360px] shadow-2xl border border-gray-100 animate-in zoom-in-95 duration-200">
-                                <div className="flex items-center justify-between mb-6">
-                                    <h3 className="text-lg font-black text-gray-800">아이콘 변경</h3>
-                                    <button onClick={() => setEmojiModal(null)} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
-                                        <X size={20} className="text-gray-400" />
-                                    </button>
-                                </div>
-                                
-                                <div className="mb-6 p-4 bg-gray-50 rounded-xl flex flex-col items-center justify-center border border-dashed border-gray-200">
-                                    <div className="text-4xl mb-2">{emojiModal.currentEmoji}</div>
-                                    <div className="text-xs font-bold text-gray-400">{emojiModal.item}</div>
-                                </div>
-
-                                <div className="grid grid-cols-5 gap-3 mb-6">
-                                    {['📁', '💰', '💸', '💵', '🏦', '👷', '👨‍🏫', '🤝', '🛡️', '✏️', '📎', '🖨️', '📚', '📰', '📮', '📞', '🧾', '⚡', '🏠', '🧹', '🛠️', '⛽', '🚗', '🍚', '☕', '🍽️', '🌙', '💧', '🍓', '🍒', '📢', '🎓', '🚆', '🍏'].map(emoji => (
-                                        <button
-                                            key={emoji}
-                                            onClick={() => handleEmojiSave(emojiModal.item, emoji)}
-                                            className={`text-2xl p-2 rounded-xl transition-all hover:bg-blue-50 hover:scale-110 active:scale-95 ${emojiModal.currentEmoji === emoji ? 'bg-blue-100 ring-2 ring-blue-500' : 'bg-gray-50'}`}
-                                        >
-                                            {emoji}
-                                        </button>
-                                    ))}
-                                </div>
-
-                                <div className="flex justify-end">
-                                    <HButton variant="ghost" onClick={() => setEmojiModal(null)} className="mr-2">취소</HButton>
-                                </div>
-                            </div>
-                        </div>
-                    )}
                 </div >
-            </div >
         </div >
     );
 }

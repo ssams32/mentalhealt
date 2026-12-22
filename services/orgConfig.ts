@@ -1,25 +1,28 @@
-/**
- * services/orgConfig.ts — 기관별 설정 외부화 모듈 (다센터 지원)
- *
- * - 앱 부팅 시 /api/settings에서 설정을 로드해 메모리에 캐시
- * - 조회 실패/설정 비어있음 → constants.ts의 기존 하드코딩 값을 폴백으로 사용 (이중 안전장치)
- * - 모든 getter는 동기 함수이므로 컴포넌트·유틸 어디서든 사용 가능
- * - 설정 변경(관리자) 후에는 새로고침 시 반영 (캐시 무효화는 refreshOrgConfig)
- *
- * ⚠️ 기존 데이터 무손실 원칙: 이 모듈은 읽기 전용. 기존 데이터 행을 절대 수정하지 않음.
- */
 import {
-    MAIN_TEAMS,
     TEAM_CODES,
     TEAMS_CONFIG,
-    NAMBU_SUB_TEAMS,
-    ICHEON_REGIONS,
-    REFERRAL_PATH_OPTIONS,
 } from '../constants';
+import type { ReportGroup } from '../utils/caseMeetingReport';
 
 export interface OrgTeam {
     name: string;
     code: string;
+    report?: ReportGroup;
+}
+
+export type BudgetDocType = 'proposal' | 'resolution';
+export type SuicideAccessScope = 'suicide_team' | 'all_staff';
+
+export function normalizeBudgetDocType(value: unknown): BudgetDocType {
+    return value === 'resolution' ? 'resolution' : 'proposal';
+}
+
+export function normalizeSuicideAccessScope(value: unknown): SuicideAccessScope {
+    return value === 'all_staff' ? 'all_staff' : 'suicide_team';
+}
+
+export function normalizeAnonymizeDestroyedSuicide(value: unknown): boolean {
+    return value === true;
 }
 
 export interface OrgSettings {
@@ -30,42 +33,89 @@ export interface OrgSettings {
     teams: OrgTeam[];
     subTeams: string[];
     subTeamParent: string;
+    subTeamReports: Record<string, ReportGroup>;
     regions: string[];
     referralPaths: string[];
+    surveyPublicUrl: string;
+    homeWorkQueueVisible: boolean;
+    budgetDocType: BudgetDocType;
+    notificationEmail: string;
+    suicideAccessScope: SuicideAccessScope;
+    anonymizeDestroyedSuicide: boolean;
 }
 
-// 폴백 기본값: constants.ts의 현재 값과 100% 동일 (서버 시드와 일치)
-const DEFAULT_SETTINGS: OrgSettings = {
-    orgName: '이천시정신건강복지센터',
-    orgShortName: '이천센터',
-    region: '이천',
+export const DEFAULT_TEAMS: OrgTeam[] = [
+    { name: '증진팀', code: 'JJ' },
+    { name: '회복팀', code: 'HB' },
+    { name: '자살예방센터', code: 'JY' },
+    { name: '아동청소년', code: 'AC' },
+];
+
+export const DEFAULT_REFERRAL_PATHS: string[] = [
+    '가족',
+    '경찰서',
+    '소방',
+    '의료기관',
+    '기타',
+    '본인',
+    '읍면동 행정복지센터',
+    '의뢰기관',
+    '정신보건기관',
+    '보건소',
+    '지역사회복지관',
+    '지인',
+    '게이트키퍼',
+];
+
+export const DEFAULT_SETTINGS: OrgSettings = {
+    orgName: '',
+    orgShortName: '',
+    region: '',
     setupCompleted: true,
-    teams: (MAIN_TEAMS as string[]).map((name) => ({
-        name,
-        code: (TEAM_CODES as Record<string, string>)[name] || 'ET',
-    })),
-    subTeams: [...NAMBU_SUB_TEAMS],
-    subTeamParent: '남부분소',
-    regions: [...ICHEON_REGIONS],
-    referralPaths: [...REFERRAL_PATH_OPTIONS],
+    teams: DEFAULT_TEAMS.map((t) => ({ ...t })),
+    subTeams: [],
+    subTeamParent: '',
+    subTeamReports: {},
+    regions: [],
+    referralPaths: [...DEFAULT_REFERRAL_PATHS],
+    surveyPublicUrl: '',
+    homeWorkQueueVisible: true,
+    budgetDocType: 'proposal',
+    notificationEmail: '',
+    suicideAccessScope: 'suicide_team',
+    anonymizeDestroyedSuicide: false,
 };
 
 let cache: OrgSettings | null = null;
 let initPromise: Promise<OrgSettings> | null = null;
+type OrgConfigListener = (settings: OrgSettings) => void;
+const listeners = new Set<OrgConfigListener>();
 
-function sanitize(raw: any): OrgSettings | null {
+export function subscribeOrgConfig(listener: OrgConfigListener): () => void {
+    listeners.add(listener);
+    return () => {
+        listeners.delete(listener);
+    };
+}
+
+function notifyOrgConfigListeners(next: OrgSettings): void {
+    listeners.forEach((fn) => {
+        try {
+            fn(next);
+        } catch {}
+    });
+}
+
+export function sanitizeOrgSettings(raw: any): OrgSettings | null {
     if (!raw || typeof raw !== 'object') return null;
-    // 공개 기관명 (미인증 응답에도 포함됨 — 로그인 화면 표시용)
     const pubName = typeof raw.orgName === 'string' && raw.orgName.trim()
         ? raw.orgName.trim() : DEFAULT_SETTINGS.orgName;
     const pubShort = typeof raw.orgShortName === 'string' && raw.orgShortName.trim()
         ? raw.orgShortName.trim() : DEFAULT_SETTINGS.orgShortName;
     const teams = Array.isArray(raw.teams) && raw.teams.length > 0
-        ? raw.teams.filter((t: any) => t && t.name).map((t: any) => ({ name: String(t.name), code: String(t.code || 'ET') }))
+        ? raw.teams.filter((t: any) => t && t.name).map((t: any) => ({ name: String(t.name), code: String(t.code || 'ET'), report: (t.report ?? '') as ReportGroup }))
         : null;
     if (!teams) {
-        // teams 없는 최소 응답: setupCompleted가 명시적 false일 때만 마법사 표시.
-        // 그 외(에러 응답 등)는 기존 동작 유지(완료로 간주) + 공개 기관명은 반영.
         return {
             ...DEFAULT_SETTINGS,
             orgName: pubName,
@@ -75,18 +125,29 @@ function sanitize(raw: any): OrgSettings | null {
             regions: [...DEFAULT_SETTINGS.regions],
             referralPaths: [...DEFAULT_SETTINGS.referralPaths],
             setupCompleted: raw.setupCompleted !== false,
+            budgetDocType: normalizeBudgetDocType(raw.budgetDocType),
+            notificationEmail: typeof raw.notificationEmail === 'string' ? raw.notificationEmail.trim() : '',
+            suicideAccessScope: normalizeSuicideAccessScope(raw.suicideAccessScope),
+            anonymizeDestroyedSuicide: normalizeAnonymizeDestroyedSuicide(raw.anonymizeDestroyedSuicide),
         };
     }
     return {
-        orgName: String(raw.orgName || DEFAULT_SETTINGS.orgName),
-        orgShortName: String(raw.orgShortName || DEFAULT_SETTINGS.orgShortName),
+        orgName: typeof raw.orgName === 'string' && raw.orgName.trim() ? raw.orgName.trim() : DEFAULT_SETTINGS.orgName,
+        orgShortName: typeof raw.orgShortName === 'string' && raw.orgShortName.trim() ? raw.orgShortName.trim() : DEFAULT_SETTINGS.orgShortName,
         region: String(raw.region || ''),
         setupCompleted: raw.setupCompleted !== false,
         teams,
         subTeams: Array.isArray(raw.subTeams) ? raw.subTeams.map(String) : [...DEFAULT_SETTINGS.subTeams],
-        subTeamParent: typeof raw.subTeamParent === 'string' && raw.subTeamParent ? raw.subTeamParent : DEFAULT_SETTINGS.subTeamParent,
+        subTeamParent: typeof raw.subTeamParent === 'string' ? raw.subTeamParent.trim() : DEFAULT_SETTINGS.subTeamParent,
+        subTeamReports: raw.subTeamReports && typeof raw.subTeamReports === 'object' ? raw.subTeamReports : {},
         regions: Array.isArray(raw.regions) && raw.regions.length > 0 ? raw.regions.map(String) : [...DEFAULT_SETTINGS.regions],
         referralPaths: Array.isArray(raw.referralPaths) && raw.referralPaths.length > 0 ? raw.referralPaths.map(String) : [...DEFAULT_SETTINGS.referralPaths],
+        surveyPublicUrl: typeof raw.surveyPublicUrl === 'string' ? raw.surveyPublicUrl.trim() : '',
+        homeWorkQueueVisible: raw.homeWorkQueueVisible !== false,
+        budgetDocType: normalizeBudgetDocType(raw.budgetDocType),
+        notificationEmail: typeof raw.notificationEmail === 'string' ? raw.notificationEmail.trim() : '',
+        suicideAccessScope: normalizeSuicideAccessScope(raw.suicideAccessScope),
+        anonymizeDestroyedSuicide: normalizeAnonymizeDestroyedSuicide(raw.anonymizeDestroyedSuicide),
     };
 }
 
@@ -112,14 +173,16 @@ export function initOrgConfig(): Promise<OrgSettings> {
             const res = await fetch(`${base}/settings`, { headers: getAuthHeaders() });
             if (res.ok) {
                 const data = await res.json();
-                const clean = sanitize(data);
+                const clean = sanitizeOrgSettings(data);
                 if (clean) {
                     cache = clean;
+                    notifyOrgConfigListeners(clean);
                     return clean;
                 }
             }
         } catch { /* 폴백 */ }
         cache = { ...DEFAULT_SETTINGS };
+        notifyOrgConfigListeners(cache);
         return cache;
     })();
     return initPromise;
@@ -133,6 +196,11 @@ export async function refreshOrgConfig(): Promise<OrgSettings> {
     _teamsConfig = null;
     _teamsFor = _subTeamsFor = _regionsFor = _pathsFor = _teamsConfigFor = null;
     return initOrgConfig();
+}
+
+/** 이 센터의 Track A 설문 배포 주소. 관리자 페이지 > 기관 설정에서 입력하며, 없으면 빈 문자열. */
+export function getSurveyPublicUrl(): string {
+    return getOrgConfig().surveyPublicUrl;
 }
 
 /** 동기 조회. initOrgConfig() 이전에 호출되면 폴백 기본값 반환. */
@@ -228,6 +296,18 @@ export function getReferralPaths(): string[] {
         _pathsFor = cfg;
     }
     return _paths;
+}
+
+export function getBudgetDocType(): BudgetDocType {
+    return getOrgConfig().budgetDocType;
+}
+
+export function getSuicideAccessScope(): SuicideAccessScope {
+    return normalizeSuicideAccessScope(getOrgConfig().suicideAccessScope);
+}
+
+export function getAnonymizeDestroyedSuicide(): boolean {
+    return normalizeAnonymizeDestroyedSuicide(getOrgConfig().anonymizeDestroyedSuicide);
 }
 
 /** 초기 설정 완료 여부 */

@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { Users, Plus, X, ChevronDown, ChevronUp, Save } from 'lucide-react';
+import { getTeams } from '../../services/orgConfig';
 
 export interface StaffEntry {
     name: string;
     team: string;
 }
 
-export const STAFF_TEAMS = ['증진팀', '회복팀', '자살예방센터', '아동청소년', '남부분소'];
 
 interface StaffSettingsPanelProps {
     systemStaff: StaffEntry[];
@@ -23,7 +23,8 @@ interface StaffSettingsPanelProps {
 const StaffSettingsPanel: React.FC<StaffSettingsPanelProps> = ({ systemStaff, extraStaff, onExtraStaffChange }) => {
     const [expanded, setExpanded] = useState(false);
     const [newName, setNewName] = useState('');
-    const [newTeam, setNewTeam] = useState(STAFF_TEAMS[0]);
+    const staffTeams = getTeams();
+    const [newTeam, setNewTeam] = useState(staffTeams[0]);
     const [saving, setSaving] = useState(false);
     const [message, setMessage] = useState<string | null>(null);
 
@@ -120,7 +121,7 @@ const StaffSettingsPanel: React.FC<StaffSettingsPanelProps> = ({ systemStaff, ex
                             onChange={e => setNewTeam(e.target.value)}
                             className="px-3 py-2 border border-slate-200 rounded-lg text-[13px] font-medium outline-none focus:border-indigo-400"
                         >
-                            {STAFF_TEAMS.map(t => (
+                            {staffTeams.map(t => (
                                 <option key={t} value={t}>{t}</option>
                             ))}
                         </select>

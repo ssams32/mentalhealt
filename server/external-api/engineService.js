@@ -10,6 +10,7 @@ import {
   HomepageIntegrationError,
   ENGINE_ERROR_CODES,
 } from "./engineErrors.js";
+import { mutatePendingReferrals } from "../referrals/pendingReferralsMutex.js";
 
 const SOURCE_CHANNEL = "homepage-api";
 
@@ -184,6 +185,14 @@ export class HomepageEngineService {
       if (summary.received === 0) {
         summary.stopReason = "no_new_data";
         this._finalizeCycle(summary, "success");
+        this.syncHistory.state.markSuccess(summary);
+        this.syncHistory.history.addCycle({
+          ...summary,
+          status: "success",
+          finishedAt: summary.finishedAt,
+          quarantinedDetails: [],
+          failedExternalIds: [],
+        });
         return summary;
       }
 
@@ -352,10 +361,11 @@ export class HomepageEngineService {
     for (const item of validItems) {
       const externalId = item.externalId;
 
-      // 1차: seen-set
+      const itemKind = item.kind || (item.receivedAt ? "referral" : "assessment");
+      const pendingAckEntry = this.syncHistory?.retryQueue?.getItem?.(externalId, itemKind);
+
       if (this.idempotencyStore.hasSeen(externalId)) {
         const record = this.idempotencyStore.getSeenRecord(externalId);
-        // stored인데 ackedAt이 없으면 ack만 다시 시도
         if (record?.status === "stored" && !record.ackedAt) {
           toProcess.push({ ...item, _needsAckOnly: true });
         } else {
@@ -364,7 +374,6 @@ export class HomepageEngineService {
         continue;
       }
 
-      // 2차: PendingReferrals 조회
       const pendingReferrals = this.getData("PendingReferrals", []);
       if (
         pendingReferrals.some(
@@ -372,7 +381,25 @@ export class HomepageEngineService {
             p.externalIdx === externalId || p.externalReferralId === externalId,
         )
       ) {
-        duplicates.push(externalId);
+        if (pendingAckEntry?.lastErrorCode === "ACK_FAILED" && pendingAckEntry.status !== "exhausted") {
+          toProcess.push({ ...item, _needsAckOnly: true });
+        } else {
+          duplicates.push(externalId);
+        }
+        continue;
+      }
+
+      const surveySubmissions = this.getData("SurveySubmissions", []);
+      if (
+        surveySubmissions.some(
+          (s) => s.submissionId === externalId || s.externalId === externalId,
+        )
+      ) {
+        if (pendingAckEntry?.lastErrorCode === "ACK_FAILED" && pendingAckEntry.status !== "exhausted") {
+          toProcess.push({ ...item, _needsAckOnly: true });
+        } else {
+          duplicates.push(externalId);
+        }
         continue;
       }
 
@@ -396,6 +423,32 @@ export class HomepageEngineService {
     return { duplicates, toProcess };
   }
 
+  async _appendAndPersist(name, newItems, idKey) {
+    const newIds = new Set(
+      newItems
+        .map((item) => item && item[idKey])
+        .filter((id) => id !== undefined && id !== null && id !== ""),
+    );
+    if (name === "PendingReferrals") {
+      await mutatePendingReferrals(
+        { getData: this.getData, persistData: this.persistData },
+        (existing) => {
+          const kept = existing.filter(
+            (item) => !(item && newIds.has(item[idKey])),
+          );
+          return [...kept, ...newItems];
+        },
+      );
+      return;
+    }
+    const current = this.getData(name, []);
+    const existing = Array.isArray(current) ? current : [];
+    const kept = existing.filter(
+      (item) => !(item && newIds.has(item[idKey])),
+    );
+    await this.persistData(name, [...kept, ...newItems]);
+  }
+
   /**
    * 항목 저장 (어댑터 매핑 → persistData)
    */
@@ -406,6 +459,11 @@ export class HomepageEngineService {
     const successItems = [];
 
     for (const item of items) {
+      if (item._needsAckOnly) {
+        const ackKind = item.kind || (item.receivedAt ? "referral" : "assessment");
+        successItems.push({ externalId: item.externalId, kind: ackKind });
+        continue;
+      }
       try {
         if (item.kind === "referral" || (!item.kind && item.receivedAt)) {
           const pending = this.intakeAdapter.mapReferralToPending(item, item, {
@@ -450,13 +508,26 @@ export class HomepageEngineService {
 
     if (referralsToStore.length > 0) {
       try {
-        await this.persistData("PendingReferrals", referralsToStore);
+        await this._appendAndPersist(
+          "PendingReferrals",
+          referralsToStore,
+          "externalIdx",
+        );
       } catch (persistErr) {
         // 저장 자체가 실패하면 저장하려던 항목을 재시도 큐에 등록 (08 C4)
         this._queuePersistFailed(referralsToStore, "referral", "externalIdx");
         throw persistErr;
       }
       stored += referralsToStore.length;
+      for (const r of referralsToStore) {
+        const existingSeen = this.idempotencyStore?.getSeenRecord?.(r.externalIdx);
+        if (existingSeen?.status !== "acked") {
+          this.idempotencyStore?.markSeen?.(r.externalIdx, {
+            kind: "referral",
+            status: "stored",
+          });
+        }
+      }
       successItems.push(
         ...referralsToStore.map((r) => ({
           externalId: r.externalIdx,
@@ -467,7 +538,11 @@ export class HomepageEngineService {
 
     if (assessmentsToStore.length > 0) {
       try {
-        await this.persistData("SurveySubmissions", assessmentsToStore);
+        await this._appendAndPersist(
+          "SurveySubmissions",
+          assessmentsToStore,
+          "submissionId",
+        );
       } catch (persistErr) {
         this._queuePersistFailed(
           assessmentsToStore,
@@ -477,6 +552,15 @@ export class HomepageEngineService {
         throw persistErr;
       }
       stored += assessmentsToStore.length;
+      for (const a of assessmentsToStore) {
+        const existingSeen = this.idempotencyStore?.getSeenRecord?.(a.submissionId);
+        if (existingSeen?.status !== "acked") {
+          this.idempotencyStore?.markSeen?.(a.submissionId, {
+            kind: "assessment",
+            status: "stored",
+          });
+        }
+      }
       successItems.push(
         ...assessmentsToStore.map((a) => ({
           externalId: a.submissionId,
@@ -487,17 +571,17 @@ export class HomepageEngineService {
 
     // 격리된 항목도 저장 (QuarantinedReferrals 등) - 여기서는 생략, 검증 단계에서 처리됨
 
-    // 실패한 항목을 재시도 큐에 등록
-    for (const { item, error } of failed) {
+    for (const { item } of failed) {
+      const itemKind = item.kind || (item.receivedAt ? "referral" : "assessment");
+      const existing = this.syncHistory.retryQueue.getItem(item.externalId, itemKind);
+      const nextAttemptCount = (existing?.attemptCount ?? 0) + 1;
+      const backoffMs = Math.min(300000, 60000 * 2 ** (nextAttemptCount - 1));
       this.syncHistory.retryQueue.addOrUpdate({
         externalId: item.externalId,
-        kind: item.kind || (item.receivedAt ? "referral" : "assessment"),
-        attemptCount: 1,
-        nextAttemptAt: new Date(Date.now() + 60000).toISOString(), // 1분 후
+        kind: itemKind,
+        nextAttemptAt: new Date(Date.now() + backoffMs).toISOString(),
         lastErrorCode: "PERSIST_FAILED",
-        firstFailedAt: new Date().toISOString(),
         lastAttemptedAt: new Date().toISOString(),
-        status: "pending",
       });
     }
 
@@ -520,28 +604,26 @@ export class HomepageEngineService {
           continue;
         }
 
-        // requestId 생성 (외부 ID + 타임스탬프)
         const requestId = `${externalId}_${Date.now()}`;
-        await this.client.acknowledgeItem(externalId, { requestId });
+        await this.client.acknowledgeItem(externalId, { requestId, kind });
 
-        // seen-set 업데이트
         this.idempotencyStore.markSeen(externalId, {
           kind,
           status: "acked",
           ackedAt: new Date().toISOString(),
         });
+        this.syncHistory?.retryQueue?.removeItem?.(externalId, kind);
         acked++;
       } catch (err) {
-        // ACK 실패 시 재시도 큐로 이동 (저장은 이미 완료됨)
+        const existing = this.syncHistory.retryQueue.getItem(externalId, kind);
+        const nextAttemptCount = (existing?.attemptCount ?? 0) + 1;
+        const backoffMs = Math.min(300000, 60000 * 2 ** (nextAttemptCount - 1));
         this.syncHistory.retryQueue.addOrUpdate({
           externalId,
           kind,
-          attemptCount: 1,
-          nextAttemptAt: new Date(Date.now() + 60000).toISOString(),
+          nextAttemptAt: new Date(Date.now() + backoffMs).toISOString(),
           lastErrorCode: "ACK_FAILED",
-          firstFailedAt: new Date().toISOString(),
           lastAttemptedAt: new Date().toISOString(),
-          status: "pending",
         });
       }
     }
@@ -627,15 +709,16 @@ export class HomepageEngineService {
    */
   _queuePersistFailed(items, kind, idField) {
     for (const item of items) {
+      const extId = item[idField];
+      const existing = this.syncHistory.retryQueue.getItem(extId, kind);
+      const nextAttemptCount = (existing?.attemptCount ?? 0) + 1;
+      const backoffMs = Math.min(300000, 60000 * 2 ** (nextAttemptCount - 1));
       this.syncHistory.retryQueue.addOrUpdate({
-        externalId: item[idField],
+        externalId: extId,
         kind,
-        attemptCount: 1,
-        nextAttemptAt: new Date(Date.now() + 60000).toISOString(), // 1분 후
+        nextAttemptAt: new Date(Date.now() + backoffMs).toISOString(),
         lastErrorCode: "PERSIST_FAILED",
-        firstFailedAt: new Date().toISOString(),
         lastAttemptedAt: new Date().toISOString(),
-        status: "pending",
       });
     }
   }
@@ -678,14 +761,25 @@ export class HomepageEngineService {
     // 단건 재조회
     const item = await this.client.fetchItemById(queueItem.kind, externalId);
 
-    // 재처리
-    if (queueItem.kind === "referral") {
-      await this.processReferralBatch([item], { actorId });
-    } else {
-      await this.processAssessmentBatch([item], { actorId });
+    const batchResult =
+      queueItem.kind === "referral"
+        ? await this.processReferralBatch([item], { actorId })
+        : await this.processAssessmentBatch([item], { actorId });
+
+    const persistFailed = batchResult.persist.failed > 0;
+    const ackFailed =
+      batchResult.persist.successItems.length > 0 &&
+      batchResult.ack.acked === 0 &&
+      batchResult.ack.skipped === 0;
+    if (persistFailed || ackFailed) {
+      const updated = this.syncHistory.retryQueue.getItem(externalId, queueItem.kind);
+      throw new HomepageIntegrationError({
+        message: "항목 재처리 실패",
+        code: updated?.lastErrorCode || "RETRY_FAILED",
+        externalId,
+      });
     }
 
-    // 큐에서 제거
     this.syncHistory.retryQueue.removeItem(externalId, queueItem.kind);
 
     return { success: true };

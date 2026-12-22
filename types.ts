@@ -17,7 +17,7 @@ export interface Permission {
 
 export interface User {
     id: string;
-    username: string; // Added for compatibility
+    username: string;
     password?: string;
     name: string;
     role: Role;
@@ -25,7 +25,9 @@ export interface User {
     lastLogin: string;
     status: UserStatus;
     team: Team;
-    permissions?: Permission; // Optional for backward compatibility, defaults to role-based
+    assignedBusinesses?: string[];
+    permissions?: Permission;
+    budgetEditor?: boolean;
 }
 
 // 담당자 목록을 위한 타입 정의
@@ -58,6 +60,26 @@ export interface ActivityLog {
 }
 
 export type AnyLog = Log | ActivityLog;
+
+export interface ActivityEntry {
+    kind: 'access' | 'work';
+    at: string;
+    userId: string;
+    user: string;
+    menu: string;
+    action: string;
+    target: string;
+    details: string;
+}
+
+export interface ActivityFilters {
+    user?: string;
+    kind?: '' | ActivityEntry['kind'];
+    q?: string;
+    from?: string;
+    to?: string;
+    limit?: number;
+}
 
 export interface ReferralNote {
     id: string;
@@ -102,6 +124,10 @@ export interface Attachment {
     fileHash?: string;
 }
 
+export type SuicideCategory = '시도자' | '유족' | '고위험군' | '해당없음';
+export type SuicideRiskLevel = '고' | '중' | '저' | '미평가';
+export type SuicideLinkagePath = '경찰' | '소방' | '병원 퇴원' | '기타' | '미지정';
+
 export interface Referral extends MhisLedgerRowExtension {
     referralId?: string; // [v5.5 Immutable Primary Key]
     refNo: string;
@@ -135,14 +161,22 @@ export interface Referral extends MhisLedgerRowExtension {
     team: Team;
     subTeam?: string;
     attachments: Attachment[];
-    officialDoc?: Attachment; // Added to store the official referral document
+    officialDoc?: Attachment;
     notes: ReferralNote[];
+    noteCount?: number;
+    attachmentCount?: number;
+    _isSummary?: boolean;
     latestNote?: string;
     latestNoteDate?: string;
+    nextContactDate?: string;
     isUnregistered?: boolean; // 미등록 대상자 여부 (모니터링 관리용)
     isWebsiteReferral?: boolean; // 홈페이지 의뢰 여부
     externalIdx?: string; // [NEW] ID for external referrals for deletion tracking
-    address?: string; // 주소 필드 추가
+    address?: string;
+    birthDate?: string;
+    suicideCategory?: SuicideCategory;
+    suicideRiskLevel?: SuicideRiskLevel;
+    suicideLinkagePath?: SuicideLinkagePath;
 
     // Online Survey Referral Integration Fields
     source?: string;
@@ -174,7 +208,6 @@ export interface Referral extends MhisLedgerRowExtension {
     websiteReferralSeenAt?: string;
     firstScrapedAt?: string;
     lastSyncedAt?: string;
-    birthDate?: string;
     sourceSaUid?: string | null;
 }
 
@@ -211,6 +244,7 @@ export interface WebsiteReferralSummary {
     success: boolean;
     periodStart: string;
     total: number;
+    scraperDisabled?: boolean;
     unseen: number;
     pending: number;
     processing: number;
@@ -244,54 +278,50 @@ export interface SuicideAttempterReferral extends MhisLedgerRowExtension {
     uid: string;
     sn?: string;
     requestAgency: string;
+    requesterInfo?: string;
+    remarks?: string;
     pic: string;
     name: string;
     receiptDate: string;
     gender: '남성' | '여성' | '기타' | string;
     birthDate: string;
     age: number;
-    // `details`를 `notes` 배열로 대체
     notes: ReferralNote[];
+    noteCount?: number;
+    latestNote?: string;
+    latestNoteAuthor?: string;
+    latestNoteDate?: string;
+    attachmentCount?: number;
+    _isSummary?: boolean;
     infoTarget: string;
     processingStatus: '서비스동의' | '거부' | '처리중' | '개인정보파기';
     disposalReason: '개인정보파기요청' | '기타' | '부재' | '서비스거부' | '연락처오류' | '';
     interventionStatus: '일반상담(미등록)' | '자살위기지원서비스(등록_미등록)' | '퇴록(등록)' | '연계(등록)' | '';
     registrationStatus: '등록' | '미등록' | '확인중' | '기등록' | '기등록자' | '종결';
     region: string;
+    team?: string;
     assignee: string;
-    // 첨부파일 배열 추가
     attachments: Attachment[];
-    // diagnosisName?: string; // Removed per user request
     phoneNumber?: string;
     address?: string;
     privacyAcquisitionDate?: string;
+    nextContactDate?: string;
+    closedDate?: string;
+    absenceStartDate?: string;
+    absenceTargetCount?: number;
+    absenceCompletedCount?: number;
+    absencePeriodDays?: number;
+    disposalProofMethods?: string[];
+    disposalProofOther?: string;
+    suicideRiskLevel?: SuicideRiskLevel;
+    suicideLinkagePath?: SuicideLinkagePath;
+    version?: number;
+    updatedAt?: string;
+    lastModifiedBy?: string;
 }
 
-export interface ToDo {
-    id: string;
-    content: string;
-    isCompleted: boolean;
-    dueDate?: string; // YYYY-MM-DD
-    assignee?: string;
-    linkedEventId?: string; // Google Calendar Event ID
-}
-
-export interface CalendarEvent {
-    id: string;
-    title: string;
-    start: string;
-    end?: string;
-    allDay?: boolean;
-    resourceId?: string;
-    backgroundColor?: string;
-    extendedProps?: {
-        description?: string;
-        status?: string;
-    };
-}
-
-export type Page = 'home' | 'referrals' | 'suicideAttempters' | 'caseAnalysis' | 'data' | 'reports' | 'accounts' | 'calendar' | 'budget'
-    | 'aiNotepad' | 'assets' | 'antiGravity' | 'voiceCalls' | 'surveyManagement' | 'genogram' | 'mseAssistant' | 'externalApi';
+export type Page = 'home' | 'referrals' | 'suicideAttempters' | 'caseAnalysis' | 'data' | 'reports' | 'accounts' | 'budget'
+    | 'aiNotepad' | 'assets' | 'voiceCalls' | 'surveyManagement' | 'genogram' | 'mseAssistant';
 
 export interface SurveyImportItem {
     internalImportId: string;
@@ -428,9 +458,12 @@ export interface MemberPerformance {
     totalSessions: number;
     // Granular session data for detailed analysis
     detailedSessions: {
+        year?: number;
+        date?: string;
         month: number;
         category: 'individual' | 'resource';
         type: 'inOffice' | 'visit' | 'online' | 'phone' | 'message' | 'other';
+        absent?: boolean;
     }[];
 }
 
@@ -480,7 +513,7 @@ export interface IspPlan {
 export interface BriefingSession {
     date: string;
     category: 'individual' | 'resource';
-    type: 'inOffice' | 'visit' | 'online' | 'phone' | 'message' | 'other';
+    type: 'inOffice' | 'visit' | 'online' | 'emergency' | 'phone' | 'message' | 'other';
     rawType?: string;
     counselor: string;
     emergency: boolean;
@@ -494,6 +527,8 @@ export interface BriefingSession {
 export interface BriefingMember {
     memberName: string;
     normalizedName: string;
+    registrationNo?: string;
+    normalizedRegistrationNo?: string;
     gender?: string;
     age?: number;
     diagnosis?: string;
@@ -507,6 +542,7 @@ export interface BriefingComment {
     id: string;
     text: string;
     author: string;
+    authorId?: string;
     createdAt: string;
     updatedAt: string;
 }
@@ -521,9 +557,23 @@ export interface FileCountDiagnostics {
     dropCounselorNotInTeam: number; // 상담자가 팀구별 파일에 없음
     dropBadDate: number; // 날짜 파싱 실패
     dropTypeUnknown: number; // 상담형태 매칭 실패 (날짜는 유효)
+    dropDuplicate?: number; // 같은 종류의 다른 파일과 겹쳐 한 번만 센 행수
 }
 export interface CountDiagnostics {
     files: FileCountDiagnostics[];
+    unmatchedFiles?: string[];
+}
+
+export interface ISPAchievement {
+    memberId: string;
+    memberName: string;
+    registrationNo?: string;
+    managementCategory: string;
+    targetSessions: number;
+    actualSessions: number;
+    achievementRate: number;
+    status: 'success' | 'warning' | 'fail';
+    statusText?: string;
 }
 
 export interface AnalysisResult {
@@ -531,9 +581,11 @@ export interface AnalysisResult {
     memberPerformance: MemberPerformance[];
     ispExpiringMembers: ISPExpiringMember[];
     ispPlans: IspPlan[];
-    ispAchievement?: any[]; // Defined as any[] for legacy support, use specialized types for new features
+    ispAchievement?: ISPAchievement[];
     briefingMembers?: BriefingMember[];
     deregisteredRegNos?: string[]; // 등퇴록대장 퇴록_리스트의 회원등록번호(정규화) — 풀브리핑 제외용
+    registrations?: RegistrationEntry[];
+    caseMeeting?: CaseMeetingSource;
     briefingComments?: Record<string, BriefingComment[]>;
     diagnostics?: CountDiagnostics; // 건수 진단 (파싱 시점 집계, 기간 필터 미적용)
 }
@@ -554,13 +606,13 @@ export interface BudgetTransaction {
     approvalStatus: string; // 승인(결재)
     writer: string; // 작성자
 
-    // 파생 데이터
-    date: string; // 작성일 (YYYY-MM-DD)
+    date: string;
     year: number;
     month: number;
     quarter: number;
-    vendor: string; // 거래처
-    department: string; // 부서명
+    vendor: string;
+    department: string;
+    sourceDocType?: 'proposal' | 'resolution';
 }
 
 export interface BudgetFilter {
@@ -1260,4 +1312,147 @@ export interface ExternalApiSyncJob {
     status: 'running' | 'completed' | 'failed';
     summary: any | null;
     error: string | null;
+}
+
+export type MailProviderId = 'gmail' | 'outlook';
+export type MailCredentialSource = 'env' | 'ui' | null;
+
+export interface MailProviderStatus {
+    id: MailProviderId;
+    label: string;
+    configured: boolean;
+    missing: string[];
+    account: string;
+    source?: MailCredentialSource;
+    enabled: boolean;
+    folder: string;
+    lastError: string | null;
+}
+
+export interface MailIntakeStatus {
+    enabled: boolean;
+    providers: MailProviderStatus[];
+    intervalMinutes: number;
+    running: boolean;
+    lastRun: null | {
+        startedAt: string;
+        finishedAt: string;
+        providers?: MailProviderId[];
+        summary?: { fetched: number; processed: number; skipped: number; failed: number; sourceErrors: Record<string, string> };
+        error?: string;
+    };
+    counts: Record<string, number>;
+}
+
+export interface IntakeAssignmentSettings {
+    managersCanAssignTeam: boolean;
+    teamAssignerIds: string[];
+}
+
+export interface IntakeAssignmentInfo {
+    settings: IntakeAssignmentSettings;
+    teams: string[];
+    me: { canAssignTeam: boolean; staffAssignTeams: string[] };
+}
+
+export interface CaseMeetingOverview {
+    regularMeetings: string;
+    advisoryMeetings: string;
+    place: string;
+    attendees: string;
+    method: string;
+}
+
+export interface CaseManagementNumbers {
+    ages: (number | null)[];
+    registered: number | null;
+    discharged: number | null;
+    male: number | null;
+    female: number | null;
+    phone: number | null;
+    online: number | null;
+    visit: number | null;
+    walkIn: number | null;
+    treatmentSupport: number | null;
+}
+
+export interface CaseMeetingTreatmentSupport {
+    national: number | null;
+    child: number | null;
+    youngAdult: number | null;
+    suicideAttempter: number | null;
+}
+
+export interface CaseMeetingReportInput {
+    overview: CaseMeetingOverview;
+    caseManagement: Record<'adult' | 'youth' | 'suicide', CaseManagementNumbers>;
+    treatmentSupport?: CaseMeetingTreatmentSupport;
+    emergencyRefNos: string[];
+    emergencyExcluded: string[];
+    emergencyNotes: Record<string, { intervention: string; action: string; remark: string; police?: boolean }>;
+    updatedAt?: string;
+    updatedBy?: string;
+    version?: number;
+}
+
+export type CaseGroup = 'adult' | 'youth' | 'suicide';
+export type ContactMethod = 'phone' | 'online' | 'visit' | 'walkIn';
+
+export interface MemberSheetEntry {
+    assignee: string;
+    name: string;
+    gender: string;
+    program: string;
+    birthDate: string;
+    date: string;
+    diagnosis: string;
+}
+
+export interface ExcelEmergency {
+    source: string;
+    date: string;
+    name: string;
+    agency: string;
+    intervention: string;
+    action: string;
+    assignee: string;
+}
+
+export type ContactsByAssignee = Record<string, Record<string, Partial<Record<ContactMethod, number>>>>;
+
+/** Figures kept from the analysed Excel files for the case-meeting report; names are masked. */
+export interface CaseMeetingSource {
+    contacts: Record<string, Partial<Record<CaseGroup, Partial<Record<ContactMethod, number>>>>>;
+    contactsByAssignee?: ContactsByAssignee;
+    roster: (Pick<MemberSheetEntry, 'program' | 'birthDate' | 'gender'> & { assignee?: string })[];
+    discharges: (Pick<MemberSheetEntry, 'program' | 'date'> & { assignee?: string })[];
+    emergencies: ExcelEmergency[];
+}
+
+export interface RegistrationEntry {
+    assignee: string;
+    name: string;
+    gender: string;
+    program: string;
+    birthDate: string;
+    registeredDate: string;
+    diagnosis: string;
+}
+
+export interface ManualUpdateStatus {
+    success: boolean;
+    configured: boolean;
+    apiUrl: string;
+    inProgress: boolean;
+    code: string;
+    message: string;
+}
+
+export interface ManualUpdateTriggerResult {
+    success: boolean;
+    configured: boolean;
+    code: string;
+    requestedAt?: string;
+    message?: string;
+    error?: string;
 }

@@ -1,6 +1,8 @@
-import { Router } from 'express';
+import { createAsyncRouter } from '../http/asyncRouter.js';
 import { parseSessionCookie } from './authMiddleware.js';
 import { verifyStateChangingOrigin } from './csrfProtection.js';
+import { isPasswordChangeRecommended } from './passwordPolicy.js';
+import { createLoginThrottle, normalizeLoginThrottleKey } from './loginThrottle.js';
 
 /**
  * server/auth/authRouter.js
@@ -8,9 +10,10 @@ import { verifyStateChangingOrigin } from './csrfProtection.js';
  */
 
 export function createAuthRouter(authService, requireAuthMiddleware, options = {}) {
-    const router = Router();
+    const router = createAsyncRouter();
     // [P0-D2] 최초 관리자 bootstrap 콜백 (server.js에서 주입). Users가 비어있을 때만 동작.
-    const { ensureInitialAdmin } = options;
+    const { ensureInitialAdmin, recordAccess = async () => {} } = options;
+    const loginThrottle = createLoginThrottle();
 
     const COOKIE_NAME = 'mind_session';
     const TTL_HOURS = parseInt(process.env.AUTH_SESSION_TTL_HOURS || '12', 10);
@@ -56,6 +59,18 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
                 });
             }
 
+            const account = normalizeLoginThrottleKey(username);
+            const clientIp = req.ip || req.socket?.remoteAddress || '';
+            const lockedForMs = loginThrottle.lockedForMs(account, clientIp);
+            if (lockedForMs > 0) {
+                return res.status(429).json({
+                    error: {
+                        code: 'LOGIN_LOCKED',
+                        message: `로그인에 여러 번 실패해 잠시 잠겼습니다. ${Math.ceil(lockedForMs / 60000)}분 뒤 다시 시도해 주세요.`
+                    }
+                });
+            }
+
             // Session Fixation Defense: Revoke any existing session before creating a fresh one
             const oldToken = parseSessionCookie(req.headers.cookie);
             if (oldToken) {
@@ -86,14 +101,27 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
                 }
             }
 
-            const { token, user } = await authService.login(username, password);
+            let token, user;
+            try {
+                ({ token, user } = await authService.login(username, password));
+            } catch (err) {
+                if (err.status === 401) {
+                    const { locked, remaining } = loginThrottle.recordFailure(account, clientIp);
+                    await recordAccess(account, '로그인 실패', locked ? '5회 실패로 5분 잠금' : `남은 시도 ${remaining}회`);
+                    if (locked) err.message = '로그인에 5회 실패해 5분간 잠겼습니다. 잠시 뒤 다시 시도해 주세요.';
+                }
+                throw err;
+            }
+            loginThrottle.recordSuccess(account);
+            await recordAccess(user.id, '로그인', '');
 
             // Set HttpOnly session cookie
             res.setHeader('Set-Cookie', buildCookieHeader(token, MAX_AGE_SEC));
 
             return res.json({
                 success: true,
-                user // Strictly sanitized: password and token excluded
+                user, // Strictly sanitized: password and token excluded
+                passwordChangeRecommended: isPasswordChangeRecommended(password)
             });
         } catch (err) {
             const status = err.status || 401;
@@ -113,7 +141,9 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
         try {
             const token = parseSessionCookie(req.headers.cookie);
             if (token) {
+                const user = await authService.authenticateSession(token);
                 await authService.logout(token);
+                if (user) await recordAccess(user.id, '로그아웃', '');
             }
         } catch (ignore) {}
 

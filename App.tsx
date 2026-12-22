@@ -1,37 +1,70 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { User, Referral, SuicideAttempterReferral, Log, Team, Page, Note, Attachment, AnyLog } from './types';
-import { initialUsers, initialReferrals, initialSuicideAttempterReferrals, PAGES_CONFIG } from './constants';
+import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
+import { User, Referral, SuicideAttempterReferral, Team, Page, Note, Attachment } from './types';
+import { initialReferrals, initialSuicideAttempterReferrals, PAGES_CONFIG, VOICE_CALLS_VISIBLE } from './constants';
 import { apiClient, registerSessionExpiredHandler, notifySessionExpired, resetSessionExpiredGuard } from './services/apiClient';
-import { safeLocalStorage, safeSessionStorage } from './utils/safeLocalStorage';
+import { safeSessionStorage } from './utils/safeLocalStorage';
+import { todayKST } from './utils/date';
+import { clearBrowserStoredClientData, removeLedgerCacheLeftByOlderVersions } from './utils/sessionCleanup';
 import LoginScreen from './components/auth/LoginScreen';
 import SetupWizard from './components/setup/SetupWizard';
-import { initOrgConfig, refreshOrgConfig, getTeams, getOrgShortName } from './services/orgConfig';
+import { initOrgConfig, refreshOrgConfig, subscribeOrgConfig, getTeams, getRegions, getOrgShortName, getSuicideAccessScope, getAnonymizeDestroyedSuicide } from './services/orgConfig';
 import Sidebar from './components/layout/Sidebar';
+import ManualLinksBar from './components/layout/ManualLinksBar';
 import ReferralDashboardV2 from './components/referrals/ReferralDashboardV2';
 
 // ...
 
 import SuicideAttemptersPage from './components/suicideAttempters/SuicideAttemptersPage';
-import CaseAnalysisSystem from './components/caseAnalysis/CaseAnalysisSystem';
-import DataManagementPage from './components/data/DataManagementPage';
-import ReportsPage from './components/reports/ReportsPage';
-import AccountsPage from './components/accounts/AccountsPage';
 
-import { BudgetPage } from './components/budget/BudgetPage';
-import { AgentChat } from './components/agent/AgentChat';
 import InactivityTimer from './components/auth/InactivityTimer';
 import Toast from './components/common/Toast';
-import AntiGravityDashboard from './components/antigravity/AntiGravityDashboard';
 import HomePage from './components/home/HomePage';
-import { CallAutomationPage } from './components/calls/CallAutomationPage';
-import { SurveyManagementPage } from './components/survey/SurveyManagementPage';
-import ExternalApiAdminPage from './components/externalApi/ExternalApiAdminPage';
-import AssetListPage from './components/assets/AssetListPage';
 import MhisTransferModal, { type MhisRowSyncPatch } from './components/mhis/MhisTransferModal';
 import MhisSyncStatusWidget from './components/mhis/MhisSyncStatusWidget';
 import { mhisTransferApi } from './services/mhisTransferApi';
 import { buildTransferredReferralDraft, DuplicateSaTransferError } from './utils/handleTransferToReferral';
 import type { LedgerType } from './types/mhisTransfer';
+import { PASSWORD_RECOMMENDATION_TEXT } from './utils/passwordPolicy';
+import { confirmLeaveWithUnsavedChanges } from './utils/unsavedChanges';
+import { mergeReferralEdits } from './utils/referralMerge';
+import { lazyPage } from './utils/lazyPage';
+import { qrTokenFromSearch } from './utils/assetLabels';
+import { filterHomeWebsiteItems, resolveMailIntakeEnabled } from './utils/homeReferralVisibility';
+import { isWebsiteReferralItem, normalizeReferralPath, toKstDateString } from './shared/referralDomain';
+import {
+    buildReferralTransferPrefillFromSuicide,
+    canBeSuicideAssignee,
+    canViewSuicideOverview,
+    isEligibleSuicideAssigneeName,
+    shouldMaskDestroyedSuicideRecord,
+    suicideShareTokenFromSearch,
+} from './shared/suicideAccess';
+import {
+    buildReferralCompositeIndex,
+    getReferralLookupId,
+    isSameReferralIdentity,
+    isSummaryReferral,
+    isSummarySuicideReferral,
+    mergeFullReferralIntoList,
+    normalizeAge,
+    normalizeFullReferral,
+    normalizeFullSuicideReferral,
+    prepareReferralForUpdate,
+} from './utils/clientIdentity';
+import { loadReferralsWithGuard } from './utils/referralLoadGuard';
+
+const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
+const DataManagementPage = lazyPage(() => import('./components/data/DataManagementPage'));
+const ReportsPage = lazyPage(() => import('./components/reports/ReportsPage'));
+const AccountsPage = lazyPage(() => import('./components/accounts/AccountsPage'));
+const BudgetPage = lazyPage(() => import('./components/budget/BudgetPage').then(m => ({ default: m.BudgetPage })));
+const CallAutomationPage = lazyPage(() => import('./components/calls/CallAutomationPage').then(m => ({ default: m.CallAutomationPage })));
+const SurveyManagementPage = lazyPage(() => import('./components/survey/SurveyManagementPage').then(m => ({ default: m.SurveyManagementPage })));
+const AssetListPage = lazyPage(() => import('./components/assets/AssetListPage'));
+const AssetScanPage = lazyPage(() => import('./components/assets/AssetScanPage'));
+const SuicideSharePage = lazyPage(() => import('./components/suicideAttempters/SuicideSharePage'));
+
+const PW_RECOMMEND_KEY = 'pwChangeRecommended';
 
 declare var _: any;
 
@@ -68,18 +101,20 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
     }
 }
 
-// 서버 판정(hasOnlineSurveyAccess)과 동일한 규칙: 명시적 true 표현만 권한 있음으로 인정
-const isPermissionFlagGranted = (value: any): boolean => {
-    if (value === true || value === 1) return true;
-    if (typeof value === 'string') {
-        const normalized = value.trim().toLowerCase();
-        return normalized === 'true' || normalized === '1';
-    }
-    return false;
-};
+import { isPermissionFlagGranted, hasOnlineSurveyPermissionFlag, hasActiveVoiceAiAccess } from './utils/permissionFlags';
+
+const hasOnlineSurveyAccess = (user: User | null): boolean =>
+    Boolean(user && user.status === 'active' && (
+        user.role === 'admin' ||
+        hasOnlineSurveyPermissionFlag(user.permissions)
+    ));
 
 function App() {
+    const [suicideShareToken] = useState(() => suicideShareTokenFromSearch(window.location.search));
     const [currentUser, setCurrentUser] = useState<User | null>(() => {
+        if (suicideShareTokenFromSearch(window.location.search)) {
+            return null;
+        }
         try {
             const savedUser = safeSessionStorage.getItem('currentUser');
             return savedUser ? JSON.parse(savedUser) : null;
@@ -93,68 +128,87 @@ function App() {
 
     const [users, setUsers] = useState<User[]>([]);
 
-    const [referrals, setReferrals] = useState<Referral[]>(() => { try { const saved = safeLocalStorage.getItem('referrals'); return saved ? JSON.parse(saved) : initialReferrals; } catch (e) { return initialReferrals; } });
-    const [unregisteredCandidates, setUnregisteredCandidates] = useState<Referral[]>(() => { try { const saved = safeLocalStorage.getItem('unregisteredCandidates'); return saved ? JSON.parse(saved) : []; } catch (e) { return []; } });
-    const [suicideAttempterReferrals, setSuicideAttempterReferrals] = useState<SuicideAttempterReferral[]>(() => { try { const saved = safeLocalStorage.getItem('suicideAttempterReferrals'); return saved ? JSON.parse(saved) : initialSuicideAttempterReferrals; } catch (e) { return initialSuicideAttempterReferrals; } });
-    const [logs, setLogs] = useState<AnyLog[]>([]);
+    const [referrals, setReferrals] = useState<Referral[]>(initialReferrals);
+    const [unregisteredCandidates, setUnregisteredCandidates] = useState<Referral[]>([]);
+    const [suicideAttempterReferrals, setSuicideAttempterReferrals] = useState<SuicideAttempterReferral[]>(initialSuicideAttempterReferrals);
 
     const [isLoadingData, setIsLoadingData] = useState(true);
     const [isReferralsLoading, setIsReferralsLoading] = useState(true);
 
     const [activePage, setActivePage] = useState<Page>('home');
+    const [scannedQrToken, setScannedQrToken] = useState(() => qrTokenFromSearch(window.location.search));
+    const [isSuicideExcelFullscreen, setIsSuicideExcelFullscreen] = useState(false);
     const [selectedTeam, setSelectedTeam] = useState<Team | 'all'>('all');
 
-    // 토스트 메시지 상태와 핸들러 추가
     const [toastMessage, setToastMessage] = useState('');
-    const [isAgentOpen, setIsAgentOpen] = useState(false);
-    // Pending transfer from 자살시도자 → 의뢰대장
     const [pendingTransfer, setPendingTransfer] = useState<Partial<Omit<Referral, 'refNo' | 'clientId'>> | null>(null);
+    const [pendingSuicideTransfer, setPendingSuicideTransfer] = useState<(Partial<SuicideAttempterReferral> & { pendingReferralId?: string }) | null>(null);
     const [mhisModalTarget, setMhisModalTarget] = useState<{ ledgerType: LedgerType; rowId: string } | null>(null);
     const [mhisSyncTick, setMhisSyncTick] = useState<number>(0);
 
-    // [State Separation] Website referrals, voice AI calls, online surveys
     const [websiteReferralItems, setWebsiteReferralItems] = useState<any[]>([]);
+    const [suicideMailCandidates, setSuicideMailCandidates] = useState<any[]>([]);
+    const [mailIntakeEnabled, setMailIntakeEnabled] = useState<boolean>(true);
+    const autoRefreshedUserRef = useRef<string | null>(null);
     const [voicePendingCount, setVoicePendingCount] = useState<number>(0);
     const [surveyPendingCount, setSurveyPendingCount] = useState<number>(0);
     // 🏢 기관 설정 (다센터 지원): 부팅 시 /api/settings 로드, 실패 시 constants 폴백
     const [orgReady, setOrgReady] = useState(false);
     const [needsSetup, setNeedsSetup] = useState(false);
+    const [, setOrgConfigVersion] = useState(0);
+    useEffect(() => subscribeOrgConfig(() => setOrgConfigVersion(v => v + 1)), []);
     useEffect(() => {
+        if (suicideShareToken) {
+            setNeedsSetup(false);
+            setOrgReady(true);
+            try {
+                document.title = '자살시도자 의뢰대장 · 팀즈 공유';
+            } catch {}
+            return;
+        }
         let cancelled = false;
         initOrgConfig().then((cfg) => {
             if (!cancelled) {
                 setNeedsSetup(!cfg.setupCompleted);
                 setOrgReady(true);
-                try { document.title = `${getOrgShortName()} 의뢰관리 시스템`; } catch { /* 무시 */ }
+                try {
+                    const shortName = getOrgShortName().trim();
+                    document.title = shortName ? `${shortName} 의뢰관리 시스템` : '의뢰관리 시스템';
+                } catch {}
             }
         }).catch(() => {
             if (!cancelled) { setNeedsSetup(false); setOrgReady(true); }
         });
         return () => { cancelled = true; };
-    }, []);
-    // ref로 referrals 최신값 유지 (폴링 의존성 배열에 referrals 포함 시 연쇄 재시작 방지)
+    }, [suicideShareToken]);
+
+    useEffect(() => {
+        if (activePage !== 'suicideAttempters' && isSuicideExcelFullscreen) {
+            setIsSuicideExcelFullscreen(false);
+        }
+    }, [activePage, isSuicideExcelFullscreen]);
     const referralsRef = useRef(referrals);
     useEffect(() => { referralsRef.current = referrals; }, [referrals]);
+    const suicideAttemptersRef = useRef(suicideAttempterReferrals);
+    useEffect(() => { suicideAttemptersRef.current = suicideAttempterReferrals; }, [suicideAttempterReferrals]);
+    const referralCompositeIndex = useMemo(() => buildReferralCompositeIndex(referrals), [referrals]);
+    const referralCompositeIndexRef = useRef(referralCompositeIndex);
+    useEffect(() => { referralCompositeIndexRef.current = referralCompositeIndex; }, [referralCompositeIndex]);
 
     // Route guard for direct URL / hash navigation to voice features
     useEffect(() => {
         const handleRouteCheck = () => {
             const path = window.location.pathname.toLowerCase();
             const hash = window.location.hash.toLowerCase();
-            const isVoiceRoute = path.includes('/voice') || path.includes('/recording') || path.includes('/ai-analysis') || hash.includes('voice') || hash.includes('recording');
+            const isVoiceRoute = VOICE_CALLS_VISIBLE && (path.includes('/voice') || path.includes('/recording') || path.includes('/ai-analysis') || hash.includes('voice') || hash.includes('recording'));
             if (isVoiceRoute) {
-                const canAccess = currentUser && currentUser.status === 'active' && (
-                    currentUser.role === 'admin' ||
-                    (Array.isArray(currentUser.permissions)
-                        ? (currentUser.permissions.includes('VOICE_RECORDING_AI_ACCESS') || currentUser.permissions.includes('voiceCalls'))
-                        : Boolean((currentUser.permissions as any)?.VOICE_RECORDING_AI_ACCESS || (currentUser.permissions as any)?.voiceCalls))
-                );
+                const canAccess = hasActiveVoiceAiAccess(currentUser);
                 if (canAccess) {
                     setActivePage('voiceCalls');
                 } else {
                     setActivePage('home');
                     if (currentUser) {
-                        showToast('음성 녹음 분석(AI) 화면에 접근할 권한이 없습니다.', 'error');
+                        showToast('음성 녹음 분석(AI) 화면에 접근할 권한이 없습니다.');
                     }
                 }
             }
@@ -168,57 +222,32 @@ function App() {
         };
     }, [currentUser]);
 
-    // Load data from Google Sheets on mount
     const [isOfflineFallback, setIsOfflineFallback] = useState(false);
+    const currentUserRef = useRef(currentUser);
+    useEffect(() => { currentUserRef.current = currentUser; }, [currentUser]);
+    const protectedLoadInFlightRef = useRef<string | null>(null);
+    const referralLoadGenerationRef = useRef(0);
+    const referralRecoveryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const fullReferralsLoadRef = useRef<Promise<Referral[]> | null>(null);
+    const fullSuicideLoadRef = useRef<Promise<SuicideAttempterReferral[]> | null>(null);
 
-    // 보호 데이터 로딩 (인증 확인된 경우에만 실행)
-    const loadProtectedData = useCallback(() => {
-        // 1. Critical Data: Users
-        console.log("Stage 1: Loading users...");
-        apiClient.getUsers().then(loadedUsers => {
-            if (loadedUsers && Array.isArray(loadedUsers) && loadedUsers.length > 0) {
-                console.log(`Loaded ${loadedUsers.length} users.`);
-                setUsers(loadedUsers);
-            } else {
-                console.warn("No users found on server or invalid response, using local fallback.");
-                const saved = safeLocalStorage.getItem('users');
-                setUsers(saved ? JSON.parse(saved) : initialUsers);
-                setIsOfflineFallback(true);
+    useEffect(() => {
+        return () => {
+            referralLoadGenerationRef.current += 1;
+            if (referralRecoveryTimerRef.current) {
+                clearTimeout(referralRecoveryTimerRef.current);
+                referralRecoveryTimerRef.current = null;
             }
-        }).catch(e => {
-            console.warn('Users fetch failed', e);
-            const saved = safeLocalStorage.getItem('users');
-            setUsers(saved ? JSON.parse(saved) : initialUsers);
-        });
+        };
+    }, []);
 
-        // 2. High Priority: Referrals (화면 즉시 표시를 위해 최우선 비동기 로드)
-        console.log("Stage 2: Fetching referrals with top priority...");
-        apiClient.getReferrals().then(loadedReferrals => {
-            if (Array.isArray(loadedReferrals)) {
-                const referralsToSet = loadedReferrals.length > 0 ? loadedReferrals : initialReferrals;
-                setReferrals(referralsToSet);
-                safeLocalStorage.setItem('referrals', JSON.stringify(referralsToSet));
-                setIsOfflineFallback(false);
-                console.log(`[App] Server referrals (${referralsToSet.length} items) successfully synced.`);
-            } else if (loadedReferrals === null) {
-                setIsOfflineFallback(true);
-            }
-        }).catch(e => {
-            console.error("Referrals fetch failed", e);
-            setIsOfflineFallback(true);
-        }).finally(() => {
-            setIsReferralsLoading(false);
-        });
-
-        // 3. Background Data: Logs, SAs, Unregistered (독립적 병렬 로드 - 서로 블로킹 없음)
-        apiClient.getLogs().then(loadedLogs => {
-            if (Array.isArray(loadedLogs)) {
-                setLogs(loadedLogs);
-                safeLocalStorage.setItem('logs', JSON.stringify(loadedLogs));
-            }
-        }).catch(e => console.error("Logs fetch failed", e));
-
-        apiClient.getSuicideAttempters().then(loadedSAs => {
+    const loadSuicideAttempterDataForUser = useCallback((targetUser: User | null): Promise<void> => {
+        if (!targetUser) return Promise.resolve();
+        const allowed = canViewSuicideOverview(targetUser, getSuicideAccessScope());
+        const loader = allowed
+            ? apiClient.getSuicideAttempters({ view: 'summary' })
+            : apiClient.getMyOpenSuicideWorkQueue();
+        return loader.then(loadedSAs => {
             if (Array.isArray(loadedSAs)) {
                 const parseUid = (uid: string) => {
                     if (!uid) return { year: 0, num: 0 };
@@ -238,18 +267,159 @@ function App() {
                 setSuicideAttempterReferrals(sortedSAs.length > 0 ? sortedSAs : initialSuicideAttempterReferrals);
             }
         }).catch(e => console.error("SAs fetch failed", e));
+    }, []);
 
-        apiClient.getUnregistered().then(loadedUnregistered => {
+    const loadProtectedData = useCallback((actorOverride?: User | null) => {
+        const effectiveActor = actorOverride ?? currentUserRef.current;
+        const actorKey = String(effectiveActor?.id || effectiveActor?.username || 'anonymous');
+        if (protectedLoadInFlightRef.current === actorKey) {
+            return;
+        }
+        protectedLoadInFlightRef.current = actorKey;
+
+        const usersTask = apiClient.getUsers().then(loadedUsers => {
+            if (loadedUsers && Array.isArray(loadedUsers) && loadedUsers.length > 0) {
+                setUsers(loadedUsers);
+            } else {
+                setIsOfflineFallback(true);
+            }
+        }).catch(e => {
+            console.warn('Users fetch failed', e);
+        });
+
+        const generation = ++referralLoadGenerationRef.current;
+        if (referralRecoveryTimerRef.current) {
+            clearTimeout(referralRecoveryTimerRef.current);
+            referralRecoveryTimerRef.current = null;
+        }
+
+        const recoveryDelaysMs = [5000, 10000, 20000];
+        const runGuardedSummaryReferralLoad = async (recoveryRound = 0): Promise<void> => {
+            const outcome = await loadReferralsWithGuard<Referral>({
+                fetchReferrals: () => apiClient.getReferrals({ view: 'summary' }),
+                getExistingReferrals: () => referralsRef.current,
+                isCancelled: () => referralLoadGenerationRef.current !== generation,
+                onError: (err) => console.error("Referrals fetch failed", err),
+            });
+            if (outcome.status === 'cancelled' || referralLoadGenerationRef.current !== generation) {
+                return;
+            }
+            if (outcome.status === 'updated') {
+                referralsRef.current = outcome.referrals;
+                setReferrals(outcome.referrals);
+                setIsOfflineFallback(false);
+                return;
+            }
+            if (outcome.status === 'empty') {
+                referralsRef.current = initialReferrals;
+                setReferrals(initialReferrals);
+                setIsOfflineFallback(false);
+                return;
+            }
+            if (outcome.preservedExisting) {
+                setIsOfflineFallback(false);
+                return;
+            }
+            setIsOfflineFallback(true);
+            if (recoveryRound < recoveryDelaysMs.length && currentUserRef.current) {
+                referralRecoveryTimerRef.current = setTimeout(() => {
+                    referralRecoveryTimerRef.current = null;
+                    if (referralLoadGenerationRef.current === generation && currentUserRef.current) {
+                        runGuardedSummaryReferralLoad(recoveryRound + 1).catch(() => {});
+                    }
+                }, recoveryDelaysMs[recoveryRound]);
+            }
+        };
+
+        const referralsTask = runGuardedSummaryReferralLoad().finally(() => {
+            if (referralLoadGenerationRef.current === generation) {
+                setIsReferralsLoading(false);
+            }
+        });
+
+        const suicideTask = loadSuicideAttempterDataForUser(effectiveActor);
+
+        const unregisteredTask = apiClient.getUnregistered({ view: 'summary' }).then(loadedUnregistered => {
             if (Array.isArray(loadedUnregistered)) setUnregisteredCandidates(loadedUnregistered);
         }).catch(e => console.error("Unregistered fetch failed", e));
 
-        console.log("Stage 3: Background data pipelines initialized.");
+        Promise.allSettled([usersTask, referralsTask, suicideTask, unregisteredTask]).finally(() => {
+            if (protectedLoadInFlightRef.current === actorKey) {
+                protectedLoadInFlightRef.current = null;
+            }
+        });
+    }, [loadSuicideAttempterDataForUser]);
+
+    const ensureAllFullReferrals = useCallback(async (): Promise<Referral[]> => {
+        if (!referralsRef.current.some(isSummaryReferral)) {
+            return referralsRef.current;
+        }
+        if (fullReferralsLoadRef.current) {
+            return fullReferralsLoadRef.current;
+        }
+        const generation = referralLoadGenerationRef.current;
+        const task = (async () => {
+            const outcome = await loadReferralsWithGuard<Referral>({
+                fetchReferrals: () => apiClient.getReferrals(),
+                getExistingReferrals: () => referralsRef.current,
+                isCancelled: () => referralLoadGenerationRef.current !== generation,
+                onError: (err) => console.error("Full referrals fetch failed", err),
+            });
+            if (outcome.status === 'updated') {
+                const loadedFull = outcome.referrals.map(normalizeFullReferral);
+                referralsRef.current = loadedFull;
+                setReferrals(loadedFull);
+                return loadedFull;
+            }
+            return referralsRef.current;
+        })().finally(() => {
+            if (fullReferralsLoadRef.current === task) {
+                fullReferralsLoadRef.current = null;
+            }
+        });
+        fullReferralsLoadRef.current = task;
+        return task;
+    }, []);
+
+    const ensureAllFullSuicideAttempters = useCallback(async (): Promise<SuicideAttempterReferral[]> => {
+        if (!suicideAttemptersRef.current.some(isSummarySuicideReferral)) {
+            return suicideAttemptersRef.current;
+        }
+        if (fullSuicideLoadRef.current) {
+            return fullSuicideLoadRef.current;
+        }
+        const generation = referralLoadGenerationRef.current;
+        const task = (async () => {
+            const outcome = await loadReferralsWithGuard<SuicideAttempterReferral>({
+                fetchReferrals: () => apiClient.getSuicideAttempters(),
+                getExistingReferrals: () => suicideAttemptersRef.current,
+                isCancelled: () => referralLoadGenerationRef.current !== generation,
+                onError: (err) => console.error("Full suicide attempters fetch failed", err),
+            });
+            if (outcome.status === 'updated') {
+                const loadedFull = outcome.referrals.map(normalizeFullSuicideReferral);
+                suicideAttemptersRef.current = loadedFull;
+                setSuicideAttempterReferrals(loadedFull);
+                return loadedFull;
+            }
+            return suicideAttemptersRef.current;
+        })().finally(() => {
+            if (fullSuicideLoadRef.current === task) {
+                fullSuicideLoadRef.current = null;
+            }
+        });
+        fullSuicideLoadRef.current = task;
+        return task;
     }, []);
 
     useEffect(() => {
+        if (suicideShareToken) {
+            setIsLoadingData(false);
+            setIsReferralsLoading(false);
+            return;
+        }
         console.log("Frontend Version: 2.2.5 (Performance Optimized)");
 
-        // Emergency Escape Hatch: If loading takes > 15 seconds, reveal cached UI and mark offline
         const escapeHatch = setTimeout(() => {
             setIsLoadingData(prev => {
                 if (prev) {
@@ -264,66 +434,42 @@ function App() {
         const loadData = async () => {
             try {
                 if (apiClient.isAvailable()) {
-                    // [FIX 3 (c)] 먼저 getMe로 세션을 확인하고, 성공한 경우에만 보호 데이터 로딩 진행
                     let verifiedUser: User | null = null;
                     try {
                         const meRes = await apiClient.getMe();
                         if (meRes && meRes.success && meRes.user) {
                             console.log('[Auth] Active session verified for user:', meRes.user.name);
                             verifiedUser = meRes.user;
-                            setCurrentUser(meRes.user);
+                            setCurrentUser(prev => (prev && JSON.stringify(prev) === JSON.stringify(meRes.user) ? prev : meRes.user));
                             safeSessionStorage.setItem('currentUser', JSON.stringify(meRes.user));
                         } else {
                             safeSessionStorage.removeItem('currentUser');
                             setCurrentUser(null);
                         }
                     } catch (authErr) {
-                        // Unauthenticated or expired session -> clear client cache
                         safeSessionStorage.removeItem('currentUser');
                         setCurrentUser(null);
                     }
 
-                    // 세션이 없으면 보호 API를 하나도 호출하지 않고 로그인 화면에 머문다
                     if (!verifiedUser) {
                         setIsLoadingData(false);
                         setIsReferralsLoading(false);
                         return;
                     }
 
-                    setIsLoadingData(false); // Unblock UI!
-                    loadProtectedData();
+                    await initOrgConfig().catch(() => null);
+                    setIsLoadingData(false);
+                    loadProtectedData(verifiedUser);
                 } else {
-                    // Fallback to localStorage
-                    const saved = safeLocalStorage.getItem('users');
-                    setUsers(saved ? JSON.parse(saved) : initialUsers);
-                    setIsLoadingData(false); // Unblock UI
-
-                    const savedLogs = safeLocalStorage.getItem('logs');
-                    setLogs(savedLogs ? JSON.parse(savedLogs) : []);
-                    const savedRef = safeLocalStorage.getItem('referrals');
-                    setReferrals(savedRef ? JSON.parse(savedRef) : initialReferrals);
-                    const savedSA = safeLocalStorage.getItem('suicideAttempterReferrals');
-                    if (savedSA) {
-                        const parsedSAs = JSON.parse(savedSA);
-                        const sortedSAs = [...parsedSAs].sort((a, b) => (b.uid || "").localeCompare(a.uid || ""));
-                        setSuicideAttempterReferrals(sortedSAs);
-                    } else {
-                        setSuicideAttempterReferrals(initialSuicideAttempterReferrals);
-                    }
+                    setIsLoadingData(false);
+                    setIsReferralsLoading(false);
+                    setIsOfflineFallback(true);
                 }
             } catch (error) {
                 console.error('Error loading data:', error);
-                // Fallback on error
-                const saved = safeLocalStorage.getItem('users');
-                setUsers(saved ? JSON.parse(saved) : initialUsers);
-                setIsLoadingData(false); // Unblock UI
-
-                const savedLogs = safeLocalStorage.getItem('logs');
-                setLogs(savedLogs ? JSON.parse(savedLogs) : []);
-                const savedRef = safeLocalStorage.getItem('referrals');
-                setReferrals(savedRef ? JSON.parse(savedRef) : initialReferrals);
-                const savedSA = safeLocalStorage.getItem('suicideAttempterReferrals');
-                setSuicideAttempterReferrals(savedSA ? JSON.parse(savedSA) : initialSuicideAttempterReferrals);
+                setIsLoadingData(false);
+                setIsReferralsLoading(false);
+                setIsOfflineFallback(true);
             }
         };
 
@@ -334,79 +480,111 @@ function App() {
         return () => {
             clearTimeout(escapeHatch);
         };
-    }, [loadProtectedData]); // Run once on mount
+    }, [loadProtectedData]);
 
-    // Periodic fetch for website referrals (notifications) with syncRequest integration
+    const suicideAccessScope = getSuicideAccessScope();
+    const canAccessSuicide = canViewSuicideOverview(currentUser, suicideAccessScope);
+
+    const fetchPendingLists = useCallback(async () => {
+        try {
+            const allowSuicideCandidates = canViewSuicideOverview(currentUser, getSuicideAccessScope());
+            const [rawData, rawSuicideCandidates, mailStatus] = await Promise.all([
+                apiClient.getPendingReferrals(),
+                allowSuicideCandidates ? apiClient.getPendingSuicideMailCandidates().catch(() => []) : Promise.resolve([]),
+                apiClient.getMailIntakeEnabled().catch(() => null),
+            ]);
+            setMailIntakeEnabled(resolveMailIntakeEnabled(mailStatus));
+
+            if (allowSuicideCandidates && Array.isArray(rawSuicideCandidates)) {
+                const candidateMap = new Map<string, any>();
+                rawSuicideCandidates.forEach((item, index) => {
+                    const key = item?.id || item?.externalIdx || `sa_mail_${index}`;
+                    if (!candidateMap.has(key)) candidateMap.set(key, item);
+                });
+                setSuicideMailCandidates(Array.from(candidateMap.values()));
+            } else {
+                setSuicideMailCandidates([]);
+            }
+
+            if (!Array.isArray(rawData)) {
+                setWebsiteReferralItems([]);
+                return;
+            }
+
+            const data = rawData.filter(p => isWebsiteReferralItem(p, { rejectSpam: true }));
+
+            const syncResults = await Promise.all(data.map(async (pending) => {
+                try {
+                    const syncResult = await apiClient.syncRequest(pending, referralCompositeIndexRef.current);
+                    return { pending, alert: syncResult.alert };
+                } catch (syncErr) {
+                    return { pending, alert: true };
+                }
+            }));
+
+            const alertItems = syncResults.filter(r => r.alert).map(r => r.pending);
+
+            const uniqueMap = new Map();
+            alertItems.forEach(item => {
+                const key = item.id || item.externalIdx || `${item.name}_${item.phone || ''}`;
+                if (!uniqueMap.has(key)) {
+                    uniqueMap.set(key, item);
+                }
+            });
+            setWebsiteReferralItems(Array.from(uniqueMap.values()));
+        } catch (err) {
+            console.error("[App] Failed to periodic fetch pending website referrals", err);
+        }
+    }, [currentUser]);
+
+    const prevSuicideScopeRef = useRef(suicideAccessScope);
+    useEffect(() => {
+        if (!orgReady) {
+            prevSuicideScopeRef.current = suicideAccessScope;
+            return;
+        }
+        if (prevSuicideScopeRef.current === suicideAccessScope) return;
+        prevSuicideScopeRef.current = suicideAccessScope;
+        if (!currentUser) return;
+        loadSuicideAttempterDataForUser(currentUser);
+        fetchPendingLists();
+    }, [orgReady, suicideAccessScope, currentUser, loadSuicideAttempterDataForUser, fetchPendingLists]);
+
     useEffect(() => {
         if (!currentUser) return;
+        fetchPendingLists();
+        const interval = setInterval(fetchPendingLists, 60_000);
+        return () => clearInterval(interval);
+    }, [currentUser, fetchPendingLists]);
 
-        const fetchPending = async () => {
-            try {
-                const rawData = await apiClient.getPendingReferrals();
-                if (!Array.isArray(rawData)) {
-                    setWebsiteReferralItems([]);
-                    return;
-                }
+    useEffect(() => {
+        if (!currentUser) {
+            autoRefreshedUserRef.current = null;
+            return;
+        }
+        const sessionUserKey = String(currentUser.id || currentUser.username || '');
+        if (!sessionUserKey || autoRefreshedUserRef.current === sessionUserKey) return;
+        autoRefreshedUserRef.current = sessionUserKey;
 
-                // Strictly filter to website referrals and exclude scanner probes/spam/surveys/voice
-                const data = rawData.filter(p => {
-                    if (!p || typeof p !== 'object') return false;
-                    // Strictly exclude online surveys
-                    if (p.source === 'online_survey' || p.surveySubmissionId || p.submissionId || p.sourceSurveyId) return false;
-                    if (p.referralPath === '온라인설문' || p.requestAgency === '온라인 자가검진') return false;
-                    // Strictly exclude voice calls
-                    if (p.source === 'voice_call' || p.voiceCallId || p.referralPath === '음성통화' || p.referralPath === '음성접수') return false;
-                    // Filter out scanner probes / spam
-                    if (/sparrow|dast|<script|alert\(/i.test(`${p.name} ${p.phone} ${p.problem} ${p.reason}`)) return false;
-                    // Explicit website channel requirement (fail-closed, externalIdx alone is not sufficient)
-                    const isExplicitWeb = p.source === 'website' || p.source === 'homepage' || p.source === 'web' ||
-                        p.referralPath === '홈페이지' || p.referralPath === '홈페이지 의뢰' || p.referralPath === '홈페이지 상담신청' ||
-                        p.requestAgency === '홈페이지' || p.isWebsiteReferral === true;
-                    return isExplicitWeb;
-                });
-
-                // Stage 2: Parallel sync using syncRequest
-                // referralsRef.current 사용 → referrals 변경 시 interval 재시작 없이 최신값 참조
-                const syncResults = await Promise.all(data.map(async (pending) => {
-                    try {
-                        const syncResult = await apiClient.syncRequest(pending, referralsRef.current);
-                        return { pending, alert: syncResult.alert };
-                    } catch (syncErr) {
-                        return { pending, alert: true };
-                    }
-                }));
-
-                const alertItems = syncResults.filter(r => r.alert).map(r => r.pending);
-
-                // [De-duplication] Merge by immutable ID or name + phone
-                const uniqueMap = new Map();
-                alertItems.forEach(item => {
-                    const key = item.id || item.externalIdx || `${item.name}_${item.phone || ''}`;
-                    if (!uniqueMap.has(key)) {
-                        uniqueMap.set(key, item);
-                    }
-                });
-                const finalData = Array.from(uniqueMap.values());
-
-                setWebsiteReferralItems(finalData);
-            } catch (err) {
-                console.error("[App] Failed to periodic fetch pending website referrals", err);
+        let cancelled = false;
+        (async () => {
+            const status = await apiClient.getMailIntakeEnabled().catch(() => null);
+            const enabled = resolveMailIntakeEnabled(status);
+            if (cancelled) return;
+            setMailIntakeEnabled(enabled);
+            if (!enabled) return;
+            const refreshed = await apiClient.refreshMailIntake().catch(() => null);
+            if (!cancelled && refreshed?.ran && (refreshed.processed ?? 0) > 0) {
+                await fetchPendingLists();
             }
-        };
+        })();
 
-        fetchPending();
-
-        // Polling every 1 minute
-        const interval = setInterval(fetchPending, 60_000);
-
-        return () => {
-            clearInterval(interval);
-        };
-    }, [currentUser]);
+        return () => { cancelled = true; };
+    }, [currentUser, fetchPendingLists]);
 
     // Periodic fetch for voice call stats (voicePendingCount)
     useEffect(() => {
-        if (!currentUser) return;
+        if (!currentUser || !VOICE_CALLS_VISIBLE) return;
 
         const fetchVoiceStats = async () => {
             try {
@@ -448,33 +626,104 @@ function App() {
 
     // Periodic fetch for online survey badge count (red menu badge)
     useEffect(() => {
-        if (!currentUser) return;
+        if (!hasOnlineSurveyAccess(currentUser)) return;
 
         fetchSurveyStats();
         const sInterval = setInterval(fetchSurveyStats, 30000);
         return () => clearInterval(sInterval);
     }, [currentUser, fetchSurveyStats]);
 
+    useEffect(() => {
+        if (!currentUser || (activePage !== 'home' && activePage !== 'suicideAttempters')) return;
+        let active = true;
+        apiClient.getMailIntakeEnabled()
+            .then(status => { if (active) setMailIntakeEnabled(resolveMailIntakeEnabled(status)); })
+            .catch(() => { if (active) setMailIntakeEnabled(true); });
+        return () => { active = false; };
+    }, [currentUser, activePage]);
+
+    const visibleWebsiteReferralItems = useMemo(
+        () => filterHomeWebsiteItems(websiteReferralItems, mailIntakeEnabled),
+        [websiteReferralItems, mailIntakeEnabled],
+    );
+
+    const visibleSuicideMailCandidates = useMemo(
+        () => (mailIntakeEnabled && canAccessSuicide ? suicideMailCandidates : []),
+        [suicideMailCandidates, mailIntakeEnabled, canAccessSuicide],
+    );
+
+    useEffect(() => {
+        if (!canAccessSuicide) return;
+        const itemId = (item: any) => String(item.id || item.externalIdx || '');
+        const currentIds = visibleSuicideMailCandidates.map(itemId).filter(Boolean);
+        let seenIds: string[] = [];
+        try { seenIds = JSON.parse(safeSessionStorage.getItem('seenSuicideMailCandidateIds') || '[]'); } catch { seenIds = []; }
+        const newItems = visibleSuicideMailCandidates.filter((item: any) => itemId(item) && !seenIds.includes(itemId(item)));
+        if (newItems.length > 0) {
+            setToastMessage(`자살시도자 의심 메일 ${newItems.length}건이 대장 검토함에 접수되었습니다.`);
+        }
+        safeSessionStorage.setItem('seenSuicideMailCandidateIds', JSON.stringify(currentIds));
+    }, [visibleSuicideMailCandidates, canAccessSuicide]);
+
     // Notification effect when new website referrals arrive
     useEffect(() => {
-        if (websiteReferralItems.length > 0) {
-            const lastSeenCount = Number(safeSessionStorage.getItem('lastSeenPendingCount') || 0);
-            if (websiteReferralItems.length > lastSeenCount) {
-                setToastMessage(`📢 홈페이지에서 ${websiteReferralItems.length - lastSeenCount}건의 신규 의뢰가 접수되었습니다.`);
-                safeSessionStorage.setItem('lastSeenPendingCount', String(websiteReferralItems.length));
-            }
-        } else {
-            safeSessionStorage.setItem('lastSeenPendingCount', '0');
+        const itemId = (item: any) => String(item.id || item.externalIdx || '');
+        const currentIds = visibleWebsiteReferralItems.map(itemId).filter(Boolean);
+        let seenIds: string[] = [];
+        try { seenIds = JSON.parse(safeSessionStorage.getItem('seenPendingReferralIds') || '[]'); } catch { seenIds = []; }
+        const newItems = visibleWebsiteReferralItems.filter((item: any) => itemId(item) && !seenIds.includes(itemId(item)));
+        if (newItems.length > 0) {
+            const mailCount = newItems.filter((item: any) => item.source === 'mail').length;
+            const channels = [newItems.length - mailCount > 0 ? `홈페이지 ${newItems.length - mailCount}건` : '', mailCount > 0 ? `메일 ${mailCount}건` : ''].filter(Boolean).join(', ');
+            setToastMessage(`📢 신규 의뢰가 접수되었습니다 (${channels}).`);
         }
-    }, [websiteReferralItems.length]);
+        safeSessionStorage.setItem('seenPendingReferralIds', JSON.stringify(currentIds));
+    }, [visibleWebsiteReferralItems]);
 
-    // Keep localStorage as backup
-    useEffect(() => { safeLocalStorage.setItem('referrals', JSON.stringify(referrals)); }, [referrals]);
-    useEffect(() => { safeLocalStorage.setItem('suicideAttempterReferrals', JSON.stringify(suicideAttempterReferrals)); }, [suicideAttempterReferrals]);
+    useEffect(() => { removeLedgerCacheLeftByOlderVersions(); }, []);
 
-    // 토스트 메시지를 표시하는 함수
     const showToast = useCallback((message: string) => {
         setToastMessage(message);
+    }, []);
+
+    const [visitedTools, setVisitedTools] = useState<{ genogram: boolean; mseAssistant: boolean }>({
+        genogram: false,
+        mseAssistant: false,
+    });
+
+    useEffect(() => {
+        if (activePage === 'genogram') {
+            setVisitedTools(prev => prev.genogram ? prev : { ...prev, genogram: true });
+        } else if (activePage === 'mseAssistant') {
+            setVisitedTools(prev => prev.mseAssistant ? prev : { ...prev, mseAssistant: true });
+        }
+    }, [activePage]);
+
+    const clearClientSessionData = useCallback(() => {
+        clearBrowserStoredClientData();
+        autoRefreshedUserRef.current = null;
+        protectedLoadInFlightRef.current = null;
+        referralLoadGenerationRef.current += 1;
+        if (referralRecoveryTimerRef.current) {
+            clearTimeout(referralRecoveryTimerRef.current);
+            referralRecoveryTimerRef.current = null;
+        }
+        fullReferralsLoadRef.current = null;
+        fullSuicideLoadRef.current = null;
+        referralsRef.current = [];
+        suicideAttemptersRef.current = [];
+        setReferrals([]);
+        setUnregisteredCandidates([]);
+        setSuicideAttempterReferrals([]);
+        setUsers([]);
+        setWebsiteReferralItems([]);
+        setSuicideMailCandidates([]);
+        setPendingTransfer(null);
+        setPendingSuicideTransfer(null);
+        setIsOfflineFallback(false);
+        setSurveyPendingCount(0);
+        setVoicePendingCount(0);
+        setVisitedTools({ genogram: false, mseAssistant: false });
     }, []);
 
     const handleToastClose = useCallback(() => {
@@ -484,60 +733,55 @@ function App() {
     // [FIX 3 (a)] 세션 만료 핸들러 등록: 마운트 시 콜백 등록 (로컬 정리만, 서버 logout 미호출)
     useEffect(() => {
         registerSessionExpiredHandler(() => {
-            safeSessionStorage.removeItem('currentUser');
-            try {
-                if (typeof window !== 'undefined' && window.sessionStorage) {
-                    window.sessionStorage.removeItem('currentUser');
-                }
-            } catch (ignore) {}
+            clearClientSessionData();
             setCurrentUser(null);
             setActivePage('referrals');
             showToast('세션이 만료되어 로그아웃되었습니다.');
         });
-    }, [showToast]);
+    }, [showToast, clearClientSessionData]);
 
-    const handleLogin = async (user: User) => {
+    const [passwordChangeRecommended, setPasswordChangeRecommended] = useState<boolean>(
+        () => safeSessionStorage.getItem(PW_RECOMMEND_KEY) === '1'
+    );
+    const [openChangePasswordOnAccounts, setOpenChangePasswordOnAccounts] = useState(false);
+    useEffect(() => {
+        if (!currentUser) {
+            safeSessionStorage.removeItem(PW_RECOMMEND_KEY);
+            setPasswordChangeRecommended(false);
+        }
+    }, [currentUser]);
+    const dismissPasswordRecommendation = useCallback(() => {
+        safeSessionStorage.removeItem(PW_RECOMMEND_KEY);
+        setPasswordChangeRecommended(false);
+    }, []);
+
+    const handleLogin = async (user: User, options?: { passwordChangeRecommended?: boolean }) => {
         resetSessionExpiredGuard();
         safeSessionStorage.setItem('currentUser', JSON.stringify(user));
-        // 🏢 로그인 후 기관 설정을 인증 컨텍스트로 다시 로드 (신규 설치에서 setup 후 설정 반영)
+        if (options?.passwordChangeRecommended) {
+            safeSessionStorage.setItem(PW_RECOMMEND_KEY, '1');
+            setPasswordChangeRecommended(true);
+        } else {
+            safeSessionStorage.removeItem(PW_RECOMMEND_KEY);
+            setPasswordChangeRecommended(false);
+        }
         await refreshOrgConfig();
+        try {
+            const shortName = getOrgShortName().trim();
+            document.title = shortName ? `${shortName} 의뢰관리 시스템` : '의뢰관리 시스템';
+        } catch {}
         setCurrentUser(user);
         setSelectedTeam('all'); // 로그인 시 전체팀 의뢰가 기본으로 한눈에 보이도록 설정
-        const newLog: Log = { logId: `log_${Date.now()}`, userId: user.id, loginTime: new Date().toLocaleString('ko-KR'), logoutTime: null };
-        setLogs(prevLogs => [newLog, ...prevLogs]);
 
-        // Save to Sheets & Load protected data
         if (apiClient.isAvailable()) {
-            loadProtectedData();
-            await apiClient.createLog(newLog).catch(e => console.warn('Create log failed', e));
+            setIsReferralsLoading(true);
+            loadProtectedData(user);
         }
     };
 
     // 공통 로그아웃 로직 (무조건 로컬 완료)
     const performLogout = useCallback(async () => {
         try {
-            const updatedLogs = logs.map(log =>
-                'userId' in log && log.userId === currentUser?.id && !log.logoutTime
-                    ? { ...log, logoutTime: new Date().toLocaleString('ko-KR') } as Log
-                    : log
-            );
-
-            setLogs(updatedLogs);
-
-            // Update in Sheets (best-effort)
-            if (apiClient.isAvailable()) {
-                try {
-                    const logToUpdate = updatedLogs.find(log =>
-                        log.userId === currentUser?.id && log.logoutTime
-                    );
-                    if (logToUpdate) {
-                        await apiClient.updateLog(logToUpdate as Log);
-                    }
-                } catch (logErr) {
-                    console.warn('[Auth] Update logout log error (best-effort):', logErr);
-                }
-            }
-
             // [Track A1] Revoke server session cookie
             try {
                 await apiClient.logout();
@@ -547,17 +791,12 @@ function App() {
         } catch (err) {
             console.warn('[Auth] Error during performLogout steps:', err);
         } finally {
-            safeSessionStorage.removeItem('currentUser');
-            try {
-                if (typeof window !== 'undefined' && window.sessionStorage) {
-                    window.sessionStorage.removeItem('currentUser');
-                }
-            } catch (ignore) {}
+            clearClientSessionData();
             setCurrentUser(null);
             setActivePage('referrals');
             showToast('로그아웃 되었습니다.');
         }
-    }, [currentUser, logs, showToast]);
+    }, [currentUser, showToast, clearClientSessionData]);
 
     // 수동 로그아웃 핸들러
     const handleLogout = useCallback(() => {
@@ -580,7 +819,7 @@ function App() {
 
     const handleAddNewReferral = useCallback(async (newReferral: Omit<Referral, 'refNo' | 'clientId'>): Promise<Referral> => {
         if (isOfflineFallback) {
-            const msg = '현재 오프라인 캐시 모드이므로 신규 저장이 제한됩니다. 백엔드 서버(Port 8889) 상태를 확인해주세요.';
+            const msg = '현재 서버에 연결되지 않아 신규 저장이 제한됩니다. 백엔드 서버(Port 8889) 상태를 확인해주세요.';
             showToast(msg);
             throw new Error(msg);
         }
@@ -595,15 +834,15 @@ function App() {
             const savedReferral: Referral = res.data;
             showToast(`의뢰가 등록되었습니다. [${savedReferral.refNo}]`);
 
-            // Deletion logic for imported external referrals
-            const externalId = (newReferral as any).externalIdx || (newReferral as any).id;
-            if (externalId && String(externalId).startsWith('ext_')) {
-                try {
-                    await fetch(`/api/pending-referrals/${externalId}`, { method: 'DELETE' });
-                    setWebsiteReferralItems(prev => prev.filter(p => p.id !== externalId));
-                } catch (delErr) {
-                    console.error("Cleanup of pending referral failed:", delErr);
-                }
+            const pendingKeys = new Set(
+                [(newReferral as any).pendingReferralId, (newReferral as any).externalIdx, (newReferral as any).id]
+                    .filter(Boolean)
+                    .map(String)
+            );
+            if (pendingKeys.size > 0) {
+                setWebsiteReferralItems(prev =>
+                    prev.filter(p => !pendingKeys.has(String(p?.id || '')) && !pendingKeys.has(String(p?.externalIdx || '')))
+                );
             }
 
             // Survey referral link completion logic
@@ -622,39 +861,44 @@ function App() {
         }
     }, [isOfflineFallback, showToast]);
 
-    const handleUpdateReferral = useCallback(async (updatedReferral: Referral, originalRefNo?: string) => {
+    const handleUpdateReferral = useCallback(async (updatedReferral: Referral, originalRefNo?: string, options?: { silent?: boolean }) => {
         if (isOfflineFallback) {
-            const msg = '현재 오프라인 캐시 모드이므로 수정이 제한됩니다.';
+            const msg = '현재 서버에 연결되지 않아 수정이 제한됩니다.';
             showToast(msg);
             throw new Error(msg);
         }
 
         try {
-            if (originalRefNo && originalRefNo !== updatedReferral.refNo) {
-                // ID Change Logic
-                const createRes = await apiClient.createReferral(updatedReferral);
-                const saved = createRes.data || updatedReferral;
-                await apiClient.deleteReferral(originalRefNo);
-                showToast('의뢰번호가 성공적으로 변경되었습니다.');
+            const updateRes = await apiClient.updateReferral(updatedReferral).catch(async (error: any) => {
+                if (error?.code !== 'VERSION_CONFLICT') throw error;
+                const id = getReferralLookupId(updatedReferral);
+                const rawBase = referralsRef.current.find(r => isSameReferralIdentity(r, updatedReferral));
+                const latest = await apiClient.getReferral(id);
+                const effectiveBase = rawBase && isSummaryReferral(rawBase)
+                    ? { ...latest, ...prepareReferralForUpdate(rawBase), notes: latest.notes, attachments: latest.attachments, officialDoc: latest.officialDoc } as Referral
+                    : rawBase;
+                const effectiveMine = isSummaryReferral(updatedReferral)
+                    ? { ...latest, ...prepareReferralForUpdate(updatedReferral), notes: latest.notes, attachments: latest.attachments, officialDoc: latest.officialDoc } as Referral
+                    : updatedReferral;
+                const { merged, conflicts } = effectiveBase ? mergeReferralEdits(effectiveBase, effectiveMine, latest) : { merged: undefined, conflicts: ['전체'] };
+                if (!merged) {
+                    setReferrals(prev => mergeFullReferralIntoList(prev, latest));
+                    const conflictError: any = new Error(`다른 직원이 같은 항목(${conflicts.join(', ')})을 먼저 수정했습니다. 최신 내용으로 불러왔으니 확인 후 다시 입력해 주세요.`);
+                    conflictError.code = 'VERSION_CONFLICT_UNRESOLVED';
+                    throw conflictError;
+                }
+                return apiClient.updateReferral(merged);
+            });
+            const saved = updateRes.data ? normalizeFullReferral(updateRes.data) : updatedReferral;
+            if (!options?.silent) showToast('의뢰가 수정되었습니다.');
 
-                setReferrals(prev => {
-                    const others = prev.filter(r => r.refNo !== originalRefNo && (!r.referralId || r.referralId !== updatedReferral.referralId));
-                    return [saved, ...others];
-                });
-                return saved;
-            } else {
-                // Normal Update with OCC
-                const updateRes = await apiClient.updateReferral(updatedReferral);
-                const saved = updateRes.data || updatedReferral;
-                showToast('의뢰가 수정되었습니다.');
-
-                setReferrals(prev => prev.map(r => {
-                    const matchById = saved.referralId && r.referralId && r.referralId === saved.referralId;
-                    const matchByRefNo = r.refNo === saved.refNo;
-                    return (matchById || matchByRefNo) ? saved : r;
-                }));
-                return saved;
-            }
+            setReferrals(prev => {
+                if (!isSummaryReferral(saved)) {
+                    return mergeFullReferralIntoList(prev, saved);
+                }
+                return prev.map(r => isSameReferralIdentity(r, saved) ? saved : r);
+            });
+            return saved;
         } catch (error: any) {
             console.error('Update error:', error);
             const errMsg = error?.code === 'VERSION_CONFLICT'
@@ -665,50 +909,29 @@ function App() {
         }
     }, [isOfflineFallback, showToast]);
 
-    const handleDeleteReferral = useCallback(async (refNoOrId: string) => {
-        if (isOfflineFallback) {
-            showToast('현재 오프라인 캐시 모드이므로 삭제가 제한됩니다.');
-            return;
-        }
-
-        if (window.confirm('정말로 이 의뢰를 삭제하시겠습니까?')) {
-            try {
-                await apiClient.deleteReferral(refNoOrId);
-                setReferrals(prev => prev.filter(r => r.referralId !== refNoOrId && r.refNo !== refNoOrId && r.clientId !== refNoOrId));
-                showToast('의뢰가 삭제되었습니다.');
-            } catch (error: any) {
-                console.error('Delete error:', error);
-                showToast(`삭제 실패: ${error?.message || error}`);
-            }
-        }
-    }, [isOfflineFallback, showToast]);
-
     const handleAddNewSAReferral = useCallback(async (newReferral: SuicideAttempterReferral): Promise<SuicideAttempterReferral> => {
         try {
-            // [v5.11 ID UNIFICATION] Send all possible ID variants to ensure compatibility
             const idValue = String(newReferral.uid || '');
+            const pendingCandidateId = typeof (newReferral as any).pendingReferralId === 'string'
+                ? (newReferral as any).pendingReferralId.trim()
+                : '';
             const sanitizedReferral = {
                 ...newReferral,
-                // Unified IDs
+                ...(pendingCandidateId ? { pendingReferralId: pendingCandidateId } : {}),
                 uid: idValue,
                 refNo: idValue,
                 id: idValue,
-
-                // Explicit string force
                 name: String(newReferral.name || ''),
                 age: Number(newReferral.age || 0),
                 gender: String(newReferral.gender || ''),
                 receiptDate: String(newReferral.receiptDate || ''),
-
-                // Ensure other fields are at least empty strings
                 sn: String(newReferral.sn || ''),
                 birthDate: String(newReferral.birthDate || ''),
                 phoneNumber: String(newReferral.phoneNumber || ''),
                 region: String(newReferral.region || ''),
                 requestAgency: String(newReferral.requestAgency || ''),
+                requesterInfo: String(newReferral.requesterInfo || ''),
                 pic: String(newReferral.pic || ''),
-
-                // Restore Notes & Attachments
                 notes: newReferral.notes || [],
                 attachments: (newReferral.attachments || []).map(att => {
                     const { content, data, ...rest } = att as any;
@@ -716,29 +939,30 @@ function App() {
                 })
             };
 
-            const payloadStr = JSON.stringify(sanitizedReferral);
-            console.log(`🚀 [App] Final Payload Size: ${payloadStr.length} bytes`);
-            console.log('🚀 [App] Data:', sanitizedReferral);
-
+            let savedReferral: SuicideAttempterReferral = newReferral as SuicideAttempterReferral;
+            let uidReassigned = false;
             if (apiClient.isAvailable()) {
-                // 1. Primary Action: Create the record
-                await apiClient.createSuicideAttempter(sanitizedReferral);
-
-                // 2. Secondary Action: Log activity (Don't let this fail the whole UI flow)
-                try {
-                    await apiClient.logActivity(currentUser?.name || 'Unknown', '자살시도자 등록', `신규 등록: ${newReferral.name}`);
-                } catch (logError) {
-                    console.warn('⚠️ [App] Activity logging failed (non-critical):', logError);
+                const created = await apiClient.createSuicideAttempter(sanitizedReferral);
+                if (created?.record) {
+                    uidReassigned = Boolean(created.record.uid && created.record.uid !== newReferral.uid);
+                    savedReferral = { ...newReferral, ...created.record };
+                    if (uidReassigned) {
+                        showToast(`일련번호 ${newReferral.uid}가 이미 사용 중이라 ${created.record.uid}로 등록했습니다.`);
+                    }
                 }
             }
 
-            setSuicideAttempterReferrals(prev => [newReferral, ...prev]);
-            showToast('신규 자살시도자가 등록되었습니다.');
-            return newReferral;
+            if (pendingCandidateId) {
+                setSuicideMailCandidates(prev => prev.filter(item => String(item?.id || '') !== pendingCandidateId));
+            }
+
+            setSuicideAttempterReferrals(prev => [savedReferral, ...prev]);
+            if (!uidReassigned) showToast('신규 자살시도자가 등록되었습니다.');
+            return savedReferral;
         } catch (error) {
             console.error('[App] handleAddNewSAReferral error:', error);
             showToast(`등록 실패: ${error instanceof Error ? error.message : '서버 오류'}`);
-            throw error; // Re-throw to keep modal open
+            throw error;
         }
     }, [currentUser, showToast]);
 
@@ -757,31 +981,20 @@ function App() {
             return s;
         };
 
+        const isMail = item.source === 'mail';
         const validGender = (item.gender === '남성' || item.gender === '여성' || item.gender === '기타') ? item.gender : undefined;
+        const parsedAge = normalizeAge(item.age);
+        const validAge = parsedAge !== null ? parsedAge : undefined;
 
-        let validAge: number | undefined = undefined;
-        if (typeof item.age === 'number' && !isNaN(item.age) && item.age > 0) {
-            validAge = item.age;
-        } else if (item.age) {
-            const parsed = parseInt(String(item.age).replace(/[^0-9]/g, ''), 10);
-            if (!isNaN(parsed) && parsed > 0 && parsed <= 130) {
-                validAge = parsed;
-            }
-        }
-
-        let receiptDate = '';
-        const rawDate = item.externalReceivedAt || item.registrationDate || item.createdAt || '';
-        if (rawDate) {
-            const dateMatch = String(rawDate).match(/^(\d{4}-\d{2}-\d{2})/);
-            if (dateMatch) {
-                receiptDate = dateMatch[1];
-            }
-        }
-
-        const stableId = cleanStr(item.id || item.externalIdx);
+        const rawDate = (isMail && item.requestDate) || item.externalReceivedAt || item.registrationDate || item.createdAt || '';
+        const receiptDate = toKstDateString(rawDate) || todayKST();
+        const resolvedReferralPath =
+            normalizeReferralPath(item.referralPath, { allowWebsiteLabel: true }) ||
+            cleanStr(item.referralPath) ||
+            (isMail ? '기타' : '홈페이지');
 
         return {
-            id: stableId,
+            ...(item.id ? { pendingReferralId: cleanStr(item.id) } : {}),
             externalIdx: cleanStr(item.externalIdx || item.id),
             externalReferralId: cleanStr(item.externalReferralId || (item.externalIdx ? item.externalIdx.replace(/^ext_/, '') : (item.id ? String(item.id).replace(/^ext_/, '') : ''))),
             name: cleanStr(item.name),
@@ -799,14 +1012,16 @@ function App() {
             problem: cleanStr(item.problem),
             reason: cleanStr(item.reason),
             requestDate: receiptDate,
-            referralPath: cleanStr(item.referralPath) || '홈페이지',
-            isWebsiteReferral: true,
-            source: 'website'
+            referralPath: resolvedReferralPath,
+            isWebsiteReferral: !isMail,
+            source: isMail ? 'mail' : 'website',
+            ...(isMail && Array.isArray(item.attachments) ? { attachments: item.attachments } : {}),
+            ...(item.assignedTeam ? { team: item.assignedTeam } : {}),
+            ...(item.assignedStaffName ? { assignee: item.assignedStaffName } : {})
         };
     }, []);
 
     const handleInitialFormConsumed = useCallback(() => {
-        console.log("[App] Multi-Step Transfer: initialFormData consumed.");
         setPendingTransfer(null);
     }, []);
 
@@ -820,17 +1035,128 @@ function App() {
         return set;
     }, [referrals]);
 
-    const handleTransferToReferral = useCallback((sa: SuicideAttempterReferral) => {
+    const handleInitialSuicideFormConsumed = useCallback(() => {
+        setPendingSuicideTransfer(null);
+    }, []);
+
+    const mapSuicideCandidateToInitialForm = useCallback((item: any): Partial<SuicideAttempterReferral> & { pendingReferralId?: string } => {
+        if (!item || typeof item !== 'object') return {};
+        const cleanStr = (val: any): string => {
+            if (val === undefined || val === null) return '';
+            const s = String(val).trim();
+            if (s === 'undefined' || s === 'null' || s === '미상') return '';
+            return s;
+        };
+        const validGender = (item.gender === '남성' || item.gender === '여성' || item.gender === '기타') ? item.gender : '기타';
+        const parsedAge = normalizeAge(item.age);
+        const rawDate = item.requestDate || item.externalReceivedAt || item.registrationDate || item.createdAt || '';
+        const receiptDate = toKstDateString(rawDate) || todayKST();
+        const agency = cleanStr(item.agency || item.requestAgency) || '경찰';
+        const noteLines = [
+            item.mail?.subject ? `메일 제목: ${item.mail.subject}` : '',
+            item.mail?.from ? `보낸 사람: ${item.mail.from}` : '',
+            item.reason ? `의뢰 사유: ${cleanStr(item.reason)}` : '',
+        ].filter(Boolean);
+
+        const accessScope = getSuicideAccessScope();
+        const candidateAssignee = cleanStr(item.assignedStaffName);
+        const fallbackAssignee = canBeSuicideAssignee(currentUser, accessScope) ? cleanStr(currentUser?.name) : '';
+        const resolvedAssignee = isEligibleSuicideAssigneeName(candidateAssignee, users, accessScope)
+            ? candidateAssignee
+            : fallbackAssignee;
+        const candidateTeam = cleanStr(item.assignedTeam);
+
+        return {
+            ...(item.id ? { pendingReferralId: cleanStr(item.id) } : {}),
+            ...(candidateTeam ? { team: candidateTeam } : {}),
+            name: cleanStr(item.name),
+            phoneNumber: cleanStr(item.phone),
+            birthDate: cleanStr(item.birthDate),
+            ...(parsedAge !== null ? { age: parsedAge } : {}),
+            gender: validGender,
+            receiptDate,
+            privacyAcquisitionDate: receiptDate,
+            requestAgency: agency,
+            requesterInfo: [cleanStr(item.requesterName || item.requestorName), cleanStr(item.requesterPhone || item.agencyPhone)]
+                .filter(Boolean)
+                .join(' '),
+            pic: cleanStr(item.pic),
+            assignee: resolvedAssignee,
+            region: cleanStr(item.region),
+            processingStatus: '처리중',
+            interventionStatus: '일반상담(미등록)',
+            registrationStatus: '미등록',
+            attachments: Array.isArray(item.attachments) ? item.attachments : [],
+            notes: noteLines.length > 0 ? [{
+                id: `mail_sa_note_${Date.now()}`,
+                content: `[메일 의뢰 검토]\n${noteLines.join('\n')}`,
+                author: currentUser?.name || '시스템',
+                createdAt: new Date().toLocaleString('ko-KR'),
+            }] : [],
+        };
+    }, [currentUser, users]);
+
+    const handleRegisterSuicideCandidate = useCallback((candidate: any) => {
+        setPendingSuicideTransfer(mapSuicideCandidateToInitialForm(candidate));
+        setActivePage('suicideAttempters');
+    }, [mapSuicideCandidateToInitialForm]);
+
+    const handleDismissSuicideCandidate = useCallback(async (id: string) => {
+        if (!window.confirm('이 메일을 자살시도자 대장 검토함에서 제외하시겠습니까?')) return;
         try {
-            const transferData = buildTransferredReferralDraft(sa, {
+            await apiClient.deletePendingReferral(id);
+            setSuicideMailCandidates(prev => prev.filter(item => item.id !== id));
+            showToast('자살시도자 대장 검토함에서 제외했습니다.');
+        } catch (err: any) {
+            showToast(`제외하지 못했습니다: ${err?.message || '네트워크 오류'}`);
+        }
+    }, [showToast]);
+
+    const handleTransferToReferral = useCallback((sa: SuicideAttempterReferral) => {
+        const anonymizeDestroyed = getAnonymizeDestroyedSuicide();
+        if (shouldMaskDestroyedSuicideRecord(sa, anonymizeDestroyed)) {
+            showToast('개인정보가 파기된 건은 의뢰대장으로 이동할 수 없습니다.');
+            return;
+        }
+        const today = todayKST();
+        const defaultTeam = (currentUser?.team || getTeams()[0] || '자살예방센터') as Team;
+        const actorName = currentUser?.name || '시스템';
+        try {
+            const draft = buildTransferredReferralDraft(sa, {
                 existingReferrals: referrals,
-                defaultTeam: (currentUser?.team || getTeams()[0] || '자살예방센터') as Team,
-                actorName: currentUser?.name || '시스템',
+                defaultTeam,
+                actorName,
                 combineIntoTransferNote: true,
             });
+            const enrichedPrefill = buildReferralTransferPrefillFromSuicide(sa, {
+                anonymizeDestroyed,
+                today,
+                authorName: actorName,
+                defaultTeam,
+            });
+            const transferData: Partial<Omit<Referral, 'refNo' | 'clientId'>> = {
+                ...draft,
+                ...(enrichedPrefill
+                    ? {
+                          gender: enrichedPrefill.gender as Referral['gender'],
+                          ...(enrichedPrefill.age !== undefined ? { age: enrichedPrefill.age } : {}),
+                          ...(enrichedPrefill.requestorName ? { requestorName: enrichedPrefill.requestorName } : {}),
+                          ...(enrichedPrefill.requesterName ? { requesterName: enrichedPrefill.requesterName } : {}),
+                          ...(enrichedPrefill.suicideRiskLevel
+                              ? { suicideRiskLevel: enrichedPrefill.suicideRiskLevel as Referral['suicideRiskLevel'] }
+                              : {}),
+                          ...(enrichedPrefill.suicideLinkagePath
+                              ? { suicideLinkagePath: enrichedPrefill.suicideLinkagePath as Referral['suicideLinkagePath'] }
+                              : {}),
+                          notes: enrichedPrefill.notes,
+                      }
+                    : {}),
+                requestDate: draft.requestDate || today,
+                sourceSaUid: draft.sourceSaUid,
+            };
             setPendingTransfer(transferData);
             setActivePage('referrals');
-            showToast(`${sa.name}님의 정보를 의뢰대장으로 이동합니다.`);
+            showToast(`${sa.name || sa.sn || sa.uid}님의 정보를 의뢰대장 등록 창으로 불러왔습니다.`);
         } catch (err) {
             if (err instanceof DuplicateSaTransferError) {
                 showToast(err.message);
@@ -840,18 +1166,59 @@ function App() {
         }
     }, [referrals, currentUser, showToast]);
 
+    const handleOpenMhisTransferReferral = useCallback(async (referral: Referral) => {
+        const rowId = referral.referralId || referral.refNo;
+        if (isSummaryReferral(referral) && apiClient.isAvailable()) {
+            const lookupId = getReferralLookupId(referral);
+            if (lookupId) {
+                try {
+                    const detail = await apiClient.getReferral(lookupId);
+                    if (detail) {
+                        const normalized = normalizeFullReferral(detail);
+                        setReferrals((prev) => mergeFullReferralIntoList(prev, normalized));
+                    }
+                } catch (err) {
+                    console.warn('[MHIS] Failed to load full referral before opening modal:', err);
+                }
+            }
+        }
+        setMhisModalTarget({ ledgerType: 'REFERRAL', rowId });
+    }, []);
+
+    const handleOpenMhisTransferSuicide = useCallback(async (sa: SuicideAttempterReferral) => {
+        if (isSummarySuicideReferral(sa) && apiClient.isAvailable() && sa.uid) {
+            try {
+                const detail = await apiClient.getSuicideAttempter(sa.uid);
+                if (detail) {
+                    const normalized = normalizeFullSuicideReferral(detail);
+                    setSuicideAttempterReferrals((prev) =>
+                        prev.map((item) => (item.uid === sa.uid ? normalized : item)),
+                    );
+                }
+            } catch (err) {
+                console.warn('[MHIS] Failed to load full suicide record before opening modal:', err);
+            }
+        }
+        setMhisModalTarget({ ledgerType: 'SUICIDE_ATTEMPTER', rowId: sa.uid });
+    }, []);
+
     const refreshLedgersAfterMhisChange = useCallback(async () => {
         try {
-            const [nextReferrals, nextSa] = await Promise.all([
-                apiClient.getReferrals(),
-                apiClient.getSuicideAttempters(),
-            ]);
-            if (Array.isArray(nextReferrals)) setReferrals(nextReferrals);
-            if (Array.isArray(nextSa)) setSuicideAttempterReferrals(nextSa);
+            const referralOutcome = await loadReferralsWithGuard<Referral>({
+                fetchReferrals: () => apiClient.getReferrals({ view: 'summary' }),
+                getExistingReferrals: () => referralsRef.current,
+                isCancelled: () => false,
+                onError: (err) => console.error('[MHIS] Referrals summary refresh failed:', err),
+            });
+            if (referralOutcome.status === 'updated') {
+                referralsRef.current = referralOutcome.referrals;
+                setReferrals(referralOutcome.referrals);
+            }
+            await loadSuicideAttempterDataForUser(currentUserRef.current);
         } catch (err) {
             console.error('[MHIS] Failed to refresh ledgers after status change:', err);
         }
-    }, []);
+    }, [loadSuicideAttempterDataForUser]);
 
     const handleCancelMhisQueue = useCallback(async (queueId: string) => {
         try {
@@ -991,6 +1358,10 @@ function App() {
                         return {
                             ...sa,
                             notes: nextNotes,
+                            ...(patch.confirmedCounselingContent !== undefined &&
+                            patch.confirmedCounselingContent.trim() !== ''
+                                ? { latestNote: patch.confirmedCounselingContent }
+                                : {}),
                             counselingTime: patch.counselingTime,
                             counselingDurationMinutes: patch.counselingDurationMinutes,
                             ...(patch.mhisTransferStatus !== undefined
@@ -1039,13 +1410,10 @@ function App() {
         [mhisModalTarget, currentUser, showToast],
     );
 
-    const handleUpdateSAReferral = useCallback(async (updatedReferral: SuicideAttempterReferral) => {
-        // 1. Optimistic UI Update (Instant response)
-        setSuicideAttempterReferrals(prev => prev.map(r => r.uid === updatedReferral.uid ? updatedReferral : r));
-
-        // 2. Background Sync to Sheets
-        if (apiClient.isAvailable()) {
-            try {
+    const handleUpdateSAReferral = useCallback(async (updatedReferral: SuicideAttempterReferral): Promise<SuicideAttempterReferral> => {
+        let savedRecord: SuicideAttempterReferral = updatedReferral;
+        try {
+            if (apiClient.isAvailable()) {
                 const sanitizedReferral = {
                     ...updatedReferral,
                     attachments: updatedReferral.attachments?.map(att => {
@@ -1053,30 +1421,49 @@ function App() {
                         return rest;
                     }) || []
                 };
-                await apiClient.updateSuicideAttempter(sanitizedReferral);
-                await apiClient.logActivity(currentUser?.name || 'Unknown', '자살시도자 수정', `정보 수정: ${updatedReferral.name} (${updatedReferral.uid})`);
-            } catch (error) {
-                console.error('Update background error:', error);
-                // In a production app, we might want to roll back or notify the user
-            }
-        }
-    }, [currentUser]);
-
-    const handleDeleteSAReferral = useCallback(async (uid: string) => {
-        if (window.confirm('정말로 이 정보를 삭제하시겠습니까?')) {
-            try {
-                // Updated to use SheetsService instead of Supabase
-                if (apiClient.isAvailable()) {
-                    await apiClient.deleteSuicideAttempter(uid);
+                const res = await apiClient.updateSuicideAttempter(sanitizedReferral);
+                if (res?.record) {
+                    savedRecord = { ...updatedReferral, ...res.record };
                 }
-                setSuicideAttempterReferrals(prev => prev.filter(r => r.uid !== uid));
-                showToast('자살시도자 정보가 삭제되었습니다.');
-            } catch (error) {
-                console.error('Delete error:', error);
-                showToast(`삭제 실패: ${error}`);
             }
+        } catch (error) {
+            console.error('[App] handleUpdateSAReferral error:', error);
+            showToast(`저장 실패: ${error instanceof Error ? error.message : '서버 오류'} (변경 내용이 저장되지 않았습니다)`);
+            throw error;
+        }
+
+        setSuicideAttempterReferrals(prev => prev.map(r => r.uid === savedRecord.uid ? savedRecord : r));
+
+        return savedRecord;
+    }, [currentUser, showToast]);
+
+    const handleDeleteSAReferral = useCallback(async (uid: string): Promise<boolean> => {
+        if (!window.confirm('정말로 이 정보를 삭제하시겠습니까?')) {
+            return false;
+        }
+        try {
+            if (apiClient.isAvailable()) {
+                await apiClient.deleteSuicideAttempter(uid);
+            }
+            setSuicideAttempterReferrals(prev => prev.filter(r => r.uid !== uid));
+            showToast('자살시도자 정보가 삭제되었습니다.');
+            return true;
+        } catch (error) {
+            console.error('Delete error:', error);
+            showToast(`삭제 실패: ${error}`);
+            throw error;
         }
     }, [showToast]);
+
+    if (suicideShareToken) {
+        return (
+            <ErrorBoundary>
+                <Suspense fallback={<div className="p-10 text-sm font-bold text-slate-500">공유 대장을 불러오는 중...</div>}>
+                    <SuicideSharePage token={suicideShareToken} />
+                </Suspense>
+            </ErrorBoundary>
+        );
+    }
 
     if (isLoadingData) {
         return (
@@ -1110,6 +1497,19 @@ function App() {
         return <LoginScreen onLogin={handleLogin} users={users} />;
     }
 
+    if (scannedQrToken) {
+        const closeScan = () => {
+            window.history.replaceState(null, '', window.location.pathname);
+            setScannedQrToken(null);
+            setActivePage('assets');
+        };
+        return (
+            <Suspense fallback={<div className="p-10 text-sm font-bold text-slate-400">화면을 불러오는 중...</div>}>
+                <AssetScanPage token={scannedQrToken} onClose={closeScan} />
+            </Suspense>
+        );
+    }
+
     const renderPage = () => {
         switch (activePage) {
             case 'home':
@@ -1121,14 +1521,19 @@ function App() {
                     currentUser={currentUser}
                     users={users}
                     onNavigate={(page) => setActivePage(page as Page)}
-                    onAddReferral={handleAddNewReferral as any}
                     onImportReferral={(pendingData) => {
                         const prefill = mapWebsiteReferralToInitialForm(pendingData);
                         setPendingTransfer(prefill);
                         setActivePage('referrals');
                     }}
-                    websiteReferralItems={websiteReferralItems}
+                    websiteReferralItems={visibleWebsiteReferralItems}
                     setWebsiteReferralItems={setWebsiteReferralItems}
+                    suicideMailCandidates={visibleSuicideMailCandidates}
+                    setSuicideMailCandidates={setSuicideMailCandidates}
+                    mailIntakeEnabled={mailIntakeEnabled}
+                    onRegisterSuicideCandidate={handleRegisterSuicideCandidate}
+                    onDismissSuicideCandidate={handleDismissSuicideCandidate}
+                    onRefreshPendingLists={fetchPendingLists}
                     selectedTeam={selectedTeam}
                     setSelectedTeam={setSelectedTeam}
                     showToast={showToast}
@@ -1148,17 +1553,32 @@ function App() {
                     initialFormData={pendingTransfer}
                     onInitialFormConsumed={handleInitialFormConsumed}
                     isLoading={isReferralsLoading}
-                    onOpenMhisTransfer={(referral) =>
-                        setMhisModalTarget({
-                            ledgerType: 'REFERRAL',
-                            rowId: referral.referralId || referral.refNo,
-                        })
-                    }
+                    onOpenMhisTransfer={(referral) => {
+                        void handleOpenMhisTransferReferral(referral);
+                    }}
                     onCancelMhisQueue={(queueId) => {
                         void handleCancelMhisQueue(queueId);
                     }}
+                    showToast={showToast}
                 />;
             case 'suicideAttempters':
+                if (!canAccessSuicide) {
+                    return (
+                        <div className="flex flex-col items-center justify-center h-full p-12 text-center bg-slate-50">
+                            <div className="w-16 h-16 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mb-4 text-2xl font-bold">
+                                403
+                            </div>
+                            <h2 className="text-xl font-bold text-slate-800 mb-2">접근 권한 제한</h2>
+                            <p className="text-slate-500 text-sm mb-6">자살시도자 대장은 자살예방팀과 관리자만 접근할 수 있습니다.</p>
+                            <button
+                                onClick={() => setActivePage('home')}
+                                className="px-5 py-2.5 bg-slate-800 text-white rounded-xl text-sm font-bold hover:bg-slate-700"
+                            >
+                                홈으로 돌아가기
+                            </button>
+                        </div>
+                    );
+                }
                 return <SuicideAttemptersPage
                     allReferrals={suicideAttempterReferrals}
                     setAllReferrals={setSuicideAttempterReferrals}
@@ -1169,24 +1589,51 @@ function App() {
                     showToast={showToast}
                     users={users}
                     onTransferToReferral={handleTransferToReferral}
-                    onOpenMhisTransfer={(sa) =>
-                        setMhisModalTarget({
-                            ledgerType: 'SUICIDE_ATTEMPTER',
-                            rowId: sa.uid,
-                        })
-                    }
+                    onOpenMhisTransfer={(sa) => {
+                        void handleOpenMhisTransferSuicide(sa);
+                    }}
                     onCancelMhisQueue={(queueId) => {
                         void handleCancelMhisQueue(queueId);
                     }}
                     transferredSaUids={transferredSaUids}
+                    suicideMailCandidates={visibleSuicideMailCandidates}
+                    mailIntakeEnabled={mailIntakeEnabled}
+                    onDismissSuicideCandidate={handleDismissSuicideCandidate}
+                    onRegisterSuicideCandidate={handleRegisterSuicideCandidate}
+                    onSuicideCandidateUpdated={(item) => setSuicideMailCandidates(prev => prev.map(p => (p.id === item.id ? { ...p, ...item } : p)))}
+                    onRefreshSuicideCandidates={fetchPendingLists}
+                    initialFormData={pendingSuicideTransfer}
+                    onInitialFormConsumed={handleInitialSuicideFormConsumed}
+                    isExcelFullscreen={isSuicideExcelFullscreen}
+                    onExcelFullscreenChange={setIsSuicideExcelFullscreen}
                 />;
             case 'caseAnalysis':
                 return <CaseAnalysisSystem currentUser={currentUser} />;
             case 'data':
+                if (currentUser.role !== 'admin') {
+                    return (
+                        <div className="flex flex-col items-center justify-center h-full p-12 text-center bg-slate-50">
+                            <div className="w-16 h-16 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mb-4 text-2xl font-bold">
+                                403
+                            </div>
+                            <h2 className="text-xl font-bold text-slate-800 mb-2">접근 권한 제한</h2>
+                            <p className="text-slate-500 text-sm mb-6">데이터 관리 및 일괄 백업 화면은 관리자만 접근할 수 있습니다.</p>
+                            <button
+                                onClick={() => setActivePage('home')}
+                                className="px-5 py-2.5 bg-slate-800 text-white rounded-xl text-sm font-bold hover:bg-slate-700"
+                            >
+                                홈으로 돌아가기
+                            </button>
+                        </div>
+                    );
+                }
                 return <DataManagementPage
                     referrals={referrals}
                     suicideAttempterReferrals={suicideAttempterReferrals}
                     activePage={activePage}
+                    currentUser={currentUser}
+                    onEnsureFullReferrals={ensureAllFullReferrals}
+                    onEnsureFullSuicideAttempters={ensureAllFullSuicideAttempters}
                 />;
             case 'reports':
                 return <ReportsPage
@@ -1194,21 +1641,19 @@ function App() {
                     suicideAttempterReferrals={suicideAttempterReferrals}
                     sortedTeamTabs={sortedTeamTabs}
                     users={users}
+                    currentUser={currentUser}
+                    onEnsureFullReferrals={ensureAllFullReferrals}
+                    onEnsureFullSuicideAttempters={ensureAllFullSuicideAttempters}
                 />;
 
             case 'budget':
                 return <BudgetPage currentUser={currentUser} showToast={showToast} />;
             case 'voiceCalls': {
-                const isVoiceAiPermitted = currentUser && currentUser.status === 'active' && (
-                    currentUser.role === 'admin' ||
-                    (Array.isArray(currentUser.permissions)
-                        ? (currentUser.permissions.includes('VOICE_RECORDING_AI_ACCESS') || currentUser.permissions.includes('voiceCalls'))
-                        : Boolean((currentUser.permissions as any)?.VOICE_RECORDING_AI_ACCESS || (currentUser.permissions as any)?.voiceCalls))
-                );
+                const isVoiceAiPermitted = hasActiveVoiceAiAccess(currentUser);
 
                 if (!isVoiceAiPermitted) {
                     setTimeout(() => {
-                        showToast('음성 녹음 분석(AI) 기능에 접근할 권한이 없습니다.', 'error');
+                        showToast('음성 녹음 분석(AI) 기능에 접근할 권한이 없습니다.');
                         setActivePage('home');
                     }, 0);
                     return (
@@ -1240,16 +1685,11 @@ function App() {
                 />;
             }
             case 'surveyManagement': {
-                const isSurveyPermitted = currentUser && currentUser.status === 'active' && (
-                    currentUser.role === 'admin' ||
-                    (Array.isArray(currentUser.permissions)
-                        ? currentUser.permissions.includes('ONLINE_SURVEY_ACCESS')
-                        : isPermissionFlagGranted((currentUser.permissions as any)?.ONLINE_SURVEY_ACCESS))
-                );
+                const isSurveyPermitted = hasOnlineSurveyAccess(currentUser);
 
                 if (!isSurveyPermitted) {
                     setTimeout(() => {
-                        showToast('온라인 설문 기능에 접근할 권한이 없습니다.', 'error');
+                        showToast('온라인 설문 기능에 접근할 권한이 없습니다.');
                         setActivePage('home');
                     }, 0);
                     return (
@@ -1279,69 +1719,21 @@ function App() {
                     refreshSidebarBadge={fetchSurveyStats}
                 />;
             }
-            case 'externalApi': {
-                const isExternalApiPermitted = currentUser && currentUser.status === 'active' && currentUser.role === 'admin';
-
-                if (!isExternalApiPermitted) {
-                    setTimeout(() => {
-                        showToast('홈페이지 API 연동 기능에 접근할 권한이 없습니다.');
-                        setActivePage('home');
-                    }, 0);
-                    return (
-                        <div className="flex flex-col items-center justify-center h-full p-12 text-center bg-slate-50">
-                            <div className="w-16 h-16 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mb-4 text-2xl font-bold">
-                                403
-                            </div>
-                            <h2 className="text-xl font-bold text-slate-800 mb-2">접근 권한 제한</h2>
-                            <p className="text-slate-500 text-sm mb-6">홈페이지 API 연동 관리자 화면은 관리자만 접근할 수 있습니다.</p>
-                            <button
-                                onClick={() => setActivePage('home')}
-                                className="px-5 py-2.5 bg-slate-800 text-white rounded-xl text-sm font-bold hover:bg-slate-700"
-                            >
-                                홈으로 돌아가기
-                            </button>
-                        </div>
-                    );
-                }
-
-                return <ExternalApiAdminPage
-                    currentUser={currentUser}
-                    showToast={showToast}
-                />;
-            }
             case 'assets':
                 return <AssetListPage currentUser={currentUser} />;
             case 'accounts':
                 return <AccountsPage
                     users={users}
                     setUsers={setUsers}
-                    logs={logs}
                     currentUser={currentUser}
                     onForceLogout={handleAutoLogout}
                     showToast={showToast}
+                    autoOpenChangePassword={openChangePasswordOnAccounts}
+                    onAutoOpenChangePasswordHandled={() => setOpenChangePasswordOnAccounts(false)}
                 />;
-            case 'antiGravity':
-                return <AntiGravityDashboard />;
             case 'genogram':
-                return (
-                    <iframe
-                        src="/TalkFile.html"
-                        title="가계도 보조도구"
-                        className="w-full h-full border-0"
-                        sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
-                    />
-                );
             case 'mseAssistant':
-                return (
-                    <iframe
-                        src="/mse/index.html"
-                        title="MSE 보조도구"
-                        className="w-full h-full border-0"
-                        sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
-                    />
-                );
-            // case 'officialDocuments':
-            //     return <OfficialDocumentPage />;
+                return null;
             default:
                 return <HomePage
                     referrals={referrals}
@@ -1351,14 +1743,19 @@ function App() {
                     currentUser={currentUser}
                     users={users}
                     onNavigate={(page) => setActivePage(page as Page)}
-                    onAddReferral={handleAddNewReferral as any}
                     onImportReferral={(pendingData) => {
                         const prefill = mapWebsiteReferralToInitialForm(pendingData);
                         setPendingTransfer(prefill);
                         setActivePage('referrals');
                     }}
-                    websiteReferralItems={websiteReferralItems}
+                    websiteReferralItems={visibleWebsiteReferralItems}
                     setWebsiteReferralItems={setWebsiteReferralItems}
+                    suicideMailCandidates={visibleSuicideMailCandidates}
+                    setSuicideMailCandidates={setSuicideMailCandidates}
+                    mailIntakeEnabled={mailIntakeEnabled}
+                    onRegisterSuicideCandidate={handleRegisterSuicideCandidate}
+                    onDismissSuicideCandidate={handleDismissSuicideCandidate}
+                    onRefreshPendingLists={fetchPendingLists}
                     selectedTeam={selectedTeam}
                     setSelectedTeam={setSelectedTeam}
                     showToast={showToast}
@@ -1366,49 +1763,110 @@ function App() {
         }
     };
 
+    const hideChromeForSuicideFullscreen = activePage === 'suicideAttempters' && isSuicideExcelFullscreen;
+
     return (
         <ErrorBoundary>
             <div className="flex h-screen supports-[height:100dvh]:h-[100dvh] bg-[#F2F2F7] text-slate-800 font-sans overflow-hidden">
                 <InactivityTimer onLogout={handleAutoLogout} />
-                <Sidebar
-                    currentUser={currentUser}
-                    activePage={activePage}
-                    setActivePage={setActivePage}
-                    onNavigateToReferral={(targetReferralId) => {
-                        setPendingTransfer({ targetReferralId } as any);
-                        setActivePage('referrals');
-                    }}
-                    onLogout={handleLogout}
-                    onToggleAgent={() => setIsAgentOpen(prev => !prev)}
-                    pendingCount={websiteReferralItems.length}
-                    voicePendingCount={voicePendingCount}
-                    surveyPendingCount={surveyPendingCount}
-                />
+                {!hideChromeForSuicideFullscreen && (
+                    <Sidebar
+                        currentUser={currentUser}
+                        activePage={activePage}
+                        setActivePage={(page: Page) => { if (confirmLeaveWithUnsavedChanges()) setActivePage(page); }}
+                        onNavigateToReferral={(targetReferralId) => {
+                            setPendingTransfer({ targetReferralId } as any);
+                            setActivePage('referrals');
+                        }}
+                        onLogout={handleLogout}
+                        pendingCount={visibleWebsiteReferralItems.length}
+                        voicePendingCount={voicePendingCount}
+                        surveyPendingCount={surveyPendingCount}
+                    />
+                )}
                 <main className="flex-1 flex flex-col min-w-0 min-h-0 relative overflow-hidden text-left">
-                    {isOfflineFallback && (
+                    {!hideChromeForSuicideFullscreen && (
+                        <ManualLinksBar currentUser={currentUser} />
+                    )}
+                    {!hideChromeForSuicideFullscreen && isOfflineFallback && (
                         <div className="bg-amber-500 text-white px-4 py-2 text-xs font-bold flex items-center justify-between shadow-md z-40">
                             <span className="flex items-center gap-2">
                                 <span>⚠️</span>
-                                <span>[오프라인 캐시 모드] 서버 응답이 지연되어 로컬에 캐시된 정보를 읽기 전용으로 표시하고 있습니다. 데이터 무결성을 위해 신규 저장/수정이 제한됩니다.</span>
+                                <span>[서버 연결 불가] 서버에서 데이터를 불러오지 못했습니다. 데이터 무결성을 위해 신규 저장/수정이 제한됩니다. 잠시 후 다시 연결해 주세요.</span>
                             </span>
                             <button
-                                onClick={() => window.location.reload()}
+                                onClick={() => {
+                                    if (currentUser) {
+                                        protectedLoadInFlightRef.current = null;
+                                        setIsReferralsLoading(true);
+                                        loadProtectedData(currentUser);
+                                    } else {
+                                        window.location.reload();
+                                    }
+                                }}
                                 className="bg-amber-600 hover:bg-amber-700 px-3 py-1 rounded-lg text-[11px] transition-colors"
                             >
                                 서버 재연결 시도
                             </button>
                         </div>
                     )}
-                    <div className="flex-none px-4 py-1.5 bg-white/85 backdrop-blur-sm border-b border-slate-200/80 flex items-center justify-end z-30 no-print">
-                        <MhisSyncStatusWidget
-                            refreshTrigger={mhisSyncTick}
-                            onStatusMutated={() => {
-                                void refreshLedgersAfterMhisChange();
-                            }}
-                        />
-                    </div>
-                    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                        {renderPage()}
+                    {!hideChromeForSuicideFullscreen && passwordChangeRecommended && (
+                        <div className="bg-indigo-600 text-white px-4 py-2 text-xs font-bold flex flex-wrap items-center justify-between gap-2 shadow-md z-40">
+                            <span className="flex items-center gap-2">
+                                <span>🔒</span>
+                                <span>현재 비밀번호가 단순합니다(숫자만 사용 또는 8자 미만). 개인정보 보호를 위해 {PASSWORD_RECOMMENDATION_TEXT}</span>
+                            </span>
+                            <span className="flex items-center gap-2">
+                                <button
+                                    onClick={() => {
+                                        setOpenChangePasswordOnAccounts(true);
+                                        setActivePage('accounts');
+                                    }}
+                                    className="bg-white text-indigo-700 hover:bg-indigo-50 px-3 py-1 rounded-lg text-[11px] transition-colors"
+                                >
+                                    지금 변경하기
+                                </button>
+                                <button
+                                    onClick={dismissPasswordRecommendation}
+                                    className="bg-indigo-700 hover:bg-indigo-800 px-3 py-1 rounded-lg text-[11px] transition-colors"
+                                >
+                                    나중에
+                                </button>
+                            </span>
+                        </div>
+                    )}
+                    {!hideChromeForSuicideFullscreen && (
+                        <div className="flex-none px-4 py-1.5 bg-white/85 backdrop-blur-sm border-b border-slate-200/80 flex items-center justify-end z-30 no-print">
+                            <MhisSyncStatusWidget
+                                refreshTrigger={mhisSyncTick}
+                                onStatusMutated={() => {
+                                    void refreshLedgersAfterMhisChange();
+                                }}
+                            />
+                        </div>
+                    )}
+                    <div className="flex-1 flex flex-col min-h-0 relative overflow-hidden">
+                        <Suspense fallback={<div className="p-10 text-sm font-bold text-slate-400">화면을 불러오는 중...</div>}>
+                            {renderPage()}
+                        </Suspense>
+                        {visitedTools.genogram && (
+                            <iframe
+                                src="/TalkFile.html"
+                                title="가계도 보조도구"
+                                hidden={activePage !== 'genogram'}
+                                className={activePage === 'genogram' ? 'w-full h-full border-0 flex-1' : 'hidden'}
+                                sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
+                            />
+                        )}
+                        {visitedTools.mseAssistant && (
+                            <iframe
+                                src="/mse/index.html"
+                                title="MSE 보조도구"
+                                hidden={activePage !== 'mseAssistant'}
+                                className={activePage === 'mseAssistant' ? 'w-full h-full border-0 flex-1' : 'hidden'}
+                                sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
+                            />
+                        )}
                     </div>
                 </main>
                 {mhisModalTarget && activeMhisRow && (
@@ -1421,12 +1879,6 @@ function App() {
                         onCancelQueued={handleCancelMhisQueue}
                     />
                 )}
-                <AgentChat
-                    isOpen={isAgentOpen}
-                    onClose={() => setIsAgentOpen(false)}
-                    currentUser={currentUser}
-                    showToast={showToast}
-                />
                 <Toast message={toastMessage} onClose={handleToastClose} />
             </div>
         </ErrorBoundary>

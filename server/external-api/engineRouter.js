@@ -5,7 +5,7 @@
  * createSurveyImportRouter 패턴 그대로, 의존성 주입 방식.
  */
 
-import express from "express";
+import { createAsyncRouter } from "../http/asyncRouter.js";
 import {
   HomepageIntegrationError,
   ENGINE_ERROR_CODES,
@@ -115,7 +115,7 @@ export function createExternalApiRouter(deps) {
     auditLogger,
   } = deps;
 
-  const router = express.Router();
+  const router = createAsyncRouter();
 
   // 라우터 레벨에서 관리자 권한 강제 (assetRouter 패턴)
   router.use(requireAuth);
@@ -163,6 +163,7 @@ export function createExternalApiRouter(deps) {
         config = engineConfig.loadEngineConfig({
           getData: deps.getData,
           persistData: deps.persistData,
+          dataDir: deps.dataDir,
         });
       } catch (loadErr) {
         if (
@@ -255,9 +256,9 @@ export function createExternalApiRouter(deps) {
       const saved = await engineConfig.saveEngineSettings(patch, actorUserId, {
         getData: deps.getData,
         persistData: deps.persistData,
+        dataDir: deps.dataDir,
       });
 
-      // 감사 로그
       if (typeof auditLogger === "function") {
         await auditLogger({
           action: "EXTERNAL_API_CONFIG_CHANGED",
@@ -267,7 +268,10 @@ export function createExternalApiRouter(deps) {
         });
       }
 
-      // 스케줄러 설정 동기화
+      if (typeof deps.reloadApiKey === "function") {
+        await deps.reloadApiKey();
+      }
+
       if (pollScheduler) {
         pollScheduler.updateConfig(saved);
       }
@@ -560,8 +564,8 @@ export function createExternalApiRouter(deps) {
           });
       }
 
-      const { v4: uuidv4 } = await import("crypto");
-      const jobId = `job_${Date.now()}_${uuidv4().slice(0, 8)}`;
+      const { randomUUID } = await import("crypto");
+      const jobId = `job_${Date.now()}_${randomUUID().slice(0, 8)}`;
 
       // 비동기로 실행 (catch에서 에러 처리)
       engineService

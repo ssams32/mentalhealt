@@ -3,6 +3,7 @@ import { VoiceCallItem, User, Referral, Team } from '../../types';
 import { STAFF_LIST } from '../../constants';
 import { apiClient } from '../../services/apiClient';
 import { getTeams } from '../../services/orgConfig';
+import { todayKST, toKSTDateString } from '../../utils/date';
 import {
     PhoneCall,
     Clock,
@@ -204,7 +205,7 @@ export const CallAutomationPage: React.FC<CallAutomationPageProps> = ({
         if (!selectedCall) return;
         try {
             await apiClient.linkVoiceCall(selectedCall.id, {
-                referralId: ref.referralId || ref.id,
+                referralId: ref.referralId,
                 refNo: ref.refNo,
                 clientId: ref.clientId,
                 clientName: ref.name
@@ -223,7 +224,7 @@ export const CallAutomationPage: React.FC<CallAutomationPageProps> = ({
         const initialData = {
             name: selectedCall.clientName || '',
             contact: selectedCall.callerPhoneNumber || '',
-            requestDate: selectedCall.receivedAt ? selectedCall.receivedAt.split('T')[0] : new Date().toISOString().split('T')[0],
+            requestDate: selectedCall.receivedAt ? (toKSTDateString(new Date(selectedCall.receivedAt)) || selectedCall.receivedAt.split('T')[0]) : todayKST(),
             referralPath: '본인',
             notes: selectedCall.notes ? [{
                 id: `note_call_${Date.now()}`,
@@ -283,7 +284,7 @@ export const CallAutomationPage: React.FC<CallAutomationPageProps> = ({
         return referrals.filter(r => 
             (r.name && r.name.toLowerCase().includes(q)) ||
             (r.refNo && r.refNo.toLowerCase().includes(q)) ||
-            (r.contact && r.contact.includes(q))
+            (r.phone && r.phone.includes(q))
         ).slice(0, 20);
     }, [referrals, referralSearchQuery]);
 
@@ -900,7 +901,7 @@ export const CallAutomationPage: React.FC<CallAutomationPageProps> = ({
                             ) : (
                                 filteredReferrals.map((ref) => (
                                     <div
-                                        key={ref.referralId || ref.id}
+                                        key={ref.referralId}
                                         onClick={() => handleLinkToReferral(ref)}
                                         className="p-3 hover:bg-purple-50/50 rounded-xl transition cursor-pointer flex items-center justify-between gap-3"
                                     >
@@ -916,7 +917,7 @@ export const CallAutomationPage: React.FC<CallAutomationPageProps> = ({
                                             </div>
                                             <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-2">
                                                 <span>접수일: {ref.requestDate}</span>
-                                                {ref.contact && <span>· 연락처: {ref.contact}</span>}
+                                                {ref.phone && <span>· 연락처: {ref.phone}</span>}
                                             </div>
                                         </div>
 

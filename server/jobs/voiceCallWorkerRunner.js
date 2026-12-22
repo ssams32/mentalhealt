@@ -120,15 +120,13 @@ export class VoiceCallWorkerRunner {
             return { handled: false, reason: 'STOPPING' };
         }
 
-        const now = options.now instanceof Date && !Number.isNaN(options.now.getTime())
-            ? options.now
-            : new Date();
+        const hasExplicitNow = options.now instanceof Date && !Number.isNaN(options.now.getTime());
+        const resolveNow = () => (hasExplicitNow ? options.now : new Date());
 
-        // 1. Atomically claim next executable job (pre-claim blocking executed internally)
         const claim = await this.repository.claimNextJob({
             workerId: this.workerId,
             jobTypes: this.jobTypes,
-            now,
+            now: resolveNow(),
             leaseDurationMs: this.leaseDurationMs,
             executionContext: this.executionContext
         });
@@ -139,15 +137,13 @@ export class VoiceCallWorkerRunner {
 
         const { job, leaseToken } = claim;
 
-        // 2. Transition to processing
         await this.repository.markProcessing({
             jobId: job.id,
             workerId: this.workerId,
             leaseToken,
-            now
+            now: resolveNow()
         });
 
-        // 3. Locate handler
         const handler = this.handlers.get(job.jobType);
         if (!handler) {
             await this.repository.failJob({
@@ -156,7 +152,7 @@ export class VoiceCallWorkerRunner {
                 leaseToken,
                 errorCode: JOB_ERROR_CODES.UNSUPPORTED_JOB_HANDLER,
                 errorMessage: `No handler registered for jobType: ${job.jobType}`,
-                now
+                now: resolveNow()
             });
             return {
                 handled: true,
@@ -192,17 +188,22 @@ export class VoiceCallWorkerRunner {
 
         let isTimedOut = false;
         let isExecutionFinished = false;
+        let handlerTimer = null;
 
         const timeoutPromise = new Promise((_, reject) => {
-            const timer = setTimeout(() => {
+            handlerTimer = setTimeout(() => {
                 if (isExecutionFinished) return;
                 isTimedOut = true;
                 abortController.abort(new VoiceCallJobError(JOB_ERROR_CODES.JOB_HANDLER_TIMEOUT, `Handler timed out after ${this.handlerTimeoutMs}ms`));
                 reject(new VoiceCallJobError(JOB_ERROR_CODES.JOB_HANDLER_TIMEOUT, `Handler timed out after ${this.handlerTimeoutMs}ms`));
             }, this.handlerTimeoutMs);
 
-            // Ensure timer cleanup
-            abortController.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+            abortController.signal.addEventListener('abort', () => {
+                if (handlerTimer) {
+                    clearTimeout(handlerTimer);
+                    handlerTimer = null;
+                }
+            }, { once: true });
         });
 
         // Handler Isolation: Provide only minimal immutable safe view of job.
@@ -238,13 +239,12 @@ export class VoiceCallWorkerRunner {
                 };
             }
 
-            // 5. Complete job
             await this.repository.completeJob({
                 jobId: job.id,
                 workerId: this.workerId,
                 leaseToken,
                 resultReference: result?.resultReference || null,
-                now
+                now: resolveNow()
             });
 
             return {
@@ -263,6 +263,8 @@ export class VoiceCallWorkerRunner {
             const errorCode = isTimeoutError ? JOB_ERROR_CODES.JOB_HANDLER_TIMEOUT : (err?.code || 'JOB_EXECUTION_EXCEPTION');
             const classification = classifyError(errorCode);
 
+            const outcomeNow = resolveNow();
+
             if (classification === ERROR_CLASSIFICATION.BLOCKED) {
                 await this.repository.blockJob({
                     jobId: job.id,
@@ -270,7 +272,7 @@ export class VoiceCallWorkerRunner {
                     leaseToken,
                     reasonCode: errorCode,
                     reasonMessage: err.message,
-                    now
+                    now: outcomeNow
                 });
                 return {
                     handled: true,
@@ -284,7 +286,7 @@ export class VoiceCallWorkerRunner {
                 const { nextAttemptAt } = computeRetryDelay({
                     attemptCount: job.attemptCount,
                     randomFn: this.randomFn,
-                    now
+                    now: outcomeNow
                 });
 
                 await this.repository.scheduleRetry({
@@ -294,7 +296,7 @@ export class VoiceCallWorkerRunner {
                     errorCode,
                     errorMessage: err.message,
                     nextAttemptAt,
-                    now
+                    now: outcomeNow
                 });
 
                 return {
@@ -306,14 +308,13 @@ export class VoiceCallWorkerRunner {
                 };
             }
 
-            // Non-retryable or max attempts exhausted
             await this.repository.failJob({
                 jobId: job.id,
                 workerId: this.workerId,
                 leaseToken,
                 errorCode: errorCode,
                 errorMessage: err.message,
-                now
+                now: outcomeNow
             });
 
             return {
@@ -323,6 +324,10 @@ export class VoiceCallWorkerRunner {
                 errorCode
             };
         } finally {
+            if (handlerTimer) {
+                clearTimeout(handlerTimer);
+                handlerTimer = null;
+            }
             this.activeExecution = null;
             this.activeAbortController = null;
         }

@@ -92,8 +92,11 @@ function createAuditHarness(label) {
 
     const memoryCache = new Map();
 
+    const resolveStorePath = (filename) =>
+        path.join(harnessDir, filename.endsWith('.json') ? filename : `${filename}.json`);
+
     const getData = (filename, defaultValue) => {
-        const filePath = path.join(harnessDir, filename);
+        const filePath = resolveStorePath(filename);
         if (memoryCache.has(filename)) {
             return JSON.parse(JSON.stringify(memoryCache.get(filename)));
         }
@@ -111,7 +114,7 @@ function createAuditHarness(label) {
     };
 
     const persistData = async (filename, data) => {
-        const filePath = path.join(harnessDir, filename);
+        const filePath = resolveStorePath(filename);
         const serialized = JSON.stringify(data, null, 2);
         fs.writeFileSync(filePath, serialized, 'utf8');
         memoryCache.set(filename, JSON.parse(serialized));
@@ -800,7 +803,7 @@ async function main() {
 
         // Corrupt disk file with malformed JSON
         const corruptContent = "<<<MALFORMED_JSON_CORRUPTION>>>";
-        fs.writeFileSync(path.join(hCorrupt.dir, AUDIT_STORAGE_FILE), corruptContent, 'utf8');
+        fs.writeFileSync(path.join(hCorrupt.dir, `${AUDIT_STORAGE_FILE}.json`), corruptContent, 'utf8');
         hCorrupt.memoryCache.delete(AUDIT_STORAGE_FILE);
 
         let threw = false;
@@ -820,7 +823,7 @@ async function main() {
         assert.strictEqual(threw, true);
 
         // Verify disk file was NOT overwritten with []
-        const onDisk = fs.readFileSync(path.join(hCorrupt.dir, AUDIT_STORAGE_FILE), 'utf8');
+        const onDisk = fs.readFileSync(path.join(hCorrupt.dir, `${AUDIT_STORAGE_FILE}.json`), 'utf8');
         assert.strictEqual(onDisk, corruptContent);
 
         // resetCorruptionState fails while file remains corrupted
@@ -1255,7 +1258,7 @@ async function main() {
 
     await runTest('previewAuditHeadRepair is read-only and executeAuditHeadRepair requires admin + repair capability + reasonCode', async () => {
         // 1. Artificially remove AuditHead.json to create repair preview scenario
-        const headPath = path.join(hHeadRepair.dir, AUDIT_HEAD_STORAGE_FILE);
+        const headPath = path.join(hHeadRepair.dir, `${AUDIT_HEAD_STORAGE_FILE}.json`);
         if (fs.existsSync(headPath)) fs.unlinkSync(headPath);
         hHeadRepair.memoryCache.delete(AUDIT_HEAD_STORAGE_FILE);
 
@@ -1341,7 +1344,7 @@ async function main() {
 
     await runTest('Tampered or corrupted hash chain cannot be repaired', async () => {
         // Tamper with entries file directly
-        const entriesPath = path.join(hHeadRepair.dir, AUDIT_STORAGE_FILE);
+        const entriesPath = path.join(hHeadRepair.dir, `${AUDIT_STORAGE_FILE}.json`);
         const entries = JSON.parse(fs.readFileSync(entriesPath, 'utf8'));
         entries[0].entryHash = 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
         fs.writeFileSync(entriesPath, JSON.stringify(entries), 'utf8');

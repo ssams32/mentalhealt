@@ -1,15 +1,30 @@
+import { CodeIcon, FileSpreadsheetIcon, FolderOpenIcon, HardDriveIcon } from 'lucide-react';
 import React, { useEffect, useState } from "react";
-import { Referral, SuicideAttempterReferral, Page } from "../../types";
+import { Referral, SuicideAttempterReferral, Page, User } from "../../types";
 import PageContainer from "../layout/PageContainer";
 import StatCard from "../common/StatCard";
 import { REFERRAL_EXCEL_HEADERS, SA_EXCEL_HEADERS } from "../../constants";
+import { getAnonymizeDestroyedSuicide } from "../../services/orgConfig";
+import { maskDestroyedSuicideRecordForExport } from "../../shared/suicideAccess";
+import { sanitizeExcelRows, sanitizeWorksheetStrings, latestNoteContent } from "../../utils/excelSanitize";
+import { toKSTDateString } from "../../utils/date";
+import { apiClient } from "../../services/apiClient";
+import {
+  isSummaryReferral,
+  isSummarySuicideReferral,
+  normalizeFullReferral,
+  normalizeFullSuicideReferral,
+} from "../../utils/clientIdentity";
 
-declare var XLSX: any;
+import * as XLSX from 'xlsx';
 
 interface DataManagementPageProps {
   referrals: Referral[];
   suicideAttempterReferrals: SuicideAttempterReferral[];
   activePage: Page;
+  currentUser?: User | null;
+  onEnsureFullReferrals?: () => Promise<Referral[]>;
+  onEnsureFullSuicideAttempters?: () => Promise<SuicideAttempterReferral[]>;
 }
 
 interface BackupTargetInfo {
@@ -45,11 +60,32 @@ interface BackupRunStatusInfo {
   error: string | null;
 }
 
+export function buildJsonExportPayload({
+  isSA,
+  referrals,
+  suicideAttempterReferrals,
+  anonymizeDestroyed,
+}: {
+  isSA: boolean;
+  referrals: Referral[];
+  suicideAttempterReferrals: SuicideAttempterReferral[];
+  anonymizeDestroyed: boolean;
+}): Referral[] | SuicideAttempterReferral[] {
+  if (!isSA) return referrals;
+  return suicideAttempterReferrals.map((row) =>
+    maskDestroyedSuicideRecordForExport(row, anonymizeDestroyed),
+  );
+}
+
 const DataManagementPage: React.FC<DataManagementPageProps> = ({
   referrals,
   suicideAttempterReferrals,
   activePage,
+  currentUser,
+  onEnsureFullReferrals,
+  onEnsureFullSuicideAttempters,
 }) => {
+  const isAdmin = currentUser?.role === "admin";
   // 저장 경로 정보는 서버(/api/health/storage) 응답값을 그대로 표시한다. 경로를 프론트에 하드코딩하지 않는다.
   const [storagePaths, setStoragePaths] = useState<{
     dataDir: string;
@@ -285,8 +321,36 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadExcel = (isSA: boolean) => {
-    const dataToExport = isSA ? suicideAttempterReferrals : referrals;
+  const resolveFullReferralsForExport = async (): Promise<Referral[]> => {
+    if (!referrals.some(isSummaryReferral)) {
+      return referrals;
+    }
+    if (onEnsureFullReferrals) {
+      return onEnsureFullReferrals();
+    }
+    return (await apiClient.getReferrals()).map(normalizeFullReferral);
+  };
+
+  const resolveFullSuicideAttemptersForExport = async (): Promise<SuicideAttempterReferral[]> => {
+    if (!suicideAttempterReferrals.some(isSummarySuicideReferral)) {
+      return suicideAttempterReferrals;
+    }
+    if (onEnsureFullSuicideAttempters) {
+      return onEnsureFullSuicideAttempters();
+    }
+    return (await apiClient.getSuicideAttempters()).map(normalizeFullSuicideReferral);
+  };
+
+  const handleDownloadExcel = async (isSA: boolean) => {
+    if (!isAdmin) return;
+    const anonymizeDestroyed = getAnonymizeDestroyedSuicide();
+    const resolvedReferrals = isSA ? referrals : await resolveFullReferralsForExport();
+    const resolvedSuicideAttempters = isSA ? await resolveFullSuicideAttemptersForExport() : suicideAttempterReferrals;
+    const dataToExport = isSA
+      ? resolvedSuicideAttempters.map((row) =>
+          maskDestroyedSuicideRecordForExport(row, anonymizeDestroyed)
+        )
+      : resolvedReferrals;
     const fileName = isSA ? "자살시도자_의뢰대장.xlsx" : "일반_의뢰대장.xlsx";
     const headers = isSA ? SA_EXCEL_HEADERS : REFERRAL_EXCEL_HEADERS;
 
@@ -297,38 +361,47 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
         let value = (row as any)[key];
 
         if (isSA) {
+          const saRow = row as SuicideAttempterReferral;
           if (key === "notes") {
-            const saRow = row as SuicideAttempterReferral;
-            value =
-              saRow.notes && saRow.notes.length > 0
-                ? saRow.notes[0].content
-                : "";
+            value = Array.isArray(saRow.notes) && saRow.notes.length > 0
+              ? latestNoteContent(saRow.notes)
+              : (saRow.latestNote || "");
           } else if (key === "attachments") {
-            const saRow = row as SuicideAttempterReferral;
-            value = Array.isArray(saRow.attachments)
+            value = Array.isArray(saRow.attachments) && saRow.attachments.length > 0
               ? saRow.attachments.length
-              : 0;
+              : (saRow.attachmentCount ?? 0);
+          } else if (key === "disposalProofMethods") {
+            value = Array.isArray(saRow.disposalProofMethods)
+              ? saRow.disposalProofMethods.join(", ")
+              : "";
           }
         } else {
+          const rRow = row as Referral;
           if (key === "attachments") {
-            const rRow = row as Referral;
             value = Array.isArray(rRow.attachments)
               ? rRow.attachments.length
               : 0;
+          } else if (key === "notes") {
+            value = Array.isArray(rRow.notes) && rRow.notes.length > 0
+              ? latestNoteContent(rRow.notes)
+              : (rRow.latestNote || "");
+          } else if (key === "officialDoc") {
+            value = rRow.officialDoc?.name || "";
           }
         }
 
         if (typeof value === "boolean") {
           value = value ? "Y" : "N";
         } else if (value instanceof Date) {
-          value = value.toISOString().split("T")[0];
+          value = toKSTDateString(value);
         }
         newRow[header] = value === undefined || value === null ? "" : value;
       });
       return newRow;
     });
 
-    const worksheet = XLSX.utils.json_to_sheet(processedData);
+    const worksheet = XLSX.utils.json_to_sheet(sanitizeExcelRows(processedData));
+    sanitizeWorksheetStrings(worksheet as any);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Data");
     const excelBuffer = XLSX.write(workbook, {
@@ -339,16 +412,61 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
       type: "application/vnd.openxmlformats-officedocument.spreadsheet.sheet;charset=UTF-8",
     });
     downloadFile(data, fileName);
+    try {
+      await apiClient.logActivity(
+        "데이터 관리",
+        isSA ? "자살시도자 전체 엑셀 다운로드" : "일반의뢰 전체 엑셀 다운로드",
+        `${fileName} (${dataToExport.length}건)`
+      );
+    } catch (err) {
+      console.warn("감사 로그 전송 실패:", err);
+    }
   };
 
-  const handleDownloadJson = (isSA: boolean) => {
-    const dataToExport = isSA ? suicideAttempterReferrals : referrals;
+  const handleDownloadJson = async (isSA: boolean) => {
+    if (!isAdmin) return;
+    const anonymizeDestroyed = getAnonymizeDestroyedSuicide();
+    const resolvedReferrals = isSA ? referrals : await resolveFullReferralsForExport();
+    const resolvedSuicideAttempters = isSA ? await resolveFullSuicideAttemptersForExport() : suicideAttempterReferrals;
+    const dataToExport = buildJsonExportPayload({
+      isSA,
+      referrals: resolvedReferrals,
+      suicideAttempterReferrals: resolvedSuicideAttempters,
+      anonymizeDestroyed,
+    });
     const fileName = isSA ? "suicide_attempters.json" : "referrals.json";
     const data = new Blob([JSON.stringify(dataToExport, null, 2)], {
       type: "application/json",
     });
     downloadFile(data, fileName);
+    try {
+      await apiClient.logActivity(
+        "데이터 관리",
+        isSA ? "자살시도자 전체 JSON 백업" : "일반의뢰 전체 JSON 백업",
+        `${fileName} (${dataToExport.length}건)`
+      );
+    } catch (err) {
+      console.warn("감사 로그 전송 실패:", err);
+    }
   };
+
+  if (!isAdmin) {
+    return (
+      <PageContainer
+        title="데이터 관리"
+        subtitle="시스템 데이터 백업 및 엑셀 다운로드"
+      >
+        <div className="bg-white p-12 rounded-[24px] shadow-sm border border-slate-100 text-center">
+          <h3 className="text-lg font-extrabold text-slate-900 mb-2">
+            관리자 전용 화면입니다
+          </h3>
+          <p className="text-slate-500 text-sm">
+            전체 의뢰·자살시도자 일괄 데이터 반출 및 백업 관리는 관리자 계정만 수행할 수 있습니다.
+          </p>
+        </div>
+      </PageContainer>
+    );
+  }
 
   return (
     <PageContainer
@@ -359,7 +477,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
         <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100 flex flex-col justify-between h-64">
           <div>
             <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-2xl flex items-center justify-center text-2xl mb-4">
-              <i className="fas fa-file-excel"></i>
+              <FileSpreadsheetIcon className="inline-block w-[1em] h-[1em]" />
             </div>
             <h3 className="text-xl font-extrabold text-slate-900 mb-2">
               일반의뢰 엑셀
@@ -378,7 +496,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
         <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100 flex flex-col justify-between h-64">
           <div>
             <div className="w-12 h-12 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center text-2xl mb-4">
-              <i className="fas fa-file-excel"></i>
+              <FileSpreadsheetIcon className="inline-block w-[1em] h-[1em]" />
             </div>
             <h3 className="text-xl font-extrabold text-slate-900 mb-2">
               자살시도자 엑셀
@@ -397,7 +515,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
         <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100 flex flex-col justify-between h-64">
           <div>
             <div className="w-12 h-12 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center text-2xl mb-4">
-              <i className="fas fa-code"></i>
+              <CodeIcon className="inline-block w-[1em] h-[1em]" />
             </div>
             <h3 className="text-xl font-extrabold text-slate-900 mb-2">
               일반의뢰 JSON 백업
@@ -416,7 +534,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
         <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100 flex flex-col justify-between h-64">
           <div>
             <div className="w-12 h-12 bg-indigo-100 text-indigo-600 rounded-2xl flex items-center justify-center text-2xl mb-4">
-              <i className="fas fa-code"></i>
+              <CodeIcon className="inline-block w-[1em] h-[1em]" />
             </div>
             <h3 className="text-xl font-extrabold text-slate-900 mb-2">
               자살시도자 JSON 백업
@@ -436,7 +554,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
       <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100">
         <div className="flex items-center gap-3 mb-6">
           <div className="w-12 h-12 bg-slate-100 text-slate-600 rounded-2xl flex items-center justify-center text-2xl">
-            <i className="fas fa-folder-open"></i>
+            <FolderOpenIcon className="inline-block w-[1em] h-[1em]" />
           </div>
           <div>
             <h3 className="text-lg font-extrabold text-slate-900">
@@ -486,7 +604,7 @@ const DataManagementPage: React.FC<DataManagementPageProps> = ({
         <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100">
           <div className="flex items-center gap-3 mb-6">
             <div className="w-12 h-12 bg-violet-100 text-violet-600 rounded-2xl flex items-center justify-center text-2xl">
-              <i className="fas fa-hard-drive"></i>
+              <HardDriveIcon className="inline-block w-[1em] h-[1em]" />
             </div>
             <div>
               <h3 className="text-lg font-extrabold text-slate-900">

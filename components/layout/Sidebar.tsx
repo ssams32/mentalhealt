@@ -1,8 +1,10 @@
 
 import React from 'react';
 import { User, Page } from '../../types';
-import { PAGES_CONFIG } from '../../constants';
-import { getOrgShortName } from '../../services/orgConfig';
+import { PAGES_CONFIG, VOICE_CALLS_VISIBLE } from '../../constants';
+import * as orgConfig from '../../services/orgConfig';
+import { canViewSuicideOverview, normalizeSuicideAccessScope } from '../../shared/suicideAccess';
+import { APP_VERSION } from '../../utils/releaseNotes';
 import {
     Users,
     HeartPulse,
@@ -11,33 +13,20 @@ import {
     PieChart,
     UserCog,
     LogOut,
-    Bot,
     Calculator,
     FileText,
-    Calendar,
     Monitor,
     Map,
-    Rocket,
     Clock,
     Home, // [New] Icon for Home
     PhoneCall, // [New] Icon for Voice Calls
     ClipboardList, // [Track B] Icon for Survey Management
     GitBranch, // Genogram icon
     PenLine, // MSE 보조도구 icon
-    Webhook // [New] Icon for External API Engine
 } from 'lucide-react';
 
 import { NotificationBell } from '../notifications/NotificationBell';
-
-// 서버 판정(hasOnlineSurveyAccess)과 동일한 규칙: 명시적 true 표현만 권한 있음으로 인정
-const isPermissionFlagGranted = (value: any): boolean => {
-    if (value === true || value === 1) return true;
-    if (typeof value === 'string') {
-        const normalized = value.trim().toLowerCase();
-        return normalized === 'true' || normalized === '1';
-    }
-    return false;
-};
+import { hasOnlineSurveyPermissionFlag, hasActiveVoiceAiAccess } from '../../utils/permissionFlags';
 
 interface SidebarProps {
     currentUser: User;
@@ -45,7 +34,6 @@ interface SidebarProps {
     setActivePage: (page: Page) => void;
     onNavigateToReferral?: (referralId: string) => void;
     onLogout: () => void;
-    onToggleAgent: () => void;
     sessionTime?: number;
     pendingCount?: number;
     voicePendingCount?: number;
@@ -58,22 +46,20 @@ const PAGE_ICONS: Record<Page, React.ElementType> = {
     suicideAttempters: HeartPulse,
     caseAnalysis: FileSearch,
     data: Database,
-    externalApi: Webhook,
     reports: PieChart,
     accounts: UserCog,
     aiNotepad: FileText,
     budget: Calculator,
-    calendar: Calendar,
     assets: Map,
-    antiGravity: Rocket,
     voiceCalls: PhoneCall,
     surveyManagement: ClipboardList,
     genogram: GitBranch,
     mseAssistant: PenLine,
-    //  officialDocuments: FileText,
 };
 
-const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePage, onNavigateToReferral, onLogout, onToggleAgent, sessionTime, pendingCount, voicePendingCount, surveyPendingCount = 0 }) => {
+const AdminIcon = PAGE_ICONS.accounts;
+
+const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePage, onNavigateToReferral, onLogout, sessionTime, pendingCount, voicePendingCount, surveyPendingCount = 0 }) => {
     const isCollapsed = false; // 항상 확장된 상태 유지
 
     // Helper to format time
@@ -94,12 +80,12 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
                         <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-3">
                                 <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center shadow-lg text-white font-black text-lg shrink-0">
-                                    {(getOrgShortName() || 'IC').slice(0, 2)}
+                                    {(orgConfig.getOrgShortName().trim() || '센터').slice(0, 2)}
                                 </div>
                                 {!isCollapsed && (
                                     <div className="animate-entrance">
                                         <h2 className="text-lg font-black text-slate-900 tracking-tight leading-none">
-                                            {getOrgShortName()}<br />
+                                            {orgConfig.getOrgShortName().trim() ? <>{orgConfig.getOrgShortName().trim()}<br /></> : null}
                                             <span className="text-[var(--brand-primary)]">의뢰관리</span>
                                         </h2>
                                     </div>
@@ -113,27 +99,25 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
 
                     {/* Navigation */}
                     <nav className="flex-1 px-3 space-y-1 overflow-y-auto custom-scrollbar">
-                        {(['home', 'referrals', 'suicideAttempters', 'caseAnalysis', 'voiceCalls', 'surveyManagement', 'data', 'externalApi', 'reports', 'budget', 'assets', 'accounts'] as Page[]).filter(p => {
-                            if (p === 'accounts') return true;
-                            if (p === 'caseAnalysis') return true; // 모든 실무 직원이 사례분석시스템 메뉴 접근 가능
+                        {(['home', 'referrals', 'suicideAttempters', 'caseAnalysis', 'voiceCalls', 'surveyManagement', 'data', 'reports', 'budget', 'assets', 'accounts'] as Page[]).filter(p => {
+                            if (p === 'accounts') return currentUser.role !== 'admin';
+                            if (p === 'suicideAttempters') {
+                                const scope = normalizeSuicideAccessScope(
+                                    typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig()?.suicideAccessScope : undefined,
+                                );
+                                return canViewSuicideOverview(currentUser, scope);
+                            }
+                            if (p === 'caseAnalysis') return true;
                             if (p === 'voiceCalls') {
-                                // 음성 녹음 분석(AI): 관리자 또는 VOICE_RECORDING_AI_ACCESS 명시적 권한 사용자에게만 노출
-                                if (!currentUser || currentUser.status !== 'active') return false;
-                                const isAdmin = currentUser.role === 'admin';
-                                const hasPermission = Array.isArray(currentUser.permissions)
-                                    ? currentUser.permissions.includes('VOICE_RECORDING_AI_ACCESS') || currentUser.permissions.includes('voiceCalls')
-                                    : Boolean((currentUser.permissions as any)?.VOICE_RECORDING_AI_ACCESS || (currentUser.permissions as any)?.voiceCalls);
-                                return isAdmin || hasPermission;
+                                if (!VOICE_CALLS_VISIBLE) return false;
+                                return hasActiveVoiceAiAccess(currentUser);
                             }
                             if (p === 'surveyManagement') {
-                                // 온라인 설문: 관리자 또는 ONLINE_SURVEY_ACCESS 명시적 권한 활성 사용자에게만 노출
                                 if (!currentUser || currentUser.status !== 'active') return false;
                                 if (currentUser.role === 'admin') return true;
-                                return Array.isArray(currentUser.permissions)
-                                    ? currentUser.permissions.includes('ONLINE_SURVEY_ACCESS')
-                                    : isPermissionFlagGranted((currentUser.permissions as any)?.ONLINE_SURVEY_ACCESS);
+                                return hasOnlineSurveyPermissionFlag(currentUser.permissions);
                             }
-                            if (p === 'data' || p === 'externalApi') return currentUser.role === 'admin';
+                            if (p === 'data') return currentUser.role === 'admin';
                             return true;
                         }).map((page) => {
                             const config = PAGES_CONFIG[page];
@@ -155,7 +139,7 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
                                         <span className="ml-3 text-sm truncate">{pageTitle}</span>
                                     )}
 
-                                    {page === 'home' && pendingCount && pendingCount > 0 && (
+                                    {page === 'home' && pendingCount !== undefined && pendingCount > 0 && (
                                         <span className={`absolute ${isCollapsed ? 'top-1 right-1' : 'top-3 right-3'} w-5 h-5 bg-rose-500 text-white text-[10px] font-black rounded-full flex items-center justify-center shadow-md animate-pulse`}>
                                             {pendingCount > 9 ? '9+' : pendingCount}
                                         </span>
@@ -202,6 +186,25 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
                         </div>
                     </nav>
 
+                    {currentUser.role === 'admin' && (
+                        <div className="px-4 pt-3">
+                            <button
+                                onClick={() => setActivePage('accounts')}
+                                title={isCollapsed ? '관리자 페이지' : ''}
+                                className={`w-full flex items-center ${isCollapsed ? 'justify-center py-3' : 'justify-start px-4 py-3.5'} rounded-xl transition-all duration-200 font-bold shadow-sm text-white
+                                ${activePage === 'accounts' ? 'bg-slate-900' : 'bg-slate-800 hover:bg-slate-900'}`}
+                            >
+                                <AdminIcon size={22} className="shrink-0" />
+                                {!isCollapsed && (
+                                    <span className="ml-3 flex flex-col items-start leading-tight">
+                                        <span className="text-[15px]">관리자 페이지</span>
+                                        <span className="text-[11px] font-medium text-slate-300">계정 관리 · 홈페이지 API · 기관 설정</span>
+                                    </span>
+                                )}
+                            </button>
+                        </div>
+                    )}
+
                     {/* Footer / User Profile */}
                     <div className="p-4 mt-auto">
                         <div className={`rounded-2xl bg-slate-50 border border-slate-100 p-3 ${isCollapsed ? 'flex flex-col items-center gap-2' : ''}`}>
@@ -236,7 +239,7 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
                         </div>
                         {!isCollapsed && (
                             <div className="text-center mt-2">
-                                <span className="text-[10px] text-slate-300 font-mono">v3.1.0 Pro</span>
+                                <span className="text-[10px] text-slate-300 font-mono">v{APP_VERSION} Pro</span>
                             </div>
                         )}
                     </div>
@@ -246,13 +249,21 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
             {/* Mobile Bottom Navigation (Glassmorphism) */}
             <div className="md:hidden fixed bottom-4 left-4 right-4 bg-white/90 backdrop-blur-lg border border-white/50 shadow-2xl rounded-2xl z-50 px-2 py-1">
                 <nav className="flex items-center justify-around h-16">
-                    {(['home', 'referrals', 'suicideAttempters', 'reports', 'budget'] as Page[]).map((page) => {
+                    {(['home', 'referrals', 'suicideAttempters', 'reports', 'budget', 'assets'] as Page[]).filter(page => {
+                        if (page === 'suicideAttempters') {
+                            const scope = normalizeSuicideAccessScope(
+                                typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig()?.suicideAccessScope : undefined,
+                            );
+                            return canViewSuicideOverview(currentUser, scope);
+                        }
+                        return true;
+                    }).map((page) => {
                         const config = PAGES_CONFIG[page];
                         const isActive = activePage === page;
                         const IconComponent = PAGE_ICONS[page];
 
                         return (
-                            <button key={page} onClick={() => setActivePage(page)}
+                            <button key={page} onClick={() => setActivePage(page)} aria-label={config?.title || page}
                                 className={`flex flex-col items-center justify-center w-12 h-12 rounded-xl transition-all duration-200
                                 ${isActive ? 'text-[var(--brand-primary)] bg-[var(--brand-light)]' : 'text-slate-400'}`}>
                                 <IconComponent size={20} className={isActive ? 'animate-bounce-subtle' : ''} />

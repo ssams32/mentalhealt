@@ -12,9 +12,12 @@ NAS_READY
 # Environment and secrets
 .env*
 .env
+!.env.production
 
 # Data and backups (Handled by volumes)
 app/data
+data
+private-audio
 attachments
 upload
 archive

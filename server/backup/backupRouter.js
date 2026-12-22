@@ -7,13 +7,13 @@
  *   POST /api/backup/run      — 수동 실행 시작 (즉시 반환, 상태는 폴링)
  *   GET  /api/backup/status   — 실행 상태
  */
-import express from 'express';
+import { createAsyncRouter } from '../http/asyncRouter.js';
 
 export function createBackupRouter({ backupService, requireAdmin }) {
     if (!backupService) throw new Error('[BACKUP] createBackupRouter requires backupService');
     if (typeof requireAdmin !== 'function') throw new Error('[BACKUP] createBackupRouter requires requireAdmin middleware');
 
-    const router = express.Router();
+    const router = createAsyncRouter();
 
     router.get('/targets', requireAdmin, (req, res) => {
         try {

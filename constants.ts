@@ -1,16 +1,17 @@
 
-import { User, Referral, SuicideAttempterReferral, PageConfig, Team, Staff } from './types';
+import { User, Referral, SuicideAttempterReferral, PageConfig, Team, Staff, SuicideCategory, SuicideRiskLevel, SuicideLinkagePath } from './types';
+import { REFERRAL_PATH_OPTIONS } from './shared/referralDomain';
+import { SUICIDE_DISPOSAL_PROOF_OPTIONS } from './shared/suicideAccess';
 
-export const initialUsers: User[] = [
-    { id: 'admin', username: 'admin', password: '1234', name: '시스템관리자', role: 'admin', createdDate: '2025-01-01', lastLogin: '2025-11-15 14:30:00', status: 'active', team: '증진팀' },
-    { id: 'manager1', username: 'manager1', password: 'manager123', name: '김관리자', role: 'manager', createdDate: '2025-01-15', lastLogin: '2025-11-14 16:20:00', status: 'active', team: '회복팀' },
-    { id: 'user1', username: 'user1', password: 'user123', name: '박상담사', role: 'user', createdDate: '2025-02-01', lastLogin: '2025-11-13 09:15:00', status: 'active', team: '증진팀' },
-    { id: 'user_jin', username: 'user_jin', password: 'user123', name: '김화자-증진팀', role: 'user', createdDate: '2025-03-01', lastLogin: '2025-11-16 10:00:00', status: 'active', team: '증진팀' }
-];
+export { REFERRAL_PATH_OPTIONS, SUICIDE_DISPOSAL_PROOF_OPTIONS };
+
+export const initialUsers: User[] = [];
+
+export const VOICE_CALLS_VISIBLE = false;
 
 // 담당자 선택 드롭다운에 사용될 직원 목록
 export const STAFF_LIST: Staff[] = [
-    { name: '김화자', team: '증진팀' },
+    { name: '이상담사', team: '증진팀' },
     { name: '박상담사', team: '증진팀' },
     { name: '김관리자', team: '회복팀' },
     { name: '최상담사', team: '아동청소년' },
@@ -20,7 +21,6 @@ export const STAFF_LIST: Staff[] = [
 ];
 
 
-export const ICHEON_REGIONS = ["장호원읍", "부발읍", "신둔면", "백사면", "호법면", "마장면", "대월면", "모가면", "설성면", "율면", "창전동", "증포동", "중리동", "관고동", "기타"];
 export const DIAGNOSIS_OPTIONS = ['우울증', '조현병', '조울증', '물질중독', '불안장애', '아동기정신질환 및 정신건강문제', '행위중독', '치매', '구분하기 어려움', '기타질환'];
 export const CRI_LEVELS: Record<'a' | 'b' | 'c' | 'd' | 'e', string> = { a: 'A등급(위기)', b: 'B등급(고위험)', c: 'C등급(중위험)', d: 'D등급(저위험)', e: 'E등급(관찰)' };
 export const GENDER_OPTIONS: ('남성' | '여성' | '기타')[] = ['남성', '여성', '기타'];
@@ -30,25 +30,23 @@ export const REGISTRATION_STATUS_OPTIONS = ['등록', '미등록', '확인중', 
 export const INTERVENTION_STATUS_OPTIONS = ['일반상담(미등록)', '자살위기지원서비스(등록_미등록)', '퇴록(등록)', '연계(등록)'];
 export const ACTION_RESULT_OPTIONS = ['기타조치', '등록관리(기등록 포함)', '서비스연계', '정보제공', '종결', '지속상담', '처리중', '치료연계'];
 export const INFO_TARGET_OPTIONS = ['자살시도자', '자살시도자 가족', '자살유족'];
-
-export const REFERRAL_PATH_OPTIONS = [
-    '가족', '경찰서', '소방', '의료기관', '기타', '본인', '읍면동 행정복지센터', '의뢰기관',
-    '이천시청', '정신보건기관', '보건소', '지역사회복지관', '지인', '게이트키퍼'
-];
+export const SUICIDE_CATEGORY_OPTIONS: SuicideCategory[] = ['해당없음', '시도자', '유족', '고위험군'];
+export const SUICIDE_RISK_LEVEL_OPTIONS: SuicideRiskLevel[] = ['미평가', '고', '중', '저'];
+export const SUICIDE_LINKAGE_PATH_OPTIONS: SuicideLinkagePath[] = ['미지정', '경찰', '소방', '병원 퇴원', '기타'];
 
 export const AGE_BRACKETS = ['10대', '20대', '30대', '40대', '50대', '60대', '70대', '80대 이상', '미상'];
 export const MONTH_LABELS = ['1월', '2월', '3월', '4월', '5월', '6월', '7월', '8월', '9월', '10월', '11월', '12월'];
 
-export const INTERVENTION_GUIDE_TEXT = `자살시도력 : (+) 1st 2022년 1월 Wrist cutting, 2nd 2022년 2월 농약음독 , 3rd 2022 7월 투신하려다 경찰신고
-정신과 약물복용 및  치료여부: 2022년 1월 수원아주다남병원 응급입원 후 퇴원, 2022년 원주기독병원 위세척 후 귀가. 입원에 거부적이며 2월까지정신과 약물 복용했으나 2022년 6월 임의 중단
-음주여부 : 매일 소주 2병씩 /  식사 및 수면 : 2~3시간 잤다가 깨어남.  
-진단명 : 양극성 정동장애
-약물 : (아침) 아리피졸정 2mg, 명인벤즈트로핀메실레이트정 1mg, 데파킨크로노정 300mg, 리보트릴정, 스리반정 0.5mg
-(저녁) 데타킨크로노정 300mg, 팔리스펜서방정3mg, 리보트릴정, 스리반정 0.5mg 
-외래병원 : 하은정신의학과의원
-보호요인 : 거북이  /  지지체계 : 초등학교 동창생
-주호소 및 개입내용 : 1인 가구이며 고등학교 졸업 후 이천으로 왔으나 뚜렷한 직장없이 집에서 은둔. 최근 2개월간 무분별한 지출과 폭음 증가. 정신과적 문제가 있으나 약물을 임의 중단하여 하은정신의학과의원에 연계하였으며 주 1회 외래동행하여 상담 및 약물 처방 중, 경제적 문제로 이천시청에서 경기도형 긴급생계비 지원, 신체치료(어깨 탈골)을 위해 이천의료원 공공사업과 자원 연계
-현상황 : 등록을 위해 초기 상담 중`;
+export const INTERVENTION_GUIDE_TEXT = `[작성 예시 - 가짜 합성 데이터]
+자살시도력 : (+) 1차 20XX년 X월 자해 시도(예시), 2차 20XX년 X월 약물 과량복용 시도(예시)
+정신과 약물복용 및 치료여부 : 20XX년 X월 OO병원 응급실 내원 후 퇴원, 외래 치료 권유받았으나 치료 중단 이력 있음(예시)
+음주여부 : 주 X회 음주 / 식사 및 수면 : 수면 불규칙(예시)
+진단명 : 예시 진단명 (우울 에피소드 등)
+약물 : (아침) 예시약물 A 0mg, 예시약물 B 0mg / (저녁) 예시약물 C 0mg
+외래병원 : OO정신건강의학과의원
+보호요인 : 반려동물 돌봄 의지 / 지지체계 : 지인 1인
+주호소 및 개입내용 : 1인 가구로 구직 및 경제적 어려움 호소. 약물 임의 중단 후 증상 악화되어 OO정신건강의학과의원 외래 동행 연계, OO시청 긴급복지 및 OO의료원 신체치료 자원 연계 진행(예시)
+현상황 : 등록을 위해 초기 상담 진행 중`;
 
 export const initialReferrals: Referral[] = [];
 
@@ -60,7 +58,6 @@ export const PAGES_CONFIG: Record<string, PageConfig> = {
     suicideAttempters: { title: '자살시도자', icon: 'fa-solid fa-heart-pulse', color: 'text-rose-500', bg: 'bg-rose-50', activeBg: 'bg-rose-100', activeText: 'text-rose-700' },
     caseAnalysis: { title: '사례 분석 시스템', icon: 'fa-solid fa-magnifying-glass-chart', color: 'text-purple-600', bg: 'bg-purple-50', activeBg: 'bg-purple-100', activeText: 'text-purple-700' },
     data: { title: '데이터 관리', icon: 'fa-solid fa-database', color: 'text-emerald-600', bg: 'bg-emerald-50', activeBg: 'bg-emerald-100', activeText: 'text-emerald-700' },
-    externalApi: { title: '홈페이지 API 연동', icon: 'fa-solid fa-plug', color: 'text-sky-600', bg: 'bg-sky-50', activeBg: 'bg-sky-100', activeText: 'text-sky-700' },
     reports: { title: '통계/보고서', icon: 'fa-solid fa-chart-pie', color: 'text-amber-500', bg: 'bg-amber-50', activeBg: 'bg-amber-100', activeText: 'text-amber-700' },
     voiceCalls: { title: '음성 전화 관리', icon: 'fa-solid fa-phone-volume', color: 'text-violet-600', bg: 'bg-violet-50', activeBg: 'bg-violet-100', activeText: 'text-violet-700' },
     surveyManagement: { title: '온라인 설문관리', icon: 'fa-solid fa-clipboard-list', color: 'text-teal-600', bg: 'bg-teal-50', activeBg: 'bg-teal-100', activeText: 'text-teal-700' },
@@ -70,12 +67,6 @@ export const PAGES_CONFIG: Record<string, PageConfig> = {
         color: 'text-cyan-600',
         activeBg: 'bg-cyan-50',
         activeText: 'text-cyan-700'
-    },
-    calendar: {
-        title: '일정 관리',
-        color: 'text-indigo-600',
-        activeBg: 'bg-indigo-50',
-        activeText: 'text-indigo-700'
     },
     accounts: {
         title: '계정 관리',
@@ -90,14 +81,6 @@ export const PAGES_CONFIG: Record<string, PageConfig> = {
         bg: 'bg-orange-50',
         activeBg: 'bg-orange-100',
         activeText: 'text-orange-700'
-    },
-    antiGravity: {
-        title: '안티그래비티',
-        icon: 'fa-solid fa-rocket',
-        color: 'text-indigo-600',
-        bg: 'bg-indigo-50',
-        activeBg: 'bg-indigo-600',
-        activeText: 'text-white'
     },
     genogram: {
         title: '가계도 보조도구',
@@ -115,16 +98,6 @@ export const PAGES_CONFIG: Record<string, PageConfig> = {
         activeBg: 'bg-teal-100',
         activeText: 'text-teal-700'
     }
-    /*
-        officialDocuments: {
-            title: '공문수발',
-            icon: 'fa-solid fa-file-invoice',
-            color: 'text-indigo-600',
-            bg: 'bg-indigo-50',
-            activeBg: 'bg-indigo-100',
-            activeText: 'text-indigo-700'
-        }
-    */
 };
 
 export const TEAMS_CONFIG: Record<Team, { title: string, icon: string }> = {
@@ -148,7 +121,7 @@ export const TEAM_CODES: Record<Team, string> = {
 
 export const NAMBU_SUB_TEAMS = ['회복', '아청', '자살', '청년'];
 
-export const REFERRAL_EXCEL_HEADERS: Record<keyof Omit<Referral, 'referralId' | 'version' | 'registrationStatus' | 'createdAt' | 'updatedAt' | 'clientId' | 'latestNoteDate' | 'isWebsiteReferral' | 'externalIdx' | 'address' | 'problem' | 'medicalInsurance' | 'disabilityStatus' | 'guardianPresence' | 'guardianName' | 'guardianRelation' | 'guardianPhone' | 'guardianNotes' | 'consentToReferral' | 'consentNotes' | 'agency' | 'requesterEmail' | 'requesterFax' | 'requesterName' | 'requesterPhone' | 'reason' | 'birthDate' | 'sourceSaUid' | 'counselingTime' | 'counselingDurationMinutes' | 'mhisTransferStatus' | 'mhisLastFailureReason' | 'mhisDedupeHash' | 'mhisActiveQueueId'>, string> = {
+export const REFERRAL_EXCEL_HEADERS: Partial<Record<keyof Referral, string>> = {
     refNo: '의뢰번호', name: '이름', phone: '연락처', gender: '성별', age: '나이',
     requestDate: '의뢰일', team: '담당팀', subTeam: '세부팀', assignee: '담당자',
     region: '지역', referralPath: '의뢰경로', requestAgency: '의뢰기관',
@@ -157,16 +130,19 @@ export const REFERRAL_EXCEL_HEADERS: Record<keyof Omit<Referral, 'referralId' | 
     diagnosisProtectionRequest: '진단/보호의뢰', writtenRequest: '공문접수',
     phoneRequest: '전화접수', policeIntervention: '경찰동행', reply: '회신여부',
     replyStatus: '회신상태', attachments: '첨부파일 수', notes: '노트', latestNote: '최근 노트',
-    requestorName: '의뢰자 성명', isUnregistered: '미등록 여부', officialDoc: '의뢰공문'
+    requestorName: '의뢰자 성명', isUnregistered: '미등록 여부', officialDoc: '의뢰공문',
+    suicideCategory: '자살구분', suicideRiskLevel: '자살위험도', suicideLinkagePath: '자살연계경로'
 };
 
-// 'notes'와 'attachments'를 포함하도록 수정하고 '고유번호'를 '의뢰번호'로 변경
-export const SA_EXCEL_HEADERS: Record<keyof Omit<SuicideAttempterReferral, 'details' | 'counselingTime' | 'counselingDurationMinutes' | 'mhisTransferStatus' | 'mhisLastFailureReason' | 'mhisDedupeHash' | 'mhisActiveQueueId'>, string> = {
+export const SA_EXCEL_HEADERS: Record<keyof Omit<SuicideAttempterReferral, 'details' | 'version' | 'updatedAt' | 'lastModifiedBy' | 'noteCount' | 'latestNote' | 'latestNoteAuthor' | 'latestNoteDate' | 'attachmentCount' | '_isSummary' | 'counselingTime' | 'counselingDurationMinutes' | 'mhisTransferStatus' | 'mhisLastFailureReason' | 'mhisDedupeHash' | 'mhisActiveQueueId'>, string> = {
     uid: '의뢰번호', sn: '일련번호', name: '이름', receiptDate: '접수일자', gender: '성별',
     age: '나이', birthDate: '생년월일', region: '지역',
-    requestAgency: '의뢰기관', pic: '기관 담당자', infoTarget: '정보제공대상',
+    requestAgency: '의뢰기관', requesterInfo: '의뢰자 정보', remarks: '비고', pic: 'PIC', infoTarget: '정보제공대상',
     processingStatus: '처리구분', disposalReason: '미동의/미연계 사유',
     interventionStatus: '개입현황', registrationStatus: '등록여부',
-    assignee: '담당자', notes: '최근 노트', attachments: '첨부파일 수',
-    phoneNumber: '전화번호', address: '주소', privacyAcquisitionDate: '개인정보동의일'
+    team: '담당팀', assignee: '담당자', notes: '최근 노트', attachments: '첨부파일 수',
+    phoneNumber: '전화번호', address: '주소', privacyAcquisitionDate: '개인정보동의일', nextContactDate: '다음 연락일', closedDate: '종결일자',
+    absenceStartDate: '부재시작일', absenceTargetCount: '부재목표회차', absenceCompletedCount: '부재완료회차', absencePeriodDays: '부재기간일수',
+    disposalProofMethods: '파기증빙수단', disposalProofOther: '파기증빙기타',
+    suicideRiskLevel: '자살위험도', suicideLinkagePath: '자살연계경로'
 };

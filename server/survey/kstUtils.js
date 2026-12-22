@@ -4,8 +4,16 @@
  * Guarantees zero implicit timezone dependencies and safe handling of date-only strings.
  */
 
+import { todayKst, toKstDateString } from '../../shared/referralDomain.js';
+
 const KST_TIMEZONE = 'Asia/Seoul';
 const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+export { todayKst, toKstDateString };
+
+export function toKstDateOnly(dateValue = new Date()) {
+    return toKstDateString(dateValue);
+}
 
 /**
  * Format timestamp to Asia/Seoul (KST) string.

@@ -2,7 +2,7 @@
  * server/assets/assetStateMachine.js — Stage 1 + Stage 2
  * utils/assetStateMachines.ts의 운영 상태 전이표를 Node(Express)에서 쓰기 위해
  * JS로 미러링한 것이다. 원본 전이 규칙과 동일하며, 규칙 변경 시 양쪽을 함께 고친다.
- * Stage 2 추가: 배치도 AABB 검증(utils/assetIsometric.ts 미러),
+ * Stage 2 추가: 배치도 AABB 검증,
  * 재물조사 제출 검증·승인 판정(utils/assetStateMachines.ts + 원본 inventory.ts 미러).
  */
 
@@ -41,7 +41,7 @@ export const SPACE_PARENT_KIND = {
 
 export const SPACE_KINDS = Object.keys(SPACE_PARENT_KIND);
 
-/** ---- Stage 2: 배치도 AABB 검증 (utils/assetIsometric.ts의 validateFloorPlanLayout 미러) ---- */
+/** ---- Stage 2: 배치도 AABB 검증 ---- */
 
 export function getEffectiveDimensions(obj) {
     const isRotated = obj.rotationDeg === 90 || obj.rotationDeg === 270;
@@ -139,4 +139,18 @@ export function computeInventoryProgress(targets) {
     if (!targets.length) return 0;
     const processed = targets.filter((t) => t.status !== 'UNCHECKED' && t.status !== 'DRAFT').length;
     return Math.round((processed / targets.length) * 1000) / 10;
+}
+
+/**
+ * Asset numbers for `count` new assets: `{prefix}-{year}-{sequence}`, continuing after the highest
+ * sequence already used with the same prefix and year (compared case-insensitively).
+ */
+export function nextAssetNumbers({ existingNumbers, prefix, year, count }) {
+    const head = `${prefix}-${year}-`.toLowerCase();
+    const used = existingNumbers
+        .map((number) => String(number).toLowerCase())
+        .filter((number) => number.startsWith(head) && /^\d+$/.test(number.slice(head.length)))
+        .map((number) => Number(number.slice(head.length)));
+    const start = Math.max(0, ...used) + 1;
+    return Array.from({ length: count }, (_, i) => `${prefix}-${year}-${String(start + i).padStart(3, '0')}`);
 }

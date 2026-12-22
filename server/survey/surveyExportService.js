@@ -5,21 +5,10 @@
  */
 
 import XLSX from 'xlsx';
+import { sanitizeExcelCell, sanitizeWorksheetStrings } from '../assets/assetExcelSanitizer.js';
+import { toKstMinuteString } from '../../shared/referralDomain.js';
 
-/**
- * Formula Injection Sanitizer (CWE-1236)
- * Any string value beginning with '=', '+', '-', '@', '\t', or '\r' is escaped
- * with a leading single quote to prevent executable formula execution in spreadsheet software.
- */
-export function sanitizeExcelCell(value) {
-    if (value === null || value === undefined) return '';
-    const str = String(value);
-    // Check if starts with dangerous formula character (including leading spaces)
-    if (/^[=+\-@\t\r]/.test(str) || /^[=+\-@]/.test(str.trimStart())) {
-        return `'${str}`;
-    }
-    return str;
-}
+export { sanitizeExcelCell };
 
 function maskName(name) {
     if (!name || typeof name !== 'string') return '-';
@@ -77,7 +66,7 @@ export function extractScaleScore(assessment, targetId) {
             if (found) {
                 // Special handling for CAPE-15 and CES-D
                 if (targetId === 'cape-15') {
-                    const v = found.frequencyMean ?? found.distressMean ?? found.totalScore ?? found.total ?? found.meanScore ?? found.score;
+                    const v = found.freqMean ?? found.frequencyMean ?? found.distressMean ?? found.totalScore ?? found.total ?? found.meanScore ?? found.score;
                     if (v !== undefined && v !== null) {
                         if (typeof v === 'number' && !Number.isNaN(v)) return v;
                         if (typeof v === 'string' && v.trim() !== '' && !Number.isNaN(Number(v))) return Number(v);
@@ -108,7 +97,7 @@ export function extractScaleScore(assessment, targetId) {
                 if (typeof entry === 'object') {
                     let v;
                     if (targetId === 'cape-15') {
-                        v = entry.frequencyMean ?? entry.distressMean ?? entry.totalScore ?? entry.total ?? entry.meanScore ?? entry.score;
+                        v = entry.freqMean ?? entry.frequencyMean ?? entry.distressMean ?? entry.totalScore ?? entry.total ?? entry.meanScore ?? entry.score;
                     } else if (targetId === 'ces-d') {
                         v = entry.totalScore ?? entry.total ?? entry.meanScore ?? entry.score;
                     } else {
@@ -198,9 +187,10 @@ export class SurveyExportService {
                     for (const k of keys) {
                         const v = scores[k];
                         if (v !== undefined && v !== null) {
-                            // 객체면 totalScore/total/mean 추출
                             if (typeof v === 'object') {
-                                const inner = v.totalScore ?? v.total ?? v.meanScore ?? v.score;
+                                const inner = targetId === 'cape-15'
+                                    ? (v.freqMean ?? v.frequencyMean ?? v.distressMean ?? v.totalScore ?? v.total ?? v.meanScore ?? v.score)
+                                    : (v.totalScore ?? v.total ?? v.meanScore ?? v.score);
                                 if (inner !== undefined && inner !== null) return inner;
                             } else {
                                 return v;
@@ -223,7 +213,9 @@ export class SurveyExportService {
                     const v = a[k];
                     if (v !== undefined && v !== null) {
                         if (typeof v === 'object') {
-                            const inner = v.totalScore ?? v.total ?? v.meanScore ?? v.score;
+                            const inner = targetId === 'cape-15'
+                                ? (v.freqMean ?? v.frequencyMean ?? v.distressMean ?? v.totalScore ?? v.total ?? v.meanScore ?? v.score)
+                                : (v.totalScore ?? v.total ?? v.meanScore ?? v.score);
                             if (inner !== undefined && inner !== null) return inner;
                         } else {
                             return v;
@@ -236,7 +228,9 @@ export class SurveyExportService {
                         String(s.scaleId || s.id || '').toLowerCase() === targetId
                     );
                     if (found) {
-                        const v = found.totalScore ?? found.total ?? found.score;
+                        const v = targetId === 'cape-15'
+                            ? (found.freqMean ?? found.frequencyMean ?? found.distressMean ?? found.totalScore ?? found.total ?? found.score)
+                            : (found.totalScore ?? found.total ?? found.score);
                         if (v !== undefined && v !== null) return v;
                     }
                 }
@@ -280,9 +274,9 @@ export class SurveyExportService {
             }
         }
 
-        // Build XLSX workbook in-memory
         const sheetData = [headers, ...rows];
         const ws = (XLSX.default?.utils || XLSX.utils).aoa_to_sheet(sheetData);
+        sanitizeWorksheetStrings(ws);
 
         // Explicitly format column widths and text cells
         const colWidths = [
@@ -304,12 +298,11 @@ export class SurveyExportService {
         // Write directly to in-memory Buffer (Zero temporary file on disk)
         const buffer = (XLSX.default || XLSX).write(wb, { type: 'buffer', bookType: 'xlsx' });
 
-        // Neutral filename: online-surveys_YYYYMMDD_HHmm.xlsx
-        const now = new Date();
-        const yyyymmdd = now.toISOString().split('T')[0].replace(/-/g, '');
-        const hh = String(now.getHours()).padStart(2, '0');
-        const mm = String(now.getMinutes()).padStart(2, '0');
-        const filename = `online-surveys_${yyyymmdd}_${hh}${mm}.xlsx`;
+        const kstMinute = toKstMinuteString(new Date());
+        const [datePart = '', timePart = '00:00'] = kstMinute.split(' ');
+        const yyyymmdd = datePart.replace(/-/g, '');
+        const hhmm = timePart.replace(/:/g, '');
+        const filename = `online-surveys_${yyyymmdd}_${hhmm}.xlsx`;
 
         return {
             buffer,

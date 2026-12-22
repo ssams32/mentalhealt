@@ -1,3 +1,4 @@
+import { InboxIcon } from 'lucide-react';
 import React, { useMemo, useState, useCallback, useEffect, useRef } from 'react';
 import _ from 'lodash';
 import { SuicideAttempterReferral, User, ReferralNote } from '../../types';
@@ -5,6 +6,21 @@ import {
     PROCESSING_STATUS_OPTIONS, REGISTRATION_STATUS_OPTIONS,
     INFO_TARGET_OPTIONS, DISPOSAL_REASON_OPTIONS, INTERVENTION_STATUS_OPTIONS
 } from '../../constants';
+import * as orgConfig from '../../services/orgConfig';
+import { buildNextSuicideAttempterNotes, resolveNoteSyncStatus } from '../../utils/suicideAttempterNoteDraft';
+import { isSummarySuicideReferral } from '../../utils/clientIdentity';
+import {
+    canReverseDestroyedSuicideStatus,
+    computeSuicideAbsenceStatus,
+    filterSuicideAssigneeUsers,
+    formatSuicideDisposalProof,
+    migrateLegacySuicidePicFields,
+    normalizeAnonymizeDestroyedSuicide,
+    normalizeSuicideAccessScope,
+    resolveSuicideDisplayCode,
+    shouldMaskDestroyedSuicideRecord,
+    SuicideAccessScope,
+} from '../../shared/suicideAccess';
 import {
     Phone, Building2, User as UserIcon, MapPin, Tag, FileText, Edit2, Trash2,
     MoreHorizontal, CheckCircle2, AlertCircle, Plus, Paperclip, Calendar,
@@ -19,13 +35,18 @@ interface SuicideAttempterTableProps {
     onToggleSelect: (id: string) => void;
     onToggleSelectAll: () => void;
     onOpenAttachments: (referral: SuicideAttempterReferral) => void;
-    onUpdateField?: (uid: string, field: keyof SuicideAttempterReferral, value: any) => void;
+    onUpdateField?: (uid: string, field: keyof SuicideAttempterReferral, value: any) => Promise<unknown> | void;
     currentUser?: User;
     users?: User[];
+    suicideAccessScope?: SuicideAccessScope;
+    anonymizeDestroyed?: boolean;
     onTransferToReferral?: (sa: SuicideAttempterReferral) => void;
     onOpenMhisTransfer?: (sa: SuicideAttempterReferral) => void;
     onCancelMhisQueue?: (queueId: string, sa: SuicideAttempterReferral) => void;
     transferredSaUids?: ReadonlySet<string>;
+    onEnsureFullRecord?: (uid: string) => Promise<SuicideAttempterReferral | null>;
+    isFullscreen?: boolean;
+    hiddenColumns?: readonly string[];
 }
 
 const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo(({
@@ -39,114 +60,158 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     onUpdateField,
     currentUser,
     users = [],
+    suicideAccessScope,
+    anonymizeDestroyed,
     onTransferToReferral,
     onOpenMhisTransfer,
     onCancelMhisQueue,
     transferredSaUids,
+    onEnsureFullRecord,
+    isFullscreen = false,
+    hiddenColumns = ['requestAgency', 'requesterInfo'],
 }) => {
+    const rawOrgCfg = typeof orgConfig.getOrgConfig === 'function' ? orgConfig.getOrgConfig() : undefined;
+    const effectiveScope = normalizeSuicideAccessScope(suicideAccessScope ?? rawOrgCfg?.suicideAccessScope);
+    const effectiveAnonymize = normalizeAnonymizeDestroyedSuicide(
+        anonymizeDestroyed ?? rawOrgCfg?.anonymizeDestroyedSuicide,
+    );
+    const eligibleUsers = useMemo(
+        () => filterSuicideAssigneeUsers(users, effectiveScope),
+        [users, effectiveScope],
+    );
     const [newNotes, setNewNotes] = useState<Record<string, string>>({});
+    const [syncedDraftContent, setSyncedDraftContent] = useState<Record<string, string>>({});
     const [isSavingNote, setIsSavingNote] = useState<Record<string, boolean>>({});
     const [isTyping, setIsTyping] = useState<Record<string, boolean>>({});
     const typingTimers = useRef<Record<string, NodeJS.Timeout>>({});
+    const draftNoteIdsRef = useRef<Record<string, string>>({});
+    const latestItemsByUidRef = useRef<Record<string, SuicideAttempterReferral>>({});
 
-    // Sync local newNotes with incoming props to ensure modal updates reflect immediately
     useEffect(() => {
-        setNewNotes(prev => {
-            const updated = { ...prev };
-            let hasChange = false;
-            data.forEach(item => {
-                const latestNoteContent = item.notes && item.notes.length > 0 ? item.notes[item.notes.length - 1].content : '';
-                // If local draft exists and matches what's now in the props (meaning it was just saved/synced), clear the draft
-                if (updated[item.uid] === latestNoteContent) {
-                    delete updated[item.uid];
-                    hasChange = true;
-                }
-            });
-            return hasChange ? updated : prev;
+        const nextMap: Record<string, SuicideAttempterReferral> = {};
+        data.forEach(item => {
+            nextMap[item.uid] = item;
         });
+        latestItemsByUidRef.current = nextMap;
     }, [data]);
 
-    // Debounced Note Save Logic — 마지막 노트를 업데이트(덮어쓰기), 새 노트는 작성자가 다르거나 처음일 때만 추가
-    const debouncedSave = useCallback(
-        _.debounce(async (item: SuicideAttempterReferral, content: string) => {
-            if (!content.trim()) return;
+    const getOrCreateDraftNoteId = useCallback((uid: string) => {
+        if (!draftNoteIdsRef.current[uid]) {
+            draftNoteIdsRef.current[uid] = `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        }
+        return draftNoteIdsRef.current[uid];
+    }, []);
 
-            setIsSavingNote(prev => ({ ...prev, [item.uid]: true }));
+    const resetDraftSession = useCallback((uid: string) => {
+        const pendingSaver = noteSaversRef.current.get(uid);
+        if (pendingSaver) pendingSaver.cancel();
+        delete draftNoteIdsRef.current[uid];
+        setNewNotes(prev => {
+            const next = { ...prev };
+            delete next[uid];
+            return next;
+        });
+        setSyncedDraftContent(prev => {
+            const next = { ...prev };
+            delete next[uid];
+            return next;
+        });
+        setIsTyping(prev => ({ ...prev, [uid]: false }));
+        setIsSavingNote(prev => ({ ...prev, [uid]: false }));
+    }, []);
 
+    const saveNote = useCallback(
+        async (uid: string, content: string) => {
+            const trimmed = content.trim();
+            if (!trimmed) {
+                setIsSavingNote(prev => ({ ...prev, [uid]: false }));
+                return;
+            }
+
+            let targetItem = latestItemsByUidRef.current[uid];
+            if (!targetItem) return;
+            if (isSummarySuicideReferral(targetItem) && onEnsureFullRecord) {
+                const hydrated = await onEnsureFullRecord(uid);
+                if (hydrated) targetItem = hydrated;
+            }
+            if (isSummarySuicideReferral(targetItem)) {
+                setIsSavingNote(prev => ({ ...prev, [uid]: false }));
+                return;
+            }
+
+            const draftNoteId = getOrCreateDraftNoteId(uid);
             const author = currentUser?.name || '상담원';
             const now = new Date().toLocaleString('ko-KR');
-            const existingNotes = item.notes || [];
-            const lastNote = existingNotes.length > 0 ? existingNotes[existingNotes.length - 1] : null;
 
-            let updatedNotes: ReferralNote[];
+            const { shouldSave, updatedNotes } = buildNextSuicideAttempterNotes({
+                existingNotes: targetItem.notes || [],
+                draftNoteId,
+                content: trimmed,
+                author,
+                now,
+            });
+            if (!shouldSave) return;
 
-            // 마지막 노트가 같은 작성자라면 덮어쓰기 (새 노트 추가 방지)
-            if (lastNote && lastNote.author === author) {
-                updatedNotes = [
-                    ...existingNotes.slice(0, -1),
-                    { ...lastNote, content: content.trim(), createdAt: now }
-                ];
-            } else {
-                // 작성자가 다르거나 노트가 없을 때만 새 노트 추가
-                const newNote: ReferralNote = {
-                    id: `note_${Date.now()}`,
-                    content: content.trim(),
-                    createdAt: now,
-                    author
-                };
-                updatedNotes = [...existingNotes, newNote];
+            setIsSavingNote(prev => ({ ...prev, [uid]: true }));
+            try {
+                if (onUpdateField) {
+                    await onUpdateField(uid, 'notes', updatedNotes);
+                }
+                setSyncedDraftContent(prev => ({ ...prev, [uid]: trimmed }));
+            } catch {
+            } finally {
+                setTimeout(() => {
+                    setIsSavingNote(prev => ({ ...prev, [uid]: false }));
+                }, 600);
             }
-
-            if (onUpdateField) {
-                onUpdateField(item.uid, 'notes', updatedNotes);
-            }
-
-            setTimeout(() => {
-                setIsSavingNote(prev => ({ ...prev, [item.uid]: false }));
-            }, 1000);
-        }, 800),
-        [onUpdateField, currentUser]
+        },
+        [onUpdateField, onEnsureFullRecord, currentUser, getOrCreateDraftNoteId]
     );
+    const saveNoteRef = useRef(saveNote);
+    saveNoteRef.current = saveNote;
+    const noteSaversRef = useRef(new Map<string, ReturnType<typeof _.debounce>>());
+    const debouncedSave = useCallback((uid: string, content: string) => {
+        let saver = noteSaversRef.current.get(uid);
+        if (!saver) {
+            saver = _.debounce((targetUid: string, text: string) => saveNoteRef.current(targetUid, text), 800);
+            noteSaversRef.current.set(uid, saver);
+        }
+        saver(uid, content);
+    }, []);
+    useEffect(() => {
+        const savers = noteSaversRef.current;
+        return () => savers.forEach(saver => saver.flush());
+    }, []);
 
-    const duplicateData = useMemo(() => {
+    const duplicates = useMemo(() => {
         const groups = new Map<string, SuicideAttempterReferral[]>();
         data.forEach(r => {
+            if (shouldMaskDestroyedSuicideRecord(r, effectiveAnonymize)) return;
             const key = `${r.name}-${r.birthDate}`;
             if (!groups.has(key)) groups.set(key, []);
             groups.get(key)!.push(r);
         });
 
         const dupSet = new Set<string>();
-        const mergedNotesMap = new Map<string, (ReferralNote & { sourceUid: string, infoTarget?: string })[]>();
-
-        groups.forEach((group, key) => {
+        groups.forEach((group) => {
             if (group.length > 1) {
                 group.forEach(r => dupSet.add(r.uid));
             }
-
-            const allNotes: (ReferralNote & { sourceUid: string, infoTarget?: string })[] = [];
-            group.forEach(r => {
-                if (r.notes) {
-                    allNotes.push(...r.notes.map(n => ({ ...n, sourceUid: r.uid, infoTarget: r.infoTarget })));
-                }
-            });
-            allNotes.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-            mergedNotesMap.set(key, allNotes);
         });
 
-        return { dupSet, mergedNotesMap };
-    }, [data]);
-
-    const { dupSet: duplicates, mergedNotesMap } = duplicateData;
+        return dupSet;
+    }, [data, effectiveAnonymize]);
 
     const handleFieldChange = (uid: string, field: keyof SuicideAttempterReferral, value: any) => {
-        if (onUpdateField) onUpdateField(uid, field, value);
+        if (onUpdateField) {
+            Promise.resolve(onUpdateField(uid, field, value)).catch(() => {});
+        }
     };
 
     if (data.length === 0) {
         return (
             <div className="flex flex-col items-center justify-center py-20 bg-slate-50/50 rounded-3xl border border-slate-100 border-dashed">
-                <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mb-4"><i className="fas fa-inbox text-slate-300 text-2xl"></i></div>
+                <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mb-4"><InboxIcon className="inline-block w-[1em] h-[1em] text-slate-300 text-2xl" /></div>
                 <p className="text-slate-500 font-bold text-lg">등록된 자살시도자가 없습니다.</p>
                 <p className="text-slate-400 text-sm mt-1">새로운 사례를 등록해주세요.</p>
             </div>
@@ -175,10 +240,28 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     };
 
     return (
-        <div className="w-full pb-20 px-2 flex flex-col gap-3">
-            {data.map((item) => {
+        <div
+            className={`w-full pb-4 px-2 flex flex-col gap-3 ${
+                isFullscreen ? '' : 'max-h-[75vh] overflow-y-auto custom-scrollbar'
+            }`}
+        >
+            {data.map((rawItem) => {
+                const item = migrateLegacySuicidePicFields(rawItem);
                 const isSelected = selectedIds.has(item.uid);
                 const isDuplicate = duplicates.has(item.uid);
+                const isMasked = shouldMaskDestroyedSuicideRecord(item, effectiveAnonymize);
+                const displayCode = resolveSuicideDisplayCode(item);
+                const showRequestAgency = !hiddenColumns.includes('requestAgency');
+                const showRequesterInfo = !hiddenColumns.includes('requesterInfo');
+                const showPic = !hiddenColumns.includes('pic');
+                const agencyMetaParts = [
+                    showRequestAgency && item.requestAgency ? item.requestAgency : '',
+                    !isMasked && showRequesterInfo && item.requesterInfo ? item.requesterInfo : '',
+                    showPic && item.pic ? `PIC ${item.pic}` : '',
+                ].filter(Boolean);
+                const absenceStatus = computeSuicideAbsenceStatus(item);
+                const disposalProofText = formatSuicideDisposalProof(item);
+                const trimmedRegion = String(item.region ?? '').trim();
 
                 return (
                     <div
@@ -186,7 +269,6 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                         className={`group relative bg-white rounded-[24px] border transition-all duration-300 hover:shadow-[0_15px_40px_rgba(0,0,0,0.06)] flex ${isSelected ? 'border-indigo-500 shadow-[0_10px_30px_rgba(79,70,229,0.08)] ring-1 ring-indigo-500/20' : 'border-slate-100 shadow-sm'}`}
                         onClick={() => onToggleSelect(item.uid)}
                     >
-                        {/* 0. Minimal Status Sidebar */}
                         <div className={`absolute left-0 top-4 bottom-4 w-1.5 rounded-r-lg transition-all duration-300 ${item.processingStatus === '서비스동의' ? 'bg-emerald-500' :
                             item.processingStatus === '처리중' ? 'bg-blue-600' :
                                 item.processingStatus === '거부' ? 'bg-rose-500' :
@@ -195,76 +277,137 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                             }`} />
 
                         <div className="flex w-full min-h-[120px] items-center relative overflow-hidden">
-                            {/* 1. SLIM PROFILE (LEFT) - V14.0 Masterpiece Layout */}
                             <div className="w-[240px] px-5 flex flex-col justify-center gap-1 shrink-0">
                                 <div className="flex flex-col gap-0.5">
                                     <div className="flex items-center gap-1.5 h-5">
-                                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-tight shrink-0">SN:</span>
+                                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-tight shrink-0">고유번호:</span>
                                         <input
                                             type="text"
-                                            value={item.sn || item.uid}
+                                            value={String(item.sn ?? '').trim() ? (item.sn ?? '') : (item.uid ?? '')}
+                                            placeholder={item.uid}
                                             onChange={(e) => { e.stopPropagation(); handleFieldChange(item.uid, 'sn', e.target.value); }}
-                                            className="w-20 h-5 bg-transparent border-none rounded text-[10px] font-bold text-slate-400 focus:ring-1 focus:ring-indigo-400 focus:bg-white transition-all uppercase px-1 -ml-1 cursor-text"
+                                            className="w-24 h-5 bg-transparent border-none rounded text-[10px] font-bold text-slate-500 focus:ring-1 focus:ring-indigo-400 focus:bg-white transition-all uppercase px-1 -ml-1 cursor-text"
                                             onClick={(e) => e.stopPropagation()}
-                                            title="연번 수정"
+                                            title="고유번호 수정 (비우면 의뢰번호 표시)"
                                         />
                                     </div>
-                                    <div className="flex items-center gap-2">
-                                        <h3 className={`text-[16px] font-extrabold tracking-tight truncate ${isDuplicate ? 'text-rose-600 underline decoration-rose-200 underline-offset-4' : 'text-slate-800'}`}>{item.name}</h3>
-                                        <span className="text-[12px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-lg whitespace-nowrap">
-                                            [{item.gender || '미상'} / {item.age || '??'}세]
-                                        </span>
-                                        {isDuplicate && (
-                                            <span title="중복 대상자 (!)">
-                                                <AlertCircle size={15} className="text-rose-500 shrink-0 animate-pulse" />
+                                    {isMasked ? (
+                                        <div className="flex items-center gap-2">
+                                            <h3
+                                                data-testid="destroyed-card-sn"
+                                                className="text-[15px] font-extrabold tracking-tight text-slate-600 truncate"
+                                            >
+                                                {displayCode}
+                                            </h3>
+                                            <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-lg whitespace-nowrap">
+                                                익명 처리됨
                                             </span>
-                                        )}
+                                        </div>
+                                    ) : (
+                                        <div className="flex items-center gap-2">
+                                            <h3 className={`text-[16px] font-extrabold tracking-tight truncate ${isDuplicate ? 'text-rose-600 underline decoration-rose-200 underline-offset-4' : 'text-slate-800'}`}>{item.name}</h3>
+                                            <span className="text-[12px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-lg whitespace-nowrap">
+                                                [{item.gender || '미상'} / {item.age || '??'}세]
+                                            </span>
+                                            {isDuplicate && (
+                                                <span title="중복 대상자 (!)">
+                                                    <AlertCircle size={15} className="text-rose-500 shrink-0 animate-pulse" />
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                                {!isMasked && (
+                                    <div className="flex items-center gap-2 text-[11px] text-slate-500 font-semibold whitespace-nowrap mt-1">
+                                        <Phone size={10} className="text-indigo-400" />
+                                        <span>{item.phoneNumber || '연락처 미상'}</span>
                                     </div>
-                                </div>
-                                <div className="flex items-center gap-2 text-[11px] text-slate-500 font-semibold whitespace-nowrap mt-1">
-                                    <Phone size={10} className="text-indigo-400" />
-                                    <span>{item.phoneNumber || '연락처 미상'}</span>
-                                </div>
-                                <div className="flex items-center gap-2 text-[11px] text-slate-400 font-medium">
-                                    <Building2 size={10} className="text-slate-300" />
-                                    <span className="truncate max-w-[160px]">{item.requestAgency || '기관미상'} | {item.pic || '요청자미상'}</span>
-                                </div>
+                                )}
+                                {agencyMetaParts.length > 0 && (
+                                    <div className="flex items-center gap-2 text-[11px] text-slate-400 font-medium">
+                                        <Building2 size={10} className="text-slate-300" />
+                                        <span className="truncate max-w-[180px]">
+                                            {agencyMetaParts.join(' · ')}
+                                        </span>
+                                    </div>
+                                )}
+                                {absenceStatus.hasAbsenceTracking && (
+                                    <div
+                                        data-testid={`card-absence-badge-${item.uid}`}
+                                        className={`text-[10px] font-bold px-2 py-0.5 rounded w-fit truncate max-w-[200px] ${
+                                            absenceStatus.status === 'completed'
+                                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                : absenceStatus.status === 'overdue'
+                                                  ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                                  : 'bg-amber-50 text-amber-700 border border-amber-200'
+                                        }`}
+                                        title={absenceStatus.summaryText}
+                                    >
+                                        부재개입 {absenceStatus.summaryText}
+                                    </div>
+                                )}
+                                {disposalProofText && (
+                                    <div
+                                        data-testid={`card-disposal-proof-${item.uid}`}
+                                        className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600 w-fit truncate max-w-[200px]"
+                                        title={`파기 증빙: ${disposalProofText}`}
+                                    >
+                                        증빙: {disposalProofText}
+                                    </div>
+                                )}
                                 <div className="flex items-center gap-2 mt-1">
-                                    <div className="text-[10px] text-indigo-600 font-bold flex items-center gap-1 bg-indigo-50 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">
-                                        <MapPin size={9} />
-                                        <span className="whitespace-nowrap">{item.region || '지역미상'}</span>
-                                    </div>
+                                    {trimmedRegion && (
+                                        <div className="text-[10px] text-indigo-600 font-bold flex items-center gap-1 bg-indigo-50 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">
+                                            <MapPin size={9} />
+                                            <span className="whitespace-nowrap">{trimmedRegion}</span>
+                                        </div>
+                                    )}
                                     <button
                                         onClick={(e) => {
                                             e.stopPropagation();
-                                            // Clear local draft when opening details to prevent stale overrides
-                                            setNewNotes(prev => {
-                                                const updated = { ...prev };
-                                                delete updated[item.uid];
-                                                return updated;
-                                            });
+                                            resetDraftSession(item.uid);
                                             onEdit(item);
                                         }}
                                         className="text-[9px] px-2 py-0.5 bg-slate-800 text-white rounded font-bold hover:bg-slate-700 transition-colors uppercase tracking-tight shrink-0"
                                     >
                                         상세보기
                                     </button>
-
                                 </div>
                             </div>
 
-                            {/* 2. 2x3 HYPER-CONTROL MATRIX (MIDDLE) - V15.0 Expanded */}
                             <div className="w-[420px] flex items-center px-4 border-l border-slate-50 shrink-0">
                                 <div className="grid grid-cols-3 grid-rows-2 gap-1.5 w-full">
-                                    {/* Row 1 */}
-                                    <select
-                                        value={item.processingStatus}
-                                        onChange={(e) => { e.stopPropagation(); handleFieldChange(item.uid, 'processingStatus', e.target.value); }}
-                                        className={`w-full pl-2 pr-6 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer shadow-sm appearance-none ${getStatusColor('processingStatus', item.processingStatus)}`}
-                                        title="서비스 동의 (처리구분)"
-                                    >
-                                        {PROCESSING_STATUS_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
-                                    </select>
+                                    {(() => {
+                                        const canChangeProcessingStatus = canReverseDestroyedSuicideStatus(
+                                            item,
+                                            '처리중',
+                                            { isAdmin: currentUser?.role === 'admin' },
+                                        );
+                                        return (
+                                            <select
+                                                value={item.processingStatus}
+                                                disabled={!canChangeProcessingStatus}
+                                                onChange={(e) => {
+                                                    e.stopPropagation();
+                                                    handleFieldChange(item.uid, 'processingStatus', e.target.value);
+                                                }}
+                                                className={`w-full pl-2 pr-6 py-1.5 rounded-lg border text-[10px] font-bold shadow-sm appearance-none ${getStatusColor('processingStatus', item.processingStatus)} ${
+                                                    canChangeProcessingStatus ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                                                }`}
+                                                title={
+                                                    canChangeProcessingStatus
+                                                        ? '서비스 동의 (처리구분)'
+                                                        : '개인정보파기 상태 해제는 관리자만 수행할 수 있습니다'
+                                                }
+                                            >
+                                                {PROCESSING_STATUS_OPTIONS.map((o) => (
+                                                    <option key={o} value={o}>
+                                                        {o}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        );
+                                    })()}
 
                                     <select
                                         value={item.registrationStatus}
@@ -285,17 +428,31 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                         {INTERVENTION_STATUS_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
                                     </select>
 
-                                    {/* Row 2 */}
                                     <div className="relative">
-                                        <select
-                                            value={item.assignee || ''}
-                                            onChange={(e) => { e.stopPropagation(); handleFieldChange(item.uid, 'assignee', e.target.value); }}
-                                            className="w-full pl-2 pr-6 py-1.5 rounded-lg border border-indigo-100 bg-indigo-50 text-[10px] font-bold text-indigo-700 cursor-pointer shadow-sm appearance-none"
-                                            title="센터 담당자"
-                                        >
-                                            <option value="">담당자 미정</option>
-                                            {users.map(u => <option key={u.id} value={u.name}>{u.name}</option>)}
-                                        </select>
+                                        {(() => {
+                                            const currentAssignee = (item.assignee || '').trim();
+                                            const hasLegacyAssignee =
+                                                Boolean(currentAssignee) &&
+                                                !eligibleUsers.some(u => u.name.trim() === currentAssignee);
+                                            return (
+                                                <select
+                                                    value={item.assignee || ''}
+                                                    onChange={(e) => { e.stopPropagation(); handleFieldChange(item.uid, 'assignee', e.target.value); }}
+                                                    className="w-full pl-2 pr-6 py-1.5 rounded-lg border border-indigo-100 bg-indigo-50 text-[10px] font-bold text-indigo-700 cursor-pointer shadow-sm appearance-none"
+                                                    title="센터 담당자"
+                                                >
+                                                    <option value="">담당자 미정</option>
+                                                    {hasLegacyAssignee && (
+                                                        <option value={item.assignee || currentAssignee} disabled>
+                                                            {currentAssignee} (기존 배정)
+                                                        </option>
+                                                    )}
+                                                    {eligibleUsers.map((u, idx) => (
+                                                        <option key={u.id || `${u.name}-${u.team}-${idx}`} value={u.name}>{u.name}</option>
+                                                    ))}
+                                                </select>
+                                            );
+                                        })()}
                                         <ChevronDown size={8} className="absolute right-2 top-1/2 -translate-y-1/2 text-indigo-400 pointer-events-none" />
                                     </div>
 
@@ -328,52 +485,104 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                 </div>
                             </div>
 
-                            {/* 3. REALTIME NOTE EDITOR */}
-                            <div className="flex-grow px-3 flex flex-col justify-center relative h-full border-l border-slate-100 group/editor min-w-[160px] max-w-[560px]">
-                                <div className="relative w-full">
-                                    <textarea
-                                        value={newNotes[item.uid] ?? (item.notes && item.notes.length > 0 ? item.notes[item.notes.length - 1].content : '')}
-                                        onChange={(e) => {
-                                            const val = e.target.value;
-                                            setNewNotes(prev => ({ ...prev, [item.uid]: val }));
-                                            setIsTyping(prev => ({ ...prev, [item.uid]: true }));
-                                            if (typingTimers.current[item.uid]) clearTimeout(typingTimers.current[item.uid]);
-                                            typingTimers.current[item.uid] = setTimeout(() => setIsTyping(prev => ({ ...prev, [item.uid]: false })), 1500);
-                                            debouncedSave(item, val);
-                                        }}
-                                        className="w-full h-[80px] bg-slate-50 group-hover/editor:bg-white rounded-xl px-3 py-2 border border-slate-200 focus:border-indigo-400 focus:bg-white outline-none resize-none text-[12.5px] font-medium text-slate-700 placeholder:text-slate-400 transition-all focus:shadow-md leading-[1.5] tracking-tight custom-scrollbar shadow-inner"
-                                        placeholder="상담 메모 입력..."
-                                        onClick={(e) => e.stopPropagation()}
-                                    />
-                                    <div className="absolute right-2 -bottom-1 flex items-center gap-1.5 pointer-events-none transition-opacity duration-300">
-                                        <div className="flex items-center gap-1 bg-white/90 backdrop-blur-sm px-1.5 py-0.5 rounded-full border border-slate-100 shadow-sm">
-                                            {(isTyping[item.uid] || isSavingNote[item.uid]) ? (
-                                                <>
-                                                    <div className="w-1 h-1 rounded-full bg-amber-500 animate-pulse" />
-                                                    <span className="text-[8.5px] font-bold text-amber-600 tracking-tight whitespace-nowrap italic">저장 중...</span>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <div className="w-1 h-1 rounded-full bg-emerald-500" />
-                                                    <span className="text-[8.5px] font-bold text-emerald-600 tracking-tight whitespace-nowrap">동기화 완료</span>
-                                                </>
-                                            )}
-                                        </div>
-                                        <button
-                                            onClick={(e) => { e.stopPropagation(); onEdit(item); }}
-                                            className="opacity-0 group-hover/editor:opacity-100 w-5 h-5 rounded bg-slate-900 text-white flex items-center justify-center hover:bg-slate-800 transition-all pointer-events-auto"
-                                            title="상세설정"
-                                        >
-                                            <Settings size={11} />
-                                        </button>
+                            <div className="flex-grow px-3 flex flex-col justify-center gap-1 relative h-full border-l border-slate-100 group/editor min-w-[160px] max-w-[560px]">
+                                {isMasked ? (
+                                    <div
+                                        data-testid="destroyed-card-notes-masked"
+                                        className="w-full px-3 py-3 rounded-xl bg-slate-50 border border-slate-100 text-[11px] font-bold text-slate-400 text-center"
+                                    >
+                                        개인정보 파기로 상담 메모 비공개
                                     </div>
-                                </div>
-                            </div>
+                                ) : (() => {
+                                    const activeDraftId = draftNoteIdsRef.current[item.uid];
+                                    const isSummaryItem = isSummarySuicideReferral(item);
+                                    const savedHistory = (item.notes || []).filter(n => n && n.id !== activeDraftId);
+                                    const latestSaved = savedHistory.length > 0 ? savedHistory[savedHistory.length - 1] : null;
+                                    const historyCount = isSummaryItem ? (item.noteCount ?? savedHistory.length) : savedHistory.length;
+                                    const latestPreview = latestSaved
+                                        ? { author: latestSaved.author, content: latestSaved.content }
+                                        : (isSummaryItem && item.latestNote
+                                            ? { author: item.latestNoteAuthor || '', content: item.latestNote }
+                                            : null);
+                                    const draftText = newNotes[item.uid] ?? '';
+                                    const syncStatus = resolveNoteSyncStatus({
+                                        draftContent: draftText,
+                                        isTyping: isTyping[item.uid],
+                                        isSaving: isSavingNote[item.uid],
+                                        lastSyncedContent: syncedDraftContent[item.uid],
+                                    });
 
-                            {/* Removed Old Centered Ghost History Snippet (V14.0 Moving to Left Panel) */}
+                                    return (
+                                        <>
+                                            {latestPreview && historyCount > 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => { e.stopPropagation(); onOpenNotes(item); }}
+                                                    className="w-full text-left px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-indigo-50/60 border border-slate-100 flex items-center justify-between gap-2 transition-colors"
+                                                    title="기존 상담 메모 열람"
+                                                >
+                                                    <span className="text-[11px] text-slate-600 truncate">
+                                                        {latestPreview.author && <strong className="text-slate-700 mr-1">{latestPreview.author}</strong>}
+                                                        {latestPreview.content}
+                                                    </span>
+                                                    <span className="text-[9px] font-bold text-indigo-500 shrink-0">
+                                                        기록 {historyCount}건
+                                                    </span>
+                                                </button>
+                                            )}
+                                            <div className="relative w-full">
+                                                <textarea
+                                                    value={draftText}
+                                                    onChange={(e) => {
+                                                        const val = e.target.value;
+                                                        setNewNotes(prev => ({ ...prev, [item.uid]: val }));
+                                                        if (typingTimers.current[item.uid]) clearTimeout(typingTimers.current[item.uid]);
+                                                        if (!val.trim()) {
+                                                            const pendingSaver = noteSaversRef.current.get(item.uid);
+                                                            if (pendingSaver) pendingSaver.cancel();
+                                                            setIsTyping(prev => ({ ...prev, [item.uid]: false }));
+                                                            setIsSavingNote(prev => ({ ...prev, [item.uid]: false }));
+                                                            return;
+                                                        }
+                                                        getOrCreateDraftNoteId(item.uid);
+                                                        setIsTyping(prev => ({ ...prev, [item.uid]: true }));
+                                                        typingTimers.current[item.uid] = setTimeout(() => setIsTyping(prev => ({ ...prev, [item.uid]: false })), 900);
+                                                        debouncedSave(item.uid, val);
+                                                    }}
+                                                    className="w-full h-[64px] bg-slate-50 group-hover/editor:bg-white rounded-xl px-3 py-2 border border-slate-200 focus:border-indigo-400 focus:bg-white outline-none resize-none text-[12.5px] font-medium text-slate-700 placeholder:text-slate-400 transition-all focus:shadow-md leading-[1.5] tracking-tight custom-scrollbar shadow-inner"
+                                                    placeholder="신규 상담 메모 추가..."
+                                                    onClick={(e) => e.stopPropagation()}
+                                                />
+                                                <div className="absolute right-2 -bottom-1 flex items-center gap-1.5 pointer-events-none transition-opacity duration-300">
+                                                    {syncStatus === 'saving' && (
+                                                        <div className="flex items-center gap-1 bg-white/90 backdrop-blur-sm px-1.5 py-0.5 rounded-full border border-slate-100 shadow-sm">
+                                                            <div className="w-1 h-1 rounded-full bg-amber-500 animate-pulse" />
+                                                            <span className="text-[8.5px] font-bold text-amber-600 tracking-tight whitespace-nowrap italic">저장 중...</span>
+                                                        </div>
+                                                    )}
+                                                    {syncStatus === 'synced' && (
+                                                        <div className="flex items-center gap-1 bg-white/90 backdrop-blur-sm px-1.5 py-0.5 rounded-full border border-slate-100 shadow-sm">
+                                                            <div className="w-1 h-1 rounded-full bg-emerald-500" />
+                                                            <span className="text-[8.5px] font-bold text-emerald-600 tracking-tight whitespace-nowrap">동기화 완료</span>
+                                                        </div>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => { e.stopPropagation(); resetDraftSession(item.uid); onEdit(item); }}
+                                                        className="opacity-0 group-hover/editor:opacity-100 w-5 h-5 rounded bg-slate-900 text-white flex items-center justify-center hover:bg-slate-800 transition-all pointer-events-auto"
+                                                        title="상세설정"
+                                                    >
+                                                        <Settings size={11} />
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </>
+                                    );
+                                })()}
+                            </div>
                         </div>
 
-                        {(onTransferToReferral || onOpenMhisTransfer) && (
+                        {(onTransferToReferral || onOpenMhisTransfer) && !isMasked && (
                             <div className="shrink-0 w-[108px] px-1.5 py-2 flex flex-col items-center justify-center gap-1.5 border-l border-slate-100 h-full">
                                 {onOpenMhisTransfer && (
                                     <button

@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "${REPO_ROOT}"
+
+FAILED=0
+
+echo "[pre-commit 1/2] 스테이징된 심링크·비밀 파일 차단 검사"
+HAS_HEAD=0
+if git rev-parse --verify HEAD >/dev/null 2>&1; then
+  HAS_HEAD=1
+fi
+
+BLOCKED_NM=()
+BLOCKED_SECRETS=()
+
+while IFS= read -r -d '' FILE; do
+  [[ -n "${FILE}" ]] || continue
+  LOWER="$(printf '%s' "${FILE}" | tr '[:upper:]' '[:lower:]')"
+  BASENAME="${LOWER##*/}"
+
+  STAGE_LINE="$(git ls-files --stage -- "${FILE}" | head -n 1 || true)"
+  IS_SYMLINK=0
+  if [[ "${STAGE_LINE}" == 120000* ]]; then
+    IS_SYMLINK=1
+  fi
+
+  if [[ "${LOWER}" == "node_modules" || "${LOWER}" == node_modules/* || "${LOWER}" == */node_modules || "${LOWER}" == */node_modules/* ]]; then
+    BLOCKED_NM+=("${FILE}")
+    continue
+  fi
+  if [[ ${IS_SYMLINK} -eq 1 ]]; then
+    LINK_TARGET="$(git show ":${FILE}" 2>/dev/null || true)"
+    if [[ "${LINK_TARGET}" == *node_modules* ]]; then
+      BLOCKED_NM+=("${FILE} (-> ${LINK_TARGET})")
+      continue
+    fi
+  fi
+
+  if [[ "${BASENAME}" == ".env" || "${BASENAME}" == .env.* ]]; then
+    case "${BASENAME}" in
+      .env.example|.env.sample|.env.template) ;;
+      *)
+        BLOCKED_SECRETS+=("${FILE}")
+        continue
+        ;;
+    esac
+  fi
+
+  case "${LOWER}" in
+    *.pem|*.key|*.p12|*.pfx)
+      BLOCKED_SECRETS+=("${FILE}")
+      continue
+      ;;
+  esac
+
+  if [[ "${LOWER}" == *secret* ]]; then
+    ALREADY_TRACKED_CODE=0
+    if [[ ${HAS_HEAD} -eq 1 ]]; then
+      case "${LOWER}" in
+        *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs)
+          if git cat-file -e "HEAD:${FILE}" 2>/dev/null; then
+            ALREADY_TRACKED_CODE=1
+          fi
+          ;;
+      esac
+    fi
+    if [[ ${ALREADY_TRACKED_CODE} -eq 0 ]]; then
+      BLOCKED_SECRETS+=("${FILE}")
+      continue
+    fi
+  fi
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+if [[ ${#BLOCKED_NM[@]} -gt 0 ]]; then
+  echo "[pre-commit] 차단(1/2): node_modules(심링크 포함)가 스테이징되어 있습니다:" >&2
+  for item in "${BLOCKED_NM[@]}"; do
+    echo "  - ${item}" >&2
+  done
+  echo "  해결 방법: 'git reset HEAD -- node_modules' 로 스테이징을 해제하고, .gitignore 에 'node_modules'(끝 슬래시 없음)가 있는지 확인하세요. 'git add -A' 대신 'git add <파일>'만 사용하세요." >&2
+  FAILED=1
+fi
+
+if [[ ${#BLOCKED_SECRETS[@]} -gt 0 ]]; then
+  echo "[pre-commit] 차단(1/2): 비밀 파일 패턴(.env, *secret*, *.pem, *.key 등)이 스테이징되어 있습니다:" >&2
+  for item in "${BLOCKED_SECRETS[@]}"; do
+    echo "  - ${item}" >&2
+  done
+  echo "  해결 방법: 'git reset HEAD -- <파일경로>' 로 스테이징을 해제하세요. 설정 예시라면 '.env.example' 이름을 쓰고 실제 비밀값·인증서·키는 절대 커밋하지 마세요." >&2
+  FAILED=1
+fi
+
+echo "[pre-commit 2/2] 스테이징된 변경 파일 포맷 검사"
+if ! node harness/bin/format-check.mjs --staged; then
+  FAILED=1
+fi
+
+if [[ ${FAILED} -ne 0 ]]; then
+  echo "[pre-commit] 실패: 위 차단 항목을 해결하기 전까지 커밋할 수 없습니다." >&2
+  exit 1
+fi
+
+echo "[pre-commit] 통과: 모든 커밋 전 검사를 통과했습니다."

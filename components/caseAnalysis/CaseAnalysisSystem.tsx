@@ -2,102 +2,73 @@ import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { AnalysisResult, User } from '../../types';
 import { analyzeAllFiles } from '../../services/excelAnalysisService';
 import { apiClient } from '../../services/apiClient';
+import { formatLocalDateKey } from '../../utils/date';
 import PageContainer from '../layout/PageContainer';
 import FileUploadArea from './FileUploadArea';
 import FilterControls from './FilterControls';
 import AnalysisDashboard from './AnalysisDashboard';
 import StaffSettingsPanel, { StaffEntry } from './StaffSettingsPanel';
-import { Loader2, AlertTriangle, FileSpreadsheet } from 'lucide-react';
+import { Loader2, AlertTriangle, FileSpreadsheet, RotateCw } from 'lucide-react';
 
 interface CaseAnalysisSystemProps {
     currentUser?: User;
 }
 
-const TEAM_TO_DEPT_MAP: Record<string, string[]> = {
-    '자살예방센터': ['자살팀', '자살예방센터'],
-    '증진팀': ['증진팀'],
-    '회복팀': ['회복팀'],
-    '남부분소': ['남부분소'],
-    '아동청소년': ['아동청소년', '아청팀']
-};
+type InitialLoadStatus = 'loading' | 'ready' | 'error';
 
 const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) => {
-    // [Role & Team Isolation]
-    const isRestrictedUser = Boolean(currentUser && currentUser.role === 'user');
+    const [orgSettings, setOrgSettings] = useState<{ subTeamParent?: string; subTeams?: (string | { name: string })[] } | null>(null);
+    const isRestrictedUser = Boolean(currentUser && currentUser.role !== 'admin' && currentUser.role !== 'manager');
     const userAllowedDepts = useMemo(() => {
         if (!isRestrictedUser || !currentUser?.team) return null;
-        return TEAM_TO_DEPT_MAP[currentUser.team] || [currentUser.team];
-    }, [isRestrictedUser, currentUser?.team]);
+        const allowed: string[] = [currentUser.team];
+        if (orgSettings?.subTeamParent === currentUser.team && Array.isArray(orgSettings.subTeams)) {
+            orgSettings.subTeams.forEach(st => {
+                const name = typeof st === 'string' ? st.trim() : st?.name?.trim();
+                if (name && !allowed.includes(name)) allowed.push(name);
+            });
+        }
+        return allowed;
+    }, [isRestrictedUser, currentUser?.team, orgSettings]);
 
-    // --- State ---
     const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+    const [saveWarning, setSaveWarning] = useState<string | null>(null);
+    const [pendingUnsavedResult, setPendingUnsavedResult] = useState<AnalysisResult | null>(null);
+    const [isRetryingSave, setIsRetryingSave] = useState(false);
 
-    // Filters
     const [selectedDepartments, setSelectedDepartments] = useState<string[]>([]);
     const [selectedCounselors, setSelectedCounselors] = useState<string[]>([]);
     const [dateRange, setDateRange] = useState({ start: '', end: '' });
 
-    // Global State Initial Load
-    const [isInitialLoading, setIsInitialLoading] = useState(true);
+    const [initialLoadStatus, setInitialLoadStatus] = useState<InitialLoadStatus>('loading');
+    const [initialLoadError, setInitialLoadError] = useState<string | null>(null);
 
-    // 직원 명단 (팀 구분 기준): 시스템 등록 직원 + 설정에서 추가한 직원
     const [systemStaff, setSystemStaff] = useState<StaffEntry[]>([]);
     const [extraStaff, setExtraStaff] = useState<StaffEntry[]>([]);
 
-    // [2026-10-27 jun 지시] 팀 구분 명단을 시스템에서 불러온다 (팀구별 엑셀 불필요)
     useEffect(() => {
         (async () => {
             try {
-                const res = await fetch('/api/users', { credentials: 'include' });
-                if (res.ok) {
-                    const data = await res.json();
-                    const users = Array.isArray(data) ? data : (data.users || []);
-                    setSystemStaff(users
-                        .filter((u: any) => u && u.name)
-                        .map((u: any) => ({ name: String(u.name).trim(), team: u.team || '부서정보없음' })));
-                }
-            } catch { /* 명단 로드 실패 시 빈 명단으로 진행 (건수에는 영향 없음) */ }
+                const data = await apiClient.getUsers();
+                const users = Array.isArray(data) ? data : ((data as any)?.users || []);
+                setSystemStaff(users
+                    .filter((u: any) => u && u.name)
+                    .map((u: any) => ({ name: String(u.name).trim(), team: u.team || '부서정보없음' })));
+            } catch {}
             try {
-                const res = await fetch('/api/settings', { credentials: 'include' });
-                if (res.ok) {
-                    const data = await res.json();
+                const data = await apiClient.getSettings();
+                if (data && typeof data === 'object') {
+                    setOrgSettings({ subTeamParent: data.subTeamParent, subTeams: data.subTeams });
                     const extra = Array.isArray(data.caseAnalysisExtraStaff) ? data.caseAnalysisExtraStaff : [];
                     setExtraStaff(extra.filter((s: any) => s && s.name).map((s: any) => ({ name: String(s.name).trim(), team: s.team || '부서정보없음' })));
                 }
-            } catch { /* 설정 로드 실패 시 빈 목록으로 진행 */ }
+            } catch {}
         })();
     }, []);
 
-    // --- Actions ---
-    const handleFilesUpload = useCallback(async (uploadedFiles: File[]) => {
-        if (uploadedFiles.length === 0) return;
-        setIsAnalyzing(true);
-        setAnalyzeError(null);
-        setAnalysisResult(null);
-
-        try {
-            const results = await analyzeAllFiles(uploadedFiles, { systemStaff, extraStaff });
-            setAnalysisResult(results);
-            initializeFilters(results);
-
-            // 분석 결과 자동 저장 (설정 실패는 조용히 무시)
-            try {
-                await apiClient.saveAnalysisCurrent(results);
-            } catch (saveErr) {
-                console.warn("[CaseAnalysis] 자동저장 실패 (ignore):", saveErr);
-            }
-        } catch (err: any) {
-            console.error(err);
-            setAnalyzeError(err instanceof Error ? err.message : '분석 중 알 수 없는 오류가 발생했습니다.');
-            setAnalysisResult(null);
-        } finally {
-            setIsAnalyzing(false);
-        }
-    }, [systemStaff, extraStaff]);
-
-    const initializeFilters = (results: AnalysisResult) => {
+    const initializeFilters = useCallback((results: AnalysisResult) => {
         const counselorPerf = Array.isArray(results.counselorPerformance) ? results.counselorPerformance : [];
         let allDepts = Array.from(new Set(counselorPerf.map(c => c.department))).sort();
 
@@ -114,7 +85,6 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
         setSelectedDepartments(allDepts);
         setSelectedCounselors(validCounselors);
 
-        // Date Range Auto-detect
         const allDates = counselorPerf.flatMap(c => (Array.isArray(c.faceToFaceSessions) ? c.faceToFaceSessions : []).map(s => s.date)).filter(Boolean);
         let year = new Date().getFullYear();
         if (allDates.length > 0) {
@@ -123,29 +93,114 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
         }
         const start = `${year}-01-01`;
         const end = year === new Date().getFullYear()
-            ? new Date().toISOString().split('T')[0]
+            ? formatLocalDateKey(new Date())
             : `${year}-12-31`;
         setDateRange({ start, end });
-    };
+    }, [userAllowedDepts]);
 
-    // --- Lifecycle ---
-    useEffect(() => {
-        const loadGlobalData = async () => {
-            try {
-                const json = await apiClient.getAnalysisCurrent();
-                if (json && json.success && json.data) {
-                    setAnalysisResult(json.data);
-                    initializeFilters(json.data);
-                }
-            } catch (err) {
-                console.warn("[CaseAnalysis] 글로벌 상태 로드 실패 (ignore):", err);
-            } finally {
-                setIsInitialLoading(false);
+    const persistAnalysisToServer = useCallback(async (results: AnalysisResult) => {
+        try {
+            const saved = await apiClient.saveAnalysisCurrent(results);
+            if (saved && saved.success === false) {
+                const msg = saved.error ? ` (${saved.error})` : '';
+                setPendingUnsavedResult(results);
+                setSaveWarning(`서버 저장에 실패하여 현재 화면에만 표시됩니다.${msg}`);
+                return;
             }
-        };
-        loadGlobalData();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+            setPendingUnsavedResult(null);
+            setSaveWarning(null);
+        } catch (saveErr: any) {
+            console.warn("[CaseAnalysis] 자동저장 실패:", saveErr);
+            if (saveErr?.status === 403) {
+                setPendingUnsavedResult(null);
+                setSaveWarning('서버 저장에 실패하여 현재 화면에만 표시됩니다. (관리자 또는 팀장 계정만 서버에 저장할 수 있습니다.)');
+                return;
+            }
+            if (saveErr?.status === 400) {
+                setPendingUnsavedResult(null);
+                const reason = saveErr?.message ? ` (${saveErr.message})` : '';
+                setSaveWarning(`서버 저장에 실패하여 현재 화면에만 표시됩니다.${reason}`);
+                return;
+            }
+            setPendingUnsavedResult(results);
+            const reason = saveErr instanceof Error && saveErr.message ? ` (${saveErr.message})` : '';
+            setSaveWarning(`서버 저장에 실패하여 현재 화면에만 표시됩니다.${reason}`);
+        }
     }, []);
+
+    const handleRetrySave = useCallback(async () => {
+        if (!pendingUnsavedResult || isRetryingSave) return;
+        setIsRetryingSave(true);
+        try {
+            await persistAnalysisToServer(pendingUnsavedResult);
+        } finally {
+            setIsRetryingSave(false);
+        }
+    }, [pendingUnsavedResult, isRetryingSave, persistAnalysisToServer]);
+
+    const handleFilesUpload = useCallback(async (uploadedFiles: File[]) => {
+        if (uploadedFiles.length === 0) return;
+        setIsAnalyzing(true);
+        setAnalyzeError(null);
+        setInitialLoadError(null);
+        setSaveWarning(null);
+        setPendingUnsavedResult(null);
+
+        try {
+            const results = await analyzeAllFiles(uploadedFiles, { systemStaff, extraStaff });
+            const primaryCount =
+                (Array.isArray(results?.counselorPerformance) ? results.counselorPerformance.length : 0) +
+                (Array.isArray(results?.memberPerformance) ? results.memberPerformance.length : 0) +
+                (Array.isArray(results?.ispPlans) ? results.ispPlans.length : 0) +
+                (Array.isArray(results?.briefingMembers) ? results.briefingMembers.length : 0);
+            if (primaryCount === 0) {
+                throw new Error('업로드한 엑셀에서 유효한 상담·ISP 데이터를 찾지 못해 기존 분석 결과를 유지했습니다. 파일 형식(*.xlsx)과 시트 내용을 확인해 주세요.');
+            }
+            setAnalysisResult(results);
+            setInitialLoadStatus('ready');
+            initializeFilters(results);
+
+            await persistAnalysisToServer(results);
+        } catch (err: any) {
+            console.error(err);
+            setAnalyzeError(err instanceof Error ? err.message : '분석 중 알 수 없는 오류가 발생했습니다.');
+        } finally {
+            setIsAnalyzing(false);
+        }
+    }, [systemStaff, extraStaff, initializeFilters, persistAnalysisToServer]);
+
+    const initializeFiltersRef = React.useRef(initializeFilters);
+    initializeFiltersRef.current = initializeFilters;
+
+    const loadGlobalData = useCallback(async () => {
+        setInitialLoadStatus('loading');
+        setInitialLoadError(null);
+        try {
+            const json = await apiClient.getAnalysisCurrent();
+            if (!json || json.success === false) {
+                throw new Error(json?.error || '저장된 분석 데이터를 불러오지 못했습니다.');
+            }
+            if (json.data) {
+                setAnalysisResult(json.data);
+                initializeFiltersRef.current(json.data);
+            } else {
+                setAnalysisResult(null);
+            }
+            setInitialLoadStatus('ready');
+        } catch (err: any) {
+            console.warn("[CaseAnalysis] 글로벌 상태 로드 실패:", err);
+            setInitialLoadError(
+                err instanceof Error && err.message
+                    ? err.message
+                    : '기존 분석 결과를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'
+            );
+            setInitialLoadStatus('error');
+        }
+    }, []);
+
+    useEffect(() => {
+        loadGlobalData();
+    }, [loadGlobalData]);
 
     // --- Derived State for Filters ---
     // (Optimization: Only recalculate available options when raw result changes)
@@ -239,7 +294,7 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                 // 일반상담(category 'general')은 '일반상담 분석' 탭에서만 집계한다.
                 // category가 없는 레거시 세션은 개별/자원조정으로 간주한다.
                 const validSessions = inRangeSessions.filter(s => s.category !== 'general');
-                const newTypes = { inOffice: 0, visit: 0, online: 0, emergency: 0, phone: 0 };
+                const newTypes = { inOffice: 0, visit: 0, online: 0, emergency: 0, phone: 0, message: 0, other: 0 };
                 validSessions.forEach(s => {
                     const type = s.type as keyof typeof newTypes;
                     if (newTypes[type] !== undefined) newTypes[type]++;
@@ -251,9 +306,7 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                     types: newTypes,
                     totalSessions: total,
                     totalEmergency: newTypes.emergency,
-                    // 서비스 초기 집계와 동일: 개별+자원조정의 유형 판정 세션 수(응급 포함)
                     totalGeneral: total,
-                    // allSessions는 일반상담 탭·요약 카드가 category로 나눠 쓰므로 전 category를 유지한다
                     allSessions: inRangeSessions,
                     faceToFaceSessions: (c.faceToFaceSessions || []).filter(s => isDateInRange(s.date))
                 };
@@ -261,22 +314,55 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
 
         const safeMemberPerf = Array.isArray(analysisResult.memberPerformance) ? analysisResult.memberPerformance : [];
         const filteredMemberPerformance = safeMemberPerf.filter(filterBySelection);
-        // Note: Detailed filtering for members omitted for performance/complexity balance as per previous logic
 
         const safeISP = Array.isArray(analysisResult.ispExpiringMembers) ? analysisResult.ispExpiringMembers : [];
         const filteredISP = safeISP.filter(filterBySelection).filter(item => isDateInRange(item.date));
+
+        const filterIspPlan = (plan: any): boolean => {
+            if (!plan) return false;
+            const manager = plan.caseManager || plan.counselorName || plan.mainCounselor || plan.registrant || '';
+            const counselorInfo = manager ? safeCounselorPerf.find(c => c.counselorName === manager) : undefined;
+            const department = counselorInfo ? counselorInfo.department : (plan.department || '');
+            const deptAllowed = !userAllowedDepts || (department ? userAllowedDepts.includes(department) : false);
+            if (!deptAllowed) return false;
+            if (department && !selectedDepartments.includes(department)) return false;
+            if (manager && !selectedCounselors.includes(manager)) return false;
+            return Boolean(department || manager);
+        };
+
+        const filterBriefingMember = (member: any): boolean => {
+            if (!member) return false;
+            const mainCounselor = member.mainCounselor || member.counselorName || '';
+            const counselorInfo = mainCounselor ? safeCounselorPerf.find(c => c.counselorName === mainCounselor) : undefined;
+            const department = counselorInfo ? counselorInfo.department : (member.department || '');
+            if (userAllowedDepts) {
+                const inMainDept = Boolean(department && userAllowedDepts.includes(department));
+                const coCounselors: string[] = Array.isArray(member.coCounselors) ? member.coCounselors : [];
+                const inCoDept = coCounselors.some(co => {
+                    const coInfo = safeCounselorPerf.find(c => c.counselorName === co);
+                    return Boolean(coInfo && userAllowedDepts.includes(coInfo.department));
+                });
+                if (!inMainDept && !inCoDept) return false;
+            }
+            if (department && !selectedDepartments.includes(department)) return false;
+            if (mainCounselor && !selectedCounselors.includes(mainCounselor)) return false;
+            return Boolean(department || mainCounselor);
+        };
+
+        const filteredIspPlans = (analysisResult?.ispPlans || []).filter(filterIspPlan);
+        const filteredBriefingMembers = (analysisResult?.briefingMembers || []).filter(filterBriefingMember);
 
         return {
             counselorPerformance: filteredCounselorPerformance,
             memberPerformance: filteredMemberPerformance,
             ispExpiringMembers: filteredISP,
-            ispPlans: analysisResult?.ispPlans || [],
-            briefingMembers: analysisResult?.briefingMembers || [],
+            ispPlans: filteredIspPlans,
+            briefingMembers: filteredBriefingMembers,
             briefingComments: analysisResult?.briefingComments || {},
             deregisteredRegNos: analysisResult?.deregisteredRegNos || [],
             diagnostics: analysisResult?.diagnostics
         };
-    }, [analysisResult, selectedDepartments, selectedCounselors, dateRange]);
+    }, [analysisResult, selectedDepartments, selectedCounselors, dateRange, userAllowedDepts]);
 
 
     return (
@@ -324,8 +410,36 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                     </div>
                 )}
 
-                {/* 2. Results Dashboard */}
-                {!isAnalyzing && !analyzeError && filteredResults && (
+                {saveWarning && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2 text-amber-800 text-xs font-bold">
+                            <AlertTriangle size={16} className="text-amber-600 shrink-0" />
+                            <span>{saveWarning}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            {pendingUnsavedResult && (
+                                <button
+                                    type="button"
+                                    onClick={handleRetrySave}
+                                    disabled={isRetryingSave}
+                                    className="inline-flex items-center gap-1 px-3 py-1 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition-colors"
+                                >
+                                    <RotateCw size={12} className={isRetryingSave ? 'animate-spin' : ''} />
+                                    <span>{isRetryingSave ? '저장 중...' : '다시 저장'}</span>
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => setSaveWarning(null)}
+                                className="text-xs font-bold text-amber-700 hover:text-amber-900"
+                            >
+                                닫기
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {!isAnalyzing && filteredResults && (
                     <div className="animate-in fade-in slide-in-from-bottom-8 duration-700 space-y-[var(--space-7,34px)]">
                         <FilterControls
                             departments={availableDepartments}
@@ -343,19 +457,49 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                         <AnalysisDashboard
                             analysisResult={filteredResults}
                             dateRange={dateRange}
+                            currentUser={currentUser}
+                            systemStaff={systemStaff}
+                            extraStaff={extraStaff}
                         />
                     </div>
                 )}
 
-                {/* 3. Empty State */}
-                {isInitialLoading && !analysisResult && (
+                {initialLoadStatus === 'loading' && !analysisResult && (
                     <div className="flex flex-col items-center justify-center py-20 animate-pulse">
                         <Loader2 className="animate-spin text-indigo-600 mb-4" size={48} />
                         <p className="text-lg font-bold text-slate-700">기존 분석 데이터 불러오는 중...</p>
                     </div>
                 )}
 
-                {!isInitialLoading && !isAnalyzing && !analyzeError && !analysisResult && (
+                {initialLoadStatus === 'error' && !isAnalyzing && !analyzeError && !analysisResult && (
+                    <div
+                        role="alert"
+                        data-testid="analysis-load-error"
+                        className="bg-rose-50 border border-rose-200 rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                        <div className="flex items-start gap-4">
+                            <div className="p-2.5 bg-rose-100 text-rose-600 rounded-xl shrink-0">
+                                <AlertTriangle size={24} />
+                            </div>
+                            <div>
+                                <h3 className="text-lg font-black text-rose-800 mb-1">저장된 분석 결과를 불러오지 못했습니다</h3>
+                                <p className="text-sm font-medium text-rose-700">
+                                    {initialLoadError || '서버 응답이 지연되었거나 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.'}
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={loadGlobalData}
+                            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-sm font-black shadow-sm transition-colors shrink-0"
+                        >
+                            <RotateCw size={16} />
+                            <span>다시 시도</span>
+                        </button>
+                    </div>
+                )}
+
+                {initialLoadStatus === 'ready' && !isAnalyzing && !analyzeError && !analysisResult && (
                     <div className="flex justify-center animate-in fade-in duration-1000 delay-300">
                         <div className="text-center py-12 px-4 max-w-lg">
                             <div className="w-20 h-20 bg-indigo-50 rounded-full flex items-center justify-center mx-auto mb-6">

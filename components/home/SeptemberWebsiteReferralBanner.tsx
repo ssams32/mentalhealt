@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { WebsiteReferralSummary, WebsiteReferralItem } from '../../types';
 import { apiClient } from '../../services/apiClient';
+import { filterHomeWebsiteItems } from '../../utils/homeReferralVisibility';
+import { isWebsiteReferralItem } from '../../shared/referralDomain';
 import {
     Globe, RefreshCw, ExternalLink, CheckCircle2, Clock,
     AlertCircle, X, ChevronRight, User, Building2, Phone, Calendar,
@@ -9,9 +11,10 @@ import {
 
 interface SeptemberWebsiteReferralBannerProps {
     websiteReferralItems?: any[];
+    mailIntakeEnabled?: boolean;
     onImportReferral?: (item: any) => void;
     onNavigate?: (page: string) => void;
-    onSyncComplete?: () => void;
+    onSyncComplete?: () => void | Promise<void>;
     showToast?: (msg: string) => void;
 }
 
@@ -35,6 +38,7 @@ const maskPhone = (phone?: string | null): string => {
 
 export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBannerProps> = ({
     websiteReferralItems,
+    mailIntakeEnabled = true,
     onImportReferral,
     onNavigate,
     onSyncComplete,
@@ -82,21 +86,30 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
         wasModalOpenRef.current = isModalOpen;
     }, [isModalOpen]);
 
-    // Manual Refresh Handler
     const handleSync = async () => {
         if (isSyncing) return;
         setIsSyncing(true);
         try {
-            const res = await apiClient.syncWebsiteReferrals();
+            const [res] = await Promise.all([
+                apiClient.syncWebsiteReferrals(),
+                mailIntakeEnabled
+                    ? apiClient.refreshMailIntake().catch((mailErr) => {
+                        console.warn('[SeptemberWebsiteReferralBanner] Mail refresh failed:', mailErr);
+                        return null;
+                    })
+                    : Promise.resolve(null),
+            ]);
             setSummary(res);
-            if (onSyncComplete) onSyncComplete();
+            if (onSyncComplete) await onSyncComplete();
             if (showToast) {
-                showToast(`🌐 홈페이지 동기화 완료: 의뢰 ${res.total}건 (미확인 ${res.unseen}건)`);
+                showToast(res.scraperDisabled
+                    ? `🔄 신규 의뢰 목록을 새로 불러왔습니다 (전체 ${res.total}건, 미확인 ${res.unseen}건)`
+                    : `🌐 신규 의뢰 동기화 완료: 의뢰 ${res.total}건 (미확인 ${res.unseen}건)`);
             }
         } catch (err: any) {
             console.error('[SeptemberWebsiteReferralBanner] Sync error:', err);
             if (showToast) {
-                showToast(`⚠️ 홈페이지 동기화 실패: ${err?.message || '네트워크 오류'}`);
+                showToast(`⚠️ 신규 의뢰 동기화 실패: ${err?.message || '네트워크 오류'}`);
             }
             await loadSummary();
         } finally {
@@ -135,31 +148,24 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
         }
     };
 
-    // Unified & Strictly Isolated Website Referral Items
+    const filteredSummaryItems = useMemo(
+        () => filterHomeWebsiteItems(summary?.items, mailIntakeEnabled),
+        [summary?.items, mailIntakeEnabled],
+    );
+
     const cleanWebsiteItems = useMemo(() => {
-        const rawList = [
-            ...(websiteReferralItems || []),
-            ...(summary?.items || [])
-        ];
+        const rawList = filterHomeWebsiteItems(
+            [
+                ...(websiteReferralItems || []),
+                ...filteredSummaryItems,
+            ],
+            mailIntakeEnabled,
+        );
 
-        const validItems = rawList.filter(item => {
-            if (!item || typeof item !== 'object') return false;
-            // Strictly exclude online surveys
-            if (item.source === 'online_survey' || item.surveySubmissionId || item.submissionId || item.sourceSurveyId || item.sourceSubmissionId) return false;
-            if (item.referralPath === '온라인설문' || item.requestAgency === '온라인 자가검진') return false;
-            // Strictly exclude voice calls
-            if (item.source === 'voice_call' || item.voiceCallId || item.referralPath === '음성통화' || item.referralPath === '음성접수') return false;
-            // Exclude scanner probes or test spam
-            if (/sparrow|dast|<script|alert\(/i.test(`${item.name} ${item.phone} ${item.problem} ${item.reason}`)) return false;
-            // Explicit website channel requirement (fail-closed, externalIdx alone is not sufficient)
-            const isExplicitWeb = item.source === 'website' || item.source === 'homepage' || item.source === 'web' ||
-                item.source === 'pending' || item.source === 'registered' ||
-                item.referralPath === '홈페이지' || item.referralPath === '홈페이지 의뢰' || item.referralPath === '홈페이지 상담신청' ||
-                item.requestAgency === '홈페이지' || item.isWebsiteReferral === true;
-            return isExplicitWeb;
-        });
+        const validItems = rawList.filter(item =>
+            isWebsiteReferralItem(item, { allowSummarySource: true, rejectSpam: true })
+        );
 
-        // Deduplicate using canonical ID
         const uniqueMap = new Map<string, any>();
         validItems.forEach((item, index) => {
             const canonicalKey = item.id || item.externalIdx || item.refNo || item.referralId || `${item.name}_${item.phone || ''}_${index}`;
@@ -169,13 +175,21 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
         });
 
         return Array.from(uniqueMap.values());
-    }, [websiteReferralItems, summary?.items]);
+    }, [websiteReferralItems, filteredSummaryItems, mailIntakeEnabled]);
 
-    const totalCount = summary?.total !== undefined && summary.total > cleanWebsiteItems.length
-        ? summary.total
+    const excludedSummaryMailCount = mailIntakeEnabled
+        ? 0
+        : ((summary?.items?.length || 0) - filteredSummaryItems.length);
+    const adjustedSummaryTotal = summary?.total !== undefined
+        ? Math.max(0, summary.total - excludedSummaryMailCount)
+        : undefined;
+    const totalCount = adjustedSummaryTotal !== undefined && adjustedSummaryTotal > cleanWebsiteItems.length
+        ? adjustedSummaryTotal
         : cleanWebsiteItems.length;
     const hasReferrals = totalCount > 0;
-    const unseenCount = summary?.unseen ?? cleanWebsiteItems.filter(i => !i.isSeen).length;
+    const unseenCount = mailIntakeEnabled
+        ? (summary?.unseen ?? cleanWebsiteItems.filter(i => !i.isSeen).length)
+        : cleanWebsiteItems.filter(i => !i.isSeen).length;
     const isSyncFailed = summary?.lastSyncStatus === 'failed';
 
     const registeredCount = cleanWebsiteItems.filter(i => Boolean(i.source === 'registered' || i.refNo || i.referralId || i.status === 'completed')).length;
@@ -219,9 +233,9 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                             <div className="flex items-center gap-2 flex-wrap">
                                 <h3 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
                                     {hasReferrals ? (
-                                        <>홈페이지 의뢰 <span className="text-amber-600 font-black">{totalCount}건</span></>
+                                        <>신규 의뢰 <span className="text-amber-600 font-black">{totalCount}건</span></>
                                     ) : (
-                                        '접수된 홈페이지 의뢰 없음'
+                                        '접수된 신규 의뢰 없음'
                                     )}
                                 </h3>
 
@@ -249,7 +263,7 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                                             </span>
                                         </>
                                     ) : (
-                                        '접수된 홈페이지 외부 의뢰가 없습니다.'
+                                        '접수된 신규 의뢰가 없습니다.'
                                     )}
                                 </span>
                             </p>
@@ -282,10 +296,10 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                                     ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
                                     : 'bg-white hover:bg-amber-50/50 text-slate-700 border-amber-200 hover:border-amber-300 active:scale-95'
                                 }`}
-                            title="홈페이지(imhc.co.kr)에서 최신 의뢰를 즉시 가져옵니다"
+                            title="최신 신규 의뢰를 즉시 가져옵니다"
                         >
                             <RefreshCw size={16} className={`${isSyncing ? 'animate-spin text-amber-600' : 'text-slate-500'}`} />
-                            <span>{isSyncing ? '동기화 중...' : '홈페이지 의뢰 새로고침'}</span>
+                            <span>{isSyncing ? '동기화 중...' : '신규 의뢰 새로고침'}</span>
                         </button>
 
                         {/* View/Details button */}
@@ -297,7 +311,7 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                                     : 'bg-slate-600 hover:bg-slate-700'
                                 }`}
                         >
-                            <span>홈페이지 의뢰 확인하기</span>
+                            <span>신규 의뢰 확인하기</span>
                             <ChevronRight size={16} />
                         </button>
                     </div>
@@ -330,14 +344,14 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                                 <div>
                                     <div className="flex items-center gap-2 flex-wrap">
                                         <h2 id="website-referrals-modal-title" className="text-lg sm:text-xl font-black text-amber-950 tracking-tight">
-                                            홈페이지 의뢰 대상자 목록
+                                            신규 의뢰 대상자 목록
                                         </h2>
                                         <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-900 font-extrabold border border-amber-300">
                                             총 {cleanWebsiteItems.length}건
                                         </span>
                                     </div>
                                     <p className="text-xs text-amber-800/80 mt-0.5 font-medium">
-                                        홈페이지(imhc.co.kr)를 통해 접수된 의뢰 대상자 목록입니다.
+                                        접수된 신규 의뢰 목록입니다.
                                     </p>
                                 </div>
                             </div>
@@ -357,7 +371,7 @@ export const SeptemberWebsiteReferralBanner: React.FC<SeptemberWebsiteReferralBa
                                     <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-100 text-amber-500 flex items-center justify-center mb-3">
                                         <Globe size={24} />
                                     </div>
-                                    <p className="text-base font-bold text-amber-900">접수된 홈페이지 의뢰가 없습니다.</p>
+                                    <p className="text-base font-bold text-amber-900">접수된 신규 의뢰가 없습니다.</p>
                                     <p className="text-xs text-amber-700/70 mt-1">새로운 의뢰가 접수되면 자동으로 표시됩니다.</p>
                                 </div>
                             ) : (

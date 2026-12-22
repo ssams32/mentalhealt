@@ -5,6 +5,7 @@
  */
 
 export const VOICE_CAPABILITIES = {
+    UPLOAD: 'voice_call.upload',
     READ_ASSIGNED: 'voice_call.read_assigned',
     READ_DEPARTMENT: 'voice_call.read_department',
     PLAY_AUDIO: 'voice_call.play_audio',
@@ -95,7 +96,10 @@ export function hasOnlineSurveyAccess(user) {
         return user.permissions.includes(ONLINE_SURVEY_ACCESS);
     }
     if (typeof user.permissions === 'object' && user.permissions !== null) {
-        return isPermissionFlagGranted(user.permissions[ONLINE_SURVEY_ACCESS]);
+        if (user.permissions[ONLINE_SURVEY_ACCESS] !== undefined) {
+            return isPermissionFlagGranted(user.permissions[ONLINE_SURVEY_ACCESS]);
+        }
+        return isPermissionFlagGranted(user.permissions.onlineSurveyAccess);
     }
     return false;
 }
@@ -122,7 +126,7 @@ export function hasVoiceAiAccess(user) {
         if (voiceFlag !== undefined) {
             return isPermissionFlagGranted(voiceFlag);
         }
-        return Boolean(user.permissions.voiceCalls);
+        return isPermissionFlagGranted(user.permissions.voiceCalls);
     }
     return false;
 }
@@ -161,7 +165,7 @@ export function getEffectiveVoiceCapabilities(user, options = {}) {
             ? (user.permissions.includes(VOICE_RECORDING_AI_ACCESS) || user.permissions.includes('voiceCalls'))
             : (user.permissions[VOICE_RECORDING_AI_ACCESS] !== undefined
                 ? isPermissionFlagGranted(user.permissions[VOICE_RECORDING_AI_ACCESS])
-                : Boolean(user.permissions.voiceCalls));
+                : isPermissionFlagGranted(user.permissions.voiceCalls));
         if (!hasPerm) {
             return [];
         }
@@ -178,6 +182,7 @@ export function getEffectiveVoiceCapabilities(user, options = {}) {
         }
 
         return [
+            VOICE_CAPABILITIES.UPLOAD,
             VOICE_CAPABILITIES.READ_ASSIGNED,
             VOICE_CAPABILITIES.READ_DEPARTMENT,
             VOICE_CAPABILITIES.PLAY_AUDIO,

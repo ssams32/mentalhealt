@@ -6,6 +6,11 @@
  */
 
 import { HomepageIntegrationError } from "./engineErrors.js";
+import {
+  classifyReferralPath as classifySharedReferralPath,
+  normalizeReferralPath,
+  toKstDateString,
+} from "../../shared/referralDomain.js";
 
 /**
  * 소스 채널 상수 (한 곳에 정의해서 나중에 한 번에 바꿀 수 있게)
@@ -39,7 +44,11 @@ const UI_REQUIRED_FIELDS = [
  */
 export function mapReferralToPending(raw, normalized, ctx = {}) {
   const now = ctx.receivedAt || new Date().toISOString();
-  const receivedDate = now.split("T")[0]; // YYYY-MM-DD
+  const receivedDate = toKstDateString(now) || now.split("T")[0];
+  const resolvedReferralPath =
+    normalizeReferralPath(normalized.referralPath ?? raw.referralPath, {
+      allowWebsiteLabel: true,
+    }) ?? classifyReferralPath(raw);
 
   // externalReferralId: 고유 접수 ID에서 접두사 제거 규칙 (명세 미확정으로 일단 원본 유지)
   const externalReferralId =
@@ -88,9 +97,7 @@ export function mapReferralToPending(raw, normalized, ctx = {}) {
     requesterFax: normalized.requesterFax ?? raw.requesterFax ?? null,
     requesterEmail: normalized.requesterEmail ?? raw.requesterEmail ?? null,
 
-    // 의뢰 경로 (홈페이지 직접 값 우선, 없으면 기관명 기반 자동 분류)
-    referralPath:
-      normalized.referralPath ?? raw.referralPath ?? classifyReferralPath(raw),
+    referralPath: resolvedReferralPath,
 
     // 날짜
     registrationDate: receivedDate,
@@ -117,10 +124,7 @@ export function mapReferralToPending(raw, normalized, ctx = {}) {
     // UI 필수 12개 중 없는 항목 (엔진 전용 주석 필드)
     // pending 객체 생성 전에 필요한 값들 미리 계산
     missingFields: (() => {
-      const computedReferralPath =
-        normalized.referralPath ??
-        raw.referralPath ??
-        classifyReferralPath(raw);
+      const computedReferralPath = resolvedReferralPath;
       const computedAgency =
         normalized.agency ?? raw.agency ?? raw.requestAgency ?? null;
       const computedAddress = normalized.address ?? raw.address ?? null;
@@ -331,28 +335,7 @@ export function classifyMissingFields(pendingItem) {
  * @returns {string|null}
  */
 function classifyReferralPath(raw) {
-  const agency = (
-    raw.agency ||
-    raw.requestAgency ||
-    raw.requesterName ||
-    ""
-  ).toLowerCase();
-
-  if (agency.includes("보건소")) return "health-center";
-  if (
-    agency.includes("병원") ||
-    agency.includes("의원") ||
-    agency.includes("의료")
-  )
-    return "medical-institution";
-  if (agency.includes("이천시청") || agency.includes("시청"))
-    return "icheon-city-hall";
-  if (
-    agency.includes("복지") ||
-    agency.includes("센터") ||
-    agency.includes("기관")
-  )
-    return "referral-agency";
-
-  return "other";
+  const agency =
+    raw.agency || raw.requestAgency || raw.requesterName || "";
+  return classifySharedReferralPath(agency) || "기타";
 }

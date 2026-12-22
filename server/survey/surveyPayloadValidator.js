@@ -4,6 +4,7 @@
  * allowlisted field sets, and strict SBQ-R safety gate.
  */
 
+import { CAPE15_FREQUENCY_CUTOFF_MEAN } from './capeScoring.js';
 import {
     SURVEY_ERROR_CODES,
     SUPPORTED_PAYLOAD_SCHEMA_VERSIONS,
@@ -13,7 +14,8 @@ import {
     BEPSI_K_RESULT_CODES,
     SBQR_RESULT_CODES,
     TRACK_A_ASSESSMENT_QUESTION_COUNTS,
-    CAMPAIGN_CODE_PATTERN
+    CAMPAIGN_CODE_PATTERN,
+    KNOWN_SCALE_CODES
 } from './surveyConstants.js';
 import { SurveyOperationError } from './surveyErrors.js';
 
@@ -119,8 +121,29 @@ const ALLOWED_SCORES_KEYS = new Set([
     'bepsik',
     'isik',
     'phq9',
-    'gad7'
+    'gad7',
+    'cape',
+    'cesd',
+    'cape-15',
+    'ces-d'
 ]);
+
+// scaleScores에 정규화 단계가 함께 만드는 별칭 키 -> 표준 척도 코드.
+// 캠페인 검사는 검사 쪽에서만 별칭을 표준 코드로 바꿔서 본다 (저장 형태는 그대로 둔다).
+const SCALE_ALIAS_TO_CANONICAL = Object.freeze({
+    phq9: 'phq-9',
+    gad7: 'gad-7',
+    isik: 'isi-k',
+    bepsik: 'bepsi-k',
+    sbqr: 'sbq-r'
+});
+
+// Track A가 보내는 채점 정책 ID -> NAS 표준 정책 ID.
+// 모르는 정책 ID는 그대로 두어 검증기가 거절하게 한다.
+const TRACK_A_SCORING_POLICY_TO_CANONICAL = Object.freeze({
+    CAPE15_FREQUENCY_DISTRESS_CUTOFF_1_47: 'CAPE_15_FREQUENCY_DISTRESS_MEAN',
+    CESD_20_CUTOFF_16: 'CES_D_REVERSE_4_8_12_16'
+});
 
 const ALLOWED_BEPSI_KEYS = new Set([
     'assessmentId',
@@ -621,6 +644,41 @@ export class SurveyPayloadValidator {
                     canonicalScales.sbqr = canonicalScales['sbq-r'];
                 }
 
+                // CAPE-15 (별칭 키는 만들지 않음)
+                const capeSrc = s.cape || s['cape-15'];
+                if (capeSrc && typeof capeSrc === 'object') {
+                    canonicalScales['cape-15'] = canonicalScales['cape-15'] || {
+                        assessmentId: 'cape-15',
+                        scoringPolicyId: TRACK_A_SCORING_POLICY_TO_CANONICAL[capeSrc.scoringPolicyId] || capeSrc.scoringPolicyId || SURVEY_SCORING_POLICIES.CAPE_15_FREQUENCY_DISTRESS_MEAN,
+                        freqSum: capeSrc.freqSum,
+                        distressSum: capeSrc.distressSum,
+                        freqMean: capeSrc.freqMean,
+                        distressMean: capeSrc.distressMean,
+                        displayFreqMean: capeSrc.displayFreqMean,
+                        displayDistressMean: capeSrc.displayDistressMean,
+                        cutoff: capeSrc.cutoff,
+                        isAboveCutoff: capeSrc.isAboveCutoff,
+                        isFreqAboveCutoff: capeSrc.isFreqAboveCutoff,
+                        isDistressAboveCutoff: capeSrc.isDistressAboveCutoff,
+                        resultCode: capeSrc.resultCode,
+                        resultLabel: capeSrc.resultLabel
+                    };
+                }
+
+                // CES-D (별칭 키는 만들지 않음)
+                const cesdSrc = s.cesd || s['ces-d'];
+                if (cesdSrc && typeof cesdSrc === 'object') {
+                    canonicalScales['ces-d'] = canonicalScales['ces-d'] || {
+                        assessmentId: 'ces-d',
+                        scoringPolicyId: TRACK_A_SCORING_POLICY_TO_CANONICAL[cesdSrc.scoringPolicyId] || cesdSrc.scoringPolicyId || SURVEY_SCORING_POLICIES.CES_D_REVERSE_4_8_12_16,
+                        totalScore: cesdSrc.totalScore,
+                        screeningCutoff: cesdSrc.screeningCutoff !== undefined ? cesdSrc.screeningCutoff : cesdSrc.cutoff,
+                        isAboveCutoff: cesdSrc.isAboveCutoff,
+                        resultCode: cesdSrc.resultCode,
+                        resultLabel: cesdSrc.resultLabel
+                    };
+                }
+
                 assessment.scaleScores = canonicalScales;
                 payload.scaleScores = canonicalScales;
             }
@@ -918,9 +976,8 @@ export class SurveyPayloadValidator {
         try {
             const campaign = await this.getCampaign(campaignMeta.code);
             if (!campaign || !Array.isArray(campaign.selectedAssessments) || campaign.selectedAssessments.length === 0) {
-                // Legacy campaign with no selectedAssessments - use default 5 scales
-                const defaultScales = ['phq-9', 'gad-7', 'isi-k', 'bepsi-k', 'sbq-r'];
-                this._checkScalesAgainstAllowed(payload, defaultScales, `campaign ${campaignMeta.code} (legacy, no selectedAssessments)`);
+                // Legacy campaign with no selectedAssessments - fall back to all known scales
+                this._checkScalesAgainstAllowed(payload, KNOWN_SCALE_CODES, `campaign ${campaignMeta.code} (legacy, no selectedAssessments)`);
                 return;
             }
 
@@ -931,9 +988,8 @@ export class SurveyPayloadValidator {
             if (err instanceof SurveyOperationError && err.code === SURVEY_ERROR_CODES.INVALID_PAYLOAD_SCHEMA) {
                 throw err; // Re-throw validation errors
             }
-            // If campaign fetch fails, fall back to default 5 scales for backward compatibility
-            const defaultScales = ['phq-9', 'gad-7', 'isi-k', 'bepsi-k', 'sbq-r'];
-            this._checkScalesAgainstAllowed(payload, defaultScales, `campaign ${campaignMeta.code} (fetch failed, fallback)`);
+            // If campaign fetch fails, fall back to all known scales for backward compatibility
+            this._checkScalesAgainstAllowed(payload, KNOWN_SCALE_CODES, `campaign ${campaignMeta.code} (fetch failed, fallback)`);
         }
     }
 
@@ -954,18 +1010,23 @@ export class SurveyPayloadValidator {
         }
 
         // Extract scales from assessment.scaleScores / assessment.scales
+        // (별칭 키는 표준 코드로 바꿔서 본다 — 정규화가 scaleScores에 표준 키와
+        // 별칭 키를 같이 만들기 때문에, 별칭을 그대로 세면 캠페인이 5종을 다
+        // 골라도 "phq9 not allowed"로 튕긴다. 저장 형태는 바꾸지 않는다.)
         const assessment = payload.assessment || {};
         const scaleScores = assessment.scaleScores || assessment.scales;
         if (scaleScores && typeof scaleScores === 'object') {
             for (const key of Object.keys(scaleScores)) {
-                submittedScales.add(key.toLowerCase());
+                const lower = key.toLowerCase();
+                submittedScales.add(SCALE_ALIAS_TO_CANONICAL[lower] || lower);
             }
         }
 
         // Also check payload.scaleScores (normalized form)
         if (payload.scaleScores && typeof payload.scaleScores === 'object') {
             for (const key of Object.keys(payload.scaleScores)) {
-                submittedScales.add(key.toLowerCase());
+                const lower = key.toLowerCase();
+                submittedScales.add(SCALE_ALIAS_TO_CANONICAL[lower] || lower);
             }
         }
 
@@ -1369,6 +1430,7 @@ export class SurveyPayloadValidator {
         if (Array.isArray(responses) && responses.length === 15) {
             let frequencySum = 0;
             let distressSum = 0;
+            let endorsedCount = 0;
             for (let i = 0; i < 15; i++) {
                 const item = responses[i];
                 if (!item || typeof item !== 'object') {
@@ -1377,51 +1439,33 @@ export class SurveyPayloadValidator {
                         `CAPE-15 response ${i + 1} must be an object with frequency and distress`
                     );
                 }
-                const frequency = typeof item.frequency === 'number' ? item.frequency : null;
-                const distress = typeof item.distress === 'number' ? item.distress : null;
-
-                if (frequency === null || frequency < 0 || frequency > 3 || !Number.isInteger(frequency)) {
+                const frequency = item.frequency;
+                if (!Number.isInteger(frequency) || frequency < 0 || frequency > 3) {
                     throw new SurveyOperationError(
                         SURVEY_ERROR_CODES.INVALID_PAYLOAD_SCHEMA,
                         `CAPE-15 response ${i + 1} frequency must be an integer between 0 and 3 (got ${frequency})`
                     );
                 }
-                if (distress === null || distress < 0 || distress > 3 || !Number.isInteger(distress)) {
+                frequencySum += frequency + 1;
+                if (frequency === 0) continue;
+                const distress = item.distress;
+                if (!Number.isInteger(distress) || distress < 0 || distress > 3) {
                     throw new SurveyOperationError(
                         SURVEY_ERROR_CODES.INVALID_PAYLOAD_SCHEMA,
                         `CAPE-15 response ${i + 1} distress must be an integer between 0 and 3 (got ${distress})`
                     );
                 }
-                frequencySum += frequency;
-                distressSum += distress;
-            }
-
-            if (frequencySum < 0 || frequencySum > 45) {
-                throw new SurveyOperationError(
-                    SURVEY_ERROR_CODES.INVALID_PAYLOAD_SCHEMA,
-                    `CAPE-15 frequencySum must be between 0 and 45 (got ${frequencySum})`
-                );
-            }
-            if (distressSum < 0 || distressSum > 45) {
-                throw new SurveyOperationError(
-                    SURVEY_ERROR_CODES.INVALID_PAYLOAD_SCHEMA,
-                    `CAPE-15 distressSum must be between 0 and 45 (got ${distressSum})`
-                );
+                distressSum += distress + 1;
+                endorsedCount += 1;
             }
 
             const frequencyMean = frequencySum / 15;
-            const distressMean = distressSum / 15;
-
-            // Auto-populate if not provided
             if (assessment.frequencySum === undefined) assessment.frequencySum = frequencySum;
             if (assessment.distressSum === undefined) assessment.distressSum = distressSum;
             if (assessment.frequencyMean === undefined) assessment.frequencyMean = frequencyMean;
-            if (assessment.distressMean === undefined) assessment.distressMean = distressMean;
-
-            // Set risk flag if either mean >= 1.47
-            const isRisk = frequencyMean >= 1.47 || distressMean >= 1.47;
+            if (assessment.distressMean === undefined) assessment.distressMean = endorsedCount > 0 ? distressSum / endorsedCount : null;
             if (assessment.riskFlag === undefined) {
-                assessment.riskFlag = isRisk;
+                assessment.riskFlag = frequencyMean >= CAPE15_FREQUENCY_CUTOFF_MEAN;
             }
         }
     }

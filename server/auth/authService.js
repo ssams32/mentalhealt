@@ -4,24 +4,29 @@
  * Strictly avoids exposing passwords in memory or return objects.
  */
 
+import { hashPassword, isPasswordHash, verifyPassword } from './passwordHash.js';
+import { extractLoginAccountName } from './loginThrottle.js';
+
 export class AuthService {
-    constructor(sessionRepository, getUsersFn) {
+    constructor(sessionRepository, getUsersFn, storePasswordHashFn) {
         this.sessionRepo = sessionRepository;
         this.getUsers = getUsersFn;
+        this.storePasswordHash = storePasswordHashFn;
     }
 
     _sanitizeUser(user) {
         if (!user) return null;
-        // Strip password and any sensitive internals
         const { password, ...safeUser } = user;
+        const rawRole = safeUser.role || 'user';
         return {
             id: safeUser.id,
             username: safeUser.username || safeUser.id,
             name: safeUser.name,
-            role: safeUser.role || 'user',
+            role: rawRole === 'staff' ? 'user' : rawRole,
             team: safeUser.team,
             status: safeUser.status || 'active',
-            permissions: safeUser.permissions || null
+            permissions: safeUser.permissions || null,
+            budgetEditor: Boolean(safeUser.budgetEditor)
         };
     }
 
@@ -37,9 +42,7 @@ export class AuthService {
             throw err;
         }
 
-        const trimmedUser = username.trim();
-        // Handle input format like email 'username@domain.com'
-        const normalized = trimmedUser.includes('@') ? trimmedUser.split('@')[0] : trimmedUser;
+        const normalized = extractLoginAccountName(username);
 
         const users = this.getUsers();
         const user = users.find(u => 
@@ -63,11 +66,7 @@ export class AuthService {
             throw err;
         }
 
-        // Legacy plaintext password check (Preserves compatibility without auto-modifying stored file)
-        const storedPwd = String(user.password || '');
-        const inputPwd = String(password);
-
-        if (storedPwd !== inputPwd) {
+        if (!verifyPassword(user.password, password)) {
             const err = new Error('아이디 또는 비밀번호를 확인해 주세요.');
             err.code = 'INVALID_CREDENTIALS';
             err.internalReason = 'PASSWORD_MISMATCH';
@@ -75,7 +74,10 @@ export class AuthService {
             throw err;
         }
 
-        // Create secure session
+        if (this.storePasswordHash && !isPasswordHash(user.password)) {
+            await this.storePasswordHash(user.id, hashPassword(password));
+        }
+
         const { token, session } = await this.sessionRepo.createSession(user.id);
         const safeUser = this._sanitizeUser(user);
 

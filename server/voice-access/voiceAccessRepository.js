@@ -11,6 +11,13 @@ import { VoiceAccessError, VOICE_ACCESS_ERROR_CODES } from './voiceAccessErrors.
 import { validateStoredGrant } from './voiceAccessValidator.js';
 import { withFileLock, normalizeLockKey } from '../storage/sharedFileLockRegistry.js';
 
+function isGrantExpired(grant, now = new Date()) {
+    if (!grant || !grant.expiresAt) return false;
+    const exp = new Date(grant.expiresAt);
+    if (Number.isNaN(exp.getTime())) return false;
+    return now > exp;
+}
+
 export class VoiceAccessRepository {
     /**
      * @param {Object} [options]
@@ -160,18 +167,17 @@ export class VoiceAccessRepository {
         return withFileLock(lockKey, async () => {
             const grants = await this._readGrantsUnsafe();
             const now = new Date();
-            const found = grants.find(g => {
-                if (g.userId !== userId || g.status !== GRANT_STATUS.ACTIVE) {
-                    return false;
-                }
-                // Check if expired unless includeExpired is true
-                if (!options.includeExpired && g.expiresAt) {
-                    const exp = new Date(g.expiresAt);
-                    if (now > exp) return false;
-                }
-                return true;
-            });
-            return found ? JSON.parse(JSON.stringify(found)) : null;
+            const activeForUser = grants.filter(
+                g => g.userId === userId && g.status === GRANT_STATUS.ACTIVE
+            );
+            const unexpired = activeForUser.find(g => !isGrantExpired(g, now));
+            if (unexpired) {
+                return JSON.parse(JSON.stringify(unexpired));
+            }
+            if (options.includeExpired && activeForUser.length > 0) {
+                return JSON.parse(JSON.stringify(activeForUser[activeForUser.length - 1]));
+            }
+            return null;
         });
     }
 
@@ -223,10 +229,14 @@ export class VoiceAccessRepository {
                 }
             }
 
-            // 2. Enforce 1 active grant per user
+            const nowDate = new Date();
             if (grant.status === GRANT_STATUS.ACTIVE) {
                 const conflictingActive = grants.find(
-                    g => g.userId === grant.userId && g.id !== grant.id && g.status === GRANT_STATUS.ACTIVE
+                    g =>
+                        g.userId === grant.userId &&
+                        g.id !== grant.id &&
+                        g.status === GRANT_STATUS.ACTIVE &&
+                        !isGrantExpired(g, nowDate)
                 );
                 if (conflictingActive) {
                     throw new VoiceAccessError(
@@ -237,8 +247,7 @@ export class VoiceAccessRepository {
                 }
             }
 
-            // 3. Prepare updated record
-            const now = new Date().toISOString();
+            const now = nowDate.toISOString();
             const updated = {
                 ...grant,
                 updatedAt: now,

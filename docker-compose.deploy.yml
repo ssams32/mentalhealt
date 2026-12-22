@@ -1,7 +1,14 @@
 # 의뢰대장 보급용 docker-compose 파일 (Watchtower 포함)
-# 사용법: 1) 아래 ADMIN_INIT_PASSWORD 값을 원하는 초기 관리자 비밀번호로 바꾸세요.
-#         2) 이 파일이 있는 폴더에서  docker compose up -d  실행
-#         3) 브라우저에서 http://서버IP:3000 접속 → 초기 설정 마법사 진행
+# 사용법: 1) 아래 ADMIN_INIT_PASSWORD 값을 원하는 초기 관리자 비밀번호(영문+숫자 8자 이상)로 바꾸세요.
+#         2) 관리자 화면의 [수동 업데이트] 버튼을 쓰려면 이 파일과 같은 폴더의 .env 파일에
+#            WATCHTOWER_API_TOKEN 랜덤 토큰을 생성해 저장하세요 (Windows 원클릭 install-windows.bat 설치 시에는 자동 생성됨).
+#            - Linux / Synology NAS (SSH):
+#              (umask 077 && printf 'WATCHTOWER_API_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .env)
+#            - Windows PowerShell (수동 설치 시):
+#              $b=New-Object byte[] 32; $r=[Security.Cryptography.RandomNumberGenerator]::Create(); $r.GetBytes($b); $r.Dispose(); Add-Content -LiteralPath .\.env -Value ('WATCHTOWER_API_TOKEN=' + ([BitConverter]::ToString($b).Replace('-','').ToLowerInvariant())) -Encoding UTF8
+#            * 토큰이 없어도 매일 자정(00:00) 자동 업데이트는 정상 동작하며, 보안상 토큰 없이는 Watchtower HTTP API가 열리지 않습니다.
+#         3) 이 파일이 있는 폴더에서  docker compose up -d  실행
+#         4) 브라우저에서 http://서버IP:3000 접속 → 초기 설정 마법사 진행
 
 services:
   referral:
@@ -15,7 +22,11 @@ services:
       - PORT=3001
       - DATA_DIR=/app/data
       - ATTACHMENTS_DIR=/app/attachments
+      - PRIVATE_AUDIO_DIR=/app/private-audio
       - TZ=Asia/Seoul
+      - WATCHTOWER_API_URL=${WATCHTOWER_API_URL:-http://watchtower:8080}
+      # [수동 업데이트 토큰] 같은 폴더의 .env에 WATCHTOWER_API_TOKEN=<랜덤 64자리 hex> 저장 (파일에 실제 토큰 직접 기재 금지)
+      - WATCHTOWER_API_TOKEN=${WATCHTOWER_API_TOKEN:-}
       # ★ 필수: 초기 관리자 비밀번호를 정해서 넣으세요. 이 값이 없으면 관리자 계정이 만들어지지 않습니다.
       #   첫 로그인 후에는 이 값을 지워도 됩니다.
       - ADMIN_INIT_PASSWORD=여기에_초기관리자_비밀번호_입력
@@ -27,21 +38,62 @@ services:
       # - BACKUP_TARGET_2_PATH=/app/external-backup/usb
       # - BACKUP_TARGET_2_HOST_PATH=/volumeUSB1/usbshare
       # - BACKUP_TARGET_2_MARKER=.imhc-backup-target
+      # [온라인 설문 연동 예시] 센터별 Track A 배포 후 주석 해제. 절차: Track A 저장소 docs/CENTER_DEPLOYMENT.md
+      # - SURVEY_TRACK_A_MODE=production
+      # - TRACK_A_BASE_URL=https://우리센터-설문.vercel.app
+      # - TRACK_B_SERVICE_SECRET=우리센터가_새로_만든_값
+      # - TRACK_B_WORKER_ID=우리센터-ledger-1
+      # - SURVEY_PRIVATE_KEY_PATH=/app/secrets/survey_private.pem
+      # - TRACK_A_REQUEST_TIMEOUT_MS=10000
+      # - TRACK_A_MAX_BATCH_SIZE=20
+      # - TRACK_A_DEFAULT_LEASE_SECONDS=300
+      # - SURVEY_AUTO_IMPORT_ENABLED=true
     volumes:
       - ./data:/app/data               # 모든 자료가 여기 저장됩니다 (백업은 이 폴더)
       - ./attachments:/app/attachments # 첨부파일 저장 폴더
+      - ./private-audio:/app/private-audio
+      # - ./secrets:/app/secrets:ro      # [온라인 설문 연동] 개인키 폴더 (데이터 폴더와 분리)
       # [백업 대상 볼륨 예시] 위 BACKUP_TARGET_N_PATH와 짝을 맞춰 주석 해제
       # - /volume1/의뢰대장-시점백업:/app/external-backup/volume1
       # - /volumeUSB1/usbshare:/app/external-backup/usb
 
   # 자동 업데이트: 매일 자정(00:00)에 새 이미지가 있으면 알아서 교체합니다.
   # 데이터(data 폴더)는 그대로 유지됩니다. referral-system 컨테이너만 감시합니다.
+  # [알림 설정 방법] 비밀값은 이 파일에 직접 적지 말고 같은 폴더에 .env 파일(권한 600)을 만들어 넣은 뒤,
+  #                  아래 3개 채널(이메일 / Slack / Telegram) 중 사용할 채널의 주석(#)만 해제하고 docker compose up -d 실행.
   watchtower:
     image: containrrr/watchtower:latest
     container_name: watchtower
     restart: unless-stopped
+    env_file:
+      - path: ./data/watchtower-notify.env
+        required: false
     environment:
       - TZ=Asia/Seoul
+      - WATCHTOWER_HTTP_API_TOKEN=${WATCHTOWER_API_TOKEN:-}
+      # [공통 선택 항목] 알림 제목에 표시할 센터 이름 및 요약 리포트 형식 사용
+      # - WATCHTOWER_NOTIFICATIONS_HOSTNAME=${WATCHTOWER_NOTIFICATIONS_HOSTNAME:-우리센터-의뢰대장}
+      # - WATCHTOWER_NOTIFICATION_REPORT=true
+      # [채널 1: 이메일(SMTP)] 수신 주소(TO)는 관리자 화면에서 등록(watchtower-notify.env), .env에는 발신 이메일과 SMTP 서버·포트·계정·비밀번호만 입력
+      # - WATCHTOWER_NOTIFICATIONS=email
+      # - WATCHTOWER_NOTIFICATION_EMAIL_FROM=${WATCHTOWER_NOTIFICATION_EMAIL_FROM}
+      # - WATCHTOWER_NOTIFICATION_EMAIL_SERVER=${WATCHTOWER_NOTIFICATION_EMAIL_SERVER}
+      # - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT=${WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT:-587}
+      # - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER=${WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER}
+      # - WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD=${WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD}
+      # - WATCHTOWER_NOTIFICATION_EMAIL_SUBJECTTAG=${WATCHTOWER_NOTIFICATION_EMAIL_SUBJECTTAG:-의뢰대장}
+      # [채널 2: Slack(웹훅)] .env에 WATCHTOWER_NOTIFICATION_SLACK_HOOK_URL=여기에_슬랙_웹훅_주소_입력 설정
+      # - WATCHTOWER_NOTIFICATIONS=slack
+      # - WATCHTOWER_NOTIFICATION_SLACK_HOOK_URL=${WATCHTOWER_NOTIFICATION_SLACK_HOOK_URL}
+      # - WATCHTOWER_NOTIFICATION_SLACK_IDENTIFIER=${WATCHTOWER_NOTIFICATION_SLACK_IDENTIFIER:-referral-watchtower}
+      # [채널 3: Telegram(봇 토큰 + 채팅 ID)] .env에 WATCHTOWER_NOTIFICATION_URL=telegram://여기에_봇토큰@telegram?chats=여기에_채팅ID 설정
+      # - WATCHTOWER_NOTIFICATIONS=shoutrrr
+      # - WATCHTOWER_NOTIFICATION_URL=${WATCHTOWER_NOTIFICATION_URL}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-    command: --schedule "0 0 0 * * *" --cleanup referral-system
+    # [롤백용 옛 이미지 보존] 문제 생긴 업데이트에서 손으로 이전 이미지로 되돌릴 수 있게
+    # --cleanup을 쓰지 않는다 (Watchtower에는 자동 롤백 기능이 없다).
+    # 대신 한 달에 한 번 정도 아래 명령으로 30일 지난 이미지를 정리한다:
+    #   sudo docker image prune -a --filter "until=720h" --force
+    # [보안] WATCHTOWER_API_TOKEN이 비어 있으면 --http-api-update를 켜지 않아 토큰 없는 HTTP API 개방을 막고 자정 예약 업데이트만 유지한다.
+    command: --schedule "0 0 0 * * *" ${WATCHTOWER_API_TOKEN:+--http-api-update --http-api-periodic-polls} referral-system

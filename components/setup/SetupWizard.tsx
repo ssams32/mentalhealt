@@ -1,22 +1,45 @@
 import React, { useState } from 'react';
 import { apiClient } from '../../services/apiClient';
-import { OrgTeam } from '../../services/orgConfig';
+import { DEFAULT_REFERRAL_PATHS, DEFAULT_TEAMS, OrgTeam } from '../../services/orgConfig';
 import KOREAN_REGIONS from './koreanRegions.json';
 
 interface SetupWizardProps {
     onComplete: () => void;
 }
 
-const DEFAULT_TEAMS: OrgTeam[] = [
-    { name: '증진팀', code: 'JJ' },
-    { name: '회복팀', code: 'HB' },
-    { name: '자살예방센터', code: 'JY' },
-    { name: '아동청소년', code: 'AC' },
-    { name: '남부분소', code: 'NB' },
-];
+export interface SetupFormDraft {
+    orgName: string;
+    orgShortName: string;
+    region: string;
+    teams: OrgTeam[];
+    subTeamParent: string;
+    subTeamsText: string;
+    regionsText: string;
+    pathsText: string;
+}
 
-const DEFAULT_REGIONS = ["장호원읍", "부발읍", "신둔면", "백사면", "호법면", "마장면", "대월면", "모가면", "설성면", "율면", "창전동", "증포동", "중리동", "관고동", "기타"];
-const DEFAULT_PATHS = ['가족', '경찰서', '소방', '의료기관', '기타', '본인', '읍면동 행정복지센터', '의뢰기관', '정신보건기관', '보건소', '지역사회복지관', '지인', '게이트키퍼'];
+export function createInitialSetupDraft(): SetupFormDraft {
+    return {
+        orgName: '',
+        orgShortName: '',
+        region: '',
+        teams: DEFAULT_TEAMS.map(t => ({ ...t })),
+        subTeamParent: '',
+        subTeamsText: '',
+        regionsText: '',
+        pathsText: DEFAULT_REFERRAL_PATHS.join('\n'),
+    };
+}
+
+export function canAdvanceSetupStep(
+    step: number,
+    draft: Pick<SetupFormDraft, 'orgName' | 'teams' | 'regionsText'>
+): boolean {
+    if (step === 0) return draft.orgName.trim().length > 0;
+    if (step === 1) return draft.teams.length > 0 && draft.teams.every(t => t.name.trim().length > 0 && t.code.trim().length > 0);
+    if (step === 2) return draft.regionsText.split('\n').some(s => s.trim().length > 0);
+    return true;
+}
 
 const inputCls = "w-full px-4 py-3 bg-slate-100/50 border-none rounded-xl text-slate-800 placeholder-slate-400 focus:ring-2 focus:ring-blue-500/50 focus:bg-white transition-all text-sm font-bold";
 const labelCls = "block text-xs font-bold text-slate-600 mb-1.5";
@@ -24,19 +47,23 @@ const btnPrimary = "px-6 py-3 bg-slate-900 text-white font-bold rounded-xl hover
 const btnGhost = "px-6 py-3 bg-slate-100 text-slate-600 font-bold rounded-xl hover:bg-slate-200 transition-all text-sm";
 
 const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
+    const [initialDraft] = useState(createInitialSetupDraft);
     const [step, setStep] = useState(0);
-    const [orgName, setOrgName] = useState('');
-    const [orgShortName, setOrgShortName] = useState('');
-    const [region, setRegion] = useState('');
-    const [teams, setTeams] = useState<OrgTeam[]>(DEFAULT_TEAMS);
-    const [subTeamParent, setSubTeamParent] = useState('');
-    const [subTeamsText, setSubTeamsText] = useState('');
-    const [regionsText, setRegionsText] = useState(DEFAULT_REGIONS.join('\n'));
-    const [pathsText, setPathsText] = useState(DEFAULT_PATHS.join('\n'));
+    const [orgName, setOrgName] = useState(initialDraft.orgName);
+    const [orgShortName, setOrgShortName] = useState(initialDraft.orgShortName);
+    const [region, setRegion] = useState(initialDraft.region);
+    const [teams, setTeams] = useState<OrgTeam[]>(initialDraft.teams);
+    const [subTeamParent, setSubTeamParent] = useState(initialDraft.subTeamParent);
+    const [subTeamsText, setSubTeamsText] = useState(initialDraft.subTeamsText);
+    const [regionsText, setRegionsText] = useState(initialDraft.regionsText);
+    const [pathsText, setPathsText] = useState(initialDraft.pathsText);
     const [adminId, setAdminId] = useState('admin');
     const [adminPw, setAdminPw] = useState('');
     const [adminPw2, setAdminPw2] = useState('');
     const [adminName, setAdminName] = useState('시스템관리자');
+    const [requiresBootstrapLogin, setRequiresBootstrapLogin] = useState(false);
+    const [bootstrapLoginId, setBootstrapLoginId] = useState('admin');
+    const [bootstrapLoginPw, setBootstrapLoginPw] = useState('');
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
     // 🏢 전국 읍면동 자동 입력 (3단계): 시도→시군구 선택 시 읍면동 칩 표시
@@ -74,12 +101,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
     const addTeam = () => setTeams(prev => [...prev, { name: '', code: '' }]);
     const removeTeam = (i: number) => setTeams(prev => prev.filter((_, idx) => idx !== i));
 
-    const canNext = (): boolean => {
-        if (step === 0) return orgName.trim().length > 0;
-        if (step === 1) return teams.length > 0 && teams.every(t => t.name.trim() && t.code.trim());
-        if (step === 2) return regionsText.trim().length > 0;
-        return true;
-    };
+    const canNext = (): boolean => canAdvanceSetupStep(step, { orgName, teams, regionsText });
 
     const handleFinish = async () => {
         setError('');
@@ -91,22 +113,36 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
             setError('비밀번호가 일치하지 않습니다.');
             return;
         }
+        if (requiresBootstrapLogin && (!bootstrapLoginId.trim() || !bootstrapLoginPw)) {
+            setError('설치 시 안내된 임시 초기 관리자 아이디와 비밀번호를 먼저 입력해 주세요.');
+            return;
+        }
+        const setupPayload = {
+            orgName: orgName.trim(),
+            orgShortName: orgShortName.trim() || orgName.trim(),
+            region: region.trim(),
+            teams: teams.map(t => ({ name: t.name.trim(), code: t.code.trim().toUpperCase() })),
+            subTeams: subTeamsText.split(',').map(s => s.trim()).filter(Boolean),
+            subTeamParent: subTeamParent || '',
+            regions: regionsText.split('\n').map(s => s.trim()).filter(Boolean),
+            referralPaths: pathsText.split('\n').map(s => s.trim()).filter(Boolean),
+            admin: { username: adminId.trim(), password: adminPw, name: adminName.trim() || '시스템관리자' },
+        };
         setLoading(true);
         try {
-            await apiClient.completeSetup({
-                orgName: orgName.trim(),
-                orgShortName: orgShortName.trim() || orgName.trim(),
-                region: region.trim(),
-                teams: teams.map(t => ({ name: t.name.trim(), code: t.code.trim().toUpperCase() })),
-                subTeams: subTeamsText.split(',').map(s => s.trim()).filter(Boolean),
-                subTeamParent: subTeamParent || '',
-                regions: regionsText.split('\n').map(s => s.trim()).filter(Boolean),
-                referralPaths: pathsText.split('\n').map(s => s.trim()).filter(Boolean),
-                admin: { username: adminId.trim(), password: adminPw, name: adminName.trim() || '시스템관리자' },
-            });
+            if (requiresBootstrapLogin) {
+                await apiClient.login(bootstrapLoginId.trim(), bootstrapLoginPw);
+            }
+            await apiClient.completeSetup(setupPayload);
             onComplete();
         } catch (e: any) {
-            setError(e.message || '초기 설정 중 오류가 발생했습니다.');
+            const msg = String(e?.message || '');
+            if (e?.status === 403 && (e?.code === 'SETUP_ADMIN_AUTH_REQUIRED' || msg.includes('이미 계정이 존재합니다'))) {
+                setRequiresBootstrapLogin(true);
+                setError('초기 관리자 계정이 이미 생성되어 있습니다. 설치 창에 표시된 임시 초기 비밀번호를 입력한 뒤 다시 [설정 완료]를 눌러 주세요.');
+            } else {
+                setError(msg || '초기 설정 중 오류가 발생했습니다.');
+            }
         } finally {
             setLoading(false);
         }
@@ -227,7 +263,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div><label className={labelCls}>지역 목록 (줄바꿈으로 구분) *</label>
-                                    <textarea className={inputCls + " h-48 resize-none"} value={regionsText} onChange={e => setRegionsText(e.target.value)} /></div>
+                                    <textarea className={inputCls + " h-48 resize-none"} value={regionsText} onChange={e => setRegionsText(e.target.value)} placeholder="시군구를 선택해 추가하거나 줄바꿈으로 직접 입력하세요" /></div>
                                 <div><label className={labelCls}>의뢰경로 목록 (줄바꿈으로 구분)</label>
                                     <textarea className={inputCls + " h-48 resize-none"} value={pathsText} onChange={e => setPathsText(e.target.value)} /></div>
                             </div>
@@ -247,6 +283,21 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                             </div>
                             <div><label className={labelCls}>이름</label>
                                 <input className={inputCls} value={adminName} onChange={e => setAdminName(e.target.value)} /></div>
+                            {requiresBootstrapLogin && (
+                                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-3">
+                                    <p className="text-xs font-bold text-amber-800">임시 관리자 인증 확인 (설치 창에 표시된 초기 비밀번호 입력)</p>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label className={labelCls}>임시 관리자 아이디 *</label>
+                                            <input className={inputCls} value={bootstrapLoginId} onChange={e => setBootstrapLoginId(e.target.value)} />
+                                        </div>
+                                        <div>
+                                            <label className={labelCls}>임시 초기 비밀번호 *</label>
+                                            <input type="password" className={inputCls} value={bootstrapLoginPw} onChange={e => setBootstrapLoginPw(e.target.value)} />
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     )}
 

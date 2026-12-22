@@ -157,6 +157,29 @@ export class SessionRepository {
         return false;
     }
 
+    async revokeSessionsByUserId(userId) {
+        if (!userId || this.isCorrupted) return 0;
+        const sessions = this._getAllSessions();
+        if (this.isCorrupted) return 0;
+
+        const targetId = String(userId);
+        const nowIso = new Date().toISOString();
+        let revokedCount = 0;
+
+        for (const s of sessions) {
+            if (s && String(s.userId) === targetId && !s.revokedAt) {
+                s.revokedAt = nowIso;
+                revokedCount++;
+                this.lastTouchMap.delete(s.id);
+            }
+        }
+
+        if (revokedCount > 0) {
+            await this.persistData(SESSION_FILE, sessions);
+        }
+        return revokedCount;
+    }
+
     /**
      * Cleanup expired or revoked sessions older than 7 days.
      */

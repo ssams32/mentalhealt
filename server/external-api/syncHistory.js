@@ -7,6 +7,7 @@
 
 import fs from "fs";
 import path from "path";
+import { writeFileAtomicSync } from "../storage/atomicWriteSync.js";
 
 /**
  * 파일 경로들
@@ -44,7 +45,7 @@ function loadJson(filePath, defaultValue) {
  * @param {any} data
  */
 function saveJson(filePath, data) {
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
+  writeFileAtomicSync(filePath, JSON.stringify(data, null, 2), "utf8");
 }
 
 /**
@@ -257,12 +258,13 @@ export class RetryQueueStore {
     );
 
     const now = new Date().toISOString();
+    const resolvedAttemptCount =
+      item.attemptCount ??
+      (existingIndex >= 0 ? this.queue[existingIndex].attemptCount + 1 : 1);
     const entry = {
       externalId: item.externalId,
       kind: item.kind,
-      attemptCount:
-        item.attemptCount ??
-        (existingIndex >= 0 ? this.queue[existingIndex].attemptCount + 1 : 1),
+      attemptCount: resolvedAttemptCount,
       nextAttemptAt: item.nextAttemptAt ?? now,
       lastErrorCode: item.lastErrorCode ?? null,
       firstFailedAt:
@@ -272,7 +274,7 @@ export class RetryQueueStore {
       lastAttemptedAt: now,
       status:
         item.status ??
-        (item.attemptCount >= this.MAX_ATTEMPTS ? "exhausted" : "pending"),
+        (resolvedAttemptCount >= this.MAX_ATTEMPTS ? "exhausted" : "pending"),
     };
 
     if (existingIndex >= 0) {
