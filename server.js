@@ -68,6 +68,7 @@ import { getNextKstPurgeTime, canAccessReferralAttachment } from './server/surve
 import { createBackupService, createBackupRouter, getBackupTargetsFromEnv } from './server/backup/index.js';
 // --- Stage 1: JSON 자산관리 (server/assets) ---
 import { createAssetRouter } from './server/assets/index.js';
+import { createMhisTransferSystem } from './server/mhis/index.js';
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -447,7 +448,9 @@ const REFERRAL_ALLOWLIST = new Set([
     'attachments', 'officialDoc', 'notes', 'latestNote', 'latestNoteDate',
     // Website Integration Metadata
     'isSeen', 'websiteReferralSeenAt', 'externalReceivedAt',
-    'firstScrapedAt', 'lastSyncedAt'
+    'firstScrapedAt', 'lastSyncedAt',
+    // MHIS Transfer Immutable Time & Cross-Ledger Link Fields
+    'counselingTime', 'counselingDurationMinutes', 'sourceSaUid'
 ]);
 
 // Immutable identifier contract for PUT /api/referrals/:id (MAJOR-3).
@@ -458,7 +461,8 @@ const IMMUTABLE_IDENTIFIERS = [
     { key: 'referralId', code: 'REFERRAL_ID_CHANGE_NOT_ALLOWED' },
     { key: 'refNo', code: 'REFNO_CHANGE_NOT_ALLOWED' },
     { key: 'sourceSubmissionId', code: 'SOURCE_SUBMISSION_ID_CHANGE_NOT_ALLOWED' },
-    { key: 'externalReferralId', code: 'EXTERNAL_REFERRAL_ID_CHANGE_NOT_ALLOWED' }
+    { key: 'externalReferralId', code: 'EXTERNAL_REFERRAL_ID_CHANGE_NOT_ALLOWED' },
+    { key: 'sourceSaUid', code: 'SOURCE_SA_UID_CHANGE_NOT_ALLOWED' }
 ];
 
 // Semantic identifier equality: null/undefined/'' all mean "absent".
@@ -904,6 +908,15 @@ app.use('/api/backup', createBackupRouter({ backupService, requireAdmin }));
 // Stage 1: JSON 자산관리 API (기존 /api/pcassets와 별개 경로, 기존 라우트 미변경)
 const assetRouter = createAssetRouter({ requireAuth, requireAdmin, getData, persistData });
 app.use('/api/assets-v2', assetRouter);
+
+const mhisTransferSystem = createMhisTransferSystem({
+    getData,
+    persistData,
+    mutateReferrals,
+    requireAuth,
+    requireAdmin,
+});
+app.use('/api/mhis', mhisTransferSystem.router);
 backupService.startAutoBackupTimer();
 
 // Start autonomous background survey synchronization (60s initial delay, 5m cycle)
@@ -2065,6 +2078,16 @@ app.post('/api/referrals', requireAuth, async (req, res) => {
                     }
                 }
 
+                if (req.body.sourceSaUid) {
+                    const dupSa = refs.find(r => r && r.sourceSaUid === req.body.sourceSaUid);
+                    if (dupSa) {
+                        const dupErr = new Error(`이미 의뢰관리 대장으로 이전된 대상입니다. (sourceSaUid=${req.body.sourceSaUid})`);
+                        dupErr.code = 'DUPLICATE_SA_TRANSFER';
+                        dupErr.existingRecord = dupSa;
+                        throw dupErr;
+                    }
+                }
+
                 // Server-Side Atomic Numbering (inside the critical section)
                 // 팀 코드: 기관 설정 → 레거시 TEAM_CODES 맵 → 'ET' (기존 동작과 동일)
                 const teamCode = getTeamCodeForRefNo(req.body.team);
@@ -2138,6 +2161,14 @@ app.post('/api/referrals', requireAuth, async (req, res) => {
                     success: false,
                     code: 'REFERRAL_ALREADY_EXISTS',
                     error: '이미 등록된 온라인 설문 의뢰 건입니다.',
+                    data: err.existingRecord
+                });
+            }
+            if (err && err.code === 'DUPLICATE_SA_TRANSFER') {
+                return res.status(409).json({
+                    success: false,
+                    code: 'DUPLICATE_SA_TRANSFER',
+                    error: err.message,
                     data: err.existingRecord
                 });
             }
@@ -3451,7 +3482,14 @@ app.put('/api/suicideattempters', requireAuth, (req, res) => {
     const records = getData('SuicideAttempters', []);
     const index = records.findIndex(r => r.uid === updatedSA.uid);
     if (index !== -1) {
-        records[index] = updatedSA;
+        const existing = records[index];
+        records[index] = {
+            ...updatedSA,
+            mhisTransferStatus: existing.mhisTransferStatus,
+            mhisLastFailureReason: existing.mhisLastFailureReason,
+            mhisDedupeHash: existing.mhisDedupeHash,
+            mhisActiveQueueId: existing.mhisActiveQueueId,
+        };
         saveData('SuicideAttempters', records);
         return res.json({ success: true });
     }

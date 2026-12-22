@@ -1,3 +1,5 @@
+import type { MhisLedgerRowExtension } from './types/mhisTransfer';
+
 export type Role = 'admin' | 'manager' | 'user';
 export type UserStatus = 'active' | 'suspended';
 export type Team = '증진팀' | '회복팀' | '자살예방센터' | '아동청소년' | '남부분소';
@@ -100,7 +102,7 @@ export interface Attachment {
     fileHash?: string;
 }
 
-export interface Referral {
+export interface Referral extends MhisLedgerRowExtension {
     referralId?: string; // [v5.5 Immutable Primary Key]
     refNo: string;
     clientId: string;
@@ -172,6 +174,8 @@ export interface Referral {
     websiteReferralSeenAt?: string;
     firstScrapedAt?: string;
     lastSyncedAt?: string;
+    birthDate?: string;
+    sourceSaUid?: string | null;
 }
 
 export interface WebsiteReferralItem {
@@ -236,7 +240,7 @@ export interface Note {
 
 
 
-export interface SuicideAttempterReferral {
+export interface SuicideAttempterReferral extends MhisLedgerRowExtension {
     uid: string;
     sn?: string;
     requestAgency: string;

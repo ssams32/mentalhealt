@@ -24,6 +24,9 @@ interface SuicideAttemptersPageProps {
     currentUser: User;
     users: User[];
     onTransferToReferral?: (sa: SuicideAttempterReferral) => void;
+    onOpenMhisTransfer?: (sa: SuicideAttempterReferral) => void;
+    onCancelMhisQueue?: (queueId: string, sa: SuicideAttempterReferral) => void;
+    transferredSaUids?: ReadonlySet<string>;
 }
 
 const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
@@ -36,6 +39,9 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
     currentUser,
     users,
     onTransferToReferral,
+    onOpenMhisTransfer,
+    onCancelMhisQueue,
+    transferredSaUids,
 }) => {
     const [searchInput, setSearchInput] = useState('');
     const [searchTerm, setSearchTerm] = useState('');
@@ -324,6 +330,9 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                     currentUser={currentUser}
                     users={users}
                     onTransferToReferral={onTransferToReferral}
+                    onOpenMhisTransfer={onOpenMhisTransfer}
+                    onCancelMhisQueue={onCancelMhisQueue}
+                    transferredSaUids={transferredSaUids}
                 />
             </div>
 

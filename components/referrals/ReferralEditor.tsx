@@ -31,6 +31,7 @@ interface ReferralEditorProps {
     hideCancelButton?: boolean;
     mode?: 'modal' | 'workspace';
     onPreviewRequest?: (file: Attachment) => void;
+    onOpenMhisTransfer?: (referral: Referral) => void;
 }
 
 const INTERVENTION_TEMPLATE = `자살시도력:
@@ -54,7 +55,8 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
     isEditing,
     hideCancelButton = false,
     mode = 'modal',
-    onPreviewRequest
+    onPreviewRequest,
+    onOpenMhisTransfer
 }) => {
     // 폼 전체 데이터를 관리하는 상태
     const [formData, setFormData] = useState<Partial<Referral>>({});
@@ -162,23 +164,39 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
 
     // 모달이 열리거나 편집 데이터가 변경될 때 폼 데이터를 초기화하는 Hook
     useEffect(() => {
-        // [MODIFIED] Use ID-based check to ensure fresh initialization for every new external referral import
-        const initId = referralData?.refNo || (referralData as any)?.externalIdx || (referralData as any)?.id || (referralData ? 'external_prefill' : 'new_blank');
+        const initId = referralData?.refNo || (referralData as any)?.sourceSaUid || (referralData as any)?.externalIdx || (referralData as any)?.id || (referralData ? 'external_prefill' : 'new_blank');
         if (lastInitializedRef.current === initId) {
-            // [CRITICAL] 같은 의뢰이지만 부모/서버에서 version 또는 notes가 갱신된 경우:
-            // 사용자가 타이핑 중인 입력값(formData)은 보존하고 version과 서버 필드만 안전하게 동기화!
-            if (referralData && referralData.version !== undefined && referralData.version !== formData.version) {
+            if (
+                referralData &&
+                ((referralData.version !== undefined && referralData.version !== formData.version) ||
+                    referralData.mhisTransferStatus !== formData.mhisTransferStatus ||
+                    referralData.counselingTime !== formData.counselingTime ||
+                    referralData.counselingDurationMinutes !== formData.counselingDurationMinutes ||
+                    referralData.mhisActiveQueueId !== formData.mhisActiveQueueId)
+            ) {
                 setFormData(prev => ({
                     ...prev,
-                    version: referralData.version,
+                    version: referralData.version ?? prev.version,
                     notes: (referralData.notes && referralData.notes.length > (prev.notes?.length || 0)) ? referralData.notes : prev.notes,
-                    updatedAt: referralData.updatedAt
+                    updatedAt: referralData.updatedAt ?? prev.updatedAt,
+                    counselingTime: referralData.counselingTime,
+                    counselingDurationMinutes: referralData.counselingDurationMinutes,
+                    mhisTransferStatus: referralData.mhisTransferStatus,
+                    mhisLastFailureReason: referralData.mhisLastFailureReason,
+                    mhisDedupeHash: referralData.mhisDedupeHash,
+                    mhisActiveQueueId: referralData.mhisActiveQueueId,
                 }));
                 latestFormDataRef.current = {
                     ...latestFormDataRef.current,
-                    version: referralData.version,
+                    version: referralData.version ?? latestFormDataRef.current.version,
                     notes: (referralData.notes && referralData.notes.length > (latestFormDataRef.current.notes?.length || 0)) ? referralData.notes : latestFormDataRef.current.notes,
-                    updatedAt: referralData.updatedAt
+                    updatedAt: referralData.updatedAt ?? latestFormDataRef.current.updatedAt,
+                    counselingTime: referralData.counselingTime,
+                    counselingDurationMinutes: referralData.counselingDurationMinutes,
+                    mhisTransferStatus: referralData.mhisTransferStatus,
+                    mhisLastFailureReason: referralData.mhisLastFailureReason,
+                    mhisDedupeHash: referralData.mhisDedupeHash,
+                    mhisActiveQueueId: referralData.mhisActiveQueueId,
                 };
             }
             return;
@@ -877,7 +895,16 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                             {/* Status moved below manual save button */}
                         </div>
 
-                        {/* Original Official Doc UI was removed per user request */}
+                        {isEditing && referralData?.refNo && onOpenMhisTransfer && (
+                            <button
+                                type="button"
+                                onClick={() => onOpenMhisTransfer(referralData)}
+                                className="flex items-center gap-1.5 px-3 py-1.5 h-10 bg-white border border-[#0F766E]/40 text-[#0F766E] hover:bg-[#0F766E]/10 rounded-xl font-black text-xs shadow-sm transition-all shrink-0"
+                            >
+                                <Share2 size={14} />
+                                <span>MHIS 옮기기</span>
+                            </button>
+                        )}
                         {isEditing && currentUser?.role === 'admin' && (
                             <button
                                 type="button"

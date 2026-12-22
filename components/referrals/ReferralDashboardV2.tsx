@@ -66,6 +66,8 @@ interface ReferralDashboardV2Props {
     initialFormData?: Partial<Omit<Referral, 'refNo' | 'clientId'>> | null;
     onInitialFormConsumed?: () => void;
     isLoading?: boolean;
+    onOpenMhisTransfer?: (referral: Referral) => void;
+    onCancelMhisQueue?: (queueId: string, referral: Referral) => void;
 }
 
 const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
@@ -82,6 +84,8 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
     initialFormData,
     onInitialFormConsumed,
     isLoading = false,
+    onOpenMhisTransfer,
+    onCancelMhisQueue,
 }) => {
     // --- State: Filters ---
     const [searchTerm, setSearchTerm] = useState('');
@@ -794,15 +798,47 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                                         <span className="text-sm font-black tracking-tight">{referral.assignee || '미지정'}</span>
                                     </div>
                                     {viewMode === 'standard' && (
-                                        <button
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                handleMoveToUnregistered(referral);
-                                            }}
-                                            className="text-[10px] font-bold text-indigo-600 hover:bg-indigo-50 px-2 py-1 rounded transition-colors"
-                                        >
-                                            모니터링 이동 →
-                                        </button>
+                                        <div className="flex items-center gap-1.5">
+                                            {referral.mhisTransferStatus === 'QUEUED' && referral.mhisActiveQueueId && onCancelMhisQueue && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onCancelMhisQueue(referral.mhisActiveQueueId!, referral);
+                                                    }}
+                                                    className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 px-2 py-1 rounded-md transition-colors"
+                                                >
+                                                    대기 취소
+                                                </button>
+                                            )}
+                                            {onOpenMhisTransfer && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onOpenMhisTransfer(referral);
+                                                    }}
+                                                    className="text-[10px] font-black text-[#0F766E] bg-[#0F766E]/10 border border-[#0F766E]/30 hover:bg-[#0F766E]/20 px-2 py-1 rounded-md transition-colors"
+                                                >
+                                                    {referral.mhisTransferStatus === 'CONFIRMED_SAVED'
+                                                        ? 'MHIS 완료'
+                                                        : referral.mhisTransferStatus === 'QUEUED'
+                                                          ? 'MHIS 대기중'
+                                                          : referral.mhisTransferStatus === 'SAVE_UNCERTAIN_MANUAL_CHECK'
+                                                            ? 'MHIS 확인필요'
+                                                            : 'MHIS 옮기기'}
+                                                </button>
+                                            )}
+                                            <button
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    handleMoveToUnregistered(referral);
+                                                }}
+                                                className="text-[10px] font-bold text-indigo-600 hover:bg-indigo-50 px-2 py-1 rounded transition-colors"
+                                            >
+                                                모니터링 이동 →
+                                            </button>
+                                        </div>
                                     )}
                                     {viewMode === 'unregistered' && (
                                         <button
@@ -906,6 +942,7 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                     onDelete={(id) => handleDeleteReferral(id, activeReferral)}
                     showToast={(msg) => console.log(msg)}
                     onPreviewRequest={(file) => setPreviewFile(file)}
+                    onOpenMhisTransfer={viewMode === 'standard' ? onOpenMhisTransfer : undefined}
                 />
             ) : (
                 <div className="flex-1 flex flex-col items-center justify-center text-slate-300">

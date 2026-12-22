@@ -27,7 +27,11 @@ import { CallAutomationPage } from './components/calls/CallAutomationPage';
 import { SurveyManagementPage } from './components/survey/SurveyManagementPage';
 import ExternalApiAdminPage from './components/externalApi/ExternalApiAdminPage';
 import AssetListPage from './components/assets/AssetListPage';
-// import OfficialDocumentPage from './components/officialDocuments/OfficialDocumentPage';
+import MhisTransferModal, { type MhisRowSyncPatch } from './components/mhis/MhisTransferModal';
+import MhisSyncStatusWidget from './components/mhis/MhisSyncStatusWidget';
+import { mhisTransferApi } from './services/mhisTransferApi';
+import { buildTransferredReferralDraft, DuplicateSaTransferError } from './utils/handleTransferToReferral';
+import type { LedgerType } from './types/mhisTransfer';
 
 declare var _: any;
 
@@ -105,6 +109,8 @@ function App() {
     const [isAgentOpen, setIsAgentOpen] = useState(false);
     // Pending transfer from 자살시도자 → 의뢰대장
     const [pendingTransfer, setPendingTransfer] = useState<Partial<Omit<Referral, 'refNo' | 'clientId'>> | null>(null);
+    const [mhisModalTarget, setMhisModalTarget] = useState<{ ledgerType: LedgerType; rowId: string } | null>(null);
+    const [mhisSyncTick, setMhisSyncTick] = useState<number>(0);
 
     // [State Separation] Website referrals, voice AI calls, online surveys
     const [websiteReferralItems, setWebsiteReferralItems] = useState<any[]>([]);
@@ -804,48 +810,234 @@ function App() {
         setPendingTransfer(null);
     }, []);
 
-    const handleTransferToReferral = useCallback((sa: SuicideAttempterReferral) => {
-        console.log("[App] Multi-Step Transfer: Initiating for", sa.name);
-        const today = new Date().toISOString().split('T')[0];
-
-        // 마지막 노트(최신 상담이력)만 이전: 모든 중간 편집본 제외
-        let combinedNoteContent = `[자살시도자 이력 이전]\n접수일: ${sa.receiptDate || '미상'} | 의뢰기관: ${sa.requestAgency || '미상'} | 담당자: ${sa.pic || '미상'}`;
-        if (sa.notes && sa.notes.length > 0) {
-            // 마지막 노트만 사용 (중복·중간 편집본 제외)
-            const lastNote = sa.notes[sa.notes.length - 1];
-            if (lastNote.content?.trim()) {
-                combinedNoteContent += `\n\n[상담이력 (최종본)]\n${lastNote.content.trim()}`;
+    const transferredSaUids = useMemo(() => {
+        const set = new Set<string>();
+        for (const r of referrals) {
+            if (r?.sourceSaUid) {
+                set.add(r.sourceSaUid);
             }
         }
+        return set;
+    }, [referrals]);
 
+    const handleTransferToReferral = useCallback((sa: SuicideAttempterReferral) => {
+        try {
+            const transferData = buildTransferredReferralDraft(sa, {
+                existingReferrals: referrals,
+                defaultTeam: (currentUser?.team || getTeams()[0] || '자살예방센터') as Team,
+                actorName: currentUser?.name || '시스템',
+                combineIntoTransferNote: true,
+            });
+            setPendingTransfer(transferData);
+            setActivePage('referrals');
+            showToast(`${sa.name}님의 정보를 의뢰대장으로 이동합니다.`);
+        } catch (err) {
+            if (err instanceof DuplicateSaTransferError) {
+                showToast(err.message);
+                return;
+            }
+            showToast(err instanceof Error ? err.message : '의뢰대장 이전에 실패했습니다.');
+        }
+    }, [referrals, currentUser, showToast]);
 
-        const transferData: Partial<Omit<Referral, 'refNo' | 'clientId'>> = {
-            name: sa.name,
-            phone: sa.phoneNumber || '',
-            gender: (sa.gender === '남성' || sa.gender === '여성' || sa.gender === '기타') ? sa.gender : '기타',
-            age: sa.age || 0,
-            requestDate: today,
-            requestAgency: sa.requestAgency || '',
-            region: sa.region || '',
-            assignee: sa.assignee || '',
-            team: (currentUser?.team || getTeams()[0] || '') as Team,
-            closureStatus: '미종결',
-            criLevel: 'c',
-            referralPath: '직접의뢰',
-            reply: false,
-            attachments: [],
-            // 모든 이전 이력을 단 하나의 노트로 요약
-            notes: [{
-                id: `trans_${Date.now()}`,
-                content: combinedNoteContent,
-                author: currentUser?.name || '시스템',
-                createdAt: today
-            }]
-        };
-        setPendingTransfer(transferData);
-        setActivePage('referrals');
-        showToast(`${sa.name}님의 정보를 의뢰대장으로 이동합니다.`);
-    }, [currentUser, showToast]);
+    const refreshLedgersAfterMhisChange = useCallback(async () => {
+        try {
+            const [nextReferrals, nextSa] = await Promise.all([
+                apiClient.getReferrals(),
+                apiClient.getSuicideAttempters(),
+            ]);
+            if (Array.isArray(nextReferrals)) setReferrals(nextReferrals);
+            if (Array.isArray(nextSa)) setSuicideAttempterReferrals(nextSa);
+        } catch (err) {
+            console.error('[MHIS] Failed to refresh ledgers after status change:', err);
+        }
+    }, []);
+
+    const handleCancelMhisQueue = useCallback(async (queueId: string) => {
+        try {
+            await mhisTransferApi.cancel(queueId);
+            setReferrals((prev) =>
+                prev.map((r) =>
+                    r.mhisActiveQueueId === queueId
+                        ? {
+                              ...r,
+                              mhisTransferStatus: 'CANCELLED',
+                              mhisDedupeHash: null,
+                              mhisActiveQueueId: null,
+                          }
+                        : r,
+                ),
+            );
+            setSuicideAttempterReferrals((prev) =>
+                prev.map((sa) =>
+                    sa.mhisActiveQueueId === queueId
+                        ? {
+                              ...sa,
+                              mhisTransferStatus: 'CANCELLED',
+                              mhisDedupeHash: null,
+                              mhisActiveQueueId: null,
+                          }
+                        : sa,
+                ),
+            );
+            setMhisSyncTick((t) => t + 1);
+            showToast('MHIS 전송 대기 건을 취소했습니다.');
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : '대기열 취소에 실패했습니다.');
+            throw err;
+        }
+    }, [showToast]);
+
+    const activeMhisRow = useMemo(() => {
+        if (!mhisModalTarget) return null;
+        if (mhisModalTarget.ledgerType === 'REFERRAL') {
+            return (
+                referrals.find(
+                    (r) => (r.referralId || r.refNo) === mhisModalTarget.rowId,
+                ) ?? null
+            );
+        }
+        return (
+            suicideAttempterReferrals.find((sa) => sa.uid === mhisModalTarget.rowId) ?? null
+        );
+    }, [mhisModalTarget, referrals, suicideAttempterReferrals]);
+
+    const handleMhisRowFieldsSync = useCallback(
+        (patch: MhisRowSyncPatch) => {
+            if (!mhisModalTarget) return;
+            const { ledgerType, rowId } = mhisModalTarget;
+
+            if (ledgerType === 'REFERRAL') {
+                let linkedSaUid: string | null | undefined = null;
+                setReferrals((prev) =>
+                    prev.map((r) => {
+                        if ((r.referralId || r.refNo) !== rowId) return r;
+                        linkedSaUid = r.sourceSaUid;
+                        return {
+                            ...r,
+                            counselingTime: patch.counselingTime,
+                            counselingDurationMinutes: patch.counselingDurationMinutes,
+                            ...(patch.confirmedCounselingContent !== undefined
+                                ? { interventionContent: patch.confirmedCounselingContent }
+                                : {}),
+                            ...(patch.confirmedCounselingResult !== undefined
+                                ? { actionResult: patch.confirmedCounselingResult }
+                                : {}),
+                            ...(patch.mhisTransferStatus !== undefined
+                                ? { mhisTransferStatus: patch.mhisTransferStatus }
+                                : {}),
+                            ...(patch.mhisActiveQueueId !== undefined
+                                ? { mhisActiveQueueId: patch.mhisActiveQueueId }
+                                : {}),
+                            ...(patch.mhisLastFailureReason !== undefined
+                                ? { mhisLastFailureReason: patch.mhisLastFailureReason }
+                                : {}),
+                            ...(patch.mhisTransferStatus === 'QUEUED' && r.version !== undefined
+                                ? { version: r.version + 1 }
+                                : {}),
+                        };
+                    }),
+                );
+                if (linkedSaUid) {
+                    setSuicideAttempterReferrals((prev) =>
+                        prev.map((sa) =>
+                            sa.uid !== linkedSaUid
+                                ? sa
+                                : {
+                                      ...sa,
+                                      counselingTime: patch.counselingTime,
+                                      counselingDurationMinutes: patch.counselingDurationMinutes,
+                                      ...(patch.mhisTransferStatus !== undefined
+                                          ? { mhisTransferStatus: patch.mhisTransferStatus }
+                                          : {}),
+                                      ...(patch.mhisActiveQueueId !== undefined
+                                          ? { mhisActiveQueueId: patch.mhisActiveQueueId }
+                                          : {}),
+                                      ...(patch.mhisLastFailureReason !== undefined
+                                          ? { mhisLastFailureReason: patch.mhisLastFailureReason }
+                                          : {}),
+                                  },
+                        ),
+                    );
+                }
+            } else {
+                setSuicideAttempterReferrals((prev) =>
+                    prev.map((sa) => {
+                        if (sa.uid !== rowId) return sa;
+                        let nextNotes = sa.notes || [];
+                        if (
+                            patch.confirmedCounselingContent !== undefined &&
+                            patch.confirmedCounselingContent.trim() !== ''
+                        ) {
+                            if (nextNotes.length > 0) {
+                                nextNotes = [
+                                    ...nextNotes.slice(0, -1),
+                                    {
+                                        ...nextNotes[nextNotes.length - 1],
+                                        content: patch.confirmedCounselingContent,
+                                    },
+                                ];
+                            } else {
+                                nextNotes = [
+                                    {
+                                        id: `note_mhis_${Date.now()}`,
+                                        content: patch.confirmedCounselingContent,
+                                        createdAt: new Date().toISOString(),
+                                        author: currentUser?.name || '상담원',
+                                    },
+                                ];
+                            }
+                        }
+                        return {
+                            ...sa,
+                            notes: nextNotes,
+                            counselingTime: patch.counselingTime,
+                            counselingDurationMinutes: patch.counselingDurationMinutes,
+                            ...(patch.mhisTransferStatus !== undefined
+                                ? { mhisTransferStatus: patch.mhisTransferStatus }
+                                : {}),
+                            ...(patch.mhisActiveQueueId !== undefined
+                                ? { mhisActiveQueueId: patch.mhisActiveQueueId }
+                                : {}),
+                            ...(patch.mhisLastFailureReason !== undefined
+                                ? { mhisLastFailureReason: patch.mhisLastFailureReason }
+                                : {}),
+                        };
+                    }),
+                );
+                setReferrals((prev) =>
+                    prev.map((r) =>
+                        r.sourceSaUid !== rowId
+                            ? r
+                            : {
+                                  ...r,
+                                  counselingTime: patch.counselingTime,
+                                  counselingDurationMinutes: patch.counselingDurationMinutes,
+                                  ...(patch.mhisTransferStatus !== undefined
+                                      ? { mhisTransferStatus: patch.mhisTransferStatus }
+                                      : {}),
+                                  ...(patch.mhisActiveQueueId !== undefined
+                                      ? { mhisActiveQueueId: patch.mhisActiveQueueId }
+                                      : {}),
+                                  ...(patch.mhisLastFailureReason !== undefined
+                                      ? { mhisLastFailureReason: patch.mhisLastFailureReason }
+                                      : {}),
+                                  ...(patch.mhisTransferStatus === 'QUEUED' &&
+                                  r.version !== undefined
+                                      ? { version: r.version + 1 }
+                                      : {}),
+                              },
+                    ),
+                );
+            }
+
+            if (patch.mhisTransferStatus === 'QUEUED') {
+                setMhisSyncTick((t) => t + 1);
+                showToast('원본 행을 저장하고 MHIS 전송 대기열에 적재했습니다.');
+            }
+        },
+        [mhisModalTarget, currentUser, showToast],
+    );
 
     const handleUpdateSAReferral = useCallback(async (updatedReferral: SuicideAttempterReferral) => {
         // 1. Optimistic UI Update (Instant response)
@@ -956,6 +1148,15 @@ function App() {
                     initialFormData={pendingTransfer}
                     onInitialFormConsumed={handleInitialFormConsumed}
                     isLoading={isReferralsLoading}
+                    onOpenMhisTransfer={(referral) =>
+                        setMhisModalTarget({
+                            ledgerType: 'REFERRAL',
+                            rowId: referral.referralId || referral.refNo,
+                        })
+                    }
+                    onCancelMhisQueue={(queueId) => {
+                        void handleCancelMhisQueue(queueId);
+                    }}
                 />;
             case 'suicideAttempters':
                 return <SuicideAttemptersPage
@@ -968,6 +1169,16 @@ function App() {
                     showToast={showToast}
                     users={users}
                     onTransferToReferral={handleTransferToReferral}
+                    onOpenMhisTransfer={(sa) =>
+                        setMhisModalTarget({
+                            ledgerType: 'SUICIDE_ATTEMPTER',
+                            rowId: sa.uid,
+                        })
+                    }
+                    onCancelMhisQueue={(queueId) => {
+                        void handleCancelMhisQueue(queueId);
+                    }}
+                    transferredSaUids={transferredSaUids}
                 />;
             case 'caseAnalysis':
                 return <CaseAnalysisSystem currentUser={currentUser} />;
@@ -1188,8 +1399,28 @@ function App() {
                             </button>
                         </div>
                     )}
-                    {renderPage()}
+                    <div className="flex-none px-4 py-1.5 bg-white/85 backdrop-blur-sm border-b border-slate-200/80 flex items-center justify-end z-30 no-print">
+                        <MhisSyncStatusWidget
+                            refreshTrigger={mhisSyncTick}
+                            onStatusMutated={() => {
+                                void refreshLedgersAfterMhisChange();
+                            }}
+                        />
+                    </div>
+                    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                        {renderPage()}
+                    </div>
                 </main>
+                {mhisModalTarget && activeMhisRow && (
+                    <MhisTransferModal
+                        isOpen={true}
+                        ledgerType={mhisModalTarget.ledgerType}
+                        row={activeMhisRow}
+                        onClose={() => setMhisModalTarget(null)}
+                        onRowFieldsSync={handleMhisRowFieldsSync}
+                        onCancelQueued={handleCancelMhisQueue}
+                    />
+                )}
                 <AgentChat
                     isOpen={isAgentOpen}
                     onClose={() => setIsAgentOpen(false)}

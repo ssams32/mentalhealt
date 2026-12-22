@@ -23,6 +23,9 @@ interface SuicideAttempterTableProps {
     currentUser?: User;
     users?: User[];
     onTransferToReferral?: (sa: SuicideAttempterReferral) => void;
+    onOpenMhisTransfer?: (sa: SuicideAttempterReferral) => void;
+    onCancelMhisQueue?: (queueId: string, sa: SuicideAttempterReferral) => void;
+    transferredSaUids?: ReadonlySet<string>;
 }
 
 const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo(({
@@ -37,6 +40,9 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
     currentUser,
     users = [],
     onTransferToReferral,
+    onOpenMhisTransfer,
+    onCancelMhisQueue,
+    transferredSaUids,
 }) => {
     const [newNotes, setNewNotes] = useState<Record<string, string>>({});
     const [isSavingNote, setIsSavingNote] = useState<Record<string, boolean>>({});
@@ -367,22 +373,78 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                             {/* Removed Old Centered Ghost History Snippet (V14.0 Moving to Left Panel) */}
                         </div>
 
-                        {/* 4. TRANSFER BUTTON (FAR RIGHT) */}
-                        {onTransferToReferral && (
-                            <div className="shrink-0 w-[72px] flex flex-col items-center justify-center border-l border-slate-100 h-full">
-                                <button
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        if (window.confirm(`'${item.name}'을(를) 의뢰대장으로 이동하여 신규 의뢰를 작성하시겠습니까?`)) {
-                                            onTransferToReferral(item);
+                        {(onTransferToReferral || onOpenMhisTransfer) && (
+                            <div className="shrink-0 w-[108px] px-1.5 py-2 flex flex-col items-center justify-center gap-1.5 border-l border-slate-100 h-full">
+                                {onOpenMhisTransfer && (
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onOpenMhisTransfer(item);
+                                        }}
+                                        className="w-full px-2 py-1.5 rounded-lg border border-[#0F766E]/35 bg-[#0F766E]/10 hover:bg-[#0F766E]/20 text-[#0F766E] text-[10px] font-black leading-tight text-center transition-colors"
+                                    >
+                                        {item.mhisTransferStatus === 'CONFIRMED_SAVED'
+                                            ? 'MHIS 완료'
+                                            : item.mhisTransferStatus === 'QUEUED'
+                                              ? 'MHIS 대기중'
+                                              : item.mhisTransferStatus === 'SAVE_UNCERTAIN_MANUAL_CHECK'
+                                                ? 'MHIS 확인필요'
+                                                : 'MHIS 옮기기'}
+                                    </button>
+                                )}
+                                {item.mhisTransferStatus === 'QUEUED' &&
+                                    item.mhisActiveQueueId &&
+                                    onCancelMhisQueue && (
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                onCancelMhisQueue(item.mhisActiveQueueId!, item);
+                                            }}
+                                            className="w-full px-2 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[10px] font-bold leading-tight text-center transition-colors"
+                                        >
+                                            대기 취소
+                                        </button>
+                                    )}
+                                {onTransferToReferral && (
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (transferredSaUids?.has(item.uid)) {
+                                                onTransferToReferral(item);
+                                                return;
+                                            }
+                                            if (window.confirm(`'${item.name}'을(를) 의뢰대장으로 이동하여 신규 의뢰를 작성하시겠습니까?`)) {
+                                                onTransferToReferral(item);
+                                            }
+                                        }}
+                                        className={`w-full flex flex-col items-center gap-1 px-2 py-1.5 rounded-xl transition-all group/transfer ${
+                                            transferredSaUids?.has(item.uid)
+                                                ? 'text-slate-400 bg-slate-50'
+                                                : 'text-indigo-600 hover:bg-indigo-50 hover:text-indigo-800'
+                                        }`}
+                                        title={
+                                            transferredSaUids?.has(item.uid)
+                                                ? '이미 의뢰대장으로 이전됨'
+                                                : '의뢰대장으로 의뢰 작성'
                                         }
-                                    }}
-                                    className="flex flex-col items-center gap-1.5 px-3 py-3 rounded-xl text-indigo-500 hover:bg-indigo-50 hover:text-indigo-700 transition-all group/transfer"
-                                    title="의뢰대장으로 의뢰 작성"
-                                >
-                                    <ArrowRightCircle size={22} strokeWidth={2} className="group-hover/transfer:scale-110 transition-transform" />
-                                    <span className="text-[10px] font-black leading-tight text-center">의뢰대장으로<br />작성하기</span>
-                                </button>
+                                    >
+                                        <ArrowRightCircle size={18} strokeWidth={2} className="group-hover/transfer:scale-110 transition-transform" />
+                                        <span className="text-[10px] font-black leading-tight text-center">
+                                            {transferredSaUids?.has(item.uid) ? (
+                                                '의뢰대장 이전됨'
+                                            ) : (
+                                                <>
+                                                    의뢰대장으로
+                                                    <br />
+                                                    작성하기
+                                                </>
+                                            )}
+                                        </span>
+                                    </button>
+                                )}
                             </div>
                         )}
                     </div>
