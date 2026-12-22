@@ -28,6 +28,11 @@ if (Test-Path "shared") {
     Copy-Item -Path "shared" -Destination "$deployPath\shared" -Recurse
 }
 
+if (Test-Path "agent\mhis-stats-collector") {
+    New-Item -ItemType Directory -Path "$deployPath\agent" -Force | Out-Null
+    Copy-Item -Path "agent\mhis-stats-collector" -Destination "$deployPath\agent\mhis-stats-collector" -Recurse
+}
+
 $serverFiles = @(
     "server.js",
     "package.json",

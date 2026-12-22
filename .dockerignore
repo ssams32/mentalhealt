@@ -13,6 +13,7 @@ NAS_READY
 .env*
 .env
 !.env.production
+agent/mhis-stats-collector/config.json
 
 # Data and backups (Handled by volumes)
 app/data

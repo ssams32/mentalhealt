@@ -1,6 +1,10 @@
 import express from 'express';
 import crypto from 'crypto';
 import { HttpError } from './mhisQueueService.js';
+import {
+    buildCollectorPackageZipBuffer,
+    resolveCollectorServerBaseUrl,
+} from './mhisCollectorPackage.js';
 import { STATS_DOWNLOAD_JOB_TYPE } from './mhisTransferUtils.js';
 
 function timingSafeTokenMatch(incoming, expected) {
@@ -74,7 +78,14 @@ export function createMhisRouteHandlers(service) {
     };
 }
 
-export function createMhisTransferRouter({ service, requireAuth, requireAdmin, getAgentToken } = {}) {
+export function createMhisTransferRouter({
+    service,
+    requireAuth,
+    requireAdmin,
+    getAgentToken,
+    collectorSourceDir,
+    env = process.env,
+} = {}) {
     if (!service) throw new Error('createMhisTransferRouter requires service');
     if (!requireAuth) throw new Error('createMhisTransferRouter requires requireAuth');
 
@@ -103,35 +114,99 @@ export function createMhisTransferRouter({ service, requireAuth, requireAdmin, g
         });
     };
 
-    const requireAgentAuth = (req, res, next) => {
-        const configuredToken =
-            typeof getAgentToken === 'function' ? getAgentToken() : process.env.MHIS_AGENT_TOKEN;
-        const headerToken = req.headers['x-mhis-agent-token'];
+    const resolveConfiguredAgentToken = async () => {
+        if (typeof getAgentToken === 'function') {
+            return getAgentToken();
+        }
+        const currentEnv = typeof env === 'function' ? env() : env;
+        return currentEnv?.MHIS_AGENT_TOKEN;
+    };
 
-        if (typeof headerToken === 'string' && headerToken.trim() !== '') {
-            if (!configuredToken || !String(configuredToken).trim()) {
-                return res.status(503).json({
+    const requireAdminOnly =
+        typeof requireAdmin === 'function'
+            ? (req, res, next) =>
+                  requireAdmin(req, res, () => {
+                      if (!req.auth || req.auth.role !== 'admin') {
+                          return res.status(403).json({
+                              success: false,
+                              code: 'ADMIN_REQUIRED',
+                              message: '관리자 권한이 필요합니다.',
+                              error: '관리자 권한이 필요합니다.',
+                          });
+                      }
+                      return next();
+                  })
+            : (_req, res) =>
+                  res.status(403).json({
+                      success: false,
+                      code: 'ADMIN_REQUIRED',
+                      message: '관리자 권한이 필요합니다.',
+                      error: '관리자 권한이 필요합니다.',
+                  });
+
+    const requireAgentAuth = async (req, res, next) => {
+        try {
+            const configuredToken = await resolveConfiguredAgentToken();
+            const headerToken = req.headers['x-mhis-agent-token'];
+
+            if (typeof headerToken === 'string' && headerToken.trim() !== '') {
+                if (!configuredToken || !String(configuredToken).trim()) {
+                    return res.status(503).json({
+                        success: false,
+                        code: 'AGENT_TOKEN_NOT_CONFIGURED',
+                        message: '서버에 수집 토큰이 설정되지 않았습니다.',
+                    });
+                }
+                if (timingSafeTokenMatch(headerToken, String(configuredToken))) {
+                    req.mhisAgentAuthenticated = true;
+                    return next();
+                }
+                return res.status(401).json({
                     success: false,
-                    code: 'AGENT_TOKEN_NOT_CONFIGURED',
-                    message: '서버에 MHIS_AGENT_TOKEN이 설정되지 않았습니다.',
+                    code: 'INVALID_AGENT_TOKEN',
+                    message: '유효하지 않은 에이전트 인증 토큰입니다.',
                 });
             }
-            if (timingSafeTokenMatch(headerToken, String(configuredToken))) {
-                req.mhisAgentAuthenticated = true;
-                return next();
-            }
-            return res.status(401).json({
-                success: false,
-                code: 'INVALID_AGENT_TOKEN',
-                message: '유효하지 않은 에이전트 인증 토큰입니다.',
-            });
-        }
 
-        if (requireAdmin) {
-            return requireAdmin(req, res, next);
+            if (requireAdmin) {
+                return requireAdmin(req, res, next);
+            }
+            return requireAuth(req, res, next);
+        } catch (err) {
+            return sendError(res, err);
         }
-        return requireAuth(req, res, next);
     };
+
+    router.get('/collector/download', requireAdminOnly, async (req, res) => {
+        try {
+            const serverBaseUrl = resolveCollectorServerBaseUrl(req, env);
+            if (!serverBaseUrl) {
+                throw new HttpError(
+                    400,
+                    'INVALID_SERVER_HOST',
+                    '접속 주소를 확인할 수 없어 수집 프로그램 패키지를 생성하지 못했습니다.',
+                );
+            }
+            const agentToken = await resolveConfiguredAgentToken();
+            const zipBuffer = buildCollectorPackageZipBuffer({
+                collectorDir: collectorSourceDir,
+                serverBaseUrl,
+                agentToken: typeof agentToken === 'string' ? agentToken : '',
+                includeConfig: true,
+            });
+            res.setHeader('Content-Type', 'application/zip');
+            res.setHeader(
+                'Content-Disposition',
+                'attachment; filename="mhis-stats-collector.zip"',
+            );
+            res.setHeader('Content-Length', String(zipBuffer.length));
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private, no-transform');
+            res.setHeader('Pragma', 'no-cache');
+            return res.status(200).send(zipBuffer);
+        } catch (err) {
+            return sendError(res, err);
+        }
+    });
 
     router.post('/queue', requireAuth, async (req, res) => {
         try {

@@ -41,6 +41,10 @@ fi
 
 cp -R server "$TARGET_DIR/server"
 cp -R shared "$TARGET_DIR/shared"
+if [ -d "agent/mhis-stats-collector" ]; then
+    mkdir -p "$TARGET_DIR/agent"
+    cp -R agent/mhis-stats-collector "$TARGET_DIR/agent/mhis-stats-collector"
+fi
 cp server.js "$TARGET_DIR/server.js"
 cp package.json "$TARGET_DIR/package.json"
 cp package-lock.json "$TARGET_DIR/package-lock.json"

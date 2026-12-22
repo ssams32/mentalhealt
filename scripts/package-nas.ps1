@@ -40,6 +40,14 @@ if (Test-Path ".\shared") {
     $failed += "shared (Source Missing)"
 }
 
+if (Test-Path ".\agent\mhis-stats-collector") {
+    $null = New-Item -ItemType Directory -Path "$dest\agent" -Force
+    Copy-Item -Path ".\agent\mhis-stats-collector" -Destination "$dest\agent\mhis-stats-collector" -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path "$dest\agent\mhis-stats-collector")) {
+        $failed += "agent/mhis-stats-collector"
+    }
+}
+
 $files = @("server.js", "package.json", "package-lock.json", ".dockerignore", ".env.example")
 foreach ($file in $files) {
     if (Test-Path ".\$file") {

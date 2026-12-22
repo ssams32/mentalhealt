@@ -73,6 +73,7 @@ export type MhisAgentState = 'CONNECTED' | 'LOGGED_OUT' | 'OFFLINE';
 interface FileUploadAreaProps {
     onFilesUpload: (files: File[]) => void;
     isLoading: boolean;
+    isAdmin?: boolean;
     initialStatsJob?: MhisStatsJobView | null;
     initialMhisLoggedIn?: boolean;
     initialAgentState?: MhisAgentState;
@@ -146,6 +147,7 @@ const MHIS_STATUS_POLL_INTERVAL_MS = 10_000;
 const FileUploadArea: React.FC<FileUploadAreaProps> = ({
     onFilesUpload,
     isLoading,
+    isAdmin = false,
     initialStatsJob = null,
     initialMhisLoggedIn = false,
     initialAgentState,
@@ -164,6 +166,7 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
     );
     const [isSubmittingJob, setIsSubmittingJob] = useState(false);
     const [isCancellingJob, setIsCancellingJob] = useState(false);
+    const [isDownloadingCollector, setIsDownloadingCollector] = useState(false);
     const [isLoadingFilesToParser, setIsLoadingFilesToParser] = useState(false);
     const [mhisError, setMhisError] = useState<string | null>(null);
 
@@ -354,6 +357,40 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
         } finally {
             setIsSubmittingJob(false);
             submitLockRef.current = false;
+        }
+    };
+
+    const handleDownloadCollector = async () => {
+        if (!isAdmin || isDownloadingCollector) return;
+        setIsDownloadingCollector(true);
+        setMhisError(null);
+        try {
+            const res = await fetch(`${getApiBaseUrl()}/mhis/collector/download`, {
+                method: 'GET',
+                credentials: 'include',
+                headers: getSessionAuthHeaders(),
+            });
+            if (!res.ok) {
+                const body = await res.json().catch(() => ({}));
+                throw new Error(
+                    body?.message || body?.error || `수집 프로그램 다운로드 실패 (HTTP ${res.status})`,
+                );
+            }
+            const blob = await res.blob();
+            const objectUrl = window.URL.createObjectURL(blob);
+            const anchor = document.createElement('a');
+            anchor.href = objectUrl;
+            anchor.download = 'mhis-stats-collector.zip';
+            document.body.appendChild(anchor);
+            anchor.click();
+            anchor.remove();
+            window.URL.revokeObjectURL(objectUrl);
+        } catch (err) {
+            setMhisError(
+                err instanceof Error ? err.message : '수집 프로그램 다운로드에 실패했습니다.',
+            );
+        } finally {
+            setIsDownloadingCollector(false);
         }
     };
 
@@ -551,6 +588,23 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
+                            {isAdmin && (
+                                <button
+                                    type="button"
+                                    data-mhis-collector-download-btn="true"
+                                    onClick={handleDownloadCollector}
+                                    disabled={isDownloadingCollector}
+                                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-200 bg-white text-indigo-700 text-xs font-bold hover:bg-indigo-50 transition-all disabled:opacity-60"
+                                >
+                                    {isDownloadingCollector ? (
+                                        <Loader2 size={14} className="animate-spin" />
+                                    ) : (
+                                        <Download size={14} />
+                                    )}
+                                    수집 프로그램 다운로드
+                                </button>
+                            )}
+
                             <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5">
                                 <Calendar size={13} className="text-slate-400" />
                                 <label className="sr-only" htmlFor="mhis-stats-start-date">
@@ -623,6 +677,19 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                             )}
                         </div>
                     </div>
+
+                    {(isSubmittingJob || isJobActive) && (
+                        <div
+                            role="alert"
+                            data-mhis-hands-off-notice="true"
+                            className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900"
+                        >
+                            <AlertTriangle size={15} className="shrink-0 text-amber-600" />
+                            <span>
+                                MHIS 창이 앞으로 올라옵니다. 끝날 때까지 마우스·키보드를 건드리지 마세요.
+                            </span>
+                        </div>
+                    )}
 
                     <div
                         data-mhis-login-notice="true"

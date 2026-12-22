@@ -369,9 +369,12 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
         <PageContainer title="사례 분석 시스템" subtitle="엑셀 데이터 리포트 및 심층 분석">
             <div className="space-y-[var(--space-7,34px)] pb-20">
 
-                {/* 1. File Upload Section */}
                 <div className="animate-in fade-in slide-in-from-top-4 duration-500">
-                    <FileUploadArea onFilesUpload={handleFilesUpload} isLoading={isAnalyzing} />
+                    <FileUploadArea
+                        onFilesUpload={handleFilesUpload}
+                        isLoading={isAnalyzing}
+                        isAdmin={currentUser?.role === 'admin'}
+                    />
                 </div>
 
                 {/* 1-2. Staff Settings (team division roster) */}

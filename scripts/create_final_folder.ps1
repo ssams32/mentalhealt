@@ -22,6 +22,11 @@ if (Test-Path "shared") {
     Copy-Item -Path "shared" -Destination "$targetDir\shared" -Recurse
 }
 
+if (Test-Path "agent\mhis-stats-collector") {
+    New-Item -ItemType Directory -Path "$targetDir\agent" -Force | Out-Null
+    Copy-Item -Path "agent\mhis-stats-collector" -Destination "$targetDir\agent\mhis-stats-collector" -Recurse
+}
+
 $filesToCopy = @("server.js", "package.json", "package-lock.json", "Dockerfile", ".dockerignore", ".env.example")
 foreach ($file in $filesToCopy) {
     if (Test-Path $file) {

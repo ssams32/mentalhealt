@@ -2,6 +2,13 @@ import { MhisQueueService, HttpError, sanitizeMhisLogMeta } from './mhisQueueSer
 import { createMhisStorageAdapter } from './mhisStorageAdapter.js';
 import { createMhisTransferRouter, createMhisRouteHandlers } from './mhisTransferRouter.js';
 import {
+    createMhisAgentTokenProvider,
+    buildCollectorPackageZipBuffer,
+    resolveCollectorServerBaseUrl,
+    MHIS_AGENT_CONFIG_STORAGE_KEY,
+    DEFAULT_COLLECTOR_SOURCE_DIR,
+} from './mhisCollectorPackage.js';
+import {
     STATS_DOWNLOAD_JOB_TYPE,
     STATS_DOWNLOAD_SLOTS,
     isValidIsoCalendarDate,
@@ -14,6 +21,11 @@ export {
     createMhisStorageAdapter,
     createMhisTransferRouter,
     createMhisRouteHandlers,
+    createMhisAgentTokenProvider,
+    buildCollectorPackageZipBuffer,
+    resolveCollectorServerBaseUrl,
+    MHIS_AGENT_CONFIG_STORAGE_KEY,
+    DEFAULT_COLLECTOR_SOURCE_DIR,
     STATS_DOWNLOAD_JOB_TYPE,
     STATS_DOWNLOAD_SLOTS,
     isValidIsoCalendarDate,
@@ -29,14 +41,30 @@ export function createMhisTransferSystem({
     byteEncoding = 'UTF-8',
     getAgentToken,
     statsTempDir,
+    collectorSourceDir,
+    env = process.env,
 }) {
     const storage = createMhisStorageAdapter({ getData, persistData, mutateReferrals });
     const service = new MhisQueueService(storage, maxBytes, byteEncoding, { statsTempDir });
+    const tokenProvider = createMhisAgentTokenProvider({
+        getData,
+        persistData,
+        getAgentToken,
+        env,
+    });
+    tokenProvider.bootstrap().catch((err) => {
+        console.error(
+            '[MHIS_TOKEN_BOOTSTRAP_ERROR]',
+            err instanceof Error ? err.message : 'Token initialization failed',
+        );
+    });
     const router = createMhisTransferRouter({
         service,
         requireAuth,
         requireAdmin,
-        getAgentToken,
+        getAgentToken: () => tokenProvider.resolveToken(),
+        collectorSourceDir,
+        env,
     });
-    return { storage, service, router };
+    return { storage, service, router, tokenProvider };
 }

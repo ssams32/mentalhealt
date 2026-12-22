@@ -45,6 +45,7 @@ COPY --from=builder /app/dist-local ./dist
 COPY server.js ./
 COPY server/ ./server/
 COPY shared/ ./shared/
+COPY agent/mhis-stats-collector/ ./agent/mhis-stats-collector/
 
 # Create directories for data persistence
 RUN mkdir -p /app/data

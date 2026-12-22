@@ -12,10 +12,12 @@ import ReactDOMServer from 'react-dom/server';
 import express from 'express';
 import ts from 'typescript';
 import XLSX from 'xlsx';
+import { unzipSync, strFromU8 } from 'fflate';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
     createMhisTransferSystem,
+    MHIS_AGENT_CONFIG_STORAGE_KEY,
     STATS_DOWNLOAD_JOB_TYPE,
     STATS_DOWNLOAD_SLOTS,
 } from '../server/mhis/index.js';
@@ -723,9 +725,22 @@ describe('[MHIS 원큐 가져오기] STATS_DOWNLOAD 큐·업로드·부분성공
         assert.match(idleLoggedOutHtml, /data-mhis-start-date="true"/);
         assert.match(idleLoggedOutHtml, /data-mhis-end-date="true"/);
         assert.match(idleLoggedOutHtml, /사무실 PC에서 MHIS에 로그인되어 있어야 합니다/);
+        assert.doesNotMatch(idleLoggedOutHtml, /data-mhis-collector-download-btn="true"/);
+        assert.doesNotMatch(idleLoggedOutHtml, /수집 프로그램 다운로드/);
         const loggedOutBtnTag = extractImportBtnTag(idleLoggedOutHtml);
         assert.match(loggedOutBtnTag, /\bdisabled(?:="")?/);
         assert.match(loggedOutBtnTag, /data-mhis-logged-in="false"/);
+
+        const adminHtml = ReactDOMServer.renderToStaticMarkup(
+            React.createElement(FileUploadAreaComponent, {
+                onFilesUpload: () => {},
+                isLoading: false,
+                isAdmin: true,
+            }),
+        );
+        assert.match(adminHtml, /data-mhis-collector-download-btn="true"/);
+        assert.match(adminHtml, /수집 프로그램 다운로드/);
+        assert.equal(adminHtml.includes(TEST_AGENT_TOKEN), false);
 
         const idleLoggedInHtml = ReactDOMServer.renderToStaticMarkup(
             React.createElement(FileUploadAreaComponent, {
@@ -735,6 +750,7 @@ describe('[MHIS 원큐 가져오기] STATS_DOWNLOAD 큐·업로드·부분성공
             }),
         );
         assert.match(idleLoggedInHtml, /사무실 PC에서 MHIS에 로그인되어 있어야 합니다/);
+        assert.doesNotMatch(idleLoggedInHtml, /data-mhis-hands-off-notice="true"/);
         const loggedInBtnTag = extractImportBtnTag(idleLoggedInHtml);
         assert.doesNotMatch(loggedInBtnTag, /\bdisabled(?:="")?/);
         assert.match(loggedInBtnTag, /data-mhis-logged-in="true"/);
@@ -749,6 +765,51 @@ describe('[MHIS 원큐 가져오기] STATS_DOWNLOAD 큐·업로드·부분성공
         );
         assert.match(explicitLoggedOutStateHtml, /사무실 PC에서 MHIS에 로그인되어 있어야 합니다/);
         assert.match(extractImportBtnTag(explicitLoggedOutStateHtml), /\bdisabled(?:="")?/);
+
+        const queuedHtml = ReactDOMServer.renderToStaticMarkup(
+            React.createElement(FileUploadAreaComponent, {
+                onFilesUpload: () => {},
+                isLoading: false,
+                initialMhisLoggedIn: true,
+                initialStatsJob: {
+                    queueId: 'job-queued-1',
+                    jobType: 'STATS_DOWNLOAD',
+                    startDate: '2026-12-01',
+                    endDate: '2026-12-22',
+                    status: 'QUEUED',
+                    statusLabel: '대기',
+                    requestedBy: 'staff-1',
+                    scheduledAt: '2026-12-22T00:00:00.000Z',
+                    createdAt: '2026-12-22T00:00:00.000Z',
+                    poppedAt: null,
+                    completedAt: null,
+                    cancelledAt: null,
+                    failureReason: null,
+                    files: STATS_DOWNLOAD_SLOTS.map((slot) => ({
+                        slot,
+                        status: 'PENDING',
+                        statusLabel: '대기',
+                        fileName: null,
+                        sizeBytes: null,
+                        sha256: null,
+                        failureReason: null,
+                        updatedAt: null,
+                    })),
+                    summary: {
+                        totalSlots: 5,
+                        successCount: 0,
+                        failedCount: 0,
+                        noDataCount: 0,
+                        pendingCount: 5,
+                    },
+                },
+            }),
+        );
+        assert.match(queuedHtml, /data-mhis-hands-off-notice="true"/);
+        assert.match(
+            queuedHtml,
+            /MHIS 창이 앞으로 올라옵니다\. 끝날 때까지 마우스·키보드를 건드리지 마세요/,
+        );
 
         const inProgressHtml = ReactDOMServer.renderToStaticMarkup(
             React.createElement(FileUploadAreaComponent, {
@@ -790,6 +851,10 @@ describe('[MHIS 원큐 가져오기] STATS_DOWNLOAD 큐·업로드·부분성공
             }),
         );
         assert.match(inProgressHtml, /사무실 PC에서 MHIS에 로그인되어 있어야 합니다/);
+        assert.match(
+            inProgressHtml,
+            /MHIS 창이 앞으로 올라옵니다\. 끝날 때까지 마우스·키보드를 건드리지 마세요/,
+        );
         assert.match(extractImportBtnTag(inProgressHtml), /\bdisabled(?:="")?/);
         assert.match(inProgressHtml, /상태: 진행/);
         assert.match(inProgressHtml, /data-mhis-cancel-btn="true"/);
@@ -1072,6 +1137,260 @@ describe('[MHIS 원큐 가져오기] STATS_DOWNLOAD 큐·업로드·부분성공
         } finally {
             process.env.NODE_ENV = prevEnv;
             await new Promise((resolve) => server.close(resolve));
+        }
+    });
+
+    it('10. 토큰 자동 생성·재시작 유지·환경변수 우선 적용, 관리자 전용 수집기 zip 다운로드(Host 기반 serverBaseUrl·config.json 포함), 비관리자 차단 및 로그·응답 미노출을 검증한다', async () => {
+        const store = new Map();
+        const statsTempDir = fs.mkdtempSync(path.join(tmpWorkDir, 'stats-pkg-dl-'));
+        const getData = (key, fallback) =>
+            store.has(key) ? structuredClone(store.get(key)) : structuredClone(fallback);
+        const persistData = async (key, value) => {
+            store.set(key, structuredClone(value));
+        };
+
+        const requireAuth = (req, res, next) => {
+            const roleHeader = req.headers['x-test-role'];
+            if (!roleHeader) {
+                return res.status(401).json({ success: false, code: 'UNAUTHORIZED' });
+            }
+            req.auth = { id: `user-${roleHeader}`, role: String(roleHeader) };
+            return next();
+        };
+        const requireAdmin = (req, res, next) =>
+            requireAuth(req, res, () => {
+                if (req.auth?.role !== 'admin') {
+                    return res.status(403).json({ success: false, code: 'FORBIDDEN' });
+                }
+                return next();
+            });
+
+        const capturedLogs = [];
+        const origLog = console.log;
+        const origInfo = console.info;
+        const origWarn = console.warn;
+        const origError = console.error;
+        const capture = (...args) => {
+            capturedLogs.push(
+                args
+                    .map((a) => (typeof a === 'string' ? a : JSON.stringify(a)))
+                    .join(' '),
+            );
+        };
+        console.log = capture;
+        console.info = capture;
+        console.warn = capture;
+        console.error = capture;
+
+        const mountServer = async (envObj) => {
+            const mhis = createMhisTransferSystem({
+                getData,
+                persistData,
+                requireAuth,
+                requireAdmin,
+                statsTempDir,
+                env: envObj,
+            });
+            await mhis.tokenProvider.bootstrap();
+            const app = express();
+            app.use(express.json({ limit: '50mb' }));
+            app.use('/api/mhis', mhis.router);
+            const server = http.createServer(app);
+            await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+            const { port } = server.address();
+            return {
+                mhis,
+                port,
+                baseUrl: `http://127.0.0.1:${port}/api/mhis`,
+                close: () => new Promise((resolve) => server.close(resolve)),
+            };
+        };
+
+        let srv1 = null;
+        let srv2 = null;
+        let srv3 = null;
+        try {
+            srv1 = await mountServer({});
+
+            const storedBefore = store.get(MHIS_AGENT_CONFIG_STORAGE_KEY);
+            assert.ok(storedBefore && typeof storedBefore.agentToken === 'string');
+            const autoGeneratedToken = storedBefore.agentToken;
+            assert.equal(autoGeneratedToken.length >= 32, true);
+
+            const unauthDl = await fetch(`${srv1.baseUrl}/collector/download`);
+            assert.equal(unauthDl.status, 401);
+
+            for (const nonAdminRole of ['user', 'staff', 'manager']) {
+                const deniedRes = await fetch(`${srv1.baseUrl}/collector/download`, {
+                    headers: { 'x-test-role': nonAdminRole },
+                });
+                assert.equal(
+                    deniedRes.status,
+                    403,
+                    `Role "${nonAdminRole}" must be blocked from downloading collector zip`,
+                );
+                const deniedText = await deniedRes.text();
+                assert.equal(deniedText.includes(autoGeneratedToken), false);
+            }
+
+            const agentHeaderAttempt = await fetch(`${srv1.baseUrl}/collector/download`, {
+                headers: { 'x-mhis-agent-token': autoGeneratedToken },
+            });
+            assert.equal(agentHeaderAttempt.status, 401);
+
+            const adminDlRes = await fetch(`${srv1.baseUrl}/collector/download`, {
+                headers: { 'x-test-role': 'admin' },
+            });
+            assert.equal(adminDlRes.status, 200);
+            assert.equal(adminDlRes.headers.get('content-type'), 'application/zip');
+            assert.match(
+                adminDlRes.headers.get('content-disposition') || '',
+                /filename="mhis-stats-collector\.zip"/,
+            );
+
+            const zipBytes1 = new Uint8Array(await adminDlRes.arrayBuffer());
+            const entries1 = unzipSync(zipBytes1);
+            const entryNames1 = Object.keys(entries1);
+            assert.equal(entryNames1.includes('mhis-stats-collector/config.json'), true);
+            assert.equal(entryNames1.includes('mhis-stats-collector/install-collector.bat'), true);
+            assert.equal(entryNames1.includes('mhis-stats-collector/install-collector.ps1'), true);
+            assert.equal(entryNames1.includes('mhis-stats-collector/MhisStatsCollectorCore.psm1'), true);
+            assert.equal(entryNames1.includes('mhis-stats-collector/설치-및-사용-매뉴얼.md'), true);
+            assert.equal(entryNames1.length, 12);
+
+            const config1 = JSON.parse(strFromU8(entries1['mhis-stats-collector/config.json']));
+            assert.equal(config1.serverBaseUrl, `http://127.0.0.1:${srv1.port}/api/mhis`);
+            assert.equal(config1.agentToken, autoGeneratedToken);
+            assert.equal(config1.mhisAccountId, '');
+            assert.equal(config1.downloadReason, '실적 확인');
+
+            const proxyDlRes = await fetch(`${srv1.baseUrl}/collector/download`, {
+                headers: {
+                    'x-test-role': 'admin',
+                    'x-forwarded-proto': 'https',
+                    'x-forwarded-host': 'center-nas.example.org:8889',
+                },
+            });
+            assert.equal(proxyDlRes.status, 200);
+            const proxyEntries = unzipSync(new Uint8Array(await proxyDlRes.arrayBuffer()));
+            const proxyConfig = JSON.parse(strFromU8(proxyEntries['mhis-stats-collector/config.json']));
+            assert.equal(proxyConfig.serverBaseUrl, 'https://center-nas.example.org:8889/api/mhis');
+            assert.equal(proxyConfig.agentToken, autoGeneratedToken);
+
+            const spoofQueryRes = await fetch(
+                `${srv1.baseUrl}/collector/download?serverBaseUrl=https://evil.invalid`,
+                { headers: { 'x-test-role': 'admin' } },
+            );
+            assert.equal(spoofQueryRes.status, 400);
+
+            const hbWithAutoToken = await fetch(`${srv1.baseUrl}/agent/heartbeat`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-mhis-agent-token': config1.agentToken,
+                },
+                body: JSON.stringify({ state: 'CONNECTED', mhisLoggedIn: true }),
+            });
+            assert.equal(hbWithAutoToken.status, 200);
+
+            const statusResText = await fetch(`${srv1.baseUrl}/status`, {
+                headers: { 'x-test-role': 'admin' },
+            }).then((r) => r.text());
+            assert.equal(statusResText.includes(autoGeneratedToken), false);
+
+            await srv1.close();
+            srv1 = null;
+
+            srv2 = await mountServer({});
+            const afterRestartDl = await fetch(`${srv2.baseUrl}/collector/download`, {
+                headers: { 'x-test-role': 'admin' },
+            });
+            assert.equal(afterRestartDl.status, 200);
+            const restartEntries = unzipSync(new Uint8Array(await afterRestartDl.arrayBuffer()));
+            const restartConfig = JSON.parse(strFromU8(restartEntries['mhis-stats-collector/config.json']));
+            assert.equal(restartConfig.agentToken, autoGeneratedToken);
+            assert.equal(restartConfig.serverBaseUrl, `http://127.0.0.1:${srv2.port}/api/mhis`);
+
+            const hbAfterRestart = await fetch(`${srv2.baseUrl}/agent/heartbeat`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-mhis-agent-token': autoGeneratedToken,
+                },
+                body: JSON.stringify({ state: 'CONNECTED', mhisLoggedIn: true }),
+            });
+            assert.equal(hbAfterRestart.status, 200);
+
+            await srv2.close();
+            srv2 = null;
+
+            const explicitEnvToken = 'explicit-env-override-mhis-token-20261222';
+            srv3 = await mountServer({ MHIS_AGENT_TOKEN: explicitEnvToken });
+
+            const envDlRes = await fetch(`${srv3.baseUrl}/collector/download`, {
+                headers: { 'x-test-role': 'admin' },
+            });
+            assert.equal(envDlRes.status, 200);
+            const envEntries = unzipSync(new Uint8Array(await envDlRes.arrayBuffer()));
+            const envConfig = JSON.parse(strFromU8(envEntries['mhis-stats-collector/config.json']));
+            assert.equal(envConfig.agentToken, explicitEnvToken);
+            assert.equal(store.get(MHIS_AGENT_CONFIG_STORAGE_KEY).agentToken, autoGeneratedToken);
+
+            const oldTokenRejected = await fetch(`${srv3.baseUrl}/agent/heartbeat`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-mhis-agent-token': autoGeneratedToken,
+                },
+                body: JSON.stringify({ state: 'CONNECTED', mhisLoggedIn: true }),
+            });
+            assert.equal(oldTokenRejected.status, 401);
+
+            const envTokenAccepted = await fetch(`${srv3.baseUrl}/agent/heartbeat`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-mhis-agent-token': explicitEnvToken,
+                },
+                body: JSON.stringify({ state: 'CONNECTED', mhisLoggedIn: true }),
+            });
+            assert.equal(envTokenAccepted.status, 200);
+
+            const allLogsJoined = capturedLogs.join('\n');
+            assert.equal(allLogsJoined.includes(autoGeneratedToken), false);
+            assert.equal(allLogsJoined.includes(explicitEnvToken), false);
+        } finally {
+            console.log = origLog;
+            console.info = origInfo;
+            console.warn = origWarn;
+            console.error = origError;
+            if (srv1) await srv1.close();
+            if (srv2) await srv2.close();
+            if (srv3) await srv3.close();
+        }
+    });
+
+    it('11. 빌드·배포 패키징 경로: Dockerfile 및 배포 스크립트 5종이 agent/mhis-stats-collector 경로를 포함한다', () => {
+        const dockerfile = fs.readFileSync(path.join(repoRoot, 'Dockerfile'), 'utf8');
+        assert.match(
+            dockerfile,
+            /COPY\s+agent\/mhis-stats-collector\/?\s+\.\/agent\/mhis-stats-collector\/?/,
+        );
+
+        const deployScripts = [
+            'make_deploy_package.sh',
+            'package-nas.ps1',
+            'make_deploy_zip.ps1',
+            'prepare_nas_release.ps1',
+            'create_final_folder.ps1',
+        ];
+        for (const scriptName of deployScripts) {
+            const text = fs.readFileSync(path.join(repoRoot, 'scripts', scriptName), 'utf8');
+            assert.match(
+                text,
+                /mhis-stats-collector/,
+                `scripts/${scriptName} must package agent/mhis-stats-collector`,
+            );
         }
     });
 });

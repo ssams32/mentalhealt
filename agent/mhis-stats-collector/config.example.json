@@ -1,0 +1,24 @@
+{
+  "serverBaseUrl": "https://여기에_의뢰대장_서버주소를_입력하세요/api/mhis",
+  "agentToken": "여기에_관리자에게_받은_수집_토큰을_붙여넣으세요",
+  "mhisAccountId": "",
+  "downloadReason": "실적 확인",
+  "downloadReasonDetail": "",
+  "pollIntervalSeconds": 10,
+  "excelPopupTimeoutSeconds": 45,
+  "mhisProcessNames": [
+    "MiPlatform330U",
+    "MiPlatform330"
+  ],
+  "screenOptions": {
+    "deregExportMode": "SINGLE_EXPORT",
+    "deregBusinessTabs": [
+      "성인",
+      "아동",
+      "자살",
+      "중독"
+    ],
+    "ispBusinessTab": "중증정신질환",
+    "ispSubTab": "ISP수립 정보"
+  }
+}

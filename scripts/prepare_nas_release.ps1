@@ -20,6 +20,13 @@ if (Test-Path "shared") {
     Copy-Item -Path "shared" -Destination "$target\shared" -Recurse
 }
 
+$agentCopyLine = ""
+if (Test-Path "agent\mhis-stats-collector") {
+    New-Item -ItemType Directory -Path "$target\agent" -Force | Out-Null
+    Copy-Item -Path "agent\mhis-stats-collector" -Destination "$target\agent\mhis-stats-collector" -Recurse
+    $agentCopyLine = "`nCOPY agent/mhis-stats-collector ./agent/mhis-stats-collector"
+}
+
 $files = @("server.js", "package.json", "package-lock.json", ".dockerignore", ".env.example")
 foreach ($f in $files) {
     if (Test-Path $f) { Copy-Item $f $target }
@@ -33,7 +40,7 @@ RUN npm install --omit=dev
 COPY dist ./dist
 COPY server.js ./
 COPY server ./server
-COPY shared ./shared
+COPY shared ./shared$agentCopyLine
 RUN mkdir -p /app/data /app/attachments
 ENV PORT=3001 NODE_ENV=production TZ=Asia/Seoul FRONTEND_DIST=/app/dist
 EXPOSE 3001
