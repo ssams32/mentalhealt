@@ -1,12 +1,36 @@
+import path from 'node:path';
 import { parseAllowedOrigins } from '../config/corsPolicy.js';
 
+function resolveNormalizedRequestPath(req) {
+    const raw = `${req.baseUrl || ''}${req.path || ''}`.toLowerCase();
+    if (!raw || raw.includes('..') || raw.includes('\\')) {
+        return '';
+    }
+    return path.posix.normalize(raw).replace(/\/+$/, '');
+}
+
+function hasNonEmptyHeaderToken(value) {
+    return typeof value === 'string' && value.trim() !== '';
+}
+
+function isTokenAuthenticatedMhisAgentCall(req) {
+    const fullPath = resolveNormalizedRequestPath(req);
+    if (fullPath.startsWith('/api/mhis/agent/') || fullPath.startsWith('/mhis/agent/')) {
+        return hasNonEmptyHeaderToken(req.headers['x-mhis-agent-token']);
+    }
+    return false;
+}
+
 function isTokenAuthenticatedHelperCall(req) {
-    const fullPath = `${req.baseUrl || ''}${req.path || ''}`.toLowerCase().replace(/\/+$/, '');
+    const fullPath = resolveNormalizedRequestPath(req);
     if (fullPath === '/api/mhis/helper/session' || fullPath === '/mhis/helper/session') {
-        return Boolean(req.headers['x-helper-code']);
+        return hasNonEmptyHeaderToken(req.headers['x-helper-code']);
     }
     if (fullPath === '/api/software/pcs/helper-report' || fullPath === '/software/pcs/helper-report') {
-        return Boolean(req.headers['x-helper-token']);
+        return hasNonEmptyHeaderToken(req.headers['x-helper-token']);
+    }
+    if (isTokenAuthenticatedMhisAgentCall(req)) {
+        return true;
     }
     return false;
 }
@@ -32,38 +56,41 @@ export function verifyStateChangingOrigin(req, res, next) {
     const host = req.headers['host'];
     const isProd = process.env.NODE_ENV === 'production';
     const allowOriginless = process.env.ALLOW_ORIGINLESS_MUTATIONS === 'true';
+    const isMhisAgentTokenCall = isTokenAuthenticatedMhisAgentCall(req);
 
-    if (!origin) {
-        if (isProd && !allowOriginless && secFetchSite !== 'same-origin' && !isTokenAuthenticatedHelperCall(req)) {
-            return res.status(403).json({
-                error: {
-                    code: 'ORIGIN_REQUIRED',
-                    message: '상태 변경 요청에는 Origin 또는 Sec-Fetch-Site 헤더가 필요합니다.'
-                }
-            });
-        }
-    } else {
-        const cleanOrigin = origin.trim().replace(/\/+$/, '');
-        const allowed = parseAllowedOrigins();
+    if (!isMhisAgentTokenCall) {
+        if (!origin) {
+            if (isProd && !allowOriginless && secFetchSite !== 'same-origin' && !isTokenAuthenticatedHelperCall(req)) {
+                return res.status(403).json({
+                    error: {
+                        code: 'ORIGIN_REQUIRED',
+                        message: '상태 변경 요청에는 Origin 또는 Sec-Fetch-Site 헤더가 필요합니다.'
+                    }
+                });
+            }
+        } else {
+            const cleanOrigin = origin.trim().replace(/\/+$/, '');
+            const allowed = parseAllowedOrigins();
 
-        let originMatchesHost = false;
-        try {
-            const urlObj = new URL(cleanOrigin);
-            originMatchesHost = (urlObj.host === host);
-        } catch (e) {}
+            let originMatchesHost = false;
+            try {
+                const urlObj = new URL(cleanOrigin);
+                originMatchesHost = (urlObj.host === host);
+            } catch (e) {}
 
-        const isAllowed = originMatchesHost || allowed.includes(cleanOrigin);
-        const isDevLocal = !isProd &&
-                           allowed.length === 0 &&
-                           /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(cleanOrigin);
+            const isAllowed = originMatchesHost || allowed.includes(cleanOrigin);
+            const isDevLocal = !isProd &&
+                               allowed.length === 0 &&
+                               /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(cleanOrigin);
 
-        if (!isAllowed && !isDevLocal) {
-            return res.status(403).json({
-                error: {
-                    code: 'CSRF_BLOCKED',
-                    message: '허용되지 않은 요청 출처(Origin)입니다.'
-                }
-            });
+            if (!isAllowed && !isDevLocal) {
+                return res.status(403).json({
+                    error: {
+                        code: 'CSRF_BLOCKED',
+                        message: '허용되지 않은 요청 출처(Origin)입니다.'
+                    }
+                });
+            }
         }
     }
 
@@ -79,7 +106,7 @@ export function verifyStateChangingOrigin(req, res, next) {
         'text/plain'
     ];
 
-    if (['POST', 'PUT', 'PATCH'].includes(method)) {
+    if (['POST', 'PUT', 'PATCH'].includes(method) && !isMhisAgentTokenCall) {
         if (FORBIDDEN_CONTENT_TYPES.some(t => contentType.startsWith(t))) {
             return res.status(415).json({
                 error: {

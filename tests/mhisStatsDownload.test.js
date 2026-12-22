@@ -19,6 +19,7 @@ import {
     STATS_DOWNLOAD_JOB_TYPE,
     STATS_DOWNLOAD_SLOTS,
 } from '../server/mhis/index.js';
+import { verifyStateChangingOrigin } from '../server/auth/csrfProtection.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -923,6 +924,154 @@ describe('[MHIS 원큐 가져오기] STATS_DOWNLOAD 큐·업로드·부분성공
             assert.equal((await hbInvalidRes.json()).code, 'INVALID_LOGIN_STATUS');
         } finally {
             await srv.close();
+        }
+    });
+
+    it('9. 운영 환경(NODE_ENV=production) CSRF 미들웨어 결합 시 x-mhis-agent-token 유무에 따른 heartbeat/upload 통과·차단을 검증한다', async () => {
+        const prevEnv = process.env.NODE_ENV;
+        process.env.NODE_ENV = 'production';
+        const store = new Map();
+        const statsTempDir = fs.mkdtempSync(path.join(tmpWorkDir, 'stats-csrf-'));
+        const getData = (key, fallback) =>
+            store.has(key) ? structuredClone(store.get(key)) : structuredClone(fallback);
+        const persistData = async (key, value) => {
+            store.set(key, structuredClone(value));
+        };
+        const requireAuth = (req, res, next) => {
+            if (req.headers['x-test-auth'] !== 'staff' && req.headers['x-test-auth'] !== 'admin') {
+                return res.status(401).json({ success: false, code: 'UNAUTHORIZED' });
+            }
+            req.auth = {
+                id: 'staff-tester',
+                role: req.headers['x-test-auth'] === 'admin' ? 'admin' : 'user',
+            };
+            return next();
+        };
+        const requireAdmin = (req, res, next) => {
+            if (req.headers['x-test-auth'] !== 'admin') {
+                return res.status(401).json({ success: false, code: 'ADMIN_REQUIRED' });
+            }
+            req.auth = { id: 'admin-tester', role: 'admin' };
+            return next();
+        };
+
+        const mhis = createMhisTransferSystem({
+            getData,
+            persistData,
+            requireAuth,
+            requireAdmin,
+            getAgentToken: () => TEST_AGENT_TOKEN,
+            statsTempDir,
+        });
+
+        const app = express();
+        app.use('/api', verifyStateChangingOrigin);
+        app.use(express.json({ limit: '50mb' }));
+        app.use('/api/mhis', mhis.router);
+
+        const server = http.createServer(app);
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const originUrl = `http://127.0.0.1:${server.address().port}`;
+        const baseUrl = `${originUrl}/api/mhis`;
+
+        try {
+            const blockedHeartbeatNoToken = await fetch(`${baseUrl}/agent/heartbeat`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-test-auth': 'admin',
+                },
+                body: JSON.stringify({ state: 'CONNECTED', mhisLoggedIn: true }),
+            });
+            assert.equal(blockedHeartbeatNoToken.status, 403);
+            assert.equal((await blockedHeartbeatNoToken.json()).error?.code, 'ORIGIN_REQUIRED');
+
+            const blockedUploadNoToken = await fetch(`${baseUrl}/agent/upload`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'multipart/form-data; boundary=----TestBoundary',
+                    'x-test-auth': 'admin',
+                },
+                body: Buffer.from('------TestBoundary--\r\n'),
+            });
+            assert.equal(blockedUploadNoToken.status, 403);
+            assert.equal((await blockedUploadNoToken.json()).error?.code, 'ORIGIN_REQUIRED');
+
+            const okHeartbeat = await fetch(`${baseUrl}/agent/heartbeat`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-mhis-agent-token': TEST_AGENT_TOKEN,
+                },
+                body: JSON.stringify({ state: 'CONNECTED', mhisLoggedIn: true }),
+            });
+            assert.equal(okHeartbeat.status, 200);
+            assert.equal((await okHeartbeat.json()).ok, true);
+
+            const wrongTokenHeartbeat = await fetch(`${baseUrl}/agent/heartbeat`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-mhis-agent-token': 'wrong-token',
+                },
+                body: JSON.stringify({ state: 'CONNECTED', mhisLoggedIn: true }),
+            });
+            assert.equal(wrongTokenHeartbeat.status, 401);
+            assert.equal((await wrongTokenHeartbeat.json()).code, 'INVALID_AGENT_TOKEN');
+
+            const enqRes = await fetch(`${baseUrl}/queue`, {
+                method: 'POST',
+                headers: {
+                    Origin: originUrl,
+                    'Content-Type': 'application/json',
+                    'x-test-auth': 'staff',
+                },
+                body: JSON.stringify({
+                    jobType: STATS_DOWNLOAD_JOB_TYPE,
+                    startDate: '2026-12-01',
+                    endDate: '2026-12-22',
+                }),
+            });
+            assert.equal(enqRes.status, 201);
+
+            const popRes = await fetch(`${baseUrl}/agent/pop`, {
+                method: 'POST',
+                headers: { 'x-mhis-agent-token': TEST_AGENT_TOKEN },
+            });
+            assert.equal(popRes.status, 200);
+            const { item } = await popRes.json();
+            assert.ok(item?.queueId && item?.reportToken);
+
+            const octetUploadRes = await fetch(`${baseUrl}/agent/upload`, {
+                method: 'POST',
+                headers: {
+                    'x-mhis-agent-token': TEST_AGENT_TOKEN,
+                    'Content-Type': 'application/octet-stream',
+                    'x-mhis-queue-id': item.queueId,
+                    'x-mhis-report-token': item.reportToken,
+                    'x-mhis-slot': encodeURIComponent('1.개별상담'),
+                    'x-mhis-filename': encodeURIComponent('1.개별상담.xlsx'),
+                },
+                body: Buffer.from('PK\x03\x04dummy-xlsx-1'),
+            });
+            assert.equal(octetUploadRes.status, 200);
+
+            const multipartUploadRes = await fetch(`${baseUrl}/agent/upload`, {
+                method: 'POST',
+                headers: {
+                    'x-mhis-agent-token': TEST_AGENT_TOKEN,
+                    'Content-Type': 'multipart/form-data; boundary=----MhisAgentBoundary',
+                    'x-mhis-queue-id': item.queueId,
+                    'x-mhis-report-token': item.reportToken,
+                    'x-mhis-slot': encodeURIComponent('2.자원조정'),
+                    'x-mhis-filename': encodeURIComponent('2.자원조정.xlsx'),
+                },
+                body: Buffer.from('PK\x03\x04dummy-xlsx-2'),
+            });
+            assert.equal(multipartUploadRes.status, 200);
+        } finally {
+            process.env.NODE_ENV = prevEnv;
+            await new Promise((resolve) => server.close(resolve));
         }
     });
 });
