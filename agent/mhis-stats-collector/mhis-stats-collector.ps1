@@ -126,13 +126,23 @@ try {
                 $consecutiveErrors = 0
 
                 if ($cycleResult.Processed) {
-                    Write-CollectorLog -Level 'INFO' -Event 'JOB_CYCLE_FINISHED' -Detail @{
+                    $finishDetail = @{
                         queueId         = $cycleResult.QueueId
                         phase           = $cycleResult.Phase
                         halted          = $cycleResult.Halted
                         serverJobStatus = $cycleResult.ServerJobStatus
                         uploadedCount   = $cycleResult.UploadedSlots.Count
                     }
+                    if ($cycleResult.PSObject.Properties['FailedSlot'] -and -not [string]::IsNullOrWhiteSpace([string]$cycleResult.FailedSlot)) {
+                        $finishDetail['failedSlot'] = [string]$cycleResult.FailedSlot
+                    }
+                    if ($cycleResult.PSObject.Properties['FailedStep'] -and -not [string]::IsNullOrWhiteSpace([string]$cycleResult.FailedStep)) {
+                        $finishDetail['failedStep'] = [string]$cycleResult.FailedStep
+                    }
+                    if ($cycleResult.PSObject.Properties['FailureReason'] -and -not [string]::IsNullOrWhiteSpace([string]$cycleResult.FailureReason)) {
+                        $finishDetail['failureReason'] = [string]$cycleResult.FailureReason
+                    }
+                    Write-CollectorLog -Level 'INFO' -Event 'JOB_CYCLE_FINISHED' -Detail $finishDetail
 
                     if ($cycleResult.Phase -eq 'HALTED_AWAITING_MHIS_CREDENTIALS') {
                         $latchedAwaitingCredentials = $true

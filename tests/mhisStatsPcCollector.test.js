@@ -23,6 +23,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
 const collectorDir = path.join(repoRoot, 'agent/mhis-stats-collector');
 const coreModulePath = path.join(collectorDir, 'MhisStatsCollectorCore.psm1');
+const platformModulePath = path.join(collectorDir, 'MhisWindowsPlatform.psm1');
 const mainScriptPath = path.join(collectorDir, 'mhis-stats-collector.ps1');
 const installerScriptPath = path.join(collectorDir, 'install-collector.ps1');
 
@@ -1750,6 +1751,921 @@ $hb = Build-MhisHeartbeatRequest -BaseUrl $cfg.ServerBaseUrl -AgentToken $cfg.Ag
       assert.equal(hbCheck.StatusCode, 200);
     } finally {
       await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('12. MHIS UIA 메뉴 탐색 회귀(2026-12-23 실측): RawViewWalker 병행 재귀·다중 최상위 창·공백 정규화·단계별 3회 재시도·tree_item/ExpandCollapse 우선·개인정보 제외 진단이 정확히 동작한다', () => {
+    const out = runPwshJson(`
+Import-Module ${JSON.stringify(platformModulePath)} -Force
+
+function New-MockUiaNode {
+    param(
+        [string]$Id,
+        [string]$Name,
+        [string]$ControlType = 'ControlType.Text',
+        [object[]]$RawChildren = @(),
+        [string]$ExpandState = '',
+        [bool]$HasInvoke = $false,
+        [bool]$HasSelect = $false,
+        $Rect = $null,
+        [System.Collections.Generic.List[string]]$ActionLog = $null
+    )
+    $node = [PSCustomObject]@{
+        NodeId      = $Id
+        RuntimeId   = @(42, [Math]::Abs($Id.GetHashCode()))
+        RawChildren = @($RawChildren)
+        Current     = [PSCustomObject]@{
+            Name              = $Name
+            IsEnabled         = $true
+            ControlType       = [PSCustomObject]@{ ProgrammaticName = $ControlType }
+            BoundingRectangle = if ($null -ne $Rect) {
+                $Rect
+            } else {
+                [PSCustomObject]@{ IsEmpty = $true; Left = 0; Top = 0; Width = 0; Height = 0 }
+            }
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ExpandState)) {
+        $ecStateHolder = [PSCustomObject]@{ ExpandCollapseState = $ExpandState }
+        $ecObj = [PSCustomObject]@{
+            Current = $ecStateHolder
+            NodeId  = $Id
+            LogRef  = $ActionLog
+        }
+        Add-Member -InputObject $ecObj -MemberType ScriptMethod -Name 'Expand' -Value {
+            $this.Current.ExpandCollapseState = 'Expanded'
+            if ($null -ne $this.LogRef) {
+                [void]$this.LogRef.Add("EXPAND:$($this.NodeId)")
+            }
+        }
+        Add-Member -InputObject $node -MemberType NoteProperty -Name 'ExpandCollapsePattern' -Value $ecObj
+    }
+
+    if ($HasInvoke) {
+        $invObj = [PSCustomObject]@{ NodeId = $Id; LogRef = $ActionLog }
+        Add-Member -InputObject $invObj -MemberType ScriptMethod -Name 'Invoke' -Value {
+            if ($null -ne $this.LogRef) {
+                [void]$this.LogRef.Add("INVOKE:$($this.NodeId)")
+            }
+        }
+        Add-Member -InputObject $node -MemberType NoteProperty -Name 'InvokePattern' -Value $invObj
+    }
+
+    if ($HasSelect) {
+        $selObj = [PSCustomObject]@{ NodeId = $Id; LogRef = $ActionLog }
+        Add-Member -InputObject $selObj -MemberType ScriptMethod -Name 'Select' -Value {
+            if ($null -ne $this.LogRef) {
+                [void]$this.LogRef.Add("SELECT:$($this.NodeId)")
+            }
+        }
+        Add-Member -InputObject $node -MemberType NoteProperty -Name 'SelectionItemPattern' -Value $selObj
+    }
+
+    return $node
+}
+
+function New-MockRawViewWalker {
+    $parentMap = @{}
+    $walker = [PSCustomObject]@{ ParentMap = $parentMap }
+    Add-Member -InputObject $walker -MemberType ScriptMethod -Name 'BindTree' -Value {
+        param($rootNode)
+        $kids = @($rootNode.RawChildren)
+        for ($i = 0; $i -lt $kids.Count; $i++) {
+            $cur = $kids[$i]
+            $next = if (($i + 1) -lt $kids.Count) { $kids[$i + 1] } else { $null }
+            $this.ParentMap[$cur.NodeId] = $next
+            $this.BindTree($cur)
+        }
+    }
+    Add-Member -InputObject $walker -MemberType ScriptMethod -Name 'GetFirstChild' -Value {
+        param($n)
+        if ($null -ne $n.PSObject.Properties['ThrowOnFirstChild'] -and [bool]$n.ThrowOnFirstChild) {
+            throw [System.InvalidOperationException]::new('Simulated broken MSAA child provider')
+        }
+        $kids = @($n.RawChildren)
+        if ($kids.Count -gt 0) { return $kids[0] }
+        return $null
+    }
+    Add-Member -InputObject $walker -MemberType ScriptMethod -Name 'GetNextSibling' -Value {
+        param($n)
+        if ($this.ParentMap.ContainsKey($n.NodeId)) {
+            return $this.ParentMap[$n.NodeId]
+        }
+        return $null
+    }
+    return $walker
+}
+
+function Attach-FindAllItems {
+    param($RootNode, [object[]]$FindAllItems)
+    Add-Member -InputObject $RootNode -MemberType NoteProperty -Name 'FindAllItems' -Value @($FindAllItems) -Force
+    Add-Member -InputObject $RootNode -MemberType ScriptMethod -Name 'FindAll' -Value {
+        return $this.FindAllItems
+    } -Force
+}
+
+$actions = [System.Collections.Generic.List[string]]::new()
+
+$closeBtn = New-MockUiaNode -Id 'win1-close' -Name '닫기' -ControlType 'ControlType.Button'
+$win1Root = New-MockUiaNode -Id 'win1-root' -Name '정신건강사례관리시스템 본문창' -ControlType 'ControlType.Window' -RawChildren @($closeBtn)
+Attach-FindAllItems -RootNode $win1Root -FindAllItems @($closeBtn)
+
+$brokenContainer = New-MockUiaNode -Id 'win2-broken' -Name '깨진컨테이너' -ControlType 'ControlType.Custom'
+Add-Member -InputObject $brokenContainer -MemberType NoteProperty -Name 'ThrowOnFirstChild' -Value $true
+
+$staticStatsText = New-MockUiaNode -Id 'win2-text-stats' -Name '통계및지표' -ControlType 'ControlType.Text' -HasInvoke $true -ActionLog $actions
+$topMenuStats = New-MockUiaNode -Id 'win2-menu-stats' -Name '통계및지표' -ControlType 'ControlType.MenuItem' -HasInvoke $true -ActionLog $actions
+
+$leafIndiv = New-MockUiaNode -Id 'tree-indiv-list' -Name '개별상담내역' -ControlType 'ControlType.TreeItem' -ExpandState 'LeafNode' -HasSelect $true -Rect ([PSCustomObject]@{ IsEmpty = $false; Left = 40; Top = 240; Width = 110; Height = 22 }) -ActionLog $actions
+
+$branchIndiv = New-MockUiaNode -Id 'tree-indiv-folder' -Name '개별 상담' -ControlType 'ControlType.TreeItem' -ExpandState 'Collapsed' -RawChildren @($leafIndiv) -HasInvoke $true -ActionLog $actions
+
+$tabChar = [char]9
+$branchCase = New-MockUiaNode -Id 'tree-case-folder' -Name ("사례" + $tabChar + "관리") -ControlType 'ControlType.TreeItem' -ExpandState 'Collapsed' -RawChildren @($branchIndiv) -HasInvoke $true -ActionLog $actions
+
+$treeStatsExpanded = New-MockUiaNode -Id 'tree-stats-root' -Name ' 통계 및 지표 ' -ControlType 'ControlType.TreeItem' -ExpandState 'Expanded' -RawChildren @($branchCase) -HasInvoke $true -ActionLog $actions
+
+$nonControlPane = New-MockUiaNode -Id 'win2-raw-only-pane' -Name '' -ControlType 'ControlType.Pane' -RawChildren @($brokenContainer, $topMenuStats, $treeStatsExpanded)
+
+$win2Root = New-MockUiaNode -Id 'win2-root' -Name 'MHIS 메뉴창' -ControlType 'ControlType.Window' -RawChildren @($staticStatsText, $nonControlPane)
+Attach-FindAllItems -RootNode $win2Root -FindAllItems @($staticStatsText)
+
+$walker = New-MockRawViewWalker
+$walker.BindTree($win1Root)
+$walker.BindTree($win2Root)
+
+$multiWindowRoots = @(
+    [PSCustomObject]@{ Handle = [IntPtr]1001; Top = 0; Element = $win1Root },
+    [PSCustomObject]@{ Handle = [IntPtr]2002; Top = 0; Element = $win2Root }
+)
+
+$foundStats = Find-UiaElementByNames -Root $multiWindowRoots -CandidateNames @('통계및지표') -ExactMatch $true -Walker $walker
+$menuOnlyRoots = @(
+    [PSCustomObject]@{
+        Handle  = [IntPtr]3003
+        Element = (New-MockUiaNode -Id 'win3' -Name 'W3' -ControlType 'ControlType.Window' -RawChildren @($staticStatsText, $topMenuStats))
+    }
+)
+$walkerMenuOnly = New-MockRawViewWalker
+$walkerMenuOnly.BindTree($menuOnlyRoots[0].Element)
+Attach-FindAllItems -RootNode $menuOnlyRoots[0].Element -FindAllItems @($staticStatsText)
+$foundWhenNoTreeItem = Find-UiaElementByNames -Root $menuOnlyRoots -CandidateNames @('통계및지표') -ExactMatch $true -Walker $walkerMenuOnly
+
+$getRootsCalls = [System.Collections.Generic.List[int]]::new()
+$baseline = [PSCustomObject]@{ CursorX = 50; CursorY = 50; LastInputTick = 100 }
+$navParams = @{
+    MenuPath          = @('통계및지표', '사례관리', '개별상담', '개별상담 내역')
+    GetRoots          = ({
+        [void]$getRootsCalls.Add(1)
+        if ($getRootsCalls.Count -eq 1) {
+            return @([PSCustomObject]@{ Handle = [IntPtr]1001; Top = 0; Element = $win1Root })
+        }
+        return $multiWindowRoots
+    }.GetNewClosure())
+    BaselineRef       = ([ref]$baseline)
+    ReadInputState    = ({
+        param($b)
+        return [PSCustomObject]@{ CursorX = 50; CursorY = 50; LastInputTick = 100; EscapePressed = $false; ForegroundAllowed = $true; ForegroundTitle = 'MHIS' }
+    }.GetNewClosure())
+    MaxAttemptsPerStep = 3
+    RetryDelayMs       = 10
+    PostActionDelayMs  = 10
+    Walker             = $walker
+    ClickPointAction   = ({
+        param($x, $y, $hwnd)
+        [void]$actions.Add("CLICK_POINT:$($x):$($y):hwnd=$([int]$hwnd)")
+    }.GetNewClosure())
+    DoubleClickPointAction = ({
+        param($x, $y, $hwnd)
+        [void]$actions.Add("DOUBLE_CLICK_POINT:$($x):$($y):hwnd=$([int]$hwnd)")
+    }.GetNewClosure())
+}
+$navResult = Invoke-MhisMenuPathNavigation @navParams
+
+$piiNodes = @(
+    (New-MockUiaNode -Id 'diag-safe-1' -Name '통계및지표' -ControlType 'ControlType.TreeItem'),
+    (New-MockUiaNode -Id 'diag-safe-2' -Name '사례관리' -ControlType 'ControlType.TreeItem'),
+    (New-MockUiaNode -Id 'diag-safe-3' -Name '회원관리' -ControlType 'ControlType.MenuItem'),
+    (New-MockUiaNode -Id 'diag-pii-1' -Name '김○○' -ControlType 'ControlType.TreeItem'),
+    (New-MockUiaNode -Id 'diag-pii-2' -Name '김○○ 회원' -ControlType 'ControlType.TreeItem'),
+    (New-MockUiaNode -Id 'diag-pii-3' -Name '박○○님 사례관리' -ControlType 'ControlType.TreeItem'),
+    (New-MockUiaNode -Id 'diag-pii-4' -Name '테스트성명 회원' -ControlType 'ControlType.TreeItem'),
+    (New-MockUiaNode -Id 'diag-pii-5' -Name '테스트성명 개별상담' -ControlType 'ControlType.Text'),
+    (New-MockUiaNode -Id 'diag-pii-6' -Name '010-0000-0000 회원' -ControlType 'ControlType.TreeItem'),
+    (New-MockUiaNode -Id 'diag-pii-7' -Name '20260001 사례관리' -ControlType 'ControlType.TreeItem'),
+    (New-MockUiaNode -Id 'diag-pii-8' -Name '성명 이○○ 사례' -ControlType 'ControlType.TreeItem'),
+    (New-MockUiaNode -Id 'diag-pii-9' -Name '사례관리' -ControlType 'ControlType.DataItem')
+)
+$diagWinA = New-MockUiaNode -Id 'diag-win-a' -Name '창A' -ControlType 'ControlType.Window' -RawChildren @($piiNodes[0], $piiNodes[3], $piiNodes[4], $piiNodes[5])
+$diagWinB = New-MockUiaNode -Id 'diag-win-b' -Name '창B' -ControlType 'ControlType.Window' -RawChildren @($piiNodes[1..2] + $piiNodes[6..11])
+Attach-FindAllItems -RootNode $diagWinA -FindAllItems @($piiNodes[0])
+Attach-FindAllItems -RootNode $diagWinB -FindAllItems @()
+$diagWalker = New-MockRawViewWalker
+$diagWalker.BindTree($diagWinA)
+$diagWalker.BindTree($diagWinB)
+
+$failAttempts = [System.Collections.Generic.List[int]]::new()
+$failBase = [PSCustomObject]@{ CursorX = 10; CursorY = 10; LastInputTick = 10 }
+$failParams = @{
+    MenuPath           = @('존재하지않는메뉴')
+    GetRoots           = ({
+        [void]$failAttempts.Add(1)
+        return @(
+            [PSCustomObject]@{ Handle = [IntPtr]11; Element = $diagWinA },
+            [PSCustomObject]@{ Handle = [IntPtr]22; Element = $diagWinB }
+        )
+    }.GetNewClosure())
+    BaselineRef        = ([ref]$failBase)
+    MaxAttemptsPerStep = 3
+    RetryDelayMs       = 10
+    PostActionDelayMs  = 10
+    Walker             = $diagWalker
+}
+$failNav = Invoke-MhisMenuPathNavigation @failParams
+
+$interruptCalls = [System.Collections.Generic.List[int]]::new()
+$intBase = [PSCustomObject]@{ CursorX = 10; CursorY = 10; LastInputTick = 10 }
+$intParams = @{
+    MenuPath           = @('존재하지않는메뉴')
+    GetRoots           = ({
+        [void]$interruptCalls.Add(1)
+        return @([PSCustomObject]@{ Handle = [IntPtr]11; Element = $diagWinA })
+    }.GetNewClosure())
+    BaselineRef        = ([ref]$intBase)
+    ReadInputState     = ({
+        param($b)
+        $esc = ($interruptCalls.Count -ge 1)
+        return [PSCustomObject]@{ CursorX = 10; CursorY = 10; LastInputTick = 10; EscapePressed = $esc; ForegroundAllowed = $true; ForegroundTitle = 'MHIS' }
+    }.GetNewClosure())
+    MaxAttemptsPerStep = 3
+    RetryDelayMs       = 10
+    Walker             = $diagWalker
+}
+$interruptNav = Invoke-MhisMenuPathNavigation @intParams
+
+$loginSpaced = Test-MhisLoginSnapshot -Snapshot ([PSCustomObject]@{
+    ProcessFound         = $true
+    HasVisibleMainWindow = $true
+    MainWindowTitle      = '정신건강사례관리시스템(MHIS)'
+    MainWindowWidth      = 1440
+    MainWindowHeight     = 900
+    ModalTitles          = @()
+    VisibleUiLabels      = @('통계 및 지표')
+})
+
+[PSCustomObject]@{
+    normalizedSample     = (ConvertTo-NormalizedUiaName -Text ("  통계" + $tabChar + "및 지표 "))
+    foundStatsId         = $foundStats.NodeId
+    foundWhenNoTreeId    = $foundWhenNoTreeItem.NodeId
+    navOk                = $navResult.Ok
+    navStatus            = $navResult.Status
+    stepActions          = @($navResult.StepActions)
+    recordedActions      = @($actions)
+    failAttemptCount     = $failAttempts.Count
+    failStatus           = $failNav.Status
+    failNotice           = $failNav.Notice
+    interruptStatus      = $interruptNav.Status
+    interruptRootFetches = $interruptCalls.Count
+    loginSpacedOk        = $loginSpaced.MhisLoggedIn
+} | ConvertTo-Json -Depth 7 -Compress
+`);
+
+    assert.equal(out.normalizedSample, '통계및지표');
+    assert.equal(out.foundStatsId, 'tree-stats-root');
+    assert.equal(out.foundWhenNoTreeId, 'win2-menu-stats');
+    assert.equal(out.loginSpacedOk, true);
+
+    assert.equal(out.navOk, true);
+    assert.equal(out.navStatus, 'NAVIGATED');
+    assert.deepEqual(out.stepActions, [
+      { MenuNode: '통계및지표', Attempt: 2, Action: 'ALREADY_EXPANDED', Kind: 'tree_item' },
+      { MenuNode: '사례관리', Attempt: 1, Action: 'EXPANDED', Kind: 'tree_item' },
+      { MenuNode: '개별상담', Attempt: 1, Action: 'EXPANDED', Kind: 'tree_item' },
+      { MenuNode: '개별상담 내역', Attempt: 1, Action: 'DOUBLE_CLICKED', Kind: 'tree_item' },
+    ]);
+    assert.deepEqual(out.recordedActions, [
+      'EXPAND:tree-case-folder',
+      'EXPAND:tree-indiv-folder',
+      'DOUBLE_CLICK_POINT:95:251:hwnd=2002',
+    ]);
+
+    assert.equal(out.failAttemptCount, 3);
+    assert.equal(out.failStatus, 'FAILED');
+    assert.match(out.failNotice, /MHIS 메뉴 항목\('존재하지않는메뉴'\)을 화면 트리에서 찾지 못했습니다\./);
+    assert.match(out.failNotice, /탐색 창 2개/);
+    assert.match(out.failNotice, /요소 12개\[FindAll 1\/RawView 12\]/);
+    assert.match(out.failNotice, /시도 3회/);
+    assert.match(out.failNotice, /tree_item:통계및지표/);
+    assert.match(out.failNotice, /tree_item:사례관리/);
+    assert.match(out.failNotice, /menu_item:회원관리/);
+
+    assert.doesNotMatch(out.failNotice, /김○○|박○○|이○○|테스트성명|010-0000-0000|20260001|data_item/);
+
+    assert.equal(out.interruptStatus, 'USER_INTERRUPTED');
+    assert.equal(out.interruptRootFetches, 1);
+  });
+
+  it('13. 메뉴 탐색 실패 진단 서버 보고 및 수집 프로그램 ZIP 패키지(CLI·서버 API) 수정 파일 포함을 검증한다', async () => {
+    const srv = await startTestMhisServer(tempRoot);
+    try {
+      const enqueued = await fetch(`${srv.baseUrl}/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-test-auth': 'staff' },
+        body: JSON.stringify({
+          jobType: STATS_DOWNLOAD_JOB_TYPE,
+          startDate: '2026-12-01',
+          endDate: '2026-12-23',
+        }),
+      }).then((r) => r.json());
+
+      const cycleOut = await runPwshJsonAsync(`
+Import-Module ${JSON.stringify(platformModulePath)} -Force
+
+$cfg = ConvertTo-ValidatedCollectorConfig -RawObject ([PSCustomObject]@{
+    serverBaseUrl = ${JSON.stringify(srv.baseUrl)}
+    agentToken    = ${JSON.stringify(TEST_AGENT_TOKEN)}
+    workTempDir   = ${JSON.stringify(path.join(tempRoot, 'diag-report-work'))}
+})
+
+$safeMenuNode = [PSCustomObject]@{
+    RuntimeId   = @(42, 901)
+    RawChildren = @()
+    Current     = [PSCustomObject]@{
+        Name        = '사례관리'
+        IsEnabled   = $true
+        ControlType = [PSCustomObject]@{ ProgrammaticName = 'ControlType.TreeItem' }
+    }
+}
+$piiNode = [PSCustomObject]@{
+    RuntimeId   = @(42, 902)
+    RawChildren = @()
+    Current     = [PSCustomObject]@{
+        Name        = '김○○ 회원 010-0000-0000'
+        IsEnabled   = $true
+        ControlType = [PSCustomObject]@{ ProgrammaticName = 'ControlType.TreeItem' }
+    }
+}
+$mockRoot = [PSCustomObject]@{
+    RuntimeId   = @(42, 900)
+    RawChildren = @($safeMenuNode, $piiNode)
+}
+Add-Member -InputObject $mockRoot -MemberType ScriptMethod -Name 'FindAll' -Value { return @() }
+$walker = [PSCustomObject]@{}
+Add-Member -InputObject $walker -MemberType ScriptMethod -Name 'GetFirstChild' -Value {
+    param($n)
+    if ($n.RawChildren.Count -gt 0) { return $n.RawChildren[0] }
+    return $null
+}
+Add-Member -InputObject $walker -MemberType ScriptMethod -Name 'GetNextSibling' -Value {
+    param($n)
+    if ($n -eq $safeMenuNode) { return $piiNode }
+    return $null
+}
+
+$adapter = [PSCustomObject]@{
+    GetMhisWindowSnapshot = {
+        param($c)
+        return [PSCustomObject]@{
+            ProcessFound = $true; HasVisibleMainWindow = $true; MainWindowTitle = 'MHIS'
+            MainWindowWidth = 1440; MainWindowHeight = 900; ModalTitles = @(); VisibleUiLabels = @('통계및지표')
+        }
+    }.GetNewClosure()
+    ShowWorkingNotice = { param($m) }.GetNewClosure()
+    UpdateWorkingNotice = { param($m) }.GetNewClosure()
+    HideWorkingNotice = {}.GetNewClosure()
+    CaptureInputBaseline = { return [PSCustomObject]@{ CursorX = 10; CursorY = 10; LastInputTick = 10 } }.GetNewClosure()
+    ReadCurrentInputState = { param($b) return [PSCustomObject]@{ CursorX = 10; CursorY = 10; LastInputTick = 10; EscapePressed = $false; ForegroundAllowed = $true } }.GetNewClosure()
+    ExportSlotToNormalizedXlsx = {
+        param($ctx)
+        $base = $ctx.InputBaseline
+        $navCallParams = @{
+            MenuPath           = @($ctx.SlotSpec.MenuPath)
+            GetRoots           = ({ return @([PSCustomObject]@{ Handle = [IntPtr]77; Element = $mockRoot }) }.GetNewClosure())
+            BaselineRef        = ([ref]$base)
+            MaxAttemptsPerStep = 3
+            RetryDelayMs       = 5
+            Walker             = $walker
+        }
+        $nav = Invoke-MhisMenuPathNavigation @navCallParams
+        return [PSCustomObject]@{
+            Status          = $nav.Status
+            Step            = $nav.Step
+            Notice          = $nav.Notice
+            UpdatedBaseline = $base
+            RawFilePaths    = @()
+        }
+    }.GetNewClosure()
+}
+
+Invoke-MhisCollectorCycle -Config $cfg -PlatformAdapter $adapter -InvokeApi $nodeFetchBridge | ConvertTo-Json -Depth 7 -Compress
+`);
+
+      assert.equal(cycleOut.Halted, true);
+      assert.equal(cycleOut.FailedSlot, '1.개별상담');
+      assert.equal(cycleOut.FailedStep, '메뉴 이동');
+
+      const failedJob = await fetch(`${srv.baseUrl}/queue/${enqueued.queueId}`, {
+        headers: { 'x-test-auth': 'staff' },
+      }).then((r) => r.json());
+      assert.equal(failedJob.status, 'FAILED');
+      assert.match(failedJob.failureReason, /1\.개별상담 \| 단계: 메뉴 이동/);
+      assert.match(failedJob.failureReason, /탐색 창 1개, 요소 2개\[FindAll 0\/RawView 2\], 시도 3회/);
+      assert.match(failedJob.failureReason, /tree_item:사례관리/);
+      assert.doesNotMatch(failedJob.failureReason, /김○○|010-0000-0000/);
+
+      const cliZipPath = path.join(tempRoot, 'pkg-cli-check.zip');
+      normalizeAndBuildCollectorPackage({ outZipPath: cliZipPath });
+
+      const apiDlRes = await fetch(`${srv.baseUrl}/collector/download`, {
+        headers: { 'x-test-auth': 'admin' },
+      });
+      assert.equal(apiDlRes.status, 200);
+      const apiZipPath = path.join(tempRoot, 'pkg-api-check.zip');
+      fs.writeFileSync(apiZipPath, Buffer.from(await apiDlRes.arrayBuffer()));
+
+      const repoPlatformBuf = fs.readFileSync(platformModulePath);
+      const repoCoreBuf = fs.readFileSync(coreModulePath);
+      const repoMainBuf = fs.readFileSync(mainScriptPath);
+
+      const zipVerify = runPwshJson(`
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+function Read-ZipEntryBytes {
+    param([string]$ZipPath, [string]$EntryName)
+    $z = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        $entry = $z.GetEntry($EntryName)
+        if ($null -eq $entry) { return $null }
+        $s = $entry.Open()
+        $ms = [System.IO.MemoryStream]::new()
+        try {
+            $s.CopyTo($ms)
+            return $ms.ToArray()
+        } finally {
+            $ms.Dispose()
+            $s.Dispose()
+        }
+    } finally {
+        $z.Dispose()
+    }
+}
+
+$cliPlatform = Read-ZipEntryBytes -ZipPath ${JSON.stringify(cliZipPath)} -EntryName 'mhis-stats-collector/MhisWindowsPlatform.psm1'
+$apiPlatform = Read-ZipEntryBytes -ZipPath ${JSON.stringify(apiZipPath)} -EntryName 'mhis-stats-collector/MhisWindowsPlatform.psm1'
+$apiCore     = Read-ZipEntryBytes -ZipPath ${JSON.stringify(apiZipPath)} -EntryName 'mhis-stats-collector/MhisStatsCollectorCore.psm1'
+$apiMain     = Read-ZipEntryBytes -ZipPath ${JSON.stringify(apiZipPath)} -EntryName 'mhis-stats-collector/mhis-stats-collector.ps1'
+
+$apiText = [System.Text.Encoding]::UTF8.GetString($apiPlatform)
+
+[PSCustomObject]@{
+    cliPlatformLen    = $cliPlatform.Length
+    apiPlatformLen    = $apiPlatform.Length
+    apiCoreLen        = $apiCore.Length
+    apiMainLen        = $apiMain.Length
+    hasRawViewWalker  = $apiText.Contains('RawViewWalker')
+    hasMenuNavFunc    = $apiText.Contains('Invoke-MhisMenuPathNavigation')
+    hasDiagFunc       = $apiText.Contains('Format-MhisMenuSearchDiagnostics')
+    hasDoubleClickApi = $apiText.Contains('DoubleClickScreenPoint')
+} | ConvertTo-Json -Compress
+`);
+
+      assert.equal(zipVerify.cliPlatformLen, repoPlatformBuf.length);
+      assert.equal(zipVerify.apiPlatformLen, repoPlatformBuf.length);
+      assert.equal(zipVerify.apiCoreLen, repoCoreBuf.length);
+      assert.equal(zipVerify.apiMainLen, repoMainBuf.length);
+      assert.equal(zipVerify.hasRawViewWalker, true);
+      assert.equal(zipVerify.hasMenuNavFunc, true);
+      assert.equal(zipVerify.hasDiagFunc, true);
+      assert.equal(zipVerify.hasDoubleClickApi, true);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('14. Invoke/Expand 실패·무반응 시 실제 화면 좌표 마우스 클릭·말단 더블클릭 폴백 및 파일 수집 E2E 연동을 검증한다', async () => {
+    const srv = await startTestMhisServer(tempRoot);
+    try {
+      const fixtureDir = fs.mkdtempSync(path.join(tempRoot, 'mouse-fallback-fixtures-'));
+      const validBuffers = buildValidFiveSlotBuffers(15);
+      for (const slot of STATS_DOWNLOAD_SLOTS) {
+        fs.writeFileSync(path.join(fixtureDir, `${slot}.xlsx`), validBuffers[slot]);
+      }
+
+      const enqueued = await fetch(`${srv.baseUrl}/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-test-auth': 'staff' },
+        body: JSON.stringify({
+          jobType: STATS_DOWNLOAD_JOB_TYPE,
+          startDate: '2026-12-01',
+          endDate: '2026-12-23',
+        }),
+      }).then((r) => r.json());
+
+      const out = await runPwshJsonAsync(`
+Import-Module ${JSON.stringify(platformModulePath)} -Force
+
+function New-FallbackMockNode {
+    param(
+        [string]$Id,
+        [string]$Name,
+        [string]$ControlType,
+        [int]$Left,
+        [int]$Top,
+        [int]$Width,
+        [int]$Height,
+        [object[]]$RawChildren = @(),
+        $ExpandPattern = $null,
+        $InvokePattern = $null,
+        $SelectPattern = $null
+    )
+    $n = [PSCustomObject]@{
+        NodeId      = $Id
+        RuntimeId   = @(77, [Math]::Abs($Id.GetHashCode()))
+        RawChildren = @($RawChildren)
+        Current     = [PSCustomObject]@{
+            Name              = $Name
+            IsEnabled         = $true
+            ControlType       = [PSCustomObject]@{ ProgrammaticName = $ControlType }
+            BoundingRectangle = [PSCustomObject]@{
+                IsEmpty = $false
+                Left    = $Left
+                Top     = $Top
+                Width   = $Width
+                Height  = $Height
+            }
+        }
+    }
+    if ($null -ne $ExpandPattern) {
+        Add-Member -InputObject $n -MemberType NoteProperty -Name 'ExpandCollapsePattern' -Value $ExpandPattern
+    }
+    if ($null -ne $InvokePattern) {
+        Add-Member -InputObject $n -MemberType NoteProperty -Name 'InvokePattern' -Value $InvokePattern
+    }
+    if ($null -ne $SelectPattern) {
+        Add-Member -InputObject $n -MemberType NoteProperty -Name 'SelectionItemPattern' -Value $SelectPattern
+    }
+    return $n
+}
+
+function New-DynamicRawWalker {
+    $w = [PSCustomObject]@{}
+    Add-Member -InputObject $w -MemberType ScriptMethod -Name 'GetFirstChild' -Value {
+        param($n)
+        $kids = @($n.RawChildren)
+        if ($kids.Count -gt 0) { return $kids[0] }
+        return $null
+    }
+    Add-Member -InputObject $w -MemberType ScriptMethod -Name 'GetNextSibling' -Value {
+        param($n)
+        if ($null -ne $n.PSObject.Properties['NextSibling']) {
+            return $n.NextSibling
+        }
+        return $null
+    }
+    return $w
+}
+
+function Set-NodeChildren {
+    param($Parent, [object[]]$Kids)
+    for ($i = 0; $i -lt $Kids.Count; $i++) {
+        $nxt = if (($i + 1) -lt $Kids.Count) { $Kids[$i + 1] } else { $null }
+        Add-Member -InputObject $Kids[$i] -MemberType NoteProperty -Name 'NextSibling' -Value $nxt -Force
+    }
+    $Parent.RawChildren = @($Kids)
+}
+
+$eventsA = [System.Collections.Generic.List[string]]::new()
+$simCursorA = @{ X = 20; Y = 20; Tick = [int64]100 }
+
+$screen79Ready = $false
+
+$leaf79Inv = [PSCustomObject]@{}
+Add-Member -InputObject $leaf79Inv -MemberType ScriptMethod -Name 'Invoke' -Value {
+    [void]$eventsA.Add('INVOKE_SILENT_NOOP:leaf79')
+}.GetNewClosure()
+$leaf79 = New-FallbackMockNode -Id 'leaf-79' -Name '개별상담 내역' -ControlType 'ControlType.TreeItem' -Left 50 -Top 300 -Width 120 -Height 20 -InvokePattern $leaf79Inv
+
+$indivEcState = [PSCustomObject]@{ ExpandCollapseState = 'Collapsed' }
+$indivEc = [PSCustomObject]@{ Current = $indivEcState }
+Add-Member -InputObject $indivEc -MemberType ScriptMethod -Name 'Expand' -Value {
+    [void]$eventsA.Add('EXPAND_NOOP_STAYS_COLLAPSED:indiv')
+}.GetNewClosure()
+$branchIndiv = New-FallbackMockNode -Id 'branch-indiv' -Name '개별상담' -ControlType 'ControlType.TreeItem' -Left 40 -Top 260 -Width 100 -Height 20 -ExpandPattern $indivEc
+
+$caseEcState = [PSCustomObject]@{ ExpandCollapseState = 'Collapsed' }
+$caseEc = [PSCustomObject]@{ Current = $caseEcState }
+Add-Member -InputObject $caseEc -MemberType ScriptMethod -Name 'Expand' -Value {
+    [void]$eventsA.Add('EXPAND_SILENT_NO_CHILDREN:case')
+    $this.Current.ExpandCollapseState = 'Expanded'
+}.GetNewClosure()
+$branchCase = New-FallbackMockNode -Id 'branch-case' -Name '사례관리' -ControlType 'ControlType.TreeItem' -Left 30 -Top 220 -Width 100 -Height 20 -ExpandPattern $caseEc
+
+$statsEc = [PSCustomObject]@{ Current = [PSCustomObject]@{ ExpandCollapseState = 'Collapsed' } }
+Add-Member -InputObject $statsEc -MemberType ScriptMethod -Name 'Expand' -Value {
+    [void]$eventsA.Add('EXPAND_THROW:stats')
+    throw [System.InvalidOperationException]::new('Simulated Expand COM failure')
+}.GetNewClosure()
+$rootStats = New-FallbackMockNode -Id 'root-stats' -Name '통계및지표' -ControlType 'ControlType.TreeItem' -Left 20 -Top 180 -Width 100 -Height 20 -ExpandPattern $statsEc
+
+$screenTab = New-FallbackMockNode -Id 'tab-79' -Name '개별상담 내역' -ControlType 'ControlType.TabItem' -Left 250 -Top 80 -Width 120 -Height 24
+$dateStart = New-FallbackMockNode -Id 'edit-start' -Name '시작일' -ControlType 'ControlType.Edit' -Left 300 -Top 120 -Width 90 -Height 22
+$dateEnd   = New-FallbackMockNode -Id 'edit-end' -Name '종료일' -ControlType 'ControlType.Edit' -Left 410 -Top 120 -Width 90 -Height 22
+
+$throwingInvoke = [PSCustomObject]@{}
+Add-Member -InputObject $throwingInvoke -MemberType ScriptMethod -Name 'Invoke' -Value {
+    [void]$eventsA.Add('CONTROL_INVOKE_THROW')
+    throw [System.InvalidOperationException]::new('MSAA DoDefaultAction not implemented')
+}.GetNewClosure()
+$unselectedPattern = [PSCustomObject]@{ Current = [PSCustomObject]@{ IsSelected = $false } }
+Add-Member -InputObject $unselectedPattern -MemberType ScriptMethod -Name 'Select' -Value {
+    [void]$eventsA.Add('CONTROL_SELECT_NOOP')
+}.GetNewClosure()
+
+$queryBtn = New-FallbackMockNode -Id 'btn-query' -Name '조회' -ControlType 'ControlType.Button' -Left 800 -Top 120 -Width 60 -Height 24 -InvokePattern $throwingInvoke
+$excelBtn = New-FallbackMockNode -Id 'btn-excel' -Name '엑셀' -ControlType 'ControlType.Button' -Left 870 -Top 120 -Width 60 -Height 24 -InvokePattern $throwingInvoke
+$reasonItem = New-FallbackMockNode -Id 'item-reason' -Name '실적 확인을 위한 다운로드' -ControlType 'ControlType.ListItem' -Left 500 -Top 340 -Width 180 -Height 22 -SelectPattern $unselectedPattern
+
+$winRoot = New-FallbackMockNode -Id 'win-main' -Name '정신건강사례관리시스템' -ControlType 'ControlType.Window' -Left 0 -Top 0 -Width 1280 -Height 900
+Add-Member -InputObject $winRoot -MemberType ScriptMethod -Name 'FindAll' -Value { return @() }
+Set-NodeChildren -Parent $winRoot -Kids @($rootStats)
+$walkerA = New-DynamicRawWalker
+
+$clickCbA = {
+    param([int]$x, [int]$y, $hwnd)
+    $simCursorA.X = $x
+    $simCursorA.Y = $y
+    $simCursorA.Tick += 25
+    [void]$eventsA.Add("MOUSE_CLICK:$($x):$($y)")
+    if ($x -eq 70 -and $y -eq 190) {
+        $rootStats.ExpandCollapsePattern.Current.ExpandCollapseState = 'Expanded'
+        Set-NodeChildren -Parent $rootStats -Kids @($branchCase)
+    }
+}.GetNewClosure()
+
+$dblClickCbA = {
+    param([int]$x, [int]$y, $hwnd)
+    $simCursorA.X = $x
+    $simCursorA.Y = $y
+    $simCursorA.Tick += 45
+    [void]$eventsA.Add("MOUSE_DBLCLICK:$($x):$($y)")
+    if ($x -eq 80 -and $y -eq 230) {
+        Set-NodeChildren -Parent $branchCase -Kids @($branchIndiv)
+    } elseif ($x -eq 90 -and $y -eq 270) {
+        $branchIndiv.ExpandCollapsePattern.Current.ExpandCollapseState = 'Expanded'
+        Set-NodeChildren -Parent $branchIndiv -Kids @($leaf79)
+    } elseif ($x -eq 110 -and $y -eq 310) {
+        $script:screen79Ready = $true
+        Set-NodeChildren -Parent $winRoot -Kids @($rootStats, $screenTab, $dateStart, $dateEnd, $queryBtn, $excelBtn, $reasonItem)
+    }
+}.GetNewClosure()
+
+$baseA = [PSCustomObject]@{ CursorX = $simCursorA.X; CursorY = $simCursorA.Y; LastInputTick = $simCursorA.Tick }
+
+function Invoke-ClickWithBaselineSync {
+    param($El, [ref]$BaseRef)
+    $clickParams = @{
+        Element           = $El
+        BaselineRef       = $BaseRef
+        OwnerWindowHandle = ([IntPtr]501)
+        ClickPointAction  = ({
+            param($cx, $cy, $h)
+            & $clickCbA $cx $cy $h
+        }.GetNewClosure())
+    }
+    Invoke-UiaElementClick @clickParams
+    $BaseRef.Value = [PSCustomObject]@{ CursorX = $simCursorA.X; CursorY = $simCursorA.Y; LastInputTick = $simCursorA.Tick }
+}
+
+$navAParams = @{
+    MenuPath                = @('통계및지표', '사례관리', '개별상담', '개별상담 내역')
+    GetRoots                = ({ return @([PSCustomObject]@{ Handle = [IntPtr]501; Top = 0; Title = '정신건강사례관리시스템'; Element = $winRoot }) }.GetNewClosure())
+    BaselineRef             = ([ref]$baseA)
+    ReadInputState          = ({
+        param($b)
+        return [PSCustomObject]@{
+            CursorX           = $b.CursorX
+            CursorY           = $b.CursorY
+            LastInputTick     = $b.LastInputTick
+            EscapePressed     = $false
+            ForegroundAllowed = $true
+            ForegroundTitle   = 'MHIS'
+        }
+    }.GetNewClosure())
+    VerifyFinalScreenOpened = ({
+        $sc = Get-UiaElementsFromRoots -Roots @([PSCustomObject]@{ Handle = [IntPtr]501; Top = 0; Element = $winRoot }) -Walker $walkerA
+        return (Test-MhisTargetScreenOpenedInScan -ScanResult $sc -WindowTitles @('정신건강사례관리시스템') -WindowTitleHints @('개별상담 내역', '개별상담내역'))
+    }.GetNewClosure())
+    MaxAttemptsPerStep      = 3
+    RetryDelayMs            = 10
+    PostActionDelayMs       = 10
+    Walker                  = $walkerA
+    ClickPointAction        = $clickCbA
+    DoubleClickPointAction  = $dblClickCbA
+}
+$navA = Invoke-MhisMenuPathNavigation @navAParams
+
+$finalScanA = Get-UiaElementsFromRoots -Roots @([PSCustomObject]@{ Handle = [IntPtr]501; Top = 0; Element = $winRoot }) -Walker $walkerA
+$screenVerifiedAfterDbl = Test-MhisTargetScreenOpenedInScan -ScanResult $finalScanA -WindowTitles @('정신건강사례관리시스템') -WindowTitleHints @('개별상담 내역')
+$otherScreenNotFooling = Test-MhisTargetScreenOpenedInScan -ScanResult $finalScanA -WindowTitles @('정신건강사례관리시스템') -WindowTitleHints @('자원조정 내역')
+
+Invoke-ClickWithBaselineSync -El $dateStart -BaseRef ([ref]$baseA)
+Invoke-ClickWithBaselineSync -El $queryBtn -BaseRef ([ref]$baseA)
+Invoke-ClickWithBaselineSync -El $excelBtn -BaseRef ([ref]$baseA)
+Invoke-ClickWithBaselineSync -El $reasonItem -BaseRef ([ref]$baseA)
+
+$eventsB = [System.Collections.Generic.List[string]]::new()
+$leafThrowInv = [PSCustomObject]@{}
+Add-Member -InputObject $leafThrowInv -MemberType ScriptMethod -Name 'Invoke' -Value {
+    [void]$eventsB.Add('LEAF_INVOKE_THROW')
+    throw [System.InvalidOperationException]::new('Leaf Invoke failed')
+}.GetNewClosure()
+$leafDereg = New-FallbackMockNode -Id 'leaf-42' -Name '등퇴록회원현황' -ControlType 'ControlType.TreeItem' -Left 60 -Top 340 -Width 100 -Height 20 -InvokePattern $leafThrowInv
+$baseB = [PSCustomObject]@{ CursorX = 0; CursorY = 0; LastInputTick = 0 }
+$leafThrowParams = @{
+    Element                = $leafDereg
+    BaselineRef            = ([ref]$baseB)
+    IsFinalStep            = $true
+    OwnerWindowHandle      = ([IntPtr]602)
+    ClickPointAction       = ({ param($x, $y, $h) [void]$eventsB.Add("CLICK:$($x):$($y)") }.GetNewClosure())
+    DoubleClickPointAction = ({ param($x, $y, $h) [void]$eventsB.Add("DBLCLICK:$($x):$($y)") }.GetNewClosure())
+}
+$leafThrowAction = Invoke-UiaMenuElementAction @leafThrowParams
+
+$cfg = ConvertTo-ValidatedCollectorConfig -RawObject ([PSCustomObject]@{
+    serverBaseUrl = ${JSON.stringify(srv.baseUrl)}
+    agentToken    = ${JSON.stringify(TEST_AGENT_TOKEN)}
+    workTempDir   = ${JSON.stringify(path.join(tempRoot, 'mouse-e2e-work'))}
+})
+
+$slotNavLogs = [System.Collections.Generic.List[string]]::new()
+$adapter = [PSCustomObject]@{
+    GetMhisWindowSnapshot = {
+        param($c)
+        return [PSCustomObject]@{
+            ProcessFound = $true; HasVisibleMainWindow = $true; MainWindowTitle = 'MHIS'
+            MainWindowWidth = 1440; MainWindowHeight = 900; ModalTitles = @(); VisibleUiLabels = @('통계및지표')
+        }
+    }.GetNewClosure()
+    ShowWorkingNotice = { param($m) }.GetNewClosure()
+    UpdateWorkingNotice = { param($m) }.GetNewClosure()
+    HideWorkingNotice = {}.GetNewClosure()
+    CaptureInputBaseline = { return [PSCustomObject]@{ CursorX = 10; CursorY = 10; LastInputTick = 10 } }.GetNewClosure()
+    ReadCurrentInputState = {
+        param($b)
+        return [PSCustomObject]@{ CursorX = $b.CursorX; CursorY = $b.CursorY; LastInputTick = $b.LastInputTick; EscapePressed = $false; ForegroundAllowed = $true }
+    }.GetNewClosure()
+    ExportSlotToNormalizedXlsx = {
+        param($ctx)
+        $slot = $ctx.SlotSpec.Slot
+        $slotHints = @($ctx.SlotSpec.WindowTitleHints)
+        $slotPath = @($ctx.SlotSpec.MenuPath)
+        $slotState = @{ ScreenOpened = $false }
+
+        $slotNodes = @()
+        for ($idx = 0; $idx -lt $slotPath.Count; $idx++) {
+            $nm = $slotPath[$idx]
+            $isLast = ($idx -eq ($slotPath.Count - 1))
+            $badInv = [PSCustomObject]@{}
+            Add-Member -InputObject $badInv -MemberType ScriptMethod -Name 'Invoke' -Value {
+                throw [System.InvalidOperationException]::new('Invoke unsupported')
+            }
+            $n = New-FallbackMockNode -Id "n-$slot-$idx" -Name $nm -ControlType 'ControlType.TreeItem' -Left 30 -Top (150 + ($idx * 30)) -Width 100 -Height 20 -InvokePattern $badInv
+            $slotNodes += $n
+        }
+        $slotWin = New-FallbackMockNode -Id "w-$slot" -Name 'MHIS' -ControlType 'ControlType.Window' -Left 0 -Top 0 -Width 1280 -Height 900
+        Add-Member -InputObject $slotWin -MemberType ScriptMethod -Name 'FindAll' -Value { return @() }
+        Set-NodeChildren -Parent $slotWin -Kids $slotNodes
+        $slotWalker = New-DynamicRawWalker
+
+        $curBase = $ctx.InputBaseline
+        $slotNavParams = @{
+            MenuPath                = $slotPath
+            GetRoots                = ({ return @([PSCustomObject]@{ Handle = [IntPtr]900; Top = 0; Element = $slotWin }) }.GetNewClosure())
+            BaselineRef             = ([ref]$curBase)
+            ReadInputState          = ({
+                param($b)
+                return [PSCustomObject]@{ CursorX = $b.CursorX; CursorY = $b.CursorY; LastInputTick = $b.LastInputTick; EscapePressed = $false; ForegroundAllowed = $true }
+            }.GetNewClosure())
+            VerifyFinalScreenOpened = ({ return [bool]$slotState.ScreenOpened }.GetNewClosure())
+            MaxAttemptsPerStep      = 3
+            RetryDelayMs            = 5
+            PostActionDelayMs       = 5
+            Walker                  = $slotWalker
+            ClickPointAction        = ({
+                param($x, $y, $h)
+                [void]$slotNavLogs.Add("$($slot):CLICK:$($x):$($y)")
+            }.GetNewClosure())
+            DoubleClickPointAction  = ({
+                param($x, $y, $h)
+                $slotState.ScreenOpened = $true
+                [void]$slotNavLogs.Add("$($slot):DBLCLICK:$($x):$($y)")
+            }.GetNewClosure())
+        }
+        $nav = Invoke-MhisMenuPathNavigation @slotNavParams
+
+        if (-not $nav.Ok -or (-not [bool]$slotState.ScreenOpened)) {
+            return [PSCustomObject]@{ Status = 'FAILED'; Step = '메뉴 이동'; Notice = $nav.Notice; UpdatedBaseline = $curBase; RawFilePaths = @() }
+        }
+
+        $slotThrowingInv = [PSCustomObject]@{}
+        Add-Member -InputObject $slotThrowingInv -MemberType ScriptMethod -Name 'Invoke' -Value {
+            [void]$slotNavLogs.Add("$($slot):QUERY_INVOKE_THROW")
+            throw [System.InvalidOperationException]::new('MSAA DoDefaultAction not implemented')
+        }.GetNewClosure()
+        $qBtn = New-FallbackMockNode -Id "q-$slot" -Name '조회' -ControlType 'ControlType.Button' -Left 800 -Top 120 -Width 60 -Height 24 -InvokePattern $slotThrowingInv
+        $qClickParams = @{
+            Element          = $qBtn
+            BaselineRef      = ([ref]$curBase)
+            ClickPointAction = ({
+                param($x, $y, $h)
+                [void]$slotNavLogs.Add("$($slot):QUERY_CLICK:$($x):$($y)")
+            }.GetNewClosure())
+        }
+        Invoke-UiaElementClick @qClickParams
+
+        Copy-Item -Path (Join-Path ${JSON.stringify(fixtureDir)} "$slot.xlsx") -Destination $ctx.TargetXlsx -Force
+        return [PSCustomObject]@{
+            Status          = 'EXPORTED'
+            Step            = '완료'
+            Notice          = ''
+            UpdatedBaseline = $curBase
+            RawFilePaths    = @()
+        }
+    }.GetNewClosure()
+}
+
+$cycle = Invoke-MhisCollectorCycle -Config $cfg -PlatformAdapter $adapter -InvokeApi $nodeFetchBridge
+
+[PSCustomObject]@{
+    navAOk                 = $navA.Ok
+    navASteps              = @($navA.StepActions)
+    eventsA                = @($eventsA)
+    screenVerifiedAfterDbl = $screenVerifiedAfterDbl
+    otherScreenNotFooling  = $otherScreenNotFooling
+    leafThrowAction        = $leafThrowAction
+    eventsB                = @($eventsB)
+    cycle                  = $cycle
+    slotNavLogs            = @($slotNavLogs)
+} | ConvertTo-Json -Depth 7 -Compress
+`);
+
+      assert.equal(out.navAOk, true);
+      assert.deepEqual(out.navASteps, [
+        { MenuNode: '통계및지표', Attempt: 1, Action: 'MOUSE_CLICK_FALLBACK', Kind: 'tree_item' },
+        { MenuNode: '사례관리', Attempt: 1, Action: 'MOUSE_DOUBLE_CLICK_FALLBACK', Kind: 'tree_item' },
+        { MenuNode: '개별상담', Attempt: 3, Action: 'MOUSE_DOUBLE_CLICK_FALLBACK', Kind: 'tree_item' },
+        { MenuNode: '개별상담 내역', Attempt: 1, Action: 'MOUSE_DOUBLE_CLICK_FALLBACK', Kind: 'tree_item' },
+      ]);
+      assert.deepEqual(out.eventsA, [
+        'EXPAND_THROW:stats',
+        'MOUSE_CLICK:70:190',
+        'EXPAND_SILENT_NO_CHILDREN:case',
+        'MOUSE_CLICK:80:230',
+        'MOUSE_DBLCLICK:80:230',
+        'EXPAND_NOOP_STAYS_COLLAPSED:indiv',
+        'MOUSE_CLICK:90:270',
+        'MOUSE_DBLCLICK:90:270',
+        'INVOKE_SILENT_NOOP:leaf79',
+        'MOUSE_DBLCLICK:110:310',
+        'MOUSE_CLICK:345:131',
+        'CONTROL_INVOKE_THROW',
+        'MOUSE_CLICK:830:132',
+        'CONTROL_INVOKE_THROW',
+        'MOUSE_CLICK:900:132',
+        'CONTROL_SELECT_NOOP',
+        'MOUSE_CLICK:590:351',
+      ]);
+      assert.equal(out.screenVerifiedAfterDbl, true);
+      assert.equal(out.otherScreenNotFooling, false);
+
+      assert.equal(out.leafThrowAction, 'MOUSE_DOUBLE_CLICK_FALLBACK');
+      assert.deepEqual(out.eventsB, ['LEAF_INVOKE_THROW', 'DBLCLICK:110:350']);
+
+      assert.equal(out.cycle.Processed, true);
+      assert.equal(out.cycle.Halted, false);
+      assert.equal(out.cycle.Phase, 'COMPLETED');
+      assert.equal(out.cycle.UploadedSlots.length, 5);
+      for (const slot of STATS_DOWNLOAD_SLOTS) {
+        assert.equal(
+          out.slotNavLogs.some((l) => l.startsWith(`${slot}:DBLCLICK:`)),
+          true,
+          `Expected mouse double-click fallback on leaf item for ${slot}`,
+        );
+        assert.equal(
+          out.slotNavLogs.some((l) => l.startsWith(`${slot}:QUERY_CLICK:`)),
+          true,
+          `Expected mouse click fallback on query button for ${slot}`,
+        );
+      }
+
+      const finalJob = await fetch(`${srv.baseUrl}/queue/${enqueued.queueId}`, {
+        headers: { 'x-test-auth': 'staff' },
+      }).then((r) => r.json());
+      assert.equal(finalJob.status, 'COMPLETED');
+      assert.equal(finalJob.summary.successCount, 5);
+    } finally {
+      await srv.close();
     }
   });
 });

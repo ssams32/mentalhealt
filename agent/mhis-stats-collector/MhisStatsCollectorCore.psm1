@@ -440,8 +440,10 @@ function Test-MhisLoginSnapshot {
     $workspaceKeywords = @('통계및지표', '사례관리', '의뢰·연계관리', '정신건강증진', '유틸리티', '로그아웃', '열린창닫기')
     $matchedWorkspaceCue = $false
     foreach ($lbl in $uiLabels) {
+        $normLbl = [regex]::Replace([string]$lbl, '\s+', '')
         foreach ($kw in $workspaceKeywords) {
-            if ($lbl.Contains($kw)) {
+            $normKw = [regex]::Replace([string]$kw, '\s+', '')
+            if ($lbl.Contains($kw) -or ((-not [string]::IsNullOrEmpty($normKw)) -and $normLbl.Contains($normKw))) {
                 $matchedWorkspaceCue = $true
                 break
             }

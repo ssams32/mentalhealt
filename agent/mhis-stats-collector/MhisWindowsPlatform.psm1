@@ -23,6 +23,8 @@ public struct MhisWindowInfo {
     public uint ProcessId;
     public string Title;
     public string ClassName;
+    public int Left;
+    public int Top;
     public int Width;
     public int Height;
 }
@@ -96,6 +98,8 @@ public static class MhisCollectorWin32 {
                 ProcessId = pid,
                 Title = ReadWindowTitle(hWnd),
                 ClassName = ReadClassName(hWnd),
+                Left = r.Left,
+                Top = r.Top,
                 Width = Math.Max(0, r.Right - r.Left),
                 Height = Math.Max(0, r.Bottom - r.Top)
             });
@@ -205,11 +209,18 @@ public static class MhisCollectorWin32 {
 
     public static void ClickScreenPoint(int x, int y) {
         SetCursorPos(x, y);
+        System.Threading.Thread.Sleep(25);
         var down = new INPUT { type = 0 };
         down.u.mi.dwFlags = 0x0002;
         var up = new INPUT { type = 0 };
         up.u.mi.dwFlags = 0x0004;
         SendInput(2, new INPUT[] { down, up }, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    public static void DoubleClickScreenPoint(int x, int y) {
+        ClickScreenPoint(x, y);
+        System.Threading.Thread.Sleep(70);
+        ClickScreenPoint(x, y);
     }
 
     public static void SendSelectAllAndTypeDigits(string text) {
@@ -340,21 +351,95 @@ function Hide-MhisWorkingBanner {
     $script:ActiveBanner = $null
 }
 
-function Get-WindowsMhisSnapshot {
+function Get-WindowsMhisMatchedProcessIds {
     param($Config)
+    $pidSet = [System.Collections.Generic.HashSet[uint32]]::new()
+    $procNames = if ($null -ne $Config -and $null -ne $Config.PSObject.Properties['MhisProcessNames'] -and $null -ne $Config.MhisProcessNames) {
+        @($Config.MhisProcessNames)
+    } else {
+        @($script:AllowedMhisProcessNames)
+    }
+    foreach ($pName in $procNames) {
+        if ([string]::IsNullOrWhiteSpace([string]$pName)) { continue }
+        $found = @(Get-Process -Name ([string]$pName) -ErrorAction SilentlyContinue)
+        foreach ($proc in $found) {
+            [void]$pidSet.Add([uint32]$proc.Id)
+        }
+    }
+    return $pidSet
+}
+
+function Get-WindowsMhisTopWindows {
+    param(
+        $Config,
+        [int]$MinWidth = 40,
+        [int]$MinHeight = 40,
+        [bool]$ExcludeAlertDialogs = $false
+    )
     if (-not $script:IsWindowsHost) {
         throw [System.PlatformNotSupportedException]::new('Win32 창 감지는 Windows 환경에서만 실행됩니다.')
     }
 
-    $matchedProcs = @()
-    foreach ($pName in $Config.MhisProcessNames) {
-        $found = @(Get-Process -Name $pName -ErrorAction SilentlyContinue)
-        if ($found.Count -gt 0) {
-            $matchedProcs += $found
+    $pidSet = Get-WindowsMhisMatchedProcessIds -Config $Config
+    if ($pidSet.Count -eq 0) {
+        return [PSCustomObject]@{
+            ProcessFound = $false
+            ProcessIds   = @()
+            AllWindows   = @()
+            MhisWindows  = @()
         }
     }
 
-    if ($matchedProcs.Count -eq 0) {
+    $allWindows = @([MhisCollectorWin32]::GetVisibleTopWindows())
+    $filtered = [System.Collections.Generic.List[object]]::new()
+    foreach ($win in $allWindows) {
+        if (-not $pidSet.Contains([uint32]$win.ProcessId)) { continue }
+        if ([int]$win.Width -le $MinWidth -or [int]$win.Height -le $MinHeight) { continue }
+        if ($ExcludeAlertDialogs -and ([string]$win.ClassName -eq '#32770')) { continue }
+        [void]$filtered.Add($win)
+    }
+    $ordered = @($filtered | Sort-Object -Property @{ Expression = { [int64]$_.Width * [int64]$_.Height }; Descending = $true })
+
+    $pidArray = [System.Collections.Generic.List[uint32]]::new()
+    foreach ($p in $pidSet) { [void]$pidArray.Add([uint32]$p) }
+
+    return [PSCustomObject]@{
+        ProcessFound = $true
+        ProcessIds   = @($pidArray)
+        AllWindows   = $allWindows
+        MhisWindows  = $ordered
+    }
+}
+
+function Get-WindowsMhisSearchRoots {
+    param($Config)
+    $winGroup = Get-WindowsMhisTopWindows -Config $Config -MinWidth 10 -MinHeight 10 -ExcludeAlertDialogs $true
+    $roots = [System.Collections.Generic.List[object]]::new()
+    foreach ($win in $winGroup.MhisWindows) {
+        try {
+            $el = [System.Windows.Automation.AutomationElement]::FromHandle($win.Handle)
+            if ($null -ne $el) {
+                [void]$roots.Add([PSCustomObject]@{
+                    Handle    = $win.Handle
+                    ProcessId = [uint32]$win.ProcessId
+                    Title     = [string]$win.Title
+                    ClassName = [string]$win.ClassName
+                    Top       = [int]$win.Top
+                    Width     = [int]$win.Width
+                    Height    = [int]$win.Height
+                    Element   = $el
+                })
+            }
+        } catch {
+        }
+    }
+    return @($roots)
+}
+
+function Get-WindowsMhisSnapshot {
+    param($Config)
+    $winGroup = Get-WindowsMhisTopWindows -Config $Config -MinWidth 40 -MinHeight 40 -ExcludeAlertDialogs $false
+    if (-not $winGroup.ProcessFound) {
         return [PSCustomObject]@{
             ProcessFound         = $false
             HasVisibleMainWindow = $false
@@ -362,19 +447,15 @@ function Get-WindowsMhisSnapshot {
             MainWindowTitle      = ''
             MainWindowWidth      = 0
             MainWindowHeight     = 0
+            WindowCount          = 0
+            WindowHandles        = @()
             ModalTitles          = @()
             VisibleUiLabels      = @()
             UiaTreeUnavailable   = $false
         }
     }
 
-    $pidSet = [System.Collections.Generic.HashSet[uint32]]::new()
-    foreach ($proc in $matchedProcs) {
-        [void]$pidSet.Add([uint32]$proc.Id)
-    }
-
-    $allWindows = [MhisCollectorWin32]::GetVisibleTopWindows()
-    $mhisWindows = @($allWindows | Where-Object { $pidSet.Contains($_.ProcessId) -and $_.Width -gt 40 -and $_.Height -gt 40 })
+    $mhisWindows = @($winGroup.MhisWindows)
     if ($mhisWindows.Count -eq 0) {
         return [PSCustomObject]@{
             ProcessFound         = $true
@@ -383,46 +464,65 @@ function Get-WindowsMhisSnapshot {
             MainWindowTitle      = ''
             MainWindowWidth      = 0
             MainWindowHeight     = 0
+            WindowCount          = 0
+            WindowHandles        = @()
             ModalTitles          = @()
             VisibleUiLabels      = @()
             UiaTreeUnavailable   = $false
         }
     }
 
-    $mainWin = $mhisWindows | Sort-Object -Property @{ Expression = { $_.Width * $_.Height }; Descending = $true } | Select-Object -First 1
+    $mainWin = $mhisWindows[0]
     $modalTitles = [System.Collections.Generic.List[string]]::new()
     foreach ($win in $mhisWindows) {
         if ($win.Handle -ne $mainWin.Handle -and -not [string]::IsNullOrWhiteSpace($win.Title)) {
             [void]$modalTitles.Add($win.Title)
         }
     }
-    foreach ($win in $allWindows) {
+    foreach ($win in $winGroup.AllWindows) {
         if ($win.Title -match 'XecureWeb|공동인증서|공인인증서|인증서 선택') {
             [void]$modalTitles.Add($win.Title)
         }
     }
 
     $uiLabels = [System.Collections.Generic.List[string]]::new()
-    $uiaUnavailable = $false
-    try {
-        $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle($mainWin.Handle)
-        if ($null -ne $rootEl) {
-            $descendants = $rootEl.FindAll(
-                [System.Windows.Automation.TreeScope]::Descendants,
-                [System.Windows.Automation.Condition]::TrueCondition
-            )
-            $limit = [Math]::Min($descendants.Count, 400)
-            for ($i = 0; $i -lt $limit; $i++) {
-                $nameVal = $descendants[$i].Current.Name
-                if (-not [string]::IsNullOrWhiteSpace($nameVal)) {
-                    [void]$uiLabels.Add($nameVal.Trim())
+    $seenLabels = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $roots = [System.Collections.Generic.List[object]]::new()
+    foreach ($win in $mhisWindows) {
+        try {
+            $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle($win.Handle)
+            if ($null -ne $rootEl) {
+                [void]$roots.Add([PSCustomObject]@{
+                    Handle  = $win.Handle
+                    Top     = [int]$win.Top
+                    Element = $rootEl
+                })
+            }
+        } catch {
+        }
+    }
+
+    $uiaUnavailable = ($roots.Count -eq 0)
+    if (-not $uiaUnavailable) {
+        try {
+            $scan = Get-UiaElementsFromRoots -Roots @($roots)
+            if ($scan.TotalCount -eq 0 -and $scan.FindAllCount -eq 0 -and $scan.RawViewCount -eq 0) {
+                $uiaUnavailable = $true
+            } else {
+                foreach ($entry in $scan.Entries) {
+                    if ($uiLabels.Count -ge 600) { break }
+                    $nameVal = Read-UiaElementNameSafe -Element $entry.Element
+                    if (-not [string]::IsNullOrWhiteSpace($nameVal)) {
+                        $trimmedLabel = $nameVal.Trim()
+                        if ($seenLabels.Add($trimmedLabel)) {
+                            [void]$uiLabels.Add($trimmedLabel)
+                        }
+                    }
                 }
             }
-        } else {
+        } catch {
             $uiaUnavailable = $true
         }
-    } catch {
-        $uiaUnavailable = $true
     }
 
     return [PSCustomObject]@{
@@ -432,6 +532,8 @@ function Get-WindowsMhisSnapshot {
         MainWindowTitle      = $mainWin.Title
         MainWindowWidth      = $mainWin.Width
         MainWindowHeight     = $mainWin.Height
+        WindowCount          = $mhisWindows.Count
+        WindowHandles        = @($mhisWindows | ForEach-Object { $_.Handle })
         ModalTitles          = @($modalTitles)
         VisibleUiLabels      = @($uiLabels)
         UiaTreeUnavailable   = $uiaUnavailable
@@ -495,8 +597,19 @@ function Invoke-WindowsMhisForegroundActivation {
         }
     }
 
-    $mhisHwnd = $snap.MainWindowHandle
-    if ($mhisHwnd -eq [IntPtr]::Zero) {
+    $candidateHandles = [System.Collections.Generic.List[IntPtr]]::new()
+    if ($snap.MainWindowHandle -ne [IntPtr]::Zero) {
+        [void]$candidateHandles.Add([IntPtr]$snap.MainWindowHandle)
+    }
+    if ($null -ne $snap.PSObject.Properties['WindowHandles'] -and $null -ne $snap.WindowHandles) {
+        foreach ($wh in $snap.WindowHandles) {
+            if ($null -ne $wh -and ([IntPtr]$wh -ne [IntPtr]::Zero) -and (-not $candidateHandles.Contains([IntPtr]$wh))) {
+                [void]$candidateHandles.Add([IntPtr]$wh)
+            }
+        }
+    }
+
+    if ($candidateHandles.Count -eq 0) {
         return [PSCustomObject]@{
             Ok              = $false
             ReasonCode      = 'MHIS_WINDOW_HANDLE_MISSING'
@@ -506,7 +619,15 @@ function Invoke-WindowsMhisForegroundActivation {
         }
     }
 
-    $activated = [MhisCollectorWin32]::ActivateWindow($mhisHwnd)
+    $mhisHwnd = $candidateHandles[0]
+    $activated = $false
+    foreach ($candHwnd in $candidateHandles) {
+        if ([MhisCollectorWin32]::ActivateWindow($candHwnd)) {
+            $activated = $true
+            $mhisHwnd = $candHwnd
+            break
+        }
+    }
     Start-Sleep -Milliseconds 250
 
     $fgHwnd = [MhisCollectorWin32]::GetForegroundWindow()
@@ -533,6 +654,13 @@ function Invoke-WindowsMhisForegroundActivation {
 }
 
 function Capture-WindowsInputBaseline {
+    if (-not $script:IsWindowsHost) {
+        return [PSCustomObject]@{
+            CursorX       = 0
+            CursorY       = 0
+            LastInputTick = [long]0
+        }
+    }
     $pt = [MhisCollectorWin32]::ReadCursor()
     return [PSCustomObject]@{
         CursorX       = $pt.X
@@ -627,89 +755,1494 @@ function Invoke-SyntheticUiAction {
         [int]$SettleMs = 200
     )
     & $Action
-    Start-Sleep -Milliseconds $SettleMs
-    $BaselineRef.Value = Capture-WindowsInputBaseline
+    if ($SettleMs -gt 0) {
+        Start-Sleep -Milliseconds $SettleMs
+    }
+    if ($script:IsWindowsHost -or $null -eq $BaselineRef.Value) {
+        $BaselineRef.Value = Capture-WindowsInputBaseline
+    }
 }
 
-function Find-UiaElementByNames {
-    param(
-        [System.Windows.Automation.AutomationElement]$Root,
-        [string[]]$CandidateNames,
-        [bool]$ExactMatch = $false
-    )
-    if ($null -eq $Root) { return $null }
-    $all = $Root.FindAll(
-        [System.Windows.Automation.TreeScope]::Descendants,
-        [System.Windows.Automation.Condition]::TrueCondition
-    )
-    for ($i = 0; $i -lt $all.Count; $i++) {
-        $el = $all[$i]
-        $elName = $el.Current.Name
-        if ([string]::IsNullOrWhiteSpace($elName)) { continue }
-        $trimmed = $elName.Trim()
-        foreach ($cand in $CandidateNames) {
-            if ($ExactMatch) {
-                if ($trimmed.Equals($cand, [System.StringComparison]::OrdinalIgnoreCase)) {
-                    return $el
-                }
-            } else {
-                if ($trimmed.IndexOf($cand, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                    return $el
-                }
+function ConvertTo-NormalizedUiaName {
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return ''
+    }
+    return [regex]::Replace($Text.Trim(), '[\s\u200B\uFEFF]+', '')
+}
+
+function Read-UiaElementNameSafe {
+    param($Element)
+    if ($null -eq $Element) { return '' }
+    try {
+        if ($null -ne $Element.PSObject.Properties['Name'] -and $null -ne $Element.Name) {
+            return [string]$Element.Name
+        }
+    } catch {
+    }
+    try {
+        if ($null -ne $Element.Current) {
+            return [string]$Element.Current.Name
+        }
+    } catch {
+    }
+    return ''
+}
+
+function Get-UiaElementUniqueKey {
+    param($Element)
+    if ($null -eq $Element) { return '' }
+    try {
+        if ($null -ne $Element.PSObject.Methods['GetRuntimeId']) {
+            $rid = @($Element.GetRuntimeId())
+            if ($rid.Count -gt 0) {
+                return ('rid:' + ($rid -join '.'))
             }
         }
+    } catch {
+    }
+    try {
+        if ($null -ne $Element.PSObject.Properties['RuntimeId'] -and $null -ne $Element.RuntimeId) {
+            $ridProp = @($Element.RuntimeId)
+            if ($ridProp.Count -gt 0) {
+                return ('rid:' + ($ridProp -join '.'))
+            }
+        }
+    } catch {
+    }
+    return ('ref:' + [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($Element))
+}
+
+function Get-UiaElementControlKind {
+    param($Element)
+    if ($null -eq $Element) { return 'unknown' }
+    $progName = ''
+    try {
+        if ($null -ne $Element.PSObject.Properties['ControlKind'] -and -not [string]::IsNullOrWhiteSpace([string]$Element.ControlKind)) {
+            $progName = [string]$Element.ControlKind
+        }
+    } catch {
+    }
+    if ([string]::IsNullOrWhiteSpace($progName)) {
+        try {
+            if ($null -ne $Element.Current -and $null -ne $Element.Current.ControlType -and -not [string]::IsNullOrWhiteSpace([string]$Element.Current.ControlType.ProgrammaticName)) {
+                $progName = [string]$Element.Current.ControlType.ProgrammaticName
+            }
+        } catch {
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($progName)) {
+        return 'unknown'
+    }
+    $short = ($progName -replace '^(?i)ControlType\.', '').Trim()
+    switch -Regex ($short) {
+        '^(?i)(TreeItem|tree_item)$'       { return 'tree_item' }
+        '^(?i)(MenuItem|menu_item)$'       { return 'menu_item' }
+        '^(?i)(Button|button)$'            { return 'button' }
+        '^(?i)(TabItem|tab_item)$'         { return 'tab_item' }
+        '^(?i)(ListItem|list_item)$'       { return 'list_item' }
+        '^(?i)(ComboBox|combo_box)$'       { return 'combo_box' }
+        '^(?i)(RadioButton|radio_button)$' { return 'radio_button' }
+        '^(?i)(CheckBox|check_box)$'       { return 'check_box' }
+        '^(?i)(Hyperlink|hyperlink)$'      { return 'hyperlink' }
+        '^(?i)(SplitButton|split_button)$' { return 'split_button' }
+        '^(?i)(DataItem|data_item)$'       { return 'data_item' }
+        '^(?i)(Edit|edit)$'                { return 'edit' }
+        '^(?i)(Text|text)$'                { return 'text' }
+        '^(?i)(Pane|pane)$'                { return 'pane' }
+        '^(?i)(Window|window)$'            { return 'window' }
+        default                            { return $short.ToLowerInvariant() }
+    }
+}
+
+function Get-UiaControlPriorityRank {
+    param(
+        [string]$ControlKind,
+        [string[]]$PreferredKinds = @('tree_item', 'menu_item')
+    )
+    $prefCount = 0
+    if ($null -ne $PreferredKinds) {
+        $prefCount = $PreferredKinds.Count
+        for ($idx = 0; $idx -lt $prefCount; $idx++) {
+            if ($ControlKind.Equals([string]$PreferredKinds[$idx], [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $idx
+            }
+        }
+    }
+    if ($ControlKind -in @('tree_item', 'menu_item', 'button', 'tab_item', 'list_item', 'combo_box', 'radio_button', 'check_box', 'hyperlink', 'split_button', 'data_item', 'edit')) {
+        return ($prefCount + 1)
+    }
+    return ($prefCount + 2)
+}
+
+function Get-UiaExpandCollapseAccess {
+    param($Element)
+    if ($null -eq $Element) { return $null }
+    try {
+        if ($null -ne $Element.PSObject.Properties['ExpandCollapsePattern'] -and $null -ne $Element.ExpandCollapsePattern) {
+            return $Element.ExpandCollapsePattern
+        }
+    } catch {
+    }
+    if (-not $script:IsWindowsHost) { return $null }
+    try {
+        $ecPattern = $null
+        if ($Element.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$ecPattern) -and $null -ne $ecPattern) {
+            return $ecPattern
+        }
+    } catch {
     }
     return $null
 }
 
-function Invoke-UiaElementClick {
-    param(
-        [Parameter(Mandatory = $true)][System.Windows.Automation.AutomationElement]$Element,
-        [Parameter(Mandatory = $true)][ref]$BaselineRef
-    )
-    $invokePattern = $null
-    if ($Element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invokePattern)) {
-        Invoke-SyntheticUiAction -BaselineRef $BaselineRef -Action {
-            ([System.Windows.Automation.InvokePattern]$invokePattern).Invoke()
+function Get-UiaInvokePatternAccess {
+    param($Element)
+    if ($null -eq $Element) { return $null }
+    try {
+        if ($null -ne $Element.PSObject.Properties['InvokePattern'] -and $null -ne $Element.InvokePattern) {
+            return $Element.InvokePattern
         }
-        return
+    } catch {
     }
-    $selPattern = $null
-    if ($Element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selPattern)) {
-        Invoke-SyntheticUiAction -BaselineRef $BaselineRef -Action {
-            ([System.Windows.Automation.SelectionItemPattern]$selPattern).Select()
+    if (-not $script:IsWindowsHost) { return $null }
+    try {
+        $invokePattern = $null
+        if ($Element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invokePattern) -and $null -ne $invokePattern) {
+            return $invokePattern
         }
-        return
+    } catch {
     }
-    $rect = $Element.Current.BoundingRectangle
-    if (-not $rect.IsEmpty -and $rect.Width -gt 2 -and $rect.Height -gt 2) {
-        $cx = [int]($rect.Left + ($rect.Width / 2))
-        $cy = [int]($rect.Top + ($rect.Height / 2))
-        Invoke-SyntheticUiAction -BaselineRef $BaselineRef -Action {
-            [MhisCollectorWin32]::ClickScreenPoint($cx, $cy)
-        }
-        return
-    }
-    throw [System.InvalidOperationException]::new("화면 요소('$($Element.Current.Name)')를 클릭할 수 없습니다.")
+    return $null
 }
 
-function Read-MhisModalDialogText {
-    param([uint32]$MhisPid)
-    $wins = [MhisCollectorWin32]::GetVisibleTopWindows()
-    foreach ($w in $wins) {
-        if ($w.ProcessId -eq $MhisPid -and $w.ClassName -eq '#32770') {
+function Get-UiaSelectionItemPatternAccess {
+    param($Element)
+    if ($null -eq $Element) { return $null }
+    try {
+        if ($null -ne $Element.PSObject.Properties['SelectionItemPattern'] -and $null -ne $Element.SelectionItemPattern) {
+            return $Element.SelectionItemPattern
+        }
+    } catch {
+    }
+    if (-not $script:IsWindowsHost) { return $null }
+    try {
+        $selPattern = $null
+        if ($Element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selPattern) -and $null -ne $selPattern) {
+            return $selPattern
+        }
+    } catch {
+    }
+    return $null
+}
+
+function Add-UiaRawViewDescendantsRecursive {
+    param(
+        $Node,
+        $Walker,
+        [System.Collections.Generic.List[object]]$Buffer,
+        [System.Collections.Generic.HashSet[string]]$VisitedKeys,
+        [int]$Depth = 0,
+        [int]$MaxDepth = 36,
+        [int]$MaxNodes = 6000,
+        [int]$MaxSiblingsPerParent = 400
+    )
+    if ($null -eq $Node -or $null -eq $Walker) { return }
+    if ($Depth -ge $MaxDepth -or $Buffer.Count -ge $MaxNodes) { return }
+
+    $child = $null
+    try {
+        $child = $Walker.GetFirstChild($Node)
+    } catch {
+        $child = $null
+    }
+
+    $directChildren = [System.Collections.Generic.List[object]]::new()
+    $siblingCount = 0
+    while ($null -ne $child -and $Buffer.Count -lt $MaxNodes -and $siblingCount -lt $MaxSiblingsPerParent) {
+        $siblingCount += 1
+        $key = Get-UiaElementUniqueKey -Element $child
+        $isNew = $true
+        if (-not [string]::IsNullOrEmpty($key)) {
+            $isNew = $VisitedKeys.Add($key)
+        }
+        if ($isNew) {
+            [void]$Buffer.Add($child)
+            [void]$directChildren.Add($child)
+        }
+
+        $nextChild = $null
+        try {
+            $nextChild = $Walker.GetNextSibling($child)
+        } catch {
+            $nextChild = $null
+        }
+        $child = $nextChild
+    }
+
+    foreach ($dc in $directChildren) {
+        if ($Buffer.Count -ge $MaxNodes) { break }
+        $dcKind = Get-UiaElementControlKind -Element $dc
+        $nextSiblingLimit = if ($dcKind -eq 'data_item') { 8 } else { $MaxSiblingsPerParent }
+        Add-UiaRawViewDescendantsRecursive `
+            -Node $dc `
+            -Walker $Walker `
+            -Buffer $Buffer `
+            -VisitedKeys $VisitedKeys `
+            -Depth ($Depth + 1) `
+            -MaxDepth $MaxDepth `
+            -MaxNodes $MaxNodes `
+            -MaxSiblingsPerParent $nextSiblingLimit
+    }
+}
+
+function Get-UiaElementsFromRoots {
+    param(
+        $Roots,
+        $Walker = $null
+    )
+    $rootList = [System.Collections.Generic.List[object]]::new()
+    if ($null -ne $Roots) {
+        if ($Roots -is [System.Array] -or ($Roots -is [System.Collections.IEnumerable] -and -not ($Roots -is [string]))) {
+            foreach ($rItem in $Roots) {
+                if ($null -ne $rItem) {
+                    [void]$rootList.Add($rItem)
+                }
+            }
+        } else {
+            [void]$rootList.Add($Roots)
+        }
+    }
+
+    $entries = [System.Collections.Generic.List[object]]::new()
+    $seenKeys = [System.Collections.Generic.HashSet[string]]::new()
+    $validWindowCount = 0
+    $findAllTotal = 0
+    $rawViewTotal = 0
+
+    $effectiveWalker = $Walker
+    if ($null -eq $effectiveWalker -and $script:IsWindowsHost) {
+        try {
+            $effectiveWalker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+        } catch {
+            $effectiveWalker = $null
+        }
+    }
+
+    foreach ($rEntry in $rootList) {
+        $rootEl = $null
+        $winHandle = [IntPtr]::Zero
+        $winTop = $null
+
+        $hasWrappedElement = $false
+        try {
+            if ($null -ne $rEntry.PSObject.Properties['Element'] -and $null -ne $rEntry.Element) {
+                $hasWrappedElement = $true
+            }
+        } catch {
+            $hasWrappedElement = $false
+        }
+
+        if ($hasWrappedElement) {
+            $rootEl = $rEntry.Element
             try {
-                $dlgEl = [System.Windows.Automation.AutomationElement]::FromHandle($w.Handle)
-                $children = $dlgEl.FindAll(
+                if ($null -ne $rEntry.PSObject.Properties['Handle'] -and $null -ne $rEntry.Handle) {
+                    $winHandle = [IntPtr]$rEntry.Handle
+                }
+            } catch {
+                $winHandle = [IntPtr]::Zero
+            }
+            try {
+                if ($null -ne $rEntry.PSObject.Properties['Top'] -and $null -ne $rEntry.Top) {
+                    $winTop = [int]$rEntry.Top
+                }
+            } catch {
+                $winTop = $null
+            }
+        } else {
+            $rootEl = $rEntry
+        }
+
+        if ($null -eq $rootEl) { continue }
+        $validWindowCount += 1
+
+        try {
+            $foundAll = $null
+            if ($script:IsWindowsHost -and ($rootEl -is [System.Windows.Automation.AutomationElement])) {
+                $foundAll = $rootEl.FindAll(
                     [System.Windows.Automation.TreeScope]::Descendants,
                     [System.Windows.Automation.Condition]::TrueCondition
                 )
+            } elseif ($null -ne $rootEl.PSObject.Methods['FindAll']) {
+                $foundAll = $rootEl.FindAll()
+            }
+            if ($null -ne $foundAll) {
+                $faCount = [int]$foundAll.Count
+                $findAllTotal += $faCount
+                for ($i = 0; $i -lt $faCount; $i++) {
+                    $item = $foundAll[$i]
+                    if ($null -eq $item) { continue }
+                    $itemKey = Get-UiaElementUniqueKey -Element $item
+                    if ([string]::IsNullOrEmpty($itemKey) -or $seenKeys.Add($itemKey)) {
+                        [void]$entries.Add([PSCustomObject]@{
+                            Element      = $item
+                            WindowHandle = $winHandle
+                            WindowTop    = $winTop
+                            Source       = 'FindAll'
+                        })
+                    }
+                }
+            }
+        } catch {
+        }
+
+        $rootSpecificWalker = $effectiveWalker
+        if ($null -eq $rootSpecificWalker) {
+            try {
+                if ($null -ne $rEntry.PSObject.Properties['Walker'] -and $null -ne $rEntry.Walker) {
+                    $rootSpecificWalker = $rEntry.Walker
+                } elseif ($null -ne $rootEl.PSObject.Properties['Walker'] -and $null -ne $rootEl.Walker) {
+                    $rootSpecificWalker = $rootEl.Walker
+                }
+            } catch {
+                $rootSpecificWalker = $null
+            }
+        }
+
+        if ($null -ne $rootSpecificWalker) {
+            $rawBuffer = [System.Collections.Generic.List[object]]::new()
+            $rawVisited = [System.Collections.Generic.HashSet[string]]::new()
+            $rootKey = Get-UiaElementUniqueKey -Element $rootEl
+            if (-not [string]::IsNullOrEmpty($rootKey)) {
+                [void]$rawVisited.Add($rootKey)
+            }
+            Add-UiaRawViewDescendantsRecursive `
+                -Node $rootEl `
+                -Walker $rootSpecificWalker `
+                -Buffer $rawBuffer `
+                -VisitedKeys $rawVisited `
+                -Depth 0 `
+                -MaxDepth 36 `
+                -MaxNodes 6000 `
+                -MaxSiblingsPerParent 400
+            $rawViewTotal += $rawBuffer.Count
+            foreach ($rawItem in $rawBuffer) {
+                if ($null -eq $rawItem) { continue }
+                $rawKey = Get-UiaElementUniqueKey -Element $rawItem
+                if ([string]::IsNullOrEmpty($rawKey) -or $seenKeys.Add($rawKey)) {
+                    [void]$entries.Add([PSCustomObject]@{
+                        Element      = $rawItem
+                        WindowHandle = $winHandle
+                        WindowTop    = $winTop
+                        Source       = 'RawView'
+                    })
+                }
+            }
+        }
+    }
+
+    return [PSCustomObject]@{
+        WindowCount  = $validWindowCount
+        FindAllCount = $findAllTotal
+        RawViewCount = $rawViewTotal
+        TotalCount   = $entries.Count
+        Entries      = @($entries)
+    }
+}
+
+function Select-UiaElementEntryByNames {
+    param(
+        $ScanResult,
+        [string[]]$CandidateNames,
+        [bool]$ExactMatch = $false,
+        [string[]]$PreferredKinds = @('tree_item', 'menu_item')
+    )
+    if ($null -eq $ScanResult -or $null -eq $CandidateNames -or $CandidateNames.Count -eq 0) {
+        return $null
+    }
+
+    $preparedCandidates = [System.Collections.Generic.List[object]]::new()
+    for ($cIdx = 0; $cIdx -lt $CandidateNames.Count; $cIdx++) {
+        $rawCand = $CandidateNames[$cIdx]
+        if ([string]::IsNullOrWhiteSpace($rawCand)) { continue }
+        $cTrim = $rawCand.Trim()
+        $cNorm = ConvertTo-NormalizedUiaName -Text $cTrim
+        [void]$preparedCandidates.Add([PSCustomObject]@{
+            Index      = $cIdx
+            Trimmed    = $cTrim
+            Normalized = $cNorm
+        })
+    }
+    if ($preparedCandidates.Count -eq 0) {
+        return $null
+    }
+
+    $bestEntry = $null
+    $bestRank = $null
+    $entryList = @($ScanResult.Entries)
+
+    for ($idx = 0; $idx -lt $entryList.Count; $idx++) {
+        $entry = $entryList[$idx]
+        $el = $entry.Element
+        if ($null -eq $el) { continue }
+        $elName = Read-UiaElementNameSafe -Element $el
+        if ([string]::IsNullOrWhiteSpace($elName)) { continue }
+
+        $elTrim = $elName.Trim()
+        $elNorm = ConvertTo-NormalizedUiaName -Text $elTrim
+
+        $bestTierForEl = 99
+        $matchedCandIdx = -1
+        foreach ($cand in $preparedCandidates) {
+            $tier = -1
+            if ($elTrim.Equals($cand.Trimmed, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $tier = 0
+            } elseif ((-not [string]::IsNullOrEmpty($cand.Normalized)) -and $elNorm.Equals($cand.Normalized, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $tier = 1
+            } elseif (-not $ExactMatch) {
+                if ($elTrim.IndexOf($cand.Trimmed, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $tier = 2
+                } elseif ((-not [string]::IsNullOrEmpty($cand.Normalized)) -and ($elNorm.IndexOf($cand.Normalized, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)) {
+                    $tier = 3
+                }
+            }
+
+            if ($tier -ge 0 -and $tier -lt $bestTierForEl) {
+                $bestTierForEl = $tier
+                $matchedCandIdx = [int]$cand.Index
+            }
+        }
+
+        if ($matchedCandIdx -lt 0) { continue }
+
+        $kind = Get-UiaElementControlKind -Element $el
+        $isExactGroup = if ($bestTierForEl -le 1) { 0 } else { 1 }
+        $controlRank = Get-UiaControlPriorityRank -ControlKind $kind -PreferredKinds $PreferredKinds
+        $hasExpandRank = if ($null -ne (Get-UiaExpandCollapseAccess -Element $el)) { 0 } else { 1 }
+        $disabledRank = 0
+        try {
+            if ($null -ne $el.Current -and (-not [bool]$el.Current.IsEnabled)) {
+                $disabledRank = 1
+            }
+        } catch {
+            $disabledRank = 0
+        }
+
+        $candidateRank = @($isExactGroup, $controlRank, $bestTierForEl, $hasExpandRank, $matchedCandIdx, $disabledRank, $idx)
+        $isBetter = ($null -eq $bestRank)
+        if (-not $isBetter) {
+            for ($k = 0; $k -lt $candidateRank.Count; $k++) {
+                if ($candidateRank[$k] -lt $bestRank[$k]) {
+                    $isBetter = $true
+                    break
+                }
+                if ($candidateRank[$k] -gt $bestRank[$k]) {
+                    break
+                }
+            }
+        }
+
+        if ($isBetter) {
+            $bestRank = $candidateRank
+            $bestEntry = $entry
+        }
+    }
+
+    return $bestEntry
+}
+
+function Find-UiaElementEntryByNames {
+    param(
+        $Root,
+        [string[]]$CandidateNames,
+        [bool]$ExactMatch = $false,
+        [string[]]$PreferredKinds = @('tree_item', 'menu_item'),
+        $Walker = $null
+    )
+    if ($null -eq $Root -or $null -eq $CandidateNames -or $CandidateNames.Count -eq 0) {
+        return $null
+    }
+    $scan = Get-UiaElementsFromRoots -Roots $Root -Walker $Walker
+    return (Select-UiaElementEntryByNames `
+        -ScanResult $scan `
+        -CandidateNames $CandidateNames `
+        -ExactMatch $ExactMatch `
+        -PreferredKinds $PreferredKinds)
+}
+
+function Find-UiaElementByNames {
+    param(
+        $Root,
+        [string[]]$CandidateNames,
+        [bool]$ExactMatch = $false,
+        [string[]]$PreferredKinds = @('tree_item', 'menu_item'),
+        $Walker = $null
+    )
+    $matched = Find-UiaElementEntryByNames `
+        -Root $Root `
+        -CandidateNames $CandidateNames `
+        -ExactMatch $ExactMatch `
+        -PreferredKinds $PreferredKinds `
+        -Walker $Walker
+    if ($null -eq $matched) {
+        return $null
+    }
+    return $matched.Element
+}
+
+function Test-IsSafeMhisMenuDiagnosticLabel {
+    param(
+        [AllowNull()][AllowEmptyString()][string]$Name,
+        [string]$ControlKind = 'unknown'
+    )
+    if ([string]::IsNullOrWhiteSpace($Name)) {
+        return $false
+    }
+    if ($ControlKind -in @('edit', 'data_item')) {
+        return $false
+    }
+
+    $clean = [regex]::Replace($Name.Trim(), '\s+', ' ')
+    if ($clean.Length -lt 2 -or $clean.Length -gt 24) {
+        return $false
+    }
+    if ($clean -match '[\r\n\t@:,;"''<>]|○○|[○◯〇]{2,}|\d{3,}|\d+\s*[-./]\s*\d+') {
+        return $false
+    }
+    if ($clean -match '성명|이름|연락처|전화|휴대폰|생년월일|주민|주소|보호자|대상자|환자|내담자|상담자|담당자|등록자|퇴록처리자|진단명|진단코드') {
+        return $false
+    }
+    if ($clean -match '(^|\s)[가-힣]{2,4}님(\s|$)|님$') {
+        return $false
+    }
+    if ($clean -notmatch '통계|지표|사례|회원|개별상담|자원조정|접수상담|일반상담|등퇴록|ISP|수립|의뢰|연계|정신건강|유틸리티') {
+        return $false
+    }
+
+    $knownMenuTokensPattern = '통계|및|지표|사례|관리|회원|현황|등퇴록|개별|상담|자원|조정|접수|일반|내역|목록|대장|조회|등록|퇴록|기준일|수|ISP|수립|영역|정보|계획|연계|의뢰|정신|건강|증진|복지|중증|질환|아동|청소년|성인|자살|예방|유족|중독|유틸리티|시스템|메뉴|화면|열린창|닫기|보고|집계'
+    $strippedKnown = [regex]::Replace($clean, "(?i)($knownMenuTokensPattern)", '')
+    $strippedKnown = [regex]::Replace($strippedKnown, '[\s·/\(\)\[\]_\-\.\d]+', '')
+
+    if ($ControlKind -notin @('tree_item', 'menu_item')) {
+        if ($strippedKnown.Length -gt 0) {
+            return $false
+        }
+    } else {
+        if ($clean -match '^[가-힣]{2,4}\s+(회원|사례|상담)$' -or $clean -match '^(회원|사례|상담)\s+[가-힣]{2,4}$') {
+            if ($strippedKnown.Length -gt 0) {
+                return $false
+            }
+        }
+    }
+
+    return $true
+}
+
+function Format-MhisMenuSearchDiagnostics {
+    param(
+        $ScanResult,
+        [int]$Attempts = 1,
+        [int]$MaxMenuSamples = 8
+    )
+    $winCount = if ($null -ne $ScanResult -and $null -ne $ScanResult.PSObject.Properties['WindowCount']) { [int]$ScanResult.WindowCount } else { 0 }
+    $totalCount = if ($null -ne $ScanResult -and $null -ne $ScanResult.PSObject.Properties['TotalCount']) { [int]$ScanResult.TotalCount } else { 0 }
+    $findAllCount = if ($null -ne $ScanResult -and $null -ne $ScanResult.PSObject.Properties['FindAllCount']) { [int]$ScanResult.FindAllCount } else { 0 }
+    $rawViewCount = if ($null -ne $ScanResult -and $null -ne $ScanResult.PSObject.Properties['RawViewCount']) { [int]$ScanResult.RawViewCount } else { 0 }
+
+    $menuSamples = [System.Collections.Generic.List[string]]::new()
+    $otherSamples = [System.Collections.Generic.List[string]]::new()
+    $seenSamples = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+    if ($null -ne $ScanResult -and $null -ne $ScanResult.PSObject.Properties['Entries'] -and $null -ne $ScanResult.Entries) {
+        foreach ($entry in $ScanResult.Entries) {
+            if ($null -eq $entry -or $null -eq $entry.Element) { continue }
+            $rawName = Read-UiaElementNameSafe -Element $entry.Element
+            if ([string]::IsNullOrWhiteSpace($rawName)) { continue }
+            $kind = Get-UiaElementControlKind -Element $entry.Element
+            if (-not (Test-IsSafeMhisMenuDiagnosticLabel -Name $rawName -ControlKind $kind)) {
+                continue
+            }
+            $cleanLabel = [regex]::Replace($rawName.Trim(), '\s+', ' ')
+            $formatted = "${kind}:${cleanLabel}"
+            if (-not $seenSamples.Add($formatted)) { continue }
+            if ($kind -in @('tree_item', 'menu_item')) {
+                [void]$menuSamples.Add($formatted)
+            } else {
+                [void]$otherSamples.Add($formatted)
+            }
+        }
+    }
+
+    $combined = [System.Collections.Generic.List[string]]::new()
+    foreach ($s in $menuSamples) {
+        if ($combined.Count -ge $MaxMenuSamples) { break }
+        [void]$combined.Add($s)
+    }
+    foreach ($s in $otherSamples) {
+        if ($combined.Count -ge $MaxMenuSamples) { break }
+        [void]$combined.Add($s)
+    }
+
+    $sampleText = if ($combined.Count -gt 0) { ($combined -join ', ') } else { '없음' }
+    return "(진단: 탐색 창 ${winCount}개, 요소 ${totalCount}개[FindAll ${findAllCount}/RawView ${rawViewCount}], 시도 ${Attempts}회, 감지된 메뉴 후보: ${sampleText})"
+}
+
+function Get-UiaElementScreenPoint {
+    param(
+        $Element,
+        $FallbackPoint = $null
+    )
+    if ($null -ne $Element) {
+        try {
+            if ($null -ne $Element.Current -and $null -ne $Element.Current.BoundingRectangle) {
+                $rect = $Element.Current.BoundingRectangle
+                if (
+                    (-not [bool]$rect.IsEmpty) -and
+                    (-not [double]::IsNaN([double]$rect.Left)) -and
+                    (-not [double]::IsInfinity([double]$rect.Left)) -and
+                    (-not [double]::IsNaN([double]$rect.Top)) -and
+                    (-not [double]::IsInfinity([double]$rect.Top)) -and
+                    ([double]$rect.Width -gt 2) -and
+                    ([double]$rect.Height -gt 2)
+                ) {
+                    $cx = [int]([double]$rect.Left + ([double]$rect.Width / 2.0))
+                    $cy = [int]([double]$rect.Top + ([double]$rect.Height / 2.0))
+                    return [PSCustomObject]@{ Found = $true; X = $cx; Y = $cy }
+                }
+            }
+        } catch {
+        }
+
+        try {
+            if ($null -ne $Element.PSObject.Methods['TryGetClickablePoint']) {
+                $pt = $null
+                if ($Element.TryGetClickablePoint([ref]$pt) -and $null -ne $pt) {
+                    return [PSCustomObject]@{ Found = $true; X = [int]$pt.X; Y = [int]$pt.Y }
+                }
+            }
+        } catch {
+        }
+    }
+
+    if ($null -ne $FallbackPoint -and $null -ne $FallbackPoint.PSObject.Properties['Found'] -and [bool]$FallbackPoint.Found) {
+        return [PSCustomObject]@{
+            Found = $true
+            X     = [int]$FallbackPoint.X
+            Y     = [int]$FallbackPoint.Y
+        }
+    }
+
+    return [PSCustomObject]@{ Found = $false; X = 0; Y = 0 }
+}
+
+function Invoke-UiaElementMouseClick {
+    param(
+        $Element = $null,
+        [Parameter(Mandatory = $true)][ref]$BaselineRef,
+        $OwnerWindowHandle = [IntPtr]::Zero,
+        [bool]$DoubleClick = $false,
+        $FallbackPoint = $null,
+        [scriptblock]$ClickPointAction = $null,
+        [scriptblock]$DoubleClickPointAction = $null
+    )
+    $pt = Get-UiaElementScreenPoint -Element $Element -FallbackPoint $FallbackPoint
+    if (-not $pt.Found) {
+        return $false
+    }
+
+    $explicitOwnerHwnd = [IntPtr]::Zero
+    if ($null -ne $OwnerWindowHandle) {
+        try { $explicitOwnerHwnd = [IntPtr]$OwnerWindowHandle } catch { $explicitOwnerHwnd = [IntPtr]::Zero }
+    }
+
+    $targetHwnd = $explicitOwnerHwnd
+    if ($targetHwnd -eq [IntPtr]::Zero -and $null -ne $Element) {
+        try {
+            if ($null -ne $Element.Current -and $null -ne $Element.Current.PSObject.Properties['NativeWindowHandle']) {
+                $nativeVal = [int]$Element.Current.NativeWindowHandle
+                if ($nativeVal -ne 0) {
+                    $targetHwnd = [IntPtr]$nativeVal
+                }
+            }
+        } catch {
+            $targetHwnd = [IntPtr]::Zero
+        }
+    }
+
+    $hasExplicitOwner = ($explicitOwnerHwnd -ne [IntPtr]::Zero)
+
+    if ($DoubleClick) {
+        $dblCallback = $DoubleClickPointAction
+        if ($null -eq $dblCallback -and $null -ne $ClickPointAction) {
+            $singleCb = $ClickPointAction
+            $dblCallback = {
+                param([int]$X, [int]$Y, $Hwnd)
+                & $singleCb $X $Y $Hwnd
+                Start-Sleep -Milliseconds 60
+                & $singleCb $X $Y $Hwnd
+            }.GetNewClosure()
+        }
+        if ($null -eq $dblCallback -and $script:IsWindowsHost) {
+            $dblCallback = {
+                param([int]$X, [int]$Y, $Hwnd)
+                if ($null -ne $Hwnd -and ([IntPtr]$Hwnd -ne [IntPtr]::Zero)) {
+                    $needActivate = if ($hasExplicitOwner) {
+                        ([MhisCollectorWin32]::GetForegroundWindow() -ne [IntPtr]$Hwnd)
+                    } else {
+                        (-not [MhisCollectorWin32]::IsWindowOrSameProcessForeground([IntPtr]$Hwnd))
+                    }
+                    if ($needActivate) {
+                        [void][MhisCollectorWin32]::ActivateWindow([IntPtr]$Hwnd)
+                        Start-Sleep -Milliseconds 80
+                    }
+                }
+                [MhisCollectorWin32]::DoubleClickScreenPoint($X, $Y)
+            }.GetNewClosure()
+        }
+        if ($null -eq $dblCallback) {
+            return $false
+        }
+        Invoke-SyntheticUiAction -BaselineRef $BaselineRef -Action {
+            & $dblCallback $pt.X $pt.Y $targetHwnd
+        }
+        return $true
+    }
+
+    $clickCallback = $ClickPointAction
+    if ($null -eq $clickCallback -and $script:IsWindowsHost) {
+        $clickCallback = {
+            param([int]$X, [int]$Y, $Hwnd)
+            if ($null -ne $Hwnd -and ([IntPtr]$Hwnd -ne [IntPtr]::Zero)) {
+                $needActivate = if ($hasExplicitOwner) {
+                    ([MhisCollectorWin32]::GetForegroundWindow() -ne [IntPtr]$Hwnd)
+                } else {
+                    (-not [MhisCollectorWin32]::IsWindowOrSameProcessForeground([IntPtr]$Hwnd))
+                }
+                if ($needActivate) {
+                    [void][MhisCollectorWin32]::ActivateWindow([IntPtr]$Hwnd)
+                    Start-Sleep -Milliseconds 80
+                }
+            }
+            [MhisCollectorWin32]::ClickScreenPoint($X, $Y)
+        }.GetNewClosure()
+    }
+    if ($null -eq $clickCallback) {
+        return $false
+    }
+    Invoke-SyntheticUiAction -BaselineRef $BaselineRef -Action {
+        & $clickCallback $pt.X $pt.Y $targetHwnd
+    }
+    return $true
+}
+
+function Invoke-UiaElementClickInternal {
+    param(
+        [Parameter(Mandatory = $true)]$Element,
+        [Parameter(Mandatory = $true)][ref]$BaselineRef,
+        $OwnerWindowHandle = [IntPtr]::Zero,
+        [bool]$PreferScreenClick = $false,
+        [bool]$PreferScreenClickForTreeItem = $false,
+        [bool]$DoubleClick = $false,
+        [scriptblock]$ClickPointAction = $null,
+        [scriptblock]$DoubleClickPointAction = $null
+    )
+    $cachedPoint = Get-UiaElementScreenPoint -Element $Element
+    $kind = Get-UiaElementControlKind -Element $Element
+
+    if ($DoubleClick) {
+        $dblOk = Invoke-UiaElementMouseClick `
+            -Element $Element `
+            -BaselineRef $BaselineRef `
+            -OwnerWindowHandle $OwnerWindowHandle `
+            -DoubleClick $true `
+            -FallbackPoint $cachedPoint `
+            -ClickPointAction $ClickPointAction `
+            -DoubleClickPointAction $DoubleClickPointAction
+        if ($dblOk) {
+            return 'MOUSE_DOUBLE_CLICKED'
+        }
+    }
+
+    $shouldPreferMouse = (
+        $PreferScreenClick -or
+        ($PreferScreenClickForTreeItem -and $kind -eq 'tree_item') -or
+        ($kind -eq 'edit')
+    )
+    if ($shouldPreferMouse) {
+        $prefMouseOk = Invoke-UiaElementMouseClick `
+            -Element $Element `
+            -BaselineRef $BaselineRef `
+            -OwnerWindowHandle $OwnerWindowHandle `
+            -DoubleClick $false `
+            -FallbackPoint $cachedPoint `
+            -ClickPointAction $ClickPointAction `
+            -DoubleClickPointAction $DoubleClickPointAction
+        if ($prefMouseOk) {
+            return 'MOUSE_CLICKED'
+        }
+    }
+
+    $invokePattern = Get-UiaInvokePatternAccess -Element $Element
+    if ($null -ne $invokePattern) {
+        $invokedOk = $false
+        try {
+            Invoke-SyntheticUiAction -BaselineRef $BaselineRef -Action {
+                $invokePattern.Invoke()
+            }
+            $invokedOk = $true
+        } catch {
+            $invokedOk = $false
+        }
+        if ($invokedOk) {
+            return 'INVOKED'
+        }
+    }
+
+    $selPattern = Get-UiaSelectionItemPatternAccess -Element $Element
+    if ($null -ne $selPattern) {
+        $selectedOk = $false
+        try {
+            Invoke-SyntheticUiAction -BaselineRef $BaselineRef -Action {
+                $selPattern.Select()
+            }
+            $selectedOk = $true
+            try {
+                if ($null -ne $selPattern.Current -and $null -ne $selPattern.Current.PSObject.Properties['IsSelected'] -and (-not [bool]$selPattern.Current.IsSelected)) {
+                    $selectedOk = $false
+                }
+            } catch {
+            }
+        } catch {
+            $selectedOk = $false
+        }
+        if ($selectedOk) {
+            return 'SELECTED'
+        }
+    }
+
+    $fallbackMouseOk = Invoke-UiaElementMouseClick `
+        -Element $Element `
+        -BaselineRef $BaselineRef `
+        -OwnerWindowHandle $OwnerWindowHandle `
+        -DoubleClick $false `
+        -FallbackPoint $cachedPoint `
+        -ClickPointAction $ClickPointAction `
+        -DoubleClickPointAction $DoubleClickPointAction
+    if ($fallbackMouseOk) {
+        return 'MOUSE_CLICKED'
+    }
+
+    $errName = Read-UiaElementNameSafe -Element $Element
+    throw [System.InvalidOperationException]::new("화면 요소('$errName')를 클릭할 수 없습니다.")
+}
+
+function Invoke-UiaElementClick {
+    param(
+        [Parameter(Mandatory = $true)]$Element,
+        [Parameter(Mandatory = $true)][ref]$BaselineRef,
+        $OwnerWindowHandle = [IntPtr]::Zero,
+        [bool]$PreferScreenClick = $false,
+        [bool]$PreferScreenClickForTreeItem = $false,
+        [bool]$DoubleClick = $false,
+        [scriptblock]$ClickPointAction = $null,
+        [scriptblock]$DoubleClickPointAction = $null
+    )
+    [void](Invoke-UiaElementClickInternal `
+        -Element $Element `
+        -BaselineRef $BaselineRef `
+        -OwnerWindowHandle $OwnerWindowHandle `
+        -PreferScreenClick $PreferScreenClick `
+        -PreferScreenClickForTreeItem $PreferScreenClickForTreeItem `
+        -DoubleClick $DoubleClick `
+        -ClickPointAction $ClickPointAction `
+        -DoubleClickPointAction $DoubleClickPointAction)
+}
+
+function Invoke-UiaMenuElementAction {
+    param(
+        [Parameter(Mandatory = $true)]$Element,
+        [Parameter(Mandatory = $true)][ref]$BaselineRef,
+        [bool]$IsFinalStep = $false,
+        $OwnerWindowHandle = [IntPtr]::Zero,
+        [scriptblock]$ClickPointAction = $null,
+        [scriptblock]$DoubleClickPointAction = $null
+    )
+    $cachedPoint = Get-UiaElementScreenPoint -Element $Element
+    $kind = Get-UiaElementControlKind -Element $Element
+    $ecPattern = Get-UiaExpandCollapseAccess -Element $Element
+
+    if (-not $IsFinalStep) {
+        if ($null -ne $ecPattern) {
+            $ecState = ''
+            try {
+                $ecState = [string]$ecPattern.Current.ExpandCollapseState
+            } catch {
+                $ecState = ''
+            }
+
+            if ($ecState -eq 'Expanded') {
+                return 'ALREADY_EXPANDED'
+            }
+
+            if ($ecState -eq 'Collapsed' -or $ecState -eq 'PartiallyExpanded') {
+                $expanded = $false
+                try {
+                    Invoke-SyntheticUiAction -BaselineRef $BaselineRef -Action {
+                        $ecPattern.Expand()
+                    }
+                    $expanded = $true
+                } catch {
+                    $expanded = $false
+                }
+
+                if ($expanded) {
+                    $afterState = ''
+                    try {
+                        $afterState = [string]$ecPattern.Current.ExpandCollapseState
+                    } catch {
+                        $afterState = 'Expanded'
+                    }
+                    if ($afterState -ne 'Collapsed') {
+                        return 'EXPANDED'
+                    }
+                }
+
+                $singleClickOk = Invoke-UiaElementMouseClick `
+                    -Element $Element `
+                    -BaselineRef $BaselineRef `
+                    -OwnerWindowHandle $OwnerWindowHandle `
+                    -DoubleClick $false `
+                    -FallbackPoint $cachedPoint `
+                    -ClickPointAction $ClickPointAction `
+                    -DoubleClickPointAction $DoubleClickPointAction
+                if ($singleClickOk) {
+                    if ($kind -eq 'tree_item') {
+                        $stateAfterClick = ''
+                        try {
+                            $stateAfterClick = [string]$ecPattern.Current.ExpandCollapseState
+                        } catch {
+                            $stateAfterClick = ''
+                        }
+                        if ($stateAfterClick -eq 'Collapsed') {
+                            $dblClickOk = Invoke-UiaElementMouseClick `
+                                -Element $Element `
+                                -BaselineRef $BaselineRef `
+                                -OwnerWindowHandle $OwnerWindowHandle `
+                                -DoubleClick $true `
+                                -FallbackPoint $cachedPoint `
+                                -ClickPointAction $ClickPointAction `
+                                -DoubleClickPointAction $DoubleClickPointAction
+                            if ($dblClickOk) {
+                                return 'MOUSE_DOUBLE_CLICK_FALLBACK'
+                            }
+                        }
+                    }
+                    return 'MOUSE_CLICK_FALLBACK'
+                }
+            }
+        }
+
+        $invokePattern = Get-UiaInvokePatternAccess -Element $Element
+        if ($null -ne $invokePattern) {
+            $invoked = $false
+            try {
+                Invoke-SyntheticUiAction -BaselineRef $BaselineRef -Action {
+                    $invokePattern.Invoke()
+                }
+                $invoked = $true
+            } catch {
+                $invoked = $false
+            }
+            if ($invoked) {
+                return 'INVOKED'
+            }
+
+            $invFallbackOk = Invoke-UiaElementMouseClick `
+                -Element $Element `
+                -BaselineRef $BaselineRef `
+                -OwnerWindowHandle $OwnerWindowHandle `
+                -DoubleClick $false `
+                -FallbackPoint $cachedPoint `
+                -ClickPointAction $ClickPointAction `
+                -DoubleClickPointAction $DoubleClickPointAction
+            if ($invFallbackOk) {
+                return 'MOUSE_CLICK_FALLBACK'
+            }
+        }
+
+        $mouseBranchOk = Invoke-UiaElementMouseClick `
+            -Element $Element `
+            -BaselineRef $BaselineRef `
+            -OwnerWindowHandle $OwnerWindowHandle `
+            -DoubleClick $false `
+            -FallbackPoint $cachedPoint `
+            -ClickPointAction $ClickPointAction `
+            -DoubleClickPointAction $DoubleClickPointAction
+        if ($mouseBranchOk) {
+            return 'CLICKED'
+        }
+
+        $selBranch = Get-UiaSelectionItemPatternAccess -Element $Element
+        if ($null -ne $selBranch) {
+            Invoke-SyntheticUiAction -BaselineRef $BaselineRef -Action {
+                $selBranch.Select()
+            }
+            return 'SELECTED'
+        }
+
+        $errBranchName = Read-UiaElementNameSafe -Element $Element
+        throw [System.InvalidOperationException]::new("화면 메뉴 요소('$errBranchName')를 클릭할 수 없습니다.")
+    }
+
+    $leafInvokePattern = Get-UiaInvokePatternAccess -Element $Element
+    if ($null -ne $leafInvokePattern) {
+        $leafInvoked = $false
+        try {
+            Invoke-SyntheticUiAction -BaselineRef $BaselineRef -Action {
+                $leafInvokePattern.Invoke()
+            }
+            $leafInvoked = $true
+        } catch {
+            $leafInvoked = $false
+        }
+        if ($leafInvoked) {
+            return 'INVOKED'
+        }
+
+        $needDblOnFallback = ($kind -eq 'tree_item')
+        $leafFallbackOk = Invoke-UiaElementMouseClick `
+            -Element $Element `
+            -BaselineRef $BaselineRef `
+            -OwnerWindowHandle $OwnerWindowHandle `
+            -DoubleClick $needDblOnFallback `
+            -FallbackPoint $cachedPoint `
+            -ClickPointAction $ClickPointAction `
+            -DoubleClickPointAction $DoubleClickPointAction
+        if ($leafFallbackOk) {
+            return $(if ($needDblOnFallback) { 'MOUSE_DOUBLE_CLICK_FALLBACK' } else { 'MOUSE_CLICK_FALLBACK' })
+        }
+    }
+
+    $needDblForLeaf = ($kind -eq 'tree_item')
+    $leafMouseOk = Invoke-UiaElementMouseClick `
+        -Element $Element `
+        -BaselineRef $BaselineRef `
+        -OwnerWindowHandle $OwnerWindowHandle `
+        -DoubleClick $needDblForLeaf `
+        -FallbackPoint $cachedPoint `
+        -ClickPointAction $ClickPointAction `
+        -DoubleClickPointAction $DoubleClickPointAction
+    if ($leafMouseOk) {
+        return $(if ($needDblForLeaf) { 'DOUBLE_CLICKED' } else { 'CLICKED' })
+    }
+
+    $leafSel = Get-UiaSelectionItemPatternAccess -Element $Element
+    if ($null -ne $leafSel) {
+        Invoke-SyntheticUiAction -BaselineRef $BaselineRef -Action {
+            $leafSel.Select()
+        }
+        return 'SELECTED'
+    }
+
+    $errLeafName = Read-UiaElementNameSafe -Element $Element
+    throw [System.InvalidOperationException]::new("화면 말단 메뉴 요소('$errLeafName')를 클릭할 수 없습니다.")
+}
+
+function Test-MhisTargetScreenOpenedInScan {
+    param(
+        $ScanResult,
+        [string[]]$WindowTitles = @(),
+        [string[]]$WindowTitleHints = @()
+    )
+    if ($null -eq $ScanResult) {
+        return $false
+    }
+
+    $normHints = [System.Collections.Generic.List[string]]::new()
+    if ($null -ne $WindowTitleHints) {
+        foreach ($h in $WindowTitleHints) {
+            $nh = ConvertTo-NormalizedUiaName -Text $h
+            if (-not [string]::IsNullOrEmpty($nh)) {
+                [void]$normHints.Add($nh)
+            }
+        }
+    }
+
+    $titleMatched = ($normHints.Count -eq 0)
+    if (-not $titleMatched -and $null -ne $WindowTitles) {
+        foreach ($wt in $WindowTitles) {
+            $normWt = ConvertTo-NormalizedUiaName -Text $wt
+            if ([string]::IsNullOrEmpty($normWt)) { continue }
+            foreach ($nh in $normHints) {
+                if ($normWt.IndexOf($nh, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $titleMatched = $true
+                    break
+                }
+            }
+            if ($titleMatched) { break }
+        }
+    }
+
+    $hasQueryBtn = $false
+    $enabledEditCount = 0
+    $entries = if ($null -ne $ScanResult.PSObject.Properties['Entries'] -and $null -ne $ScanResult.Entries) { @($ScanResult.Entries) } else { @() }
+
+    foreach ($entry in $entries) {
+        if ($null -eq $entry -or $null -eq $entry.Element) { continue }
+        $el = $entry.Element
+        $kind = Get-UiaElementControlKind -Element $el
+        $elName = Read-UiaElementNameSafe -Element $el
+        $normName = ConvertTo-NormalizedUiaName -Text $elName
+
+        if ((-not $titleMatched) -and ($kind -notin @('tree_item', 'menu_item', 'data_item')) -and (-not [string]::IsNullOrEmpty($normName))) {
+            foreach ($nh in $normHints) {
+                if ($normName.IndexOf($nh, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $titleMatched = $true
+                    break
+                }
+            }
+        }
+
+        if (($kind -in @('button', 'split_button', 'hyperlink')) -and ($normName -eq '조회')) {
+            $hasQueryBtn = $true
+        } elseif ($kind -eq 'edit') {
+            $edEnabled = $true
+            try {
+                if ($null -ne $el.Current -and (-not [bool]$el.Current.IsEnabled)) {
+                    $edEnabled = $false
+                }
+            } catch {
+                $edEnabled = $true
+            }
+            if ($edEnabled) {
+                $enabledEditCount += 1
+            }
+        }
+    }
+
+    return ($titleMatched -and ($hasQueryBtn -or ($enabledEditCount -ge 2)))
+}
+
+function Invoke-MhisMenuPathNavigation {
+    param(
+        [AllowEmptyCollection()][string[]]$MenuPath = @(),
+        [Parameter(Mandatory = $true)][scriptblock]$GetRoots,
+        [Parameter(Mandatory = $true)][ref]$BaselineRef,
+        [scriptblock]$ReadInputState = $null,
+        [scriptblock]$CheckModal = $null,
+        [scriptblock]$CloseModal = $null,
+        [scriptblock]$VerifyFinalScreenOpened = $null,
+        [int]$MaxAttemptsPerStep = 3,
+        [int]$RetryDelayMs = 350,
+        [int]$PostActionDelayMs = 350,
+        $Walker = $null,
+        [scriptblock]$ClickPointAction = $null,
+        [scriptblock]$DoubleClickPointAction = $null
+    )
+    if ($null -eq $MenuPath -or $MenuPath.Count -eq 0) {
+        return [PSCustomObject]@{
+            Ok          = $true
+            Status      = 'NAVIGATED'
+            Step        = '메뉴 이동'
+            Notice      = ''
+            StepActions = @()
+        }
+    }
+
+    $effectiveMaxAttempts = if ($MaxAttemptsPerStep -lt 1) { 1 } else { $MaxAttemptsPerStep }
+    $stepActions = [System.Collections.Generic.List[object]]::new()
+    $prevStepContext = $null
+
+    for ($stepIdx = 0; $stepIdx -lt $MenuPath.Count; $stepIdx++) {
+        $menuNodeName = [string]$MenuPath[$stepIdx]
+        $isFinalStep = ($stepIdx -eq ($MenuPath.Count - 1))
+        $matchedEntry = $null
+        $lastScan = $null
+        $attemptsUsed = 0
+        $parentFallbackStage = 0
+        if ($null -ne $prevStepContext) {
+            if ($prevStepContext.LastAction -in @('MOUSE_DOUBLE_CLICK_FALLBACK', 'DOUBLE_CLICKED')) {
+                $parentFallbackStage = 2
+            } elseif ($prevStepContext.LastAction -in @('MOUSE_CLICK_FALLBACK', 'CLICKED')) {
+                $parentFallbackStage = 1
+            }
+        }
+
+        for ($attempt = 1; $attempt -le $effectiveMaxAttempts; $attempt++) {
+            if ($null -ne $ReadInputState) {
+                $curState = & $ReadInputState $BaselineRef.Value
+                $menuInterference = Test-WindowsMidStepInterference -Baseline $BaselineRef.Value -Current $curState
+                if ($menuInterference.Interrupted) {
+                    return [PSCustomObject]@{
+                        Ok          = $false
+                        Status      = 'USER_INTERRUPTED'
+                        Step        = '메뉴 이동'
+                        Notice      = $menuInterference.Message
+                        StepActions = @($stepActions)
+                    }
+                }
+            }
+
+            $attemptsUsed = $attempt
+            $currentRoots = @(& $GetRoots)
+            $lastScan = Get-UiaElementsFromRoots -Roots $currentRoots -Walker $Walker
+            $matchedEntry = Select-UiaElementEntryByNames `
+                -ScanResult $lastScan `
+                -CandidateNames @($menuNodeName) `
+                -ExactMatch $true `
+                -PreferredKinds @('tree_item', 'menu_item')
+            if ($null -eq $matchedEntry) {
+                $matchedEntry = Select-UiaElementEntryByNames `
+                    -ScanResult $lastScan `
+                    -CandidateNames @($menuNodeName) `
+                    -ExactMatch $false `
+                    -PreferredKinds @('tree_item', 'menu_item')
+            }
+            if ($null -ne $matchedEntry) {
+                break
+            }
+
+            if ($attempt -lt $effectiveMaxAttempts) {
+                $didParentMouseFallback = $false
+                if ($null -ne $prevStepContext -and $parentFallbackStage -lt 2) {
+                    $liveParentEntry = Select-UiaElementEntryByNames `
+                        -ScanResult $lastScan `
+                        -CandidateNames @($prevStepContext.MenuNode) `
+                        -ExactMatch $true `
+                        -PreferredKinds @('tree_item', 'menu_item')
+                    if ($null -eq $liveParentEntry) {
+                        $liveParentEntry = Select-UiaElementEntryByNames `
+                            -ScanResult $lastScan `
+                            -CandidateNames @($prevStepContext.MenuNode) `
+                            -ExactMatch $false `
+                            -PreferredKinds @('tree_item', 'menu_item')
+                    }
+                    $parentEl = if ($null -ne $liveParentEntry) { $liveParentEntry.Element } else { $prevStepContext.Element }
+                    $parentHwnd = if ($null -ne $liveParentEntry -and $null -ne $liveParentEntry.WindowHandle -and ([IntPtr]$liveParentEntry.WindowHandle -ne [IntPtr]::Zero)) {
+                        $liveParentEntry.WindowHandle
+                    } else {
+                        $prevStepContext.WindowHandle
+                    }
+
+                    $useDoubleOnParent = ($parentFallbackStage -ge 1)
+                    $parentClicked = Invoke-UiaElementMouseClick `
+                        -Element $parentEl `
+                        -BaselineRef $BaselineRef `
+                        -OwnerWindowHandle $parentHwnd `
+                        -DoubleClick $useDoubleOnParent `
+                        -FallbackPoint $prevStepContext.CachedPoint `
+                        -ClickPointAction $ClickPointAction `
+                        -DoubleClickPointAction $DoubleClickPointAction
+                    if ($parentClicked) {
+                        $didParentMouseFallback = $true
+                        $parentFallbackStage = if ($useDoubleOnParent) { 2 } else { 1 }
+                        $fallbackLabel = if ($useDoubleOnParent) { 'MOUSE_DOUBLE_CLICK_FALLBACK' } else { 'MOUSE_CLICK_FALLBACK' }
+                        $prevStepContext.LastAction = $fallbackLabel
+                        if ($stepActions.Count -gt 0) {
+                            $stepActions[$stepActions.Count - 1].Action = $fallbackLabel
+                        }
+                        if ($PostActionDelayMs -gt 0) {
+                            Start-Sleep -Milliseconds $PostActionDelayMs
+                        }
+                    }
+                }
+
+                if ((-not $didParentMouseFallback) -and $RetryDelayMs -gt 0) {
+                    Start-Sleep -Milliseconds $RetryDelayMs
+                }
+            }
+        }
+
+        if ($null -eq $matchedEntry) {
+            $diagText = Format-MhisMenuSearchDiagnostics -ScanResult $lastScan -Attempts $attemptsUsed
+            return [PSCustomObject]@{
+                Ok          = $false
+                Status      = 'FAILED'
+                Step        = '메뉴 이동'
+                Notice      = "MHIS 메뉴 항목('$menuNodeName')을 화면 트리에서 찾지 못했습니다. $diagText"
+                StepActions = @($stepActions)
+            }
+        }
+
+        $matchedPoint = Get-UiaElementScreenPoint -Element $matchedEntry.Element
+        $matchedKind = Get-UiaElementControlKind -Element $matchedEntry.Element
+
+        $actionResult = Invoke-UiaMenuElementAction `
+            -Element $matchedEntry.Element `
+            -BaselineRef $BaselineRef `
+            -IsFinalStep $isFinalStep `
+            -OwnerWindowHandle $matchedEntry.WindowHandle `
+            -ClickPointAction $ClickPointAction `
+            -DoubleClickPointAction $DoubleClickPointAction
+
+        $stepRecord = [PSCustomObject]@{
+            MenuNode = $menuNodeName
+            Attempt  = $attemptsUsed
+            Action   = $actionResult
+            Kind     = $matchedKind
+        }
+        [void]$stepActions.Add($stepRecord)
+
+        $prevStepContext = [PSCustomObject]@{
+            MenuNode     = $menuNodeName
+            Element      = $matchedEntry.Element
+            WindowHandle = $matchedEntry.WindowHandle
+            CachedPoint  = $matchedPoint
+            Kind         = $matchedKind
+            LastAction   = $actionResult
+        }
+
+        if ($actionResult -ne 'ALREADY_EXPANDED' -and $PostActionDelayMs -gt 0) {
+            Start-Sleep -Milliseconds $PostActionDelayMs
+        }
+
+        if ($null -ne $CheckModal) {
+            $modalAfterMenu = & $CheckModal
+            if ($null -ne $modalAfterMenu -and [bool]$modalAfterMenu.Found) {
+                $msgText = [string]$modalAfterMenu.Text
+                if ($null -ne $CloseModal) {
+                    & $CloseModal $modalAfterMenu $BaselineRef
+                }
+                return [PSCustomObject]@{
+                    Ok          = $false
+                    Status      = 'FAILED'
+                    Step        = '메뉴 이동'
+                    Notice      = $msgText
+                    StepActions = @($stepActions)
+                }
+            }
+        }
+
+        if ($isFinalStep -and $null -ne $VerifyFinalScreenOpened -and ($actionResult -notin @('DOUBLE_CLICKED', 'MOUSE_DOUBLE_CLICK_FALLBACK'))) {
+            $screenOpened = [bool](& $VerifyFinalScreenOpened)
+            if (-not $screenOpened) {
+                $finalLiveRoots = @(& $GetRoots)
+                $finalLiveScan = Get-UiaElementsFromRoots -Roots $finalLiveRoots -Walker $Walker
+                $finalLiveEntry = Select-UiaElementEntryByNames `
+                    -ScanResult $finalLiveScan `
+                    -CandidateNames @($menuNodeName) `
+                    -ExactMatch $true `
+                    -PreferredKinds @('tree_item', 'menu_item')
+                if ($null -eq $finalLiveEntry) {
+                    $finalLiveEntry = Select-UiaElementEntryByNames `
+                        -ScanResult $finalLiveScan `
+                        -CandidateNames @($menuNodeName) `
+                        -ExactMatch $false `
+                        -PreferredKinds @('tree_item', 'menu_item')
+                }
+                $leafEl = if ($null -ne $finalLiveEntry) { $finalLiveEntry.Element } else { $matchedEntry.Element }
+                $leafHwnd = if ($null -ne $finalLiveEntry -and $null -ne $finalLiveEntry.WindowHandle -and ([IntPtr]$finalLiveEntry.WindowHandle -ne [IntPtr]::Zero)) {
+                    $finalLiveEntry.WindowHandle
+                } else {
+                    $matchedEntry.WindowHandle
+                }
+
+                if ($matchedKind -eq 'tree_item' -or ($actionResult -in @('CLICKED', 'MOUSE_CLICK_FALLBACK'))) {
+                    $dblDone = Invoke-UiaElementMouseClick `
+                        -Element $leafEl `
+                        -BaselineRef $BaselineRef `
+                        -OwnerWindowHandle $leafHwnd `
+                        -DoubleClick $true `
+                        -FallbackPoint $matchedPoint `
+                        -ClickPointAction $ClickPointAction `
+                        -DoubleClickPointAction $DoubleClickPointAction
+                    if ($dblDone) {
+                        $stepRecord.Action = 'MOUSE_DOUBLE_CLICK_FALLBACK'
+                        if ($PostActionDelayMs -gt 0) {
+                            Start-Sleep -Milliseconds $PostActionDelayMs
+                        }
+                    }
+                } else {
+                    $sglDone = Invoke-UiaElementMouseClick `
+                        -Element $leafEl `
+                        -BaselineRef $BaselineRef `
+                        -OwnerWindowHandle $leafHwnd `
+                        -DoubleClick $false `
+                        -FallbackPoint $matchedPoint `
+                        -ClickPointAction $ClickPointAction `
+                        -DoubleClickPointAction $DoubleClickPointAction
+                    if ($sglDone) {
+                        $stepRecord.Action = 'MOUSE_CLICK_FALLBACK'
+                        if ($PostActionDelayMs -gt 0) {
+                            Start-Sleep -Milliseconds $PostActionDelayMs
+                        }
+                        if (-not [bool](& $VerifyFinalScreenOpened)) {
+                            $dblAfterSgl = Invoke-UiaElementMouseClick `
+                                -Element $leafEl `
+                                -BaselineRef $BaselineRef `
+                                -OwnerWindowHandle $leafHwnd `
+                                -DoubleClick $true `
+                                -FallbackPoint $matchedPoint `
+                                -ClickPointAction $ClickPointAction `
+                                -DoubleClickPointAction $DoubleClickPointAction
+                            if ($dblAfterSgl) {
+                                $stepRecord.Action = 'MOUSE_DOUBLE_CLICK_FALLBACK'
+                                if ($PostActionDelayMs -gt 0) {
+                                    Start-Sleep -Milliseconds $PostActionDelayMs
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if ($null -ne $CheckModal) {
+                    $modalAfterFallback = & $CheckModal
+                    if ($null -ne $modalAfterFallback -and [bool]$modalAfterFallback.Found) {
+                        $fbMsgText = [string]$modalAfterFallback.Text
+                        if ($null -ne $CloseModal) {
+                            & $CloseModal $modalAfterFallback $BaselineRef
+                        }
+                        return [PSCustomObject]@{
+                            Ok          = $false
+                            Status      = 'FAILED'
+                            Step        = '메뉴 이동'
+                            Notice      = $fbMsgText
+                            StepActions = @($stepActions)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return [PSCustomObject]@{
+        Ok          = $true
+        Status      = 'NAVIGATED'
+        Step        = '메뉴 이동'
+        Notice      = ''
+        StepActions = @($stepActions)
+    }
+}
+
+function Read-MhisModalDialogText {
+    param(
+        [uint32]$MhisPid = 0,
+        [uint32[]]$MhisPids = @()
+    )
+    $pidSet = [System.Collections.Generic.HashSet[uint32]]::new()
+    if ($MhisPid -ne 0) {
+        [void]$pidSet.Add($MhisPid)
+    }
+    if ($null -ne $MhisPids) {
+        foreach ($mp in $MhisPids) {
+            if ($mp -ne 0) { [void]$pidSet.Add([uint32]$mp) }
+        }
+    }
+    if ($pidSet.Count -eq 0) {
+        return [PSCustomObject]@{ Found = $false; Handle = [IntPtr]::Zero; Title = ''; Element = $null; Text = '' }
+    }
+
+    $wins = [MhisCollectorWin32]::GetVisibleTopWindows()
+    foreach ($w in $wins) {
+        if ($pidSet.Contains([uint32]$w.ProcessId) -and $w.ClassName -eq '#32770') {
+            try {
+                $dlgEl = [System.Windows.Automation.AutomationElement]::FromHandle($w.Handle)
+                $dlgScan = Get-UiaElementsFromRoots -Roots @($dlgEl)
                 $texts = [System.Collections.Generic.List[string]]::new()
                 if (-not [string]::IsNullOrWhiteSpace($w.Title)) {
                     [void]$texts.Add($w.Title)
                 }
-                for ($i = 0; $i -lt $children.Count; $i++) {
-                    $nm = $children[$i].Current.Name
+                foreach ($childEntry in $dlgScan.Entries) {
+                    $nm = Read-UiaElementNameSafe -Element $childEntry.Element
                     if (-not [string]::IsNullOrWhiteSpace($nm) -and $nm -notmatch '^(확인|취소|OK|Cancel|닫기)$') {
                         [void]$texts.Add($nm.Trim())
                     }
@@ -734,9 +2267,10 @@ function Close-MhisConfirmModal {
         [ref]$BaselineRef
     )
     if ($null -eq $ModalInfo -or -not $ModalInfo.Found -or $null -eq $ModalInfo.Element) { return }
-    $okBtn = Find-UiaElementByNames -Root $ModalInfo.Element -CandidateNames @('확인', 'OK', '예', '닫기') -ExactMatch $true
+    $okBtn = Find-UiaElementByNames -Root $ModalInfo.Element -CandidateNames @('확인', 'OK', '예', '닫기') -ExactMatch $true -PreferredKinds @('button', 'split_button', 'hyperlink')
     if ($null -ne $okBtn) {
-        Invoke-UiaElementClick -Element $okBtn -BaselineRef $BaselineRef
+        $modalHwnd = if ($null -ne $ModalInfo.PSObject.Properties['Handle'] -and $null -ne $ModalInfo.Handle) { $ModalInfo.Handle } else { [IntPtr]::Zero }
+        Invoke-UiaElementClick -Element $okBtn -BaselineRef $BaselineRef -OwnerWindowHandle $modalHwnd
     }
 }
 
@@ -756,16 +2290,28 @@ function Get-OpenExcelWorkbookNames {
 }
 
 function Read-ExcelPasswordModal {
-    param([uint32]$MhisPid)
+    param(
+        [uint32]$MhisPid = 0,
+        [uint32[]]$MhisPids = @()
+    )
     $excelPids = [System.Collections.Generic.HashSet[uint32]]::new()
     $excelProcs = @(Get-Process -Name 'EXCEL' -ErrorAction SilentlyContinue)
     foreach ($ep in $excelProcs) {
         [void]$excelPids.Add([uint32]$ep.Id)
     }
+    $mhisPidSet = [System.Collections.Generic.HashSet[uint32]]::new()
+    if ($MhisPid -ne 0) {
+        [void]$mhisPidSet.Add($MhisPid)
+    }
+    if ($null -ne $MhisPids) {
+        foreach ($mp in $MhisPids) {
+            if ($mp -ne 0) { [void]$mhisPidSet.Add([uint32]$mp) }
+        }
+    }
 
     $wins = [MhisCollectorWin32]::GetVisibleTopWindows()
     foreach ($w in $wins) {
-        $isTargetOwner = ($excelPids.Contains($w.ProcessId) -or ($MhisPid -ne 0 -and $w.ProcessId -eq $MhisPid))
+        $isTargetOwner = ($excelPids.Contains([uint32]$w.ProcessId) -or $mhisPidSet.Contains([uint32]$w.ProcessId))
         if (-not $isTargetOwner) { continue }
         if ($w.ClassName -notin @('#32770', 'bosa_sdm_XL9', 'NUIDialog')) { continue }
 
@@ -1029,8 +2575,12 @@ function Invoke-WindowsSlotExport {
     $baseline = $Context.InputBaseline
     $rawFiles = [System.Collections.Generic.List[string]]::new()
 
-    $snap = Get-WindowsMhisSnapshot -Config $config
-    if (-not $snap.ProcessFound -or -not $snap.HasVisibleMainWindow) {
+    if ($null -ne $config -and $null -ne $config.PSObject.Properties['MhisProcessNames'] -and $null -ne $config.MhisProcessNames) {
+        $script:AllowedMhisProcessNames = @($config.MhisProcessNames)
+    }
+
+    $winGroup = Get-WindowsMhisTopWindows -Config $config -MinWidth 40 -MinHeight 40 -ExcludeAlertDialogs $false
+    if (-not $winGroup.ProcessFound -or $winGroup.MhisWindows.Count -eq 0) {
         return [PSCustomObject]@{
             Status          = 'FAILED'
             Step            = 'MHIS 창 확인'
@@ -1040,15 +2590,24 @@ function Invoke-WindowsSlotExport {
         }
     }
 
-    $mhisHwnd = $snap.MainWindowHandle
+    $mhisPids = @($winGroup.ProcessIds)
+    $mhisHwnd = $winGroup.MhisWindows[0].Handle
     $mhisPid = [uint32]0
     [void][MhisCollectorWin32]::GetWindowThreadProcessId($mhisHwnd, [ref]$mhisPid)
 
     $activated = $false
-    Invoke-SyntheticUiAction -BaselineRef ([ref]$baseline) -Action {
-        $script:tmpAct = [MhisCollectorWin32]::ActivateWindow($mhisHwnd)
+    foreach ($candWin in $winGroup.MhisWindows) {
+        $candHwnd = $candWin.Handle
+        Invoke-SyntheticUiAction -BaselineRef ([ref]$baseline) -Action {
+            $script:tmpAct = [MhisCollectorWin32]::ActivateWindow($candHwnd)
+        }
+        if ([bool]$script:tmpAct) {
+            $activated = $true
+            $mhisHwnd = $candHwnd
+            [void][MhisCollectorWin32]::GetWindowThreadProcessId($mhisHwnd, [ref]$mhisPid)
+            break
+        }
     }
-    $activated = [bool]$script:tmpAct
     if (-not $activated) {
         return [PSCustomObject]@{
             Status          = 'FAILED'
@@ -1059,49 +2618,40 @@ function Invoke-WindowsSlotExport {
         }
     }
 
-    $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle($mhisHwnd)
+    $slotTitleHints = if ($null -ne $slotSpec.PSObject.Properties['WindowTitleHints'] -and $null -ne $slotSpec.WindowTitleHints) {
+        @($slotSpec.WindowTitleHints | ForEach-Object { [string]$_ })
+    } else {
+        @()
+    }
 
-    foreach ($menuNodeName in $slotSpec.MenuPath) {
-        $curState = Read-WindowsCurrentInputState -Baseline $baseline
-        $menuInterference = Test-WindowsMidStepInterference -Baseline $baseline -Current $curState
-        if ($menuInterference.Interrupted) {
-            return [PSCustomObject]@{
-                Status          = 'USER_INTERRUPTED'
-                Step            = '메뉴 이동'
-                Notice          = $menuInterference.Message
-                UpdatedBaseline = $baseline
-                RawFilePaths    = @($rawFiles)
-            }
-        }
-        $menuEl = Find-UiaElementByNames -Root $rootEl -CandidateNames @($menuNodeName) -ExactMatch $true
-        if ($null -eq $menuEl) {
-            $menuEl = Find-UiaElementByNames -Root $rootEl -CandidateNames @($menuNodeName) -ExactMatch $false
-        }
-        if ($null -eq $menuEl) {
-            return [PSCustomObject]@{
-                Status          = 'FAILED'
-                Step            = '메뉴 이동'
-                Notice          = "MHIS 메뉴 항목('$menuNodeName')을 화면 트리에서 찾지 못했습니다."
-                UpdatedBaseline = $baseline
-                RawFilePaths    = @($rawFiles)
-            }
-        }
-        Invoke-UiaElementClick -Element $menuEl -BaselineRef ([ref]$baseline)
-        Start-Sleep -Milliseconds 350
+    $menuNav = Invoke-MhisMenuPathNavigation `
+        -MenuPath @($slotSpec.MenuPath) `
+        -GetRoots ({ Get-WindowsMhisSearchRoots -Config $config }.GetNewClosure()) `
+        -BaselineRef ([ref]$baseline) `
+        -ReadInputState ({ param($b) Read-WindowsCurrentInputState -Baseline $b }.GetNewClosure()) `
+        -CheckModal ({ Read-MhisModalDialogText -MhisPid $mhisPid -MhisPids $mhisPids }.GetNewClosure()) `
+        -CloseModal ({ param($mInfo, $bRef) Close-MhisConfirmModal -ModalInfo $mInfo -BaselineRef $bRef }.GetNewClosure()) `
+        -VerifyFinalScreenOpened ({
+            $checkRoots = @(Get-WindowsMhisSearchRoots -Config $config)
+            $checkTitles = @($checkRoots | ForEach-Object { [string]$_.Title })
+            $checkScan = Get-UiaElementsFromRoots -Roots $checkRoots
+            return (Test-MhisTargetScreenOpenedInScan -ScanResult $checkScan -WindowTitles $checkTitles -WindowTitleHints $slotTitleHints)
+        }.GetNewClosure()) `
+        -MaxAttemptsPerStep 3 `
+        -RetryDelayMs 350 `
+        -PostActionDelayMs 400
 
-        $modalAfterMenu = Read-MhisModalDialogText -MhisPid $mhisPid
-        if ($modalAfterMenu.Found) {
-            $msgText = $modalAfterMenu.Text
-            Close-MhisConfirmModal -ModalInfo $modalAfterMenu -BaselineRef ([ref]$baseline)
-            return [PSCustomObject]@{
-                Status          = 'FAILED'
-                Step            = '메뉴 이동'
-                Notice          = $msgText
-                UpdatedBaseline = $baseline
-                RawFilePaths    = @($rawFiles)
-            }
+    if (-not $menuNav.Ok) {
+        return [PSCustomObject]@{
+            Status          = $menuNav.Status
+            Step            = $menuNav.Step
+            Notice          = $menuNav.Notice
+            UpdatedBaseline = $baseline
+            RawFilePaths    = @($rawFiles)
         }
     }
+
+    $mhisRoots = @(Get-WindowsMhisSearchRoots -Config $config)
 
     if ($slotSpec.Slot -eq '4.등퇴록대장' -and $config.DeregExportMode -eq 'MERGE_BUSINESS_TABS' -and $config.DeregBusinessTabs.Count -gt 1) {
         $partXlsxList = [System.Collections.Generic.List[string]]::new()
@@ -1113,8 +2663,9 @@ function Invoke-WindowsSlotExport {
 
             $singleTabConfig = $config.PSObject.Copy()
             $singleTabConfig.DeregExportMode = 'SINGLE_EXPORT'
-            $tabEl = Find-UiaElementByNames -Root $rootEl -CandidateNames @($bTabName) -ExactMatch $true
-            if ($null -eq $tabEl) {
+            $mhisRoots = @(Get-WindowsMhisSearchRoots -Config $config)
+            $tabEntry = Find-UiaElementEntryByNames -Root $mhisRoots -CandidateNames @($bTabName) -ExactMatch $true -PreferredKinds @('tab_item', 'button', 'radio_button', 'list_item')
+            if ($null -eq $tabEntry) {
                 return [PSCustomObject]@{
                     Status          = 'FAILED'
                     Step            = '사업 탭 선택'
@@ -1123,7 +2674,7 @@ function Invoke-WindowsSlotExport {
                     RawFilePaths    = @($rawFiles)
                 }
             }
-            Invoke-UiaElementClick -Element $tabEl -BaselineRef ([ref]$baseline)
+            Invoke-UiaElementClick -Element $tabEntry.Element -BaselineRef ([ref]$baseline) -OwnerWindowHandle $tabEntry.WindowHandle
             Start-Sleep -Milliseconds 300
 
             $subOutcome = Invoke-WindowsSlotExport ([PSCustomObject]@{
@@ -1186,39 +2737,81 @@ function Invoke-WindowsSlotExport {
     }
 
     if ($slotSpec.Slot -eq '5.ISP수립') {
+        $mhisRoots = @(Get-WindowsMhisSearchRoots -Config $config)
         if (-not [string]::IsNullOrWhiteSpace($config.IspBusinessTab)) {
-            $bTab = Find-UiaElementByNames -Root $rootEl -CandidateNames @($config.IspBusinessTab) -ExactMatch $true
-            if ($null -ne $bTab) {
-                Invoke-UiaElementClick -Element $bTab -BaselineRef ([ref]$baseline)
+            $bTabEntry = Find-UiaElementEntryByNames -Root $mhisRoots -CandidateNames @($config.IspBusinessTab) -ExactMatch $true -PreferredKinds @('tab_item', 'button', 'radio_button', 'list_item')
+            if ($null -ne $bTabEntry) {
+                Invoke-UiaElementClick -Element $bTabEntry.Element -BaselineRef ([ref]$baseline) -OwnerWindowHandle $bTabEntry.WindowHandle
+                $mhisRoots = @(Get-WindowsMhisSearchRoots -Config $config)
             }
         }
         if (-not [string]::IsNullOrWhiteSpace($config.IspSubTab)) {
-            $sTab = Find-UiaElementByNames -Root $rootEl -CandidateNames @($config.IspSubTab) -ExactMatch $true
-            if ($null -ne $sTab) {
-                Invoke-UiaElementClick -Element $sTab -BaselineRef ([ref]$baseline)
+            $sTabEntry = Find-UiaElementEntryByNames -Root $mhisRoots -CandidateNames @($config.IspSubTab) -ExactMatch $true -PreferredKinds @('tab_item', 'button', 'radio_button', 'list_item')
+            if ($null -ne $sTabEntry) {
+                Invoke-UiaElementClick -Element $sTabEntry.Element -BaselineRef ([ref]$baseline) -OwnerWindowHandle $sTabEntry.WindowHandle
+                $mhisRoots = @(Get-WindowsMhisSearchRoots -Config $config)
             }
         }
     }
 
-    $rootRect = $rootEl.Current.BoundingRectangle
-    $minDateTop = if (-not $rootRect.IsEmpty) { $rootRect.Top } else { -32768 }
-    $maxDateTop = if (-not $rootRect.IsEmpty) { $rootRect.Top + 360 } else { 360 }
-    $editCond = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Edit
-    )
-    $allEdits = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCond)
-    $dateEdits = [System.Collections.Generic.List[System.Windows.Automation.AutomationElement]]::new()
-    for ($i = 0; $i -lt $allEdits.Count; $i++) {
-        $ed = $allEdits[$i]
-        if (-not $ed.Current.IsEnabled) { continue }
-        $r = $ed.Current.BoundingRectangle
-        if (-not $r.IsEmpty -and $r.Top -ge $minDateTop -and $r.Top -lt $maxDateTop -and $r.Width -ge 65 -and $r.Width -le 180) {
-            [void]$dateEdits.Add($ed)
+    $orderedDateEntries = @()
+    $queryBtnEntry = $null
+    for ($screenWait = 1; $screenWait -le 6; $screenWait++) {
+        $curScreenInput = Read-WindowsCurrentInputState -Baseline $baseline
+        $screenInterference = Test-WindowsMidStepInterference -Baseline $baseline -Current $curScreenInput
+        if ($screenInterference.Interrupted) {
+            return [PSCustomObject]@{
+                Status          = 'USER_INTERRUPTED'
+                Step            = '기간 입력'
+                Notice          = $screenInterference.Message
+                UpdatedBaseline = $baseline
+                RawFilePaths    = @($rawFiles)
+            }
+        }
+
+        $mhisRoots = @(Get-WindowsMhisSearchRoots -Config $config)
+        $editScan = Get-UiaElementsFromRoots -Roots $mhisRoots
+        $primaryDateEntries = [System.Collections.Generic.List[object]]::new()
+        $wideDateEntries = [System.Collections.Generic.List[object]]::new()
+
+        foreach ($entry in $editScan.Entries) {
+            $ed = $entry.Element
+            if ($null -eq $ed) { continue }
+            if ((Get-UiaElementControlKind -Element $ed) -ne 'edit') { continue }
+            $isEnabled = $false
+            $r = $null
+            try {
+                $isEnabled = [bool]$ed.Current.IsEnabled
+                $r = $ed.Current.BoundingRectangle
+            } catch {
+                $isEnabled = $false
+            }
+            if (-not $isEnabled -or $null -eq $r -or [bool]$r.IsEmpty) { continue }
+            $minDateTop = if ($null -ne $entry.WindowTop) { [double]$entry.WindowTop } else { -32768.0 }
+            $primaryMaxTop = if ($null -ne $entry.WindowTop) { [double]$entry.WindowTop + 360.0 } else { 360.0 }
+            $wideMaxTop = if ($null -ne $entry.WindowTop) { [double]$entry.WindowTop + 520.0 } else { 520.0 }
+
+            if ($r.Top -ge $minDateTop -and $r.Top -lt $primaryMaxTop -and $r.Width -ge 65 -and $r.Width -le 180) {
+                [void]$primaryDateEntries.Add($entry)
+            }
+            if ($r.Top -ge $minDateTop -and $r.Top -lt $wideMaxTop -and $r.Width -ge 55 -and $r.Width -le 260) {
+                [void]$wideDateEntries.Add($entry)
+            }
+        }
+
+        $chosenPool = if ($primaryDateEntries.Count -ge 2) { $primaryDateEntries } else { $wideDateEntries }
+        $orderedDateEntries = @($chosenPool | Sort-Object -Property @{ Expression = { $_.Element.Current.BoundingRectangle.Top } }, @{ Expression = { $_.Element.Current.BoundingRectangle.Left } })
+        $queryBtnEntry = Select-UiaElementEntryByNames -ScanResult $editScan -CandidateNames @('조회') -ExactMatch $true -PreferredKinds @('button', 'split_button', 'hyperlink')
+
+        if ($orderedDateEntries.Count -ge 2 -and $null -ne $queryBtnEntry) {
+            break
+        }
+        if ($screenWait -lt 6) {
+            Start-Sleep -Milliseconds 400
         }
     }
-    $orderedDates = @($dateEdits | Sort-Object -Property @{ Expression = { $_.Current.BoundingRectangle.Top } }, @{ Expression = { $_.Current.BoundingRectangle.Left } })
-    if ($orderedDates.Count -lt 2) {
+
+    if ($orderedDateEntries.Count -lt 2) {
         return [PSCustomObject]@{
             Status          = 'FAILED'
             Step            = '기간 입력'
@@ -1231,18 +2824,20 @@ function Invoke-WindowsSlotExport {
     $compactStart = $startDate.Replace('-', '')
     $compactEnd = $endDate.Replace('-', '')
 
-    Invoke-UiaElementClick -Element $orderedDates[0] -BaselineRef ([ref]$baseline)
+    Invoke-UiaElementClick -Element $orderedDateEntries[0].Element -BaselineRef ([ref]$baseline) -OwnerWindowHandle $orderedDateEntries[0].WindowHandle -PreferScreenClick $true
     Invoke-SyntheticUiAction -BaselineRef ([ref]$baseline) -Action {
         [MhisCollectorWin32]::SendSelectAllAndTypeDigits($compactStart)
     }
 
-    Invoke-UiaElementClick -Element $orderedDates[1] -BaselineRef ([ref]$baseline)
+    Invoke-UiaElementClick -Element $orderedDateEntries[1].Element -BaselineRef ([ref]$baseline) -OwnerWindowHandle $orderedDateEntries[1].WindowHandle -PreferScreenClick $true
     Invoke-SyntheticUiAction -BaselineRef ([ref]$baseline) -Action {
         [MhisCollectorWin32]::SendSelectAllAndTypeDigits($compactEnd)
     }
 
-    $queryBtn = Find-UiaElementByNames -Root $rootEl -CandidateNames @('조회') -ExactMatch $true
-    if ($null -eq $queryBtn) {
+    if ($null -eq $queryBtnEntry) {
+        $queryBtnEntry = Find-UiaElementEntryByNames -Root $mhisRoots -CandidateNames @('조회') -ExactMatch $true -PreferredKinds @('button', 'split_button', 'hyperlink')
+    }
+    if ($null -eq $queryBtnEntry) {
         return [PSCustomObject]@{
             Status          = 'FAILED'
             Step            = '조회'
@@ -1251,10 +2846,10 @@ function Invoke-WindowsSlotExport {
             RawFilePaths    = @($rawFiles)
         }
     }
-    Invoke-UiaElementClick -Element $queryBtn -BaselineRef ([ref]$baseline)
+    Invoke-UiaElementClick -Element $queryBtnEntry.Element -BaselineRef ([ref]$baseline) -OwnerWindowHandle $queryBtnEntry.WindowHandle
     Start-Sleep -Milliseconds 1200
 
-    $queryModal = Read-MhisModalDialogText -MhisPid $mhisPid
+    $queryModal = Read-MhisModalDialogText -MhisPid $mhisPid -MhisPids $mhisPids
     if ($queryModal.Found) {
         $qText = $queryModal.Text
         Close-MhisConfirmModal -ModalInfo $queryModal -BaselineRef ([ref]$baseline)
@@ -1276,23 +2871,24 @@ function Invoke-WindowsSlotExport {
         }
     }
 
-    $emptyCue = Find-UiaElementByNames -Root $rootEl -CandidateNames @('조회된 정보가 없습니다', '조회된 데이터가 없습니다', '조회된 결과값이 없습니다') -ExactMatch $false
+    $mhisRoots = @(Get-WindowsMhisSearchRoots -Config $config)
+    $emptyCue = Find-UiaElementByNames -Root $mhisRoots -CandidateNames @('조회된 정보가 없습니다', '조회된 데이터가 없습니다', '조회된 결과값이 없습니다') -ExactMatch $false
     if ($null -ne $emptyCue) {
         return [PSCustomObject]@{
             Status          = 'NO_DATA'
             Step            = '조회'
-            Notice          = $emptyCue.Current.Name
+            Notice          = (Read-UiaElementNameSafe -Element $emptyCue)
             UpdatedBaseline = $baseline
             RawFilePaths    = @($rawFiles)
         }
     }
 
     $prevWorkbooks = Get-OpenExcelWorkbookNames
-    $excelBtn = Find-UiaElementByNames -Root $rootEl -CandidateNames @('엑셀', 'Excel', '엑셀 다운로드') -ExactMatch $true
-    if ($null -eq $excelBtn) {
-        $excelBtn = Find-UiaElementByNames -Root $rootEl -CandidateNames @('엑셀', 'Excel') -ExactMatch $false
+    $excelBtnEntry = Find-UiaElementEntryByNames -Root $mhisRoots -CandidateNames @('엑셀', 'Excel', '엑셀 다운로드') -ExactMatch $true -PreferredKinds @('button', 'split_button', 'hyperlink')
+    if ($null -eq $excelBtnEntry) {
+        $excelBtnEntry = Find-UiaElementEntryByNames -Root $mhisRoots -CandidateNames @('엑셀', 'Excel') -ExactMatch $false -PreferredKinds @('button', 'split_button', 'hyperlink')
     }
-    if ($null -eq $excelBtn) {
+    if ($null -eq $excelBtnEntry) {
         return [PSCustomObject]@{
             Status          = 'FAILED'
             Step            = '엑셀 단추'
@@ -1301,10 +2897,43 @@ function Invoke-WindowsSlotExport {
             RawFilePaths    = @($rawFiles)
         }
     }
-    Invoke-UiaElementClick -Element $excelBtn -BaselineRef ([ref]$baseline)
+    $excelBtnPoint = Get-UiaElementScreenPoint -Element $excelBtnEntry.Element
+    $excelClickMode = Invoke-UiaElementClickInternal `
+        -Element $excelBtnEntry.Element `
+        -BaselineRef ([ref]$baseline) `
+        -OwnerWindowHandle $excelBtnEntry.WindowHandle
     Start-Sleep -Milliseconds 800
 
-    $excelPreModal = Read-MhisModalDialogText -MhisPid $mhisPid
+    $excelPreModal = Read-MhisModalDialogText -MhisPid $mhisPid -MhisPids $mhisPids
+    if ((-not $excelPreModal.Found) -and ($excelClickMode -eq 'INVOKED')) {
+        $checkRootsAfterExcel = @(Get-WindowsMhisSearchRoots -Config $config)
+        $checkReasonCombo = Find-UiaElementEntryByNames -Root $checkRootsAfterExcel -CandidateNames @('다운로드 사유', '사유') -ExactMatch $false -PreferredKinds @('combo_box', 'button', 'list_item')
+        $checkReasonItem = Find-UiaElementEntryByNames -Root $checkRootsAfterExcel -CandidateNames @($config.DownloadReasonDropdown, $config.DownloadReason) -ExactMatch $false -PreferredKinds @('list_item', 'menu_item', 'radio_button', 'button')
+        $checkPwModal = Read-ExcelPasswordModal -MhisPid $mhisPid -MhisPids $mhisPids
+        $checkWorkbooks = Get-OpenExcelWorkbookNames
+        $workbookOpened = ($checkWorkbooks.Count -gt $prevWorkbooks.Count)
+        if (-not $workbookOpened) {
+            foreach ($wbCandidate in $checkWorkbooks) {
+                if (-not $prevWorkbooks.Contains($wbCandidate)) {
+                    $workbookOpened = $true
+                    break
+                }
+            }
+        }
+        if ($null -eq $checkReasonCombo -and $null -eq $checkReasonItem -and (-not $checkPwModal.Found) -and (-not $workbookOpened)) {
+            $excelMouseClicked = Invoke-UiaElementMouseClick `
+                -Element $excelBtnEntry.Element `
+                -BaselineRef ([ref]$baseline) `
+                -OwnerWindowHandle $excelBtnEntry.WindowHandle `
+                -DoubleClick $false `
+                -FallbackPoint $excelBtnPoint
+            if ($excelMouseClicked) {
+                Start-Sleep -Milliseconds 800
+                $excelPreModal = Read-MhisModalDialogText -MhisPid $mhisPid -MhisPids $mhisPids
+            }
+        }
+    }
+
     if ($excelPreModal.Found) {
         $eText = $excelPreModal.Text
         if ($eText -match '조회 후 엑셀 출력|결과값이 없습니다|데이터가 없습니다') {
@@ -1323,27 +2952,31 @@ function Invoke-WindowsSlotExport {
         }
     }
 
-    $reasonCombo = Find-UiaElementByNames -Root $rootEl -CandidateNames @('다운로드 사유', '사유') -ExactMatch $false
-    $reasonItem = Find-UiaElementByNames -Root $rootEl -CandidateNames @($config.DownloadReasonDropdown, $config.DownloadReason) -ExactMatch $false
-    if ($null -ne $reasonCombo -and $null -eq $reasonItem) {
-        Invoke-UiaElementClick -Element $reasonCombo -BaselineRef ([ref]$baseline)
+    $mhisRoots = @(Get-WindowsMhisSearchRoots -Config $config)
+    $reasonComboEntry = Find-UiaElementEntryByNames -Root $mhisRoots -CandidateNames @('다운로드 사유', '사유') -ExactMatch $false -PreferredKinds @('combo_box', 'button', 'list_item')
+    $reasonItemEntry = Find-UiaElementEntryByNames -Root $mhisRoots -CandidateNames @($config.DownloadReasonDropdown, $config.DownloadReason) -ExactMatch $false -PreferredKinds @('list_item', 'menu_item', 'radio_button', 'button')
+    if ($null -ne $reasonComboEntry -and $null -eq $reasonItemEntry) {
+        Invoke-UiaElementClick -Element $reasonComboEntry.Element -BaselineRef ([ref]$baseline) -OwnerWindowHandle $reasonComboEntry.WindowHandle
         Start-Sleep -Milliseconds 300
-        $reasonItem = Find-UiaElementByNames -Root $rootEl -CandidateNames @($config.DownloadReasonDropdown, $config.DownloadReason) -ExactMatch $false
+        $mhisRoots = @(Get-WindowsMhisSearchRoots -Config $config)
+        $reasonItemEntry = Find-UiaElementEntryByNames -Root $mhisRoots -CandidateNames @($config.DownloadReasonDropdown, $config.DownloadReason) -ExactMatch $false -PreferredKinds @('list_item', 'menu_item', 'radio_button', 'button')
     }
-    if ($null -ne $reasonItem) {
-        Invoke-UiaElementClick -Element $reasonItem -BaselineRef ([ref]$baseline)
+    if ($null -ne $reasonItemEntry) {
+        Invoke-UiaElementClick -Element $reasonItemEntry.Element -BaselineRef ([ref]$baseline) -OwnerWindowHandle $reasonItemEntry.WindowHandle
         if ($config.DownloadReasonDropdown -eq '기타 다운로드' -and -not [string]::IsNullOrWhiteSpace($config.DownloadReasonDetail)) {
-            $detailBox = Find-UiaElementByNames -Root $rootEl -CandidateNames @('상세', '기타') -ExactMatch $false
-            if ($null -ne $detailBox) {
-                Invoke-UiaElementClick -Element $detailBox -BaselineRef ([ref]$baseline)
+            $mhisRoots = @(Get-WindowsMhisSearchRoots -Config $config)
+            $detailBoxEntry = Find-UiaElementEntryByNames -Root $mhisRoots -CandidateNames @('상세', '기타') -ExactMatch $false -PreferredKinds @('edit')
+            if ($null -ne $detailBoxEntry) {
+                Invoke-UiaElementClick -Element $detailBoxEntry.Element -BaselineRef ([ref]$baseline) -OwnerWindowHandle $detailBoxEntry.WindowHandle -PreferScreenClick $true
                 Invoke-SyntheticUiAction -BaselineRef ([ref]$baseline) -Action {
                     [MhisCollectorWin32]::SendSelectAllAndTypeDigits($config.DownloadReasonDetail)
                 }
             }
         }
-        $reasonConfirm = Find-UiaElementByNames -Root $rootEl -CandidateNames @('확인', '저장', '출력') -ExactMatch $true
-        if ($null -ne $reasonConfirm) {
-            Invoke-UiaElementClick -Element $reasonConfirm -BaselineRef ([ref]$baseline)
+        $mhisRoots = @(Get-WindowsMhisSearchRoots -Config $config)
+        $reasonConfirmEntry = Find-UiaElementEntryByNames -Root $mhisRoots -CandidateNames @('확인', '저장', '출력') -ExactMatch $true -PreferredKinds @('button', 'split_button')
+        if ($null -ne $reasonConfirmEntry) {
+            Invoke-UiaElementClick -Element $reasonConfirmEntry.Element -BaselineRef ([ref]$baseline) -OwnerWindowHandle $reasonConfirmEntry.WindowHandle
         }
     }
 
@@ -1372,7 +3005,7 @@ function Invoke-WindowsSlotExport {
             }
         }
 
-        $excelPwModal = Read-ExcelPasswordModal -MhisPid $mhisPid
+        $excelPwModal = Read-ExcelPasswordModal -MhisPid $mhisPid -MhisPids $mhisPids
         if ($excelPwModal.Found) {
             if ($excelPwModal.Kind -eq 'WRONG_PASSWORD') {
                 Close-MhisConfirmModal -ModalInfo ([PSCustomObject]@{ Found = ($null -ne $excelPwModal.Element); Element = $excelPwModal.Element }) -BaselineRef ([ref]$baseline)
@@ -1417,21 +3050,21 @@ function Invoke-WindowsSlotExport {
             continue
         }
 
-        $midModal = Read-MhisModalDialogText -MhisPid $mhisPid
+        $midModal = Read-MhisModalDialogText -MhisPid $mhisPid -MhisPids $mhisPids
         if ($midModal.Found) {
             if ($midModal.Title -match '다른 이름으로 저장|Save As') {
                 $rawSavedPath = [System.IO.Path]::Combine($jobWorkDir, "raw_$($slotSpec.Order).xls")
                 [void]$rawFiles.Add($rawSavedPath)
                 $fileEdit = Find-UiaElementByNames -Root $midModal.Element -CandidateNames @('파일 이름', 'File name') -ExactMatch $false
                 if ($null -ne $fileEdit) {
-                    Invoke-UiaElementClick -Element $fileEdit -BaselineRef ([ref]$baseline)
+                    Invoke-UiaElementClick -Element $fileEdit -BaselineRef ([ref]$baseline) -OwnerWindowHandle $midModal.Handle -PreferScreenClick $true
                 }
                 Invoke-SyntheticUiAction -BaselineRef ([ref]$baseline) -Action {
                     [MhisCollectorWin32]::SendSelectAllAndTypeDigits($rawSavedPath)
                 }
                 $saveBtn = Find-UiaElementByNames -Root $midModal.Element -CandidateNames @('저장', 'Save') -ExactMatch $false
                 if ($null -ne $saveBtn) {
-                    Invoke-UiaElementClick -Element $saveBtn -BaselineRef ([ref]$baseline)
+                    Invoke-UiaElementClick -Element $saveBtn -BaselineRef ([ref]$baseline) -OwnerWindowHandle $midModal.Handle
                 }
                 Start-Sleep -Milliseconds 1000
                 if ([System.IO.File]::Exists($rawSavedPath)) {
@@ -1551,5 +3184,18 @@ Export-ModuleMember -Function @(
     'New-MhisWindowsPlatformAdapter',
     'Show-MhisWorkingBanner',
     'Update-MhisWorkingBanner',
-    'Hide-MhisWorkingBanner'
+    'Hide-MhisWorkingBanner',
+    'ConvertTo-NormalizedUiaName',
+    'Get-UiaElementsFromRoots',
+    'Find-UiaElementEntryByNames',
+    'Find-UiaElementByNames',
+    'Test-IsSafeMhisMenuDiagnosticLabel',
+    'Format-MhisMenuSearchDiagnostics',
+    'Get-UiaElementScreenPoint',
+    'Invoke-UiaElementMouseClick',
+    'Invoke-UiaElementClickInternal',
+    'Invoke-UiaElementClick',
+    'Invoke-UiaMenuElementAction',
+    'Test-MhisTargetScreenOpenedInScan',
+    'Invoke-MhisMenuPathNavigation'
 )
