@@ -14,7 +14,7 @@ import {
 } from '../../constants';
 
 const CUSTOM_DIAGNOSIS = '__custom__';
-import { getTeams, getRegions, getReferralPaths, getSubTeamsFor } from '../../services/orgConfig';
+import { getOrgConfig, getTeams, getRegions, getReferralPaths, getSubTeamsFor } from '../../services/orgConfig';
 import {
     X, Check, Save, Share2, Printer, AlertCircle, FileText, Download, Trash2,
     MessageSquare, Clock, User as UserIcon, Phone, MapPin, Building2, Calendar,
@@ -32,6 +32,7 @@ import { filterStaffByTeam, formatStaffOptionLabel, matchConfiguredTeam, resolve
 import { isAllowedPreviewUrl, safeDecodeURIComponent } from '../../utils/previewUrlGuard';
 import { findSuspectedDuplicateMatches, getReferralKey, isPlaceholderRefNo, normalizeAge } from '../../utils/clientIdentity';
 import { normalizeReferralPath, toKstDateString } from '../../shared/referralDomain';
+import { shouldShowReferralSuicideFields } from '../../utils/suicideStats';
 import MhisFillButton from '../mhis/MhisFillButton';
 
 declare var _: any;
@@ -122,8 +123,15 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         latestFormDataRef.current = formData;
     }, [formData]);
 
+    const currentInitId =
+        referralData?.refNo ||
+        (referralData as any)?.sourceSaUid ||
+        (referralData as any)?.externalIdx ||
+        (referralData as any)?.id ||
+        (referralData ? 'external_prefill' : 'new_blank');
+
     useEffect(() => {
-        const initId = referralData?.refNo || (referralData as any)?.sourceSaUid || (referralData as any)?.externalIdx || (referralData as any)?.id || (referralData ? 'external_prefill' : 'new_blank');
+        const initId = currentInitId;
         if (lastInitializedRef.current === initId) {
             if (
                 referralData &&
@@ -453,9 +461,37 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         assignedBusinesses: u.assignedBusinesses,
     }));
     const configuredTeams = getTeams();
+    const orgConfig = getOrgConfig();
     const matchedFormTeam = matchConfiguredTeam(formData.team, configuredTeams);
     const effectiveTeam = matchedFormTeam || configuredTeams[0] || formData.team || '';
     const filteredStaffList = filterStaffByTeam(staffList, effectiveTeam, configuredTeams);
+    const suicideVisibilityGrouping = useMemo(
+        () => ({
+            teams: orgConfig.teams,
+            subTeamParent: orgConfig.subTeamParent,
+            subTeamReports: orgConfig.subTeamReports,
+        }),
+        [orgConfig],
+    );
+    const isFormSynced = lastInitializedRef.current === currentInitId;
+    const defaultTeamForVisibility = matchConfiguredTeam(currentUser?.team, configuredTeams) || configuredTeams[0] || '';
+    const suicideVisibilityCandidate = isFormSynced
+        ? {
+              ...formData,
+              team: formData.team || effectiveTeam,
+          }
+        : referralData
+            ? {
+                  ...referralData,
+                  team: matchConfiguredTeam(referralData.team, configuredTeams) || referralData.team || defaultTeamForVisibility,
+              }
+            : {
+                  team: defaultTeamForVisibility,
+              };
+    const showSuicideFields = shouldShowReferralSuicideFields(
+        suicideVisibilityCandidate,
+        suicideVisibilityGrouping,
+    );
 
     // Official Document Attachment Handlers
     const officialDocInputRef = useRef<HTMLInputElement>(null);
@@ -896,11 +932,13 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                         {isEditing && referralData?.refNo && onOpenMhisTransfer && (
                             <button
                                 type="button"
-                                onClick={() => onOpenMhisTransfer(referralData)}
-                                className="flex items-center gap-1.5 px-3 py-1.5 h-10 bg-white border border-[#0F766E]/40 text-[#0F766E] hover:bg-[#0F766E]/10 rounded-xl font-black text-xs shadow-sm transition-all shrink-0"
+                                disabled
+                                title="MHIS 옮기기 기능은 현재 준비 중입니다."
+                                className="flex items-center gap-1.5 px-3 py-1.5 h-10 bg-slate-100 border border-slate-200 text-slate-400 rounded-xl font-black text-xs cursor-not-allowed shrink-0 whitespace-nowrap"
                             >
-                                <Share2 size={14} />
+                                <Share2 size={14} className="shrink-0" />
                                 <span>MHIS 옮기기</span>
+                                <span className="text-[10px] font-bold text-slate-400">(준비 중)</span>
                             </button>
                         )}
                         {isEditing && currentUser?.role === 'admin' && (
@@ -1245,82 +1283,84 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                     </div>
                 </div>
 
-                <div
-                    data-testid="referral-suicide-fields-section"
-                    className={`p-3.5 rounded-2xl border transition-colors ${
-                        formData.suicideCategory && formData.suicideCategory !== '해당없음'
-                            ? 'bg-rose-50/50 border-rose-200'
-                            : 'bg-slate-50/60 border-slate-200/80'
-                    }`}
-                >
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                        <div className="flex items-center gap-2">
-                            <div className="w-1 h-3.5 bg-rose-500 rounded-full"></div>
-                            <h3 className="text-xs font-black text-slate-900">자살 전용 항목 (선택)</h3>
-                            {formData.suicideCategory && formData.suicideCategory !== '해당없음' && (
-                                <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-black">
-                                    자살 통계 집계 대상
-                                </span>
-                            )}
+                {showSuicideFields && (
+                    <div
+                        data-testid="referral-suicide-fields-section"
+                        className={`p-3.5 rounded-2xl border transition-colors ${
+                            formData.suicideCategory && formData.suicideCategory !== '해당없음'
+                                ? 'bg-rose-50/50 border-rose-200'
+                                : 'bg-slate-50/60 border-slate-200/80'
+                        }`}
+                    >
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                            <div className="flex items-center gap-2">
+                                <div className="w-1 h-3.5 bg-rose-500 rounded-full"></div>
+                                <h3 className="text-xs font-black text-slate-900">자살 전용 항목 (선택)</h3>
+                                {formData.suicideCategory && formData.suicideCategory !== '해당없음' && (
+                                    <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-black">
+                                        자살 통계 집계 대상
+                                    </span>
+                                )}
+                            </div>
+                            <span className="text-[10px] font-bold text-slate-400">
+                                자살 구분을 지정하면 자살 통계(퇴원 연계·고위험군 서비스 등록율·65세 이상 의뢰)에 반영됩니다.
+                            </span>
                         </div>
-                        <span className="text-[10px] font-bold text-slate-400">
-                            자살 구분을 지정하면 자살 통계(퇴원 연계·고위험군 서비스 등록율·65세 이상 의뢰)에 반영됩니다.
-                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                                <label htmlFor="referral-suicide-category" className={labelClass}>자살 구분</label>
+                                <select
+                                    id="referral-suicide-category"
+                                    data-testid="referral-suicide-category"
+                                    name="suicideCategory"
+                                    value={formData.suicideCategory || '해당없음'}
+                                    onChange={handleInputChange}
+                                    className={inputClass}
+                                >
+                                    {SUICIDE_CATEGORY_OPTIONS.map((opt) => (
+                                        <option key={opt} value={opt}>
+                                            {opt === '해당없음' ? '해당없음 (기본)' : opt}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div>
+                                <label htmlFor="referral-suicide-risk-level" className={labelClass}>위험도 (자살)</label>
+                                <select
+                                    id="referral-suicide-risk-level"
+                                    data-testid="referral-suicide-risk-level"
+                                    name="suicideRiskLevel"
+                                    value={formData.suicideRiskLevel || '미평가'}
+                                    onChange={handleInputChange}
+                                    className={inputClass}
+                                >
+                                    {SUICIDE_RISK_LEVEL_OPTIONS.map((opt) => (
+                                        <option key={opt} value={opt}>
+                                            {opt === '미평가' ? '미평가 (기본)' : opt}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div>
+                                <label htmlFor="referral-suicide-linkage-path" className={labelClass}>연계 경로 (자살)</label>
+                                <select
+                                    id="referral-suicide-linkage-path"
+                                    data-testid="referral-suicide-linkage-path"
+                                    name="suicideLinkagePath"
+                                    value={formData.suicideLinkagePath || '미지정'}
+                                    onChange={handleInputChange}
+                                    className={inputClass}
+                                >
+                                    {SUICIDE_LINKAGE_PATH_OPTIONS.map((opt) => (
+                                        <option key={opt} value={opt}>
+                                            {opt === '미지정' ? '미지정 (기본)' : opt}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        </div>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div>
-                            <label htmlFor="referral-suicide-category" className={labelClass}>자살 구분</label>
-                            <select
-                                id="referral-suicide-category"
-                                data-testid="referral-suicide-category"
-                                name="suicideCategory"
-                                value={formData.suicideCategory || '해당없음'}
-                                onChange={handleInputChange}
-                                className={inputClass}
-                            >
-                                {SUICIDE_CATEGORY_OPTIONS.map((opt) => (
-                                    <option key={opt} value={opt}>
-                                        {opt === '해당없음' ? '해당없음 (기본)' : opt}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                        <div>
-                            <label htmlFor="referral-suicide-risk-level" className={labelClass}>위험도 (자살)</label>
-                            <select
-                                id="referral-suicide-risk-level"
-                                data-testid="referral-suicide-risk-level"
-                                name="suicideRiskLevel"
-                                value={formData.suicideRiskLevel || '미평가'}
-                                onChange={handleInputChange}
-                                className={inputClass}
-                            >
-                                {SUICIDE_RISK_LEVEL_OPTIONS.map((opt) => (
-                                    <option key={opt} value={opt}>
-                                        {opt === '미평가' ? '미평가 (기본)' : opt}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                        <div>
-                            <label htmlFor="referral-suicide-linkage-path" className={labelClass}>연계 경로 (자살)</label>
-                            <select
-                                id="referral-suicide-linkage-path"
-                                data-testid="referral-suicide-linkage-path"
-                                name="suicideLinkagePath"
-                                value={formData.suicideLinkagePath || '미지정'}
-                                onChange={handleInputChange}
-                                className={inputClass}
-                            >
-                                {SUICIDE_LINKAGE_PATH_OPTIONS.map((opt) => (
-                                    <option key={opt} value={opt}>
-                                        {opt === '미지정' ? '미지정 (기본)' : opt}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                    </div>
-                </div>
+                )}
 
                 <div className="space-y-3 pt-4 border-t border-slate-100">
                     <div className="flex items-center justify-between">

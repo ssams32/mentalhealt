@@ -6,6 +6,8 @@ import {
     isSuicideStatsTeamMember,
     type SuicideAccessCandidate,
 } from '../shared/suicideAccess';
+import { isSuicideMailCandidateItem } from '../shared/referralDomain';
+import { isSuicideDomainSubTeam, isSuicideDomainTeam, type ReportGrouping } from './caseMeetingReport';
 
 export const DEFAULT_OVERLOAD_MULTIPLIER = 1.5;
 
@@ -432,6 +434,58 @@ export function isSuicideTargetReferral(
 ): boolean {
     if (!referral) return false;
     return isSuicidePreventionTeam(referral.team) || isSuicideDesignatedReferral(referral);
+}
+
+export interface SuicideFieldsVisibilityCandidate {
+    team?: string | null;
+    subTeam?: string | null;
+    suicideCategory?: Referral['suicideCategory'] | string | null;
+    suicideRiskLevel?: Referral['suicideRiskLevel'] | string | null;
+    suicideLinkagePath?: Referral['suicideLinkagePath'] | string | null;
+    sourceSaUid?: string | null;
+    isSuicideCandidate?: boolean;
+    intakeTarget?: string;
+    mail?: { suicideCandidate?: boolean };
+}
+
+export function hasEnteredSuicideFieldValues(
+    referral:
+        | Pick<SuicideFieldsVisibilityCandidate, 'suicideCategory' | 'suicideRiskLevel' | 'suicideLinkagePath'>
+        | null
+        | undefined,
+): boolean {
+    if (!referral) return false;
+    const category = String(referral.suicideCategory ?? '').trim();
+    const riskLevel = String(referral.suicideRiskLevel ?? '').trim();
+    const linkagePath = String(referral.suicideLinkagePath ?? '').trim();
+    return (
+        (category !== '' && category !== '해당없음') ||
+        (riskLevel !== '' && riskLevel !== '미평가') ||
+        (linkagePath !== '' && linkagePath !== '미지정')
+    );
+}
+
+export function shouldShowReferralSuicideFields(
+    referral: SuicideFieldsVisibilityCandidate | null | undefined,
+    grouping?: ReportGrouping,
+): boolean {
+    if (!referral) return false;
+    if (
+        isSuicideTargetReferral({
+            team: (referral.team ?? undefined) as Referral['team'] | undefined,
+            suicideCategory: (referral.suicideCategory ?? undefined) as Referral['suicideCategory'] | undefined,
+        })
+    ) {
+        return true;
+    }
+    if (hasEnteredSuicideFieldValues(referral)) return true;
+    if (String(referral.sourceSaUid ?? '').trim() !== '') return true;
+    if (isSuicideMailCandidateItem(referral)) return true;
+    const team = String(referral.team ?? '').trim();
+    const subTeam = String(referral.subTeam ?? '').trim();
+    if (team && isSuicideDomainTeam(team, grouping)) return true;
+    if (subTeam && isSuicideDomainSubTeam(subTeam, grouping)) return true;
+    return false;
 }
 
 export function isReferralServiceRegistered(

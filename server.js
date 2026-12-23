@@ -1354,6 +1354,8 @@ const hasExistingOrgData = () => {
     return false;
 };
 
+let pendingSettingsSeed = null;
+
 const getOrgSettings = () => {
     const existing = getData('Settings', null);
     if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
@@ -1369,7 +1371,16 @@ const getOrgSettings = () => {
     // 깊은 복사로 기본값 공유 참조 방지. 값은 constants.ts와 100% 동일해야 함.
     const copy = JSON.parse(JSON.stringify(DEFAULT_ORG_SETTINGS));
     copy.setupCompleted = hasExistingOrgData();
-    saveData('Settings', copy);
+    const seedPromise = persistData('Settings', copy)
+        .catch(e => {
+            console.error('Async save failed for Settings:', e);
+        })
+        .finally(() => {
+            if (pendingSettingsSeed === seedPromise) {
+                pendingSettingsSeed = null;
+            }
+        });
+    pendingSettingsSeed = seedPromise;
     console.log(`🏢 [SETTINGS] 기본 기관 설정 시드 완료 (setupCompleted=${copy.setupCompleted})`);
     return withReportGroups(copy);
 };
@@ -1388,9 +1399,13 @@ const getTeamCodeForRefNo = (teamName) => {
     return (typeof TEAM_CODES !== 'undefined' && TEAM_CODES[teamName]) || 'ET';
 };
 
-app.get('/api/settings', optionalAuth, (req, res) => {
+app.get('/api/settings', optionalAuth, async (req, res) => {
     try {
         const s = getOrgSettings();
+        const seedPromise = pendingSettingsSeed;
+        if (seedPromise) {
+            await seedPromise;
+        }
         if (!req.auth || !req.auth.id) {
             return res.json({
                 setupCompleted: !!s.setupCompleted,

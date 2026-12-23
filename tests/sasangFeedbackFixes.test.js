@@ -209,6 +209,7 @@ describe('A. Neutral default org settings and SetupWizard empty regions', () => 
 
         try {
             await waitForSettings(freshPort);
+            assert.equal(fs.existsSync(path.join(freshDataDir, 'Settings.json')), true);
             const res = await fetch(`http://127.0.0.1:${freshPort}/api/settings`);
             assert.equal(res.status, 200);
             const publicSettings = await res.json();

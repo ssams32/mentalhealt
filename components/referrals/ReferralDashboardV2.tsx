@@ -928,11 +928,10 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                                             {onOpenMhisTransfer && (
                                                 <button
                                                     type="button"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        onOpenMhisTransfer(referral);
-                                                    }}
-                                                    className="text-[10px] font-black text-[#0F766E] bg-[#0F766E]/10 border border-[#0F766E]/30 hover:bg-[#0F766E]/20 px-2 py-1 rounded-md transition-colors"
+                                                    disabled
+                                                    title="MHIS 옮기기 기능은 현재 준비 중입니다."
+                                                    onClick={(e) => e.stopPropagation()}
+                                                    className="text-[10px] font-black text-slate-400 bg-slate-100 border border-slate-200 px-2 py-1 rounded-md cursor-not-allowed whitespace-nowrap"
                                                 >
                                                     {referral.mhisTransferStatus === 'CONFIRMED_SAVED'
                                                         ? 'MHIS 완료'
@@ -941,6 +940,7 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                                                           : referral.mhisTransferStatus === 'SAVE_UNCERTAIN_MANUAL_CHECK'
                                                             ? 'MHIS 확인필요'
                                                             : 'MHIS 옮기기'}
+                                                    {' (준비 중)'}
                                                 </button>
                                             )}
                                             <button

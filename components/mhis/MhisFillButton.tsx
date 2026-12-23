@@ -27,8 +27,15 @@ const MhisFillButton: React.FC<{ referralId: string }> = ({ referralId }) => {
 
     return (
         <>
-            <button type="button" onClick={() => setOpen(true)} className="flex items-center gap-1.5 px-3 py-1.5 h-9 text-indigo-700 hover:bg-indigo-50 rounded-lg font-black text-xs transition-all">
-                <Send size={14} /><span>MHIS에 채우기</span>
+            <button
+                type="button"
+                disabled
+                title="MHIS에 채우기 기능은 현재 준비 중입니다."
+                className="flex items-center gap-1.5 px-3 py-1.5 h-9 bg-slate-100 text-slate-400 border border-slate-200 rounded-lg font-black text-xs cursor-not-allowed shrink-0 whitespace-nowrap"
+            >
+                <Send size={14} className="shrink-0" />
+                <span>MHIS에 채우기</span>
+                <span className="text-[10px] font-bold text-slate-400">(준비 중)</span>
             </button>
             {open && (
                 <div className="fixed inset-0 z-[80] bg-slate-900/40 flex items-center justify-center p-4" role="dialog" aria-label="MHIS에 채우기">

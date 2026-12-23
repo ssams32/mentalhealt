@@ -587,19 +587,23 @@ const SuicideAttempterTable: React.FC<SuicideAttempterTableProps> = React.memo((
                                 {onOpenMhisTransfer && (
                                     <button
                                         type="button"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            onOpenMhisTransfer(item);
-                                        }}
-                                        className="w-full px-2 py-1.5 rounded-lg border border-[#0F766E]/35 bg-[#0F766E]/10 hover:bg-[#0F766E]/20 text-[#0F766E] text-[10px] font-black leading-tight text-center transition-colors"
+                                        disabled
+                                        title="MHIS 옮기기 기능은 현재 준비 중입니다."
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-100 text-slate-400 text-[10px] font-black leading-tight text-center cursor-not-allowed"
                                     >
-                                        {item.mhisTransferStatus === 'CONFIRMED_SAVED'
-                                            ? 'MHIS 완료'
-                                            : item.mhisTransferStatus === 'QUEUED'
-                                              ? 'MHIS 대기중'
-                                              : item.mhisTransferStatus === 'SAVE_UNCERTAIN_MANUAL_CHECK'
-                                                ? 'MHIS 확인필요'
-                                                : 'MHIS 옮기기'}
+                                        <span className="block">
+                                            {item.mhisTransferStatus === 'CONFIRMED_SAVED'
+                                                ? 'MHIS 완료'
+                                                : item.mhisTransferStatus === 'QUEUED'
+                                                  ? 'MHIS 대기중'
+                                                  : item.mhisTransferStatus === 'SAVE_UNCERTAIN_MANUAL_CHECK'
+                                                    ? 'MHIS 확인필요'
+                                                    : 'MHIS 옮기기'}
+                                        </span>
+                                        <span className="block text-[9px] font-bold text-slate-400">
+                                            (준비 중)
+                                        </span>
                                     </button>
                                 )}
                                 {item.mhisTransferStatus === 'QUEUED' &&
