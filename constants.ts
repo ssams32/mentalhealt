@@ -97,6 +97,14 @@ export const PAGES_CONFIG: Record<string, PageConfig> = {
         bg: 'bg-teal-50',
         activeBg: 'bg-teal-100',
         activeText: 'text-teal-700'
+    },
+    ocroOrganizer: {
+        title: '상담기록 정리기',
+        icon: 'fa-solid fa-file-lines',
+        color: 'text-indigo-600',
+        bg: 'bg-indigo-50',
+        activeBg: 'bg-indigo-100',
+        activeText: 'text-indigo-700'
     }
 };
 

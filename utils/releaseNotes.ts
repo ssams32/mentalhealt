@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.14';
+export const APP_VERSION = '3.4.15';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-29',
+        changes: [
+            '엠히스 보조도구에 상담기록 정리기가 생겼습니다. 관리자 계정에서만 보이며, 비정형 상담 메모를 브라우저 안에서만 정리합니다. 기록 내용은 서버로 전송되지 않습니다.',
+        ],
+    },
+    {
+        version: '3.4.14',
         date: '2026-12-28',
         changes: [
             'MHIS 수집 프로그램 상태 점검에서 MHIS 창을 확인하다 멈추던 오류를 고쳤습니다. 관리자 화면에서 수집 프로그램을 다시 내려받아 설치하면 적용됩니다.',

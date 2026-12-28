@@ -55,6 +55,7 @@ const PAGE_ICONS: Record<Page, React.ElementType> = {
     surveyManagement: ClipboardList,
     genogram: GitBranch,
     mseAssistant: PenLine,
+    ocroOrganizer: FileText,
 };
 
 const AdminIcon = PAGE_ICONS.accounts;
@@ -163,10 +164,13 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
                             )
                         })}
 
-                        {/* 엠히스 보조도구: MSE 보조도구 + 가계도 보조도구 */}
+                        {/* 엠히스 보조도구: MSE 보조도구 + 가계도 보조도구 (+ 관리자 전용 상담기록 정리기) */}
                         <div className="pt-4 mt-3 border-t border-slate-100">
                             <p className="px-4 pb-2 text-lg font-black text-slate-900">엠히스 보조도구</p>
-                            {(['mseAssistant', 'genogram'] as Page[]).map((page) => {
+                            {(['mseAssistant', 'genogram', 'ocroOrganizer'] as Page[]).filter((page) => {
+                                if (page === 'ocroOrganizer') return currentUser.role === 'admin';
+                                return true;
+                            }).map((page) => {
                                 const config = PAGES_CONFIG[page];
                                 const pageTitle = config?.title || '';
                                 const isActive = activePage === page;

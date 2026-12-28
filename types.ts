@@ -321,7 +321,7 @@ export interface SuicideAttempterReferral extends MhisLedgerRowExtension {
 }
 
 export type Page = 'home' | 'referrals' | 'suicideAttempters' | 'caseAnalysis' | 'data' | 'reports' | 'accounts' | 'budget'
-    | 'aiNotepad' | 'assets' | 'voiceCalls' | 'surveyManagement' | 'genogram' | 'mseAssistant';
+    | 'aiNotepad' | 'assets' | 'voiceCalls' | 'surveyManagement' | 'genogram' | 'mseAssistant' | 'ocroOrganizer';
 
 export interface SurveyImportItem {
     internalImportId: string;

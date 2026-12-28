@@ -23,6 +23,11 @@ export default defineConfig(({ mode }) => {
           target: 'http://localhost:8889',
           changeOrigin: true,
           secure: false,
+        },
+        '/ocro': {
+          target: 'http://localhost:8889',
+          changeOrigin: true,
+          secure: false,
         }
       }
     },

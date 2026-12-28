@@ -686,9 +686,10 @@ function App() {
         setToastMessage(message);
     }, []);
 
-    const [visitedTools, setVisitedTools] = useState<{ genogram: boolean; mseAssistant: boolean }>({
+    const [visitedTools, setVisitedTools] = useState<{ genogram: boolean; mseAssistant: boolean; ocroOrganizer: boolean }>({
         genogram: false,
         mseAssistant: false,
+        ocroOrganizer: false,
     });
 
     useEffect(() => {
@@ -696,8 +697,10 @@ function App() {
             setVisitedTools(prev => prev.genogram ? prev : { ...prev, genogram: true });
         } else if (activePage === 'mseAssistant') {
             setVisitedTools(prev => prev.mseAssistant ? prev : { ...prev, mseAssistant: true });
+        } else if (activePage === 'ocroOrganizer' && currentUser?.role === 'admin') {
+            setVisitedTools(prev => prev.ocroOrganizer ? prev : { ...prev, ocroOrganizer: true });
         }
-    }, [activePage]);
+    }, [activePage, currentUser?.role]);
 
     const clearClientSessionData = useCallback(() => {
         clearBrowserStoredClientData();
@@ -723,7 +726,7 @@ function App() {
         setIsOfflineFallback(false);
         setSurveyPendingCount(0);
         setVoicePendingCount(0);
-        setVisitedTools({ genogram: false, mseAssistant: false });
+        setVisitedTools({ genogram: false, mseAssistant: false, ocroOrganizer: false });
     }, []);
 
     const handleToastClose = useCallback(() => {
@@ -1733,6 +1736,7 @@ function App() {
                 />;
             case 'genogram':
             case 'mseAssistant':
+            case 'ocroOrganizer':
                 return null;
             default:
                 return <HomePage
@@ -1866,6 +1870,31 @@ function App() {
                                 className={activePage === 'mseAssistant' ? 'w-full h-full border-0 flex-1' : 'hidden'}
                                 sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
                             />
+                        )}
+                        {currentUser.role === 'admin' && visitedTools.ocroOrganizer && (
+                            <div
+                                hidden={activePage !== 'ocroOrganizer'}
+                                className={activePage === 'ocroOrganizer' ? 'w-full h-full flex flex-col flex-1 min-h-0' : 'hidden'}
+                            >
+                                <div className="flex-none px-4 py-1.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
+                                    <span className="font-bold text-slate-600">상담기록 정리기 (관리자 전용 · 브라우저 내 오프라인 처리)</span>
+                                    <a
+                                        href="/ocro/"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="font-bold text-indigo-600 hover:text-indigo-800 underline underline-offset-2"
+                                    >
+                                        새 탭에서 열기 ↗
+                                    </a>
+                                </div>
+                                <iframe
+                                    src="/ocro/"
+                                    title="상담기록 정리기"
+                                    className="w-full h-full border-0 flex-1"
+                                    allow="clipboard-read; clipboard-write"
+                                    sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
+                                />
+                            </div>
                         )}
                     </div>
                 </main>

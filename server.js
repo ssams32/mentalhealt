@@ -116,6 +116,7 @@ import {
 import { createSuicideShareRouter } from './server/suicide-share/suicideShareRouter.js';
 import { syncWatchtowerNotifyEnvFile } from './server/settings/watchtowerNotify.js';
 import { createWatchtowerUpdateRouter } from './server/system/watchtowerUpdate.js';
+import { createOcroMiddleware } from './server/ocro/ocroRouter.js';
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -204,13 +205,19 @@ app.use((req, res, next) => {
 const FRONTEND_DIST = process.env.FRONTEND_DIST ||
     (fs.existsSync(path.join(__dirname, 'dist')) ? path.join(__dirname, 'dist') : path.join(__dirname, 'upload', 'imhc', 'dist'));
 
-app.use(express.static(FRONTEND_DIST, {
+const frontendStaticMiddleware = express.static(FRONTEND_DIST, {
     setHeaders: (res, filePath) => {
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
         res.setHeader('Pragma', 'no-cache');
         res.setHeader('Expires', '0');
     }
-}));
+});
+app.use((req, res, next) => {
+    if (/^\/ocro(?:\/|\?|$)/.test(req.originalUrl || req.url || '')) {
+        return next();
+    }
+    return frontendStaticMiddleware(req, res, next);
+});
 
 // Global Request Logger
 app.use((req, res, next) => {
@@ -1157,6 +1164,7 @@ app.use('/api/case-meeting-reports', createCaseMeetingReports({ getData, persist
 const backupService = createBackupService({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, privateAudioDir });
 app.use('/api/backup', createBackupRouter({ backupService, requireAdmin }));
 app.use('/api/system/manual-update', createWatchtowerUpdateRouter({ requireAdmin }));
+app.use('/ocro', createOcroMiddleware({ requireAdmin }));
 
 // Stage 1: JSON 자산관리 API (기존 /api/pcassets와 별개 경로, 기존 라우트 미변경)
 const assetRouter = createAssetRouter({ requireAuth, requireAdmin, getData, persistData, photoStore: createPhotoStore(path.join(ATTACHMENTS_DIR, 'asset-photos')) });
