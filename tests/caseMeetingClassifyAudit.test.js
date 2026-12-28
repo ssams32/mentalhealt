@@ -457,7 +457,7 @@ describe('Case-meeting classification audit fixes (A~D)', () => {
         }
     });
 
-    it('B & C. enforces suicide-counselor priority over youth/young-adult programs, computes YTD cumulative counseling, supports custom detail teams (suicide high-risk bands + multi-area bands), and reconciles classification diagnostics 1:1', async () => {
+    it('B & C. aggregates team totals across sub-team/compound staff names, computes YTD cumulative counseling, omits area detail tables, and reconciles unassigned diagnostics 1:1', async () => {
         const utilGraph = transpileGraph(
             ['utils/caseMeetingReport.ts'],
             { 'types.mjs': 'export {};' },
@@ -466,9 +466,7 @@ describe('Case-meeting classification audit fixes (A~D)', () => {
         try {
             const {
                 UNASSIGNED_TEAM,
-                SUICIDE_DETAIL_BANDS,
-                CASE_AREAS,
-                mergeDepartmentAreaSummaries,
+                buildDepartmentSummaries,
             } = await utilGraph.importModule('utils/caseMeetingReport.mjs');
 
             const teams = ['마음건강증진팀', '만성회복팀', '생명존중위기팀', '외곽통합분소'];
@@ -573,8 +571,7 @@ describe('Case-meeting classification audit fixes (A~D)', () => {
                 },
             ];
 
-            const configuredResult = mergeDepartmentAreaSummaries(
-                teams,
+            const configuredResult = buildDepartmentSummaries(
                 {
                     month: '2026-11',
                     teams,
@@ -584,8 +581,6 @@ describe('Case-meeting classification audit fixes (A~D)', () => {
                     grouping,
                     registrations,
                     source,
-                    autoDetectMultiArea: false,
-                    detailTeams: ['생명존중위기팀', '외곽통합분소'],
                 },
                 {
                     month: '2026-11',
@@ -596,9 +591,6 @@ describe('Case-meeting classification audit fixes (A~D)', () => {
                     grouping,
                     counselorPerformance,
                     source,
-                    registrations,
-                    autoDetectMultiArea: false,
-                    detailTeams: ['생명존중위기팀', '외곽통합분소'],
                 },
             );
 
@@ -623,53 +615,8 @@ describe('Case-meeting classification audit fixes (A~D)', () => {
             assert.equal(counselingRow('외곽통합분소').total, 4);
             assert.equal(counselingRow(UNASSIGNED_TEAM).total, 1);
 
-            assert.deepEqual(ledgerSummary.areaTables.map(t => [t.team, t.detailKind || 'area']), [
-                ['생명존중위기팀', 'suicide_age'],
-                ['외곽통합분소', 'area'],
-            ]);
-            assert.deepEqual(counselingSummary.areaTables.map(t => [t.team, t.detailKind || 'area']), [
-                ['생명존중위기팀', 'suicide_age'],
-                ['외곽통합분소', 'area'],
-            ]);
-
-            const suicideLedgerDetail = ledgerSummary.areaTables[0];
-            assert.deepEqual(suicideLedgerDetail.rows.map(r => r.team), [...SUICIDE_DETAIL_BANDS]);
-            assert.equal(suicideLedgerDetail.rows.find(r => r.team === '성인 자살고위험').cumulativeRegistered, 1);
-            assert.equal(suicideLedgerDetail.rows.find(r => r.team === '청년 자살고위험').cumulativeRegistered, 1);
-            assert.equal(suicideLedgerDetail.rows.find(r => r.team === '청년 자살고위험').cumulativeDischarged, 1);
-            assert.equal(suicideLedgerDetail.rows.find(r => r.team === '아동/청소년 자살고위험').cumulativeRegistered, 1);
-            assert.equal(suicideLedgerDetail.rows.find(r => r.team === '미분류').cumulativeRegistered, 0);
-            assert.deepEqual(suicideLedgerDetail.total, {
-                team: '합계',
-                registered: ledgerRow('생명존중위기팀').registered,
-                cumulativeRegistered: ledgerRow('생명존중위기팀').cumulativeRegistered,
-                discharged: ledgerRow('생명존중위기팀').discharged,
-                cumulativeDischarged: ledgerRow('생명존중위기팀').cumulativeDischarged,
-                activeHeadcount: ledgerRow('생명존중위기팀').activeHeadcount,
-            });
-
-            const suicideCounselingDetail = counselingSummary.areaTables[0];
-            assert.equal(suicideCounselingDetail.rows.find(r => r.team === '성인 자살고위험').total, 1);
-            assert.equal(suicideCounselingDetail.rows.find(r => r.team === '청년 자살고위험').total, 1);
-            assert.equal(suicideCounselingDetail.rows.find(r => r.team === '아동/청소년 자살고위험').total, 1);
-            assert.equal(suicideCounselingDetail.rows.find(r => r.team === '미분류').total, 1);
-            assert.equal(suicideCounselingDetail.total.total, counselingRow('생명존중위기팀').total);
-
-            const branchLedgerDetail = ledgerSummary.areaTables[1];
-            assert.deepEqual(branchLedgerDetail.rows.map(r => r.team), [...CASE_AREAS]);
-            assert.equal(branchLedgerDetail.rows.find(r => r.team === '아동/청소년').cumulativeRegistered, 1);
-            assert.equal(branchLedgerDetail.rows.find(r => r.team === '아동/청소년').activeHeadcount, 1);
-            assert.equal(branchLedgerDetail.rows.find(r => r.team === '자살').cumulativeRegistered, 1);
-            assert.equal(branchLedgerDetail.rows.find(r => r.team === '자살').cumulativeDischarged, 1);
-            assert.equal(branchLedgerDetail.rows.find(r => r.team === '자살').activeHeadcount, 1);
-            assert.equal(branchLedgerDetail.rows.find(r => r.team === '청년').activeHeadcount, 1);
-            assert.equal(branchLedgerDetail.rows.find(r => r.team === '미분류').cumulativeRegistered, 1);
-
-            const branchCounselingDetail = counselingSummary.areaTables[1];
-            assert.equal(branchCounselingDetail.rows.find(r => r.team === '아동/청소년').total, 1);
-            assert.equal(branchCounselingDetail.rows.find(r => r.team === '자살').total, 1);
-            assert.equal(branchCounselingDetail.rows.find(r => r.team === '청년').total, 1);
-            assert.equal(branchCounselingDetail.rows.find(r => r.team === '미분류').total, 1);
+            assert.equal('areaTables' in ledgerSummary, false);
+            assert.equal('areaTables' in counselingSummary, false);
 
             const expectedUnassignedTotal =
                 (ledgerRow(UNASSIGNED_TEAM).cumulativeRegistered || 0)
@@ -677,6 +624,7 @@ describe('Case-meeting classification audit fixes (A~D)', () => {
                 + (ledgerRow(UNASSIGNED_TEAM).activeHeadcount || 0)
                 + counselingRow(UNASSIGNED_TEAM).total;
             assert.equal(diagnostics.totals.unassignedRecords, expectedUnassignedTotal);
+            assert.equal('unclassifiedPrograms' in diagnostics, false);
             assert.deepEqual(
                 diagnostics.unassignedAssignees.map(item => [item.assignee, item.total]),
                 [
@@ -685,56 +633,6 @@ describe('Case-meeting classification audit fixes (A~D)', () => {
                     ['미등록직원B', 1],
                 ],
             );
-
-            const expectedUnclassifiedTotal =
-                ledgerSummary.areaTables.reduce((sum, tbl) => {
-                    const unc = tbl.rows.find(r => r.isUnclassified);
-                    return sum + (unc?.cumulativeRegistered || 0) + (unc?.cumulativeDischarged || 0) + (unc?.activeHeadcount || 0);
-                }, 0)
-                + counselingSummary.areaTables.reduce((sum, tbl) => {
-                    const unc = tbl.rows.find(r => r.isUnclassified);
-                    return sum + (unc?.total || 0);
-                }, 0);
-            assert.equal(diagnostics.totals.unclassifiedRecords, expectedUnclassifiedTotal);
-            assert.deepEqual(
-                diagnostics.unclassifiedPrograms.map(item => [item.team, item.program, item.total]),
-                [
-                    ['생명존중위기팀', '자살예방', 1],
-                    ['외곽통합분소', '(사업구분 공란)', 1],
-                    ['외곽통합분소', '특수미상코드', 1],
-                ],
-            );
-
-            const disabledAllDetails = mergeDepartmentAreaSummaries(
-                teams,
-                {
-                    month: '2026-11',
-                    teams,
-                    users,
-                    subTeamParent: '외곽통합분소',
-                    subTeams,
-                    grouping,
-                    registrations,
-                    source,
-                    autoDetectMultiArea: false,
-                    detailTeams: [],
-                },
-                {
-                    month: '2026-11',
-                    teams,
-                    users,
-                    subTeamParent: '외곽통합분소',
-                    subTeams,
-                    grouping,
-                    counselorPerformance,
-                    source,
-                    registrations,
-                    autoDetectMultiArea: false,
-                    detailTeams: [],
-                },
-            );
-            assert.equal(disabledAllDetails.ledgerSummary.areaTables.length, 0);
-            assert.equal(disabledAllDetails.counselingSummary.areaTables.length, 0);
         } finally {
             utilGraph.cleanup();
         }
@@ -932,15 +830,25 @@ describe('Case-meeting classification audit fixes (A~D)', () => {
             const allTables = dom.doc.body.getElementsByTagName('table');
             const suicideLedgerTables = allTables.filter(t => t.getAttribute('aria-label') === '생명존중팀 세부 등록·퇴록·당반기말 현원 실적');
             const suicideCounselingTables = allTables.filter(t => t.getAttribute('aria-label') === '생명존중팀 세부 상담 실적 (개별상담+자원조정)');
-            assert.equal(suicideLedgerTables.length, 2);
-            assert.equal(suicideCounselingTables.length, 2);
-            assert.deepEqual(extractTableMatrix(suicideCounselingTables[0]), [
-                ['세부 구분', '등록자 상담 실적 (개별+자원조정)', '상담형태별 내역 (건)'],
+            assert.equal(suicideLedgerTables.length, 0);
+            assert.equal(suicideCounselingTables.length, 0);
+            for (const tbl of allTables) {
+                const label = tbl.getAttribute('aria-label') || '';
+                assert.equal(label.includes('영역별'), false, `unexpected area table: ${label}`);
+                assert.equal(label.includes('세부 등록'), false, `unexpected detail ledger table: ${label}`);
+                assert.equal(label.includes('세부 상담'), false, `unexpected detail counseling table: ${label}`);
+            }
+
+            const deptLedgerTables = allTables.filter(t => t.getAttribute('aria-label') === '부서별 등록·퇴록·당반기말 현원 실적');
+            const deptCounselingTables = allTables.filter(t => t.getAttribute('aria-label') === '부서별 상담 실적 (개별상담+자원조정)');
+            assert.equal(deptLedgerTables.length, 2);
+            assert.equal(deptCounselingTables.length, 2);
+            assert.deepEqual(extractTableMatrix(deptCounselingTables[0]), [
+                ['부서 구분', '등록자 상담 실적 (개별+자원조정)', '상담형태별 내역 (건)'],
                 ['개별상담', '자원조정', '합계', '전화', '온라인', '방문', '내소', '기타'],
-                ['성인 자살고위험', '0', '0', '0', '0', '0', '0', '0', '0'],
-                ['청년 자살고위험', '1', '0', '1', '1', '0', '0', '0', '0'],
-                ['아동/청소년 자살고위험', '0', '1', '1', '0', '0', '1', '0', '0'],
-                ['미분류', '0', '0', '0', '0', '0', '0', '0', '0'],
+                ['회복지원팀', '0', '0', '0', '0', '0', '0', '0', '0'],
+                ['생명존중팀', '1', '1', '2', '1', '0', '1', '0', '0'],
+                ['팀 미지정', '0', '0', '0', '0', '0', '0', '0', '0'],
                 ['합계', '1', '1', '2', '1', '0', '1', '0', '0'],
             ]);
 
@@ -952,8 +860,11 @@ describe('Case-meeting classification audit fixes (A~D)', () => {
 
             const printDivs = dom.doc.body.getElementsByTagName('div').filter(d => (d.getAttribute('class') || '').includes('case-meeting-report-print'));
             assert.equal(printDivs.length, 1);
-            assert.equal(printDivs[0].textContent.includes('팀 미지정 · 세부 미분류 원인 진단'), false);
+            assert.equal(printDivs[0].textContent.includes('팀 미지정 원인 진단'), false);
             assert.equal(printDivs[0].textContent.includes('미등록담당X'), false);
+            assert.equal(printDivs[0].textContent.includes('영역별'), false);
+            assert.equal(printDivs[0].textContent.includes('세부 등록'), false);
+            assert.equal(printDivs[0].textContent.includes('세부 상담'), false);
         } finally {
             if (viewRoot) {
                 await act(async () => {

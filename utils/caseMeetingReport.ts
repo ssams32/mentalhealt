@@ -1,22 +1,10 @@
 import type {
-    BriefingMember, CaseGroup, CaseManagementNumbers, CaseMeetingSource, CaseMeetingTreatmentSupport, ContactMethod, ContactsByAssignee, CounselorPerformance,
+    CaseGroup, CaseManagementNumbers, CaseMeetingSource, CaseMeetingTreatmentSupport, ContactMethod, ContactsByAssignee, CounselorPerformance,
     ExcelEmergency, MemberSheetEntry, Referral, RegistrationEntry, SuicideAttempterReferral,
 } from '../types';
 
 export const PROGRAMS = ['회복', '청년', '아동/청소년', '자살'] as const;
 export type Program = typeof PROGRAMS[number];
-export const UNCLASSIFIED_AREA = '미분류';
-export const CASE_AREAS = [...PROGRAMS, UNCLASSIFIED_AREA] as const;
-export type CaseArea = typeof CASE_AREAS[number];
-
-export const SUICIDE_DETAIL_BANDS = [
-    '성인 자살고위험',
-    '청년 자살고위험',
-    '아동/청소년 자살고위험',
-    UNCLASSIFIED_AREA,
-] as const;
-export type SuicideDetailBand = typeof SUICIDE_DETAIL_BANDS[number];
-export type DetailTableKind = 'area' | 'suicide_age';
 
 export const CHILD_ADOLESCENT_MAX_AGE = 18;
 export const AGE_BANDS = ['10대', '20대', '30대', '40대', '50세~64세', '노인(65세 이상)'];
@@ -53,29 +41,9 @@ export interface StaffTeamLookup {
     subTeams?: readonly string[];
 }
 
-export interface TeamCaseManagementRow {
-    team: string;
-    isUnassigned?: boolean;
-    registered: number | null;
-    registeredMale: number | null;
-    registeredFemale: number | null;
-    discharged: number | null;
-    contacts: number | null;
-    phone: number | null;
-    online: number | null;
-    visit: number | null;
-    walkIn: number | null;
-}
-
-export interface TeamCaseManagementSummary {
-    rows: TeamCaseManagementRow[];
-    total: TeamCaseManagementRow;
-}
-
 export interface DepartmentLedgerRow {
     team: string;
     isUnassigned?: boolean;
-    isUnclassified?: boolean;
     registered: number | null;
     cumulativeRegistered: number | null;
     discharged: number | null;
@@ -83,23 +51,14 @@ export interface DepartmentLedgerRow {
     activeHeadcount: number | null;
 }
 
-export interface TeamAreaLedgerTable {
-    team: string;
-    detailKind?: DetailTableKind;
-    rows: DepartmentLedgerRow[];
-    total: DepartmentLedgerRow;
-}
-
 export interface DepartmentLedgerSummary {
     rows: DepartmentLedgerRow[];
     total: DepartmentLedgerRow;
-    areaTables: TeamAreaLedgerTable[];
 }
 
 export interface DepartmentCounselingRow {
     team: string;
     isUnassigned?: boolean;
-    isUnclassified?: boolean;
     individual: number | null;
     resource: number | null;
     total: number;
@@ -110,19 +69,10 @@ export interface DepartmentCounselingRow {
     other: number;
 }
 
-export interface TeamAreaCounselingTable {
-    team: string;
-    detailKind?: DetailTableKind;
-    hasCategoryBreakdown: boolean;
-    rows: DepartmentCounselingRow[];
-    total: DepartmentCounselingRow;
-}
-
 export interface DepartmentCounselingSummary {
     hasCategoryBreakdown: boolean;
     rows: DepartmentCounselingRow[];
     total: DepartmentCounselingRow;
-    areaTables: TeamAreaCounselingTable[];
 }
 
 export interface UnassignedAssigneeDiagnostic {
@@ -134,22 +84,10 @@ export interface UnassignedAssigneeDiagnostic {
     total: number;
 }
 
-export interface UnclassifiedProgramDiagnostic {
-    team: string;
-    program: string;
-    registered: number;
-    discharged: number;
-    activeHeadcount: number;
-    counseling: number;
-    total: number;
-}
-
 export interface CaseMeetingClassificationDiagnostics {
     unassignedAssignees: UnassignedAssigneeDiagnostic[];
-    unclassifiedPrograms: UnclassifiedProgramDiagnostic[];
     totals: {
         unassignedRecords: number;
-        unclassifiedRecords: number;
     };
 }
 
@@ -792,186 +730,6 @@ function sessionTypeToContactMethod(type: string): ContactMethod | null {
     return null;
 }
 
-function resolveMonthAssigneeContacts(
-    source: CaseMeetingSource | null | undefined,
-    counselorPerformance: readonly { counselorName: string; allSessions?: readonly { date: string; type: string; category?: string }[] }[],
-    month: string,
-): Record<string, Partial<Record<ContactMethod, number>>> | null {
-    if (!source) return null;
-    if (source.contactsByAssignee !== undefined) {
-        const hasAny = Object.keys(source.contacts).length > 0 || Object.keys(source.contactsByAssignee).length > 0;
-        return hasAny ? (source.contactsByAssignee[month] || {}) : null;
-    }
-    if (Object.keys(source.contacts).length === 0 || counselorPerformance.length === 0) return null;
-
-    const derived: Record<string, Partial<Record<ContactMethod, number>>> = {};
-    for (const perf of counselorPerformance) {
-        if (!perf) continue;
-        const assigneeKey = String(perf.counselorName ?? '').trim();
-        for (const session of perf.allSessions || []) {
-            if (!session || (session.category !== 'individual' && session.category !== 'resource')) continue;
-            if (!toDateKey(session.date).startsWith(`${month}-`)) continue;
-            const method = sessionTypeToContactMethod(session.type);
-            if (!method) continue;
-            const bucket = (derived[assigneeKey] ||= {});
-            bucket[method] = (bucket[method] || 0) + 1;
-        }
-    }
-
-    const matchesCenterTotals = CONTACT_METHODS.every(method => {
-        const centerTotal = CASE_GROUPS.reduce((sum, group) => sum + (source.contacts[month]?.[group]?.[method] || 0), 0);
-        const derivedTotal = Object.values(derived).reduce((sum, byMethod) => sum + (byMethod[method] || 0), 0);
-        return derivedTotal === centerTotal;
-    });
-    return matchesCenterTotals ? derived : null;
-}
-
-export function buildTeamCaseManagementSummary({
-    source,
-    registrations,
-    counselorPerformance = [],
-    month,
-    teams,
-    users = [],
-    extraStaff = [],
-    subTeamParent = '',
-    subTeams = [],
-}: {
-    source: CaseMeetingSource | null | undefined;
-    registrations: readonly Pick<RegistrationEntry, 'assignee' | 'gender' | 'registeredDate'>[];
-    counselorPerformance?: readonly { counselorName: string; allSessions?: readonly { date: string; type: string; category?: string }[] }[];
-    month: string;
-    teams: readonly string[];
-    users?: readonly StaffTeamMember[];
-    extraStaff?: readonly StaffTeamMember[];
-    subTeamParent?: string;
-    subTeams?: readonly string[];
-}): TeamCaseManagementSummary {
-    const [year, monthNumber] = month.split('-').map(Number);
-    const from = `${month}-01`;
-    const to = `${month}-${String(new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()).padStart(2, '0')}`;
-    const inPeriod = (value: string) => {
-        const key = toDateKey(value);
-        return Boolean(key && key >= from && key <= to);
-    };
-
-    const orderedTeams: string[] = [];
-    for (const raw of teams) {
-        const name = String(raw ?? '').trim();
-        if (name && name !== UNASSIGNED_TEAM && !orderedTeams.includes(name)) orderedTeams.push(name);
-    }
-
-    const staffLookup = { teams: orderedTeams, users, extraStaff, subTeamParent, subTeams };
-    const hasRegistrations = registrations.length > 0;
-    const hasDischarges = Boolean(source && source.discharges.length > 0 && source.discharges.some(d => d && typeof d.assignee === 'string'));
-    const monthContactsByAssignee = resolveMonthAssigneeContacts(source, counselorPerformance, month);
-    const hasContacts = monthContactsByAssignee !== null;
-
-    interface MutableCounts {
-        registered: number;
-        registeredMale: number;
-        registeredFemale: number;
-        discharged: number;
-        phone: number;
-        online: number;
-        visit: number;
-        walkIn: number;
-    }
-
-    const buckets = new Map<string, MutableCounts>(
-        [...orderedTeams, UNASSIGNED_TEAM].map(team => [team, {
-            registered: 0,
-            registeredMale: 0,
-            registeredFemale: 0,
-            discharged: 0,
-            phone: 0,
-            online: 0,
-            visit: 0,
-            walkIn: 0,
-        }]),
-    );
-
-    const bucketOf = (assignee: string | undefined) => {
-        const team = resolveTeamForAssignee(assignee, staffLookup);
-        return buckets.get(team) || buckets.get(UNASSIGNED_TEAM)!;
-    };
-
-    if (hasRegistrations) {
-        for (const entry of registrations) {
-            if (!entry || !inPeriod(entry.registeredDate)) continue;
-            const bucket = bucketOf(entry.assignee);
-            bucket.registered += 1;
-            const gender = String(entry.gender ?? '').trim();
-            if (gender.startsWith('남')) bucket.registeredMale += 1;
-            else if (gender.startsWith('여')) bucket.registeredFemale += 1;
-        }
-    }
-
-    if (hasDischarges && source) {
-        for (const discharge of source.discharges) {
-            if (!discharge || !inPeriod(discharge.date)) continue;
-            bucketOf(discharge.assignee).discharged += 1;
-        }
-    }
-
-    if (monthContactsByAssignee) {
-        for (const [assignee, byMethod] of Object.entries(monthContactsByAssignee)) {
-            if (!byMethod) continue;
-            const bucket = bucketOf(assignee);
-            for (const method of CONTACT_METHODS) {
-                bucket[method] += byMethod[method] || 0;
-            }
-        }
-    }
-
-    const toRow = (team: string, counts: MutableCounts, isUnassigned = false): TeamCaseManagementRow => {
-        const contactsTotal = counts.phone + counts.online + counts.visit + counts.walkIn;
-        return {
-            team,
-            ...(isUnassigned ? { isUnassigned: true } : {}),
-            registered: hasRegistrations ? counts.registered : null,
-            registeredMale: hasRegistrations ? counts.registeredMale : null,
-            registeredFemale: hasRegistrations ? counts.registeredFemale : null,
-            discharged: hasDischarges ? counts.discharged : null,
-            contacts: hasContacts ? contactsTotal : null,
-            phone: hasContacts ? counts.phone : null,
-            online: hasContacts ? counts.online : null,
-            visit: hasContacts ? counts.visit : null,
-            walkIn: hasContacts ? counts.walkIn : null,
-        };
-    };
-
-    const rows = [
-        ...orderedTeams.map(team => toRow(team, buckets.get(team)!)),
-        toRow(UNASSIGNED_TEAM, buckets.get(UNASSIGNED_TEAM)!, true),
-    ];
-
-    const sumField = (available: boolean, pick: (row: TeamCaseManagementRow) => number | null): number | null =>
-        available ? rows.reduce((sum, row) => sum + (pick(row) ?? 0), 0) : null;
-
-    const total: TeamCaseManagementRow = {
-        team: '합계',
-        registered: sumField(hasRegistrations, r => r.registered),
-        registeredMale: sumField(hasRegistrations, r => r.registeredMale),
-        registeredFemale: sumField(hasRegistrations, r => r.registeredFemale),
-        discharged: sumField(hasDischarges, r => r.discharged),
-        contacts: sumField(hasContacts, r => r.contacts),
-        phone: sumField(hasContacts, r => r.phone),
-        online: sumField(hasContacts, r => r.online),
-        visit: sumField(hasContacts, r => r.visit),
-        walkIn: sumField(hasContacts, r => r.walkIn),
-    };
-
-    return { rows, total };
-}
-
-function toFiniteNonNegativeAge(raw: unknown): number | null {
-    if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim() === '')) return null;
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n < 0) return null;
-    return Math.floor(n);
-}
-
 function listOrderedTeams(teams: readonly string[]): string[] {
     const ordered: string[] = [];
     for (const raw of teams) {
@@ -1001,42 +759,6 @@ function monthBounds(month: string): {
         return Boolean(key && key >= yearFrom && key <= to);
     };
     return { yearFrom, from, to, inPeriod, inYearToDate };
-}
-
-export function resolveSubTeamForAssignee(
-    assignee: string | null | undefined,
-    {
-        teams,
-        users = [],
-        extraStaff = [],
-        subTeamParent = '',
-        subTeams = [],
-    }: StaffTeamLookup,
-): string {
-    const trimmed = String(assignee ?? '').trim();
-    const parentTrimmed = String(subTeamParent ?? '').trim();
-    if (!trimmed || !parentTrimmed) return '';
-    const validTeams = new Set(teams.map(t => String(t ?? '').trim()).filter(Boolean));
-    if (!validTeams.has(parentTrimmed)) return '';
-    const validSubTeams = new Set(subTeams.map(t => String(t ?? '').trim()).filter(Boolean));
-    if (validSubTeams.size === 0) return '';
-
-    const normalized = normalizeStaffName(trimmed);
-    const resolveSub = (rawTeam: string | undefined) => parseCompoundSubTeam(String(rawTeam ?? ''), parentTrimmed, validSubTeams);
-
-    const extraMatches = matchStaffByName(extraStaff, trimmed, normalized, s => resolveSub(s.team) || null);
-    if (extraMatches.length > 0) {
-        return resolveSub(extraMatches[extraMatches.length - 1]?.team);
-    }
-
-    const userMatches = matchStaffByName(users, trimmed, normalized, u => resolveSub(u.team) || null);
-    if (userMatches.length > 0) {
-        const active = userMatches.filter(u => (u.status || 'active') === 'active');
-        const pool = active.length > 0 ? active : userMatches;
-        return resolveSub(pool[0]?.team);
-    }
-
-    return '';
 }
 
 const AGE_DEPENDENT_PROGRAM_PREFIX_RE = /^(성인|일반정신|지역사회정신|정신건강증진|증진사업|노인|중독|알코올|우울)/;
@@ -1074,176 +796,17 @@ export function isSuicideDomainSubTeam(subTeam: string, grouping?: ReportGroupin
     return classifyProgramText(trimmed) === '자살';
 }
 
-export function classifySuicideDetailBand({
-    program = '',
-    age = null,
-}: {
-    program?: string | null;
-    age?: number | null;
-}): SuicideDetailBand {
-    if (age !== null && Number.isFinite(age) && age >= 0) {
-        if (age <= CHILD_ADOLESCENT_MAX_AGE) return '아동/청소년 자살고위험';
-        if (age <= 34) return '청년 자살고위험';
-        return '성인 자살고위험';
-    }
-    const compact = String(program ?? '').replace(/\s+/g, '');
-    if (compact) {
-        if (/아동|청소년|아청|소아|초등|중등|고등|학령|학생/.test(compact)) return '아동/청소년 자살고위험';
-        if (/청년|초발|조기중재|조기정신증/.test(compact)) return '청년 자살고위험';
-        if (/성인|노인|중장년|회복|중증|만성|재활/.test(compact)) return '성인 자살고위험';
-    }
-    return UNCLASSIFIED_AREA;
-}
-
-export function classifyCaseArea({
-    team,
-    subTeam = '',
-    program = '',
-    age = null,
-    assignee = '',
-    grouping,
-    staffLookup,
-}: {
-    team: string;
-    subTeam?: string | null;
-    program?: string | null;
-    age?: number | null;
-    assignee?: string | null;
-    grouping?: ReportGrouping;
-    staffLookup?: StaffTeamLookup;
-}): CaseArea {
-    const effectiveSubTeam = String(subTeam ?? '').trim()
-        || (staffLookup ? resolveSubTeamForAssignee(assignee, staffLookup) : '');
-
-    if (isSuicideDomainTeam(team, grouping) || isSuicideDomainSubTeam(effectiveSubTeam, grouping)) {
-        return '자살';
-    }
-
-    const trimmedProgram = String(program ?? '').trim();
-    const isGenericAgeProgram = AGE_DEPENDENT_PROGRAM_PREFIX_RE.test(trimmedProgram.replace(/\s+/g, ''));
-    if (trimmedProgram && !isGenericAgeProgram) {
-        const fromProgram = classifyProgramText(trimmedProgram, age);
-        if (fromProgram) return fromProgram;
-    }
-
-    if (effectiveSubTeam) {
-        if (grouping) {
-            const fromGrouping = programOf(
-                { team, subTeam: effectiveSubTeam, age: age ?? 0 },
-                grouping,
-            );
-            if (fromGrouping) return fromGrouping;
-        }
-        const fromSubTeamName = classifyProgramText(effectiveSubTeam, age);
-        if (fromSubTeamName) return fromSubTeamName;
-    }
-
-    if (trimmedProgram) {
-        const fromGeneric = classifyProgramText(trimmedProgram, age);
-        if (fromGeneric) return fromGeneric;
-    }
-
-    if (grouping && team && team !== UNASSIGNED_TEAM) {
-        const fromTeamReport = programOf({ team, subTeam: '', age: age ?? 0 }, grouping);
-        if (fromTeamReport) return fromTeamReport;
-    }
-
-    return UNCLASSIFIED_AREA;
-}
-
-function resolveEffectiveGrouping(
-    orderedTeams: readonly string[],
-    subTeamParent: string,
-    subTeams: readonly string[],
-    grouping?: ReportGrouping,
-): ReportGrouping {
-    if (grouping) {
-        return {
-            teams: grouping.teams,
-            subTeamParent: grouping.subTeamParent || String(subTeamParent ?? '').trim(),
-            subTeamReports: grouping.subTeamReports || {},
-        };
-    }
-    const subTeamReports: Record<string, ReportGroup> = {};
-    for (const rawSub of subTeams) {
-        const name = String(rawSub ?? '').trim();
-        const inferred = classifyProgramText(name);
-        if (name && inferred) subTeamReports[name] = inferred;
-    }
-    return {
-        teams: orderedTeams.map(name => ({ name, report: '' as ReportGroup })),
-        subTeamParent: String(subTeamParent ?? '').trim(),
-        subTeamReports,
-    };
-}
-
-function resolveTargetMultiAreaTeams(
-    orderedTeams: readonly string[],
-    subTeamParent: string,
-    distinctAreasByTeam: Map<string, Set<Program>>,
-    multiAreaTeams?: readonly string[],
-    detailTeams?: readonly string[],
-    autoDetectMultiArea = true,
-): string[] {
-    if (Array.isArray(multiAreaTeams)) {
-        const explicit = new Set(multiAreaTeams.map(t => String(t ?? '').trim()).filter(Boolean));
-        return orderedTeams.filter(team => explicit.has(team));
-    }
-    const configured = new Set((detailTeams || []).map(t => String(t ?? '').trim()).filter(Boolean));
-    const parentTrimmed = String(subTeamParent ?? '').trim();
-    return orderedTeams.filter(team => {
-        if (configured.has(team)) return true;
-        if (!autoDetectMultiArea) return false;
-        return (Boolean(parentTrimmed) && team === parentTrimmed)
-            || (distinctAreasByTeam.get(team)?.size ?? 0) >= 2;
-    });
-}
-
-function buildReferralAreaHints(
-    referrals: readonly Partial<Referral>[],
-    grouping: ReportGrouping,
-): {
-    byAssigneeAndMasked: Map<string, Program>;
-    uniqueByMasked: Map<string, Program | null>;
-} {
-    const byAssigneeAndMasked = new Map<string, Program>();
-    const uniqueByMasked = new Map<string, Program | null>();
-    for (const r of referrals) {
-        if (!r || !r.team) continue;
-        const masked = maskName(String(r.name ?? ''));
-        if (!masked) continue;
-        const prog = programOf(
-            { team: String(r.team), subTeam: r.subTeam, age: Number(r.age) || 0 },
-            grouping,
-        );
-        if (!prog) continue;
-        const normAssignee = normalizeStaffName(String(r.assignee ?? ''));
-        if (normAssignee) {
-            byAssigneeAndMasked.set(`${normAssignee}::${masked}`, prog);
-        }
-        if (!uniqueByMasked.has(masked)) {
-            uniqueByMasked.set(masked, prog);
-        } else if (uniqueByMasked.get(masked) !== prog) {
-            uniqueByMasked.set(masked, null);
-        }
-    }
-    return { byAssigneeAndMasked, uniqueByMasked };
-}
-
 interface LedgerDiagnosticCollector {
     unassigned: Map<string, { registered: number; discharged: number; activeHeadcount: number; counseling: number }>;
-    unclassified: Map<string, { team: string; program: string; registered: number; discharged: number; activeHeadcount: number; counseling: number }>;
 }
 
 function createDiagnosticCollector(): LedgerDiagnosticCollector {
     return {
         unassigned: new Map(),
-        unclassified: new Map(),
     };
 }
 
 const BLANK_ASSIGNEE_LABEL = '(담당자 공란)';
-const BLANK_PROGRAM_LABEL = '(사업구분 공란)';
 
 function addUnassignedDiagnostic(
     collector: LedgerDiagnosticCollector | undefined,
@@ -1258,31 +821,8 @@ function addUnassignedDiagnostic(
     collector.unassigned.set(key, cur);
 }
 
-function addUnclassifiedDiagnostic(
-    collector: LedgerDiagnosticCollector | undefined,
-    team: string,
-    rawProgram: string | undefined,
-    field: 'registered' | 'discharged' | 'activeHeadcount' | 'counseling',
-    amount = 1,
-): void {
-    if (!collector || amount <= 0) return;
-    const progLabel = String(rawProgram ?? '').trim() || BLANK_PROGRAM_LABEL;
-    const key = `${team}::${progLabel}`;
-    const cur = collector.unclassified.get(key) || {
-        team,
-        program: progLabel,
-        registered: 0,
-        discharged: 0,
-        activeHeadcount: 0,
-        counseling: 0,
-    };
-    cur[field] += amount;
-    collector.unclassified.set(key, cur);
-}
-
 function finalizeClassificationDiagnostics(
     collector: LedgerDiagnosticCollector,
-    targetDetailTeams: ReadonlySet<string>,
 ): CaseMeetingClassificationDiagnostics {
     const unassignedAssignees: UnassignedAssigneeDiagnostic[] = [...collector.unassigned.entries()]
         .map(([assignee, counts]) => ({
@@ -1293,21 +833,10 @@ function finalizeClassificationDiagnostics(
         .filter(item => item.total > 0)
         .sort((a, b) => b.total - a.total || a.assignee.localeCompare(b.assignee, 'ko'));
 
-    const unclassifiedPrograms: UnclassifiedProgramDiagnostic[] = [...collector.unclassified.values()]
-        .filter(item => targetDetailTeams.has(item.team))
-        .map(counts => ({
-            ...counts,
-            total: counts.registered + counts.discharged + counts.activeHeadcount + counts.counseling,
-        }))
-        .filter(item => item.total > 0)
-        .sort((a, b) => b.total - a.total || a.team.localeCompare(b.team, 'ko') || a.program.localeCompare(b.program, 'ko'));
-
     return {
         unassignedAssignees,
-        unclassifiedPrograms,
         totals: {
             unassignedRecords: unassignedAssignees.reduce((sum, item) => sum + item.total, 0),
-            unclassifiedRecords: unclassifiedPrograms.reduce((sum, item) => sum + item.total, 0),
         },
     };
 }
@@ -1322,10 +851,6 @@ export function buildDepartmentLedgerSummary({
     grouping,
     registrations = [],
     source = null,
-    referrals = [],
-    multiAreaTeams,
-    detailTeams,
-    autoDetectMultiArea = true,
     _diagnostics,
 }: {
     month: string;
@@ -1334,29 +859,20 @@ export function buildDepartmentLedgerSummary({
     extraStaff?: readonly StaffTeamMember[];
     subTeamParent?: string;
     subTeams?: readonly string[];
-    grouping?: ReportGrouping;
+    grouping?: Pick<ReportGrouping, 'subTeamParent'>;
     registrations?: readonly Partial<RegistrationEntry>[];
     source?: CaseMeetingSource | null;
-    referrals?: readonly Partial<Referral>[];
-    multiAreaTeams?: readonly string[];
-    detailTeams?: readonly string[];
-    autoDetectMultiArea?: boolean;
     _diagnostics?: LedgerDiagnosticCollector;
 }): DepartmentLedgerSummary {
-    const { to, inPeriod, inYearToDate } = monthBounds(month);
+    const { inPeriod, inYearToDate } = monthBounds(month);
     const orderedTeams = listOrderedTeams(teams);
-    const effectiveParent = grouping?.subTeamParent || subTeamParent;
-    const effectiveGrouping = resolveEffectiveGrouping(orderedTeams, effectiveParent, subTeams, grouping);
     const staffLookup: StaffTeamLookup = {
         teams: orderedTeams,
         users,
         extraStaff,
-        subTeamParent: effectiveGrouping.subTeamParent,
+        subTeamParent: grouping?.subTeamParent || subTeamParent,
         subTeams,
     };
-    const referralHints = referrals.length > 0
-        ? buildReferralAreaHints(referrals, effectiveGrouping)
-        : null;
 
     const hasRegistrations = registrations.length > 0;
     const hasDischarges = Boolean(
@@ -1382,33 +898,12 @@ export function buildDepartmentLedgerSummary({
         activeHeadcount: 0,
     });
 
-    const createAreaMap = () =>
-        new Map<CaseArea, MutableLedgerCounts>(
-            CASE_AREAS.map(area => [area, emptyLedgerCounts()]),
-        );
-
-    const createSuicideBandMap = () =>
-        new Map<SuicideDetailBand, MutableLedgerCounts>(
-            SUICIDE_DETAIL_BANDS.map(band => [band, emptyLedgerCounts()]),
-        );
-
-    const areaBucketsByTeam = new Map<string, Map<CaseArea, MutableLedgerCounts>>(
-        [...orderedTeams, UNASSIGNED_TEAM].map(team => [team, createAreaMap()]),
-    );
-    const suicideBandBucketsByTeam = new Map<string, Map<SuicideDetailBand, MutableLedgerCounts>>(
-        orderedTeams
-            .filter(team => isSuicideDomainTeam(team, effectiveGrouping))
-            .map(team => [team, createSuicideBandMap()]),
-    );
-    const distinctProgramsByTeam = new Map<string, Set<Program>>(
-        orderedTeams.map(team => [team, new Set<Program>()]),
+    const bucketsByTeam = new Map<string, MutableLedgerCounts>(
+        [...orderedTeams, UNASSIGNED_TEAM].map(team => [team, emptyLedgerCounts()]),
     );
 
     const recordItem = (
         assignee: string | undefined,
-        rawProgram: string | undefined,
-        age: number | null,
-        maskedName: string,
         fields: readonly (keyof MutableLedgerCounts)[],
         diagField: 'registered' | 'discharged' | 'activeHeadcount',
     ) => {
@@ -1416,92 +911,46 @@ export function buildDepartmentLedgerSummary({
         if (team === UNASSIGNED_TEAM) {
             addUnassignedDiagnostic(_diagnostics, assignee, diagField);
         }
-        const normAssignee = normalizeStaffName(String(assignee ?? ''));
-        const trimmedRawProgram = String(rawProgram ?? '').trim();
-        const referralProg = !trimmedRawProgram && referralHints && maskedName
-            ? (referralHints.byAssigneeAndMasked.get(`${normAssignee}::${maskedName}`)
-                || referralHints.uniqueByMasked.get(maskedName)
-                || '')
-            : '';
-        const effectiveProgram = trimmedRawProgram || referralProg;
-        const area = classifyCaseArea({
-            team,
-            program: effectiveProgram,
-            age,
-            assignee,
-            grouping: effectiveGrouping,
-            staffLookup,
-        });
-        const teamMap = areaBucketsByTeam.get(team) || areaBucketsByTeam.get(UNASSIGNED_TEAM)!;
-        const areaCounts = teamMap.get(area)!;
+        const counts = bucketsByTeam.get(team) || bucketsByTeam.get(UNASSIGNED_TEAM)!;
         for (const field of fields) {
-            areaCounts[field] += 1;
-        }
-
-        const suicideBandMap = suicideBandBucketsByTeam.get(team);
-        if (suicideBandMap) {
-            const band = classifySuicideDetailBand({ program: effectiveProgram, age });
-            const bandCounts = suicideBandMap.get(band)!;
-            for (const field of fields) {
-                bandCounts[field] += 1;
-            }
-            if (band === UNCLASSIFIED_AREA) {
-                addUnclassifiedDiagnostic(_diagnostics, team, trimmedRawProgram, diagField);
-            }
-        } else if (team !== UNASSIGNED_TEAM && area === UNCLASSIFIED_AREA) {
-            addUnclassifiedDiagnostic(_diagnostics, team, trimmedRawProgram, diagField);
-        }
-
-        if (area !== UNCLASSIFIED_AREA && distinctProgramsByTeam.has(team)) {
-            distinctProgramsByTeam.get(team)!.add(area);
+            counts[field] += 1;
         }
     };
 
     if (hasRegistrations) {
         for (const entry of registrations) {
             if (!entry || !inYearToDate(entry.registeredDate)) continue;
-            const birth = toDateKey(entry.birthDate);
-            const regDate = toDateKey(entry.registeredDate);
-            const age = birth && regDate ? ageOn(birth, regDate) : null;
             const fields: (keyof MutableLedgerCounts)[] = inPeriod(entry.registeredDate)
                 ? ['registered', 'cumulativeRegistered']
                 : ['cumulativeRegistered'];
-            recordItem(entry.assignee, entry.program, age, maskName(String(entry.name ?? '')), fields, 'registered');
+            recordItem(entry.assignee, fields, 'registered');
         }
     }
 
     if (hasDischarges && source) {
         for (const discharge of source.discharges) {
             if (!discharge || !inYearToDate(discharge.date)) continue;
-            const birth = toDateKey(discharge.birthDate);
-            const deregDate = toDateKey(discharge.date);
-            const age = birth && deregDate ? ageOn(birth, deregDate) : null;
-            const masked = discharge.name ? maskName(String(discharge.name)) : '';
             const fields: (keyof MutableLedgerCounts)[] = inPeriod(discharge.date)
                 ? ['discharged', 'cumulativeDischarged']
                 : ['cumulativeDischarged'];
-            recordItem(discharge.assignee, discharge.program, age, masked, fields, 'discharged');
+            recordItem(discharge.assignee, fields, 'discharged');
         }
     }
 
     if (hasActiveHeadcount && source) {
         for (const member of source.roster) {
             if (!member) continue;
-            const birth = toDateKey(member.birthDate);
-            const age = birth ? ageOn(birth, to) : null;
-            const masked = member.name ? maskName(String(member.name)) : '';
-            recordItem(member.assignee, member.program, age, masked, ['activeHeadcount'], 'activeHeadcount');
+            recordItem(member.assignee, ['activeHeadcount'], 'activeHeadcount');
         }
     }
 
     const toLedgerRow = (
         label: string,
         counts: MutableLedgerCounts,
-        flags?: { isUnassigned?: boolean; isUnclassified?: boolean },
+        isUnassigned = false,
     ): DepartmentLedgerRow => ({
         team: label,
-        ...(flags?.isUnassigned ? { isUnassigned: true } : {}),
-        ...(flags?.isUnclassified ? { isUnclassified: true } : {}),
+        ...(isUnassigned ? { isUnassigned: true } : {}),
         registered: hasRegistrations ? counts.registered : null,
         cumulativeRegistered: hasRegistrations ? counts.cumulativeRegistered : null,
         discharged: hasDischarges ? counts.discharged : null,
@@ -1509,21 +958,9 @@ export function buildDepartmentLedgerSummary({
         activeHeadcount: hasActiveHeadcount ? counts.activeHeadcount : null,
     });
 
-    const sumCountsMap = <K>(countsMap: Map<K, MutableLedgerCounts>): MutableLedgerCounts => {
-        const acc = emptyLedgerCounts();
-        for (const counts of countsMap.values()) {
-            acc.registered += counts.registered;
-            acc.cumulativeRegistered += counts.cumulativeRegistered;
-            acc.discharged += counts.discharged;
-            acc.cumulativeDischarged += counts.cumulativeDischarged;
-            acc.activeHeadcount += counts.activeHeadcount;
-        }
-        return acc;
-    };
-
     const rows: DepartmentLedgerRow[] = [
-        ...orderedTeams.map(team => toLedgerRow(team, sumCountsMap(areaBucketsByTeam.get(team)!))),
-        toLedgerRow(UNASSIGNED_TEAM, sumCountsMap(areaBucketsByTeam.get(UNASSIGNED_TEAM)!), { isUnassigned: true }),
+        ...orderedTeams.map(team => toLedgerRow(team, bucketsByTeam.get(team)!)),
+        toLedgerRow(UNASSIGNED_TEAM, bucketsByTeam.get(UNASSIGNED_TEAM)!, true),
     ];
 
     const sumNullable = (available: boolean, pick: (row: DepartmentLedgerRow) => number | null): number | null =>
@@ -1538,40 +975,7 @@ export function buildDepartmentLedgerSummary({
         activeHeadcount: sumNullable(hasActiveHeadcount, r => r.activeHeadcount),
     };
 
-    const targetTeams = resolveTargetMultiAreaTeams(
-        orderedTeams,
-        effectiveGrouping.subTeamParent,
-        distinctProgramsByTeam,
-        multiAreaTeams,
-        detailTeams,
-        autoDetectMultiArea,
-    );
-
-    const areaTables: TeamAreaLedgerTable[] = targetTeams.map(team => {
-        const suicideBandMap = suicideBandBucketsByTeam.get(team);
-        if (suicideBandMap) {
-            const bandRows = SUICIDE_DETAIL_BANDS.map(band =>
-                toLedgerRow(band, suicideBandMap.get(band)!, band === UNCLASSIFIED_AREA ? { isUnclassified: true } : undefined),
-            );
-            return {
-                team,
-                detailKind: 'suicide_age',
-                rows: bandRows,
-                total: toLedgerRow('합계', sumCountsMap(suicideBandMap)),
-            };
-        }
-        const areaMap = areaBucketsByTeam.get(team)!;
-        const areaRows = CASE_AREAS.map(area =>
-            toLedgerRow(area, areaMap.get(area)!, area === UNCLASSIFIED_AREA ? { isUnclassified: true } : undefined),
-        );
-        return {
-            team,
-            rows: areaRows,
-            total: toLedgerRow('합계', sumCountsMap(areaMap)),
-        };
-    });
-
-    return { rows, total, areaTables };
+    return { rows, total };
 }
 
 export type CounselingSessionWithHints = CounselorPerformance['allSessions'][number] & {
@@ -1584,69 +988,6 @@ export interface CounselorPerformanceWithHints {
     counselorName: string;
     department?: string;
     allSessions: readonly CounselingSessionWithHints[];
-}
-
-function buildClientSessionHints({
-    briefingMembers = [],
-    registrations = [],
-    roster = [],
-}: {
-    briefingMembers?: readonly (Partial<BriefingMember> & { name?: string })[];
-    registrations?: readonly Partial<RegistrationEntry>[];
-    roster?: readonly { assignee?: string; name?: string; program?: string }[];
-}): Map<string, { program?: string; age?: number }[]> {
-    const hintsByKey = new Map<string, { program?: string; age?: number }[]>();
-    if (briefingMembers.length === 0) return hintsByKey;
-
-    const programByCounselorAndMasked = new Map<string, string>();
-    const uniqueProgramByMasked = new Map<string, string | null>();
-    const registerProgramHint = (rawName: unknown, rawAssignee: unknown, rawProgram: unknown) => {
-        const prog = String(rawProgram ?? '').trim();
-        const masked = maskName(String(rawName ?? ''));
-        const normAssignee = normalizeStaffName(String(rawAssignee ?? ''));
-        if (!prog || !masked) return;
-        if (normAssignee && !programByCounselorAndMasked.has(`${normAssignee}::${masked}`)) {
-            programByCounselorAndMasked.set(`${normAssignee}::${masked}`, prog);
-        }
-        if (!uniqueProgramByMasked.has(masked)) {
-            uniqueProgramByMasked.set(masked, prog);
-        } else if (uniqueProgramByMasked.get(masked) !== prog) {
-            uniqueProgramByMasked.set(masked, null);
-        }
-    };
-
-    for (const reg of registrations) {
-        if (reg) registerProgramHint(reg.name, reg.assignee, reg.program);
-    }
-    for (const member of roster) {
-        if (member) registerProgramHint(member.name, member.assignee, member.program);
-    }
-
-    for (const member of briefingMembers) {
-        if (!member) continue;
-        const masked = maskName(String(member.memberName ?? member.name ?? member.normalizedName ?? ''));
-        const normMain = normalizeStaffName(String(member.mainCounselor ?? ''));
-        const age = toFiniteNonNegativeAge(member.age);
-        for (const s of member.sessions || []) {
-            if (!s || (s.category !== 'individual' && s.category !== 'resource')) continue;
-            const normCounselor = normalizeStaffName(String(s.counselor || member.mainCounselor || ''));
-            const dateKey = toDateKey(s.date);
-            if (!normCounselor || !dateKey) continue;
-            const prog = (masked && programByCounselorAndMasked.get(`${normCounselor}::${masked}`))
-                || (normMain && masked && programByCounselorAndMasked.get(`${normMain}::${masked}`))
-                || (masked && uniqueProgramByMasked.get(masked))
-                || '';
-            if (!prog && age === null) continue;
-            const key = `${normCounselor}|${dateKey}|${s.category}|${s.type}`;
-            const queue = hintsByKey.get(key) || [];
-            queue.push({
-                ...(prog ? { program: prog } : {}),
-                ...(age !== null ? { age } : {}),
-            });
-            hintsByKey.set(key, queue);
-        }
-    }
-    return hintsByKey;
 }
 
 function collectYtdAssigneeContacts(
@@ -1678,11 +1019,6 @@ export function buildDepartmentCounselingSummary({
     grouping,
     counselorPerformance = [],
     source = null,
-    briefingMembers = [],
-    registrations = [],
-    multiAreaTeams,
-    detailTeams,
-    autoDetectMultiArea = true,
     _diagnostics,
 }: {
     month: string;
@@ -1691,25 +1027,18 @@ export function buildDepartmentCounselingSummary({
     extraStaff?: readonly StaffTeamMember[];
     subTeamParent?: string;
     subTeams?: readonly string[];
-    grouping?: ReportGrouping;
+    grouping?: Pick<ReportGrouping, 'subTeamParent'>;
     counselorPerformance?: readonly CounselorPerformanceWithHints[];
     source?: CaseMeetingSource | null;
-    briefingMembers?: readonly (Partial<BriefingMember> & { name?: string })[];
-    registrations?: readonly Partial<RegistrationEntry>[];
-    multiAreaTeams?: readonly string[];
-    detailTeams?: readonly string[];
-    autoDetectMultiArea?: boolean;
     _diagnostics?: LedgerDiagnosticCollector;
 }): DepartmentCounselingSummary {
     const { inYearToDate } = monthBounds(month);
     const orderedTeams = listOrderedTeams(teams);
-    const effectiveParent = grouping?.subTeamParent || subTeamParent;
-    const effectiveGrouping = resolveEffectiveGrouping(orderedTeams, effectiveParent, subTeams, grouping);
     const staffLookup: StaffTeamLookup = {
         teams: orderedTeams,
         users,
         extraStaff,
-        subTeamParent: effectiveGrouping.subTeamParent,
+        subTeamParent: grouping?.subTeamParent || subTeamParent,
         subTeams,
     };
 
@@ -1733,26 +1062,8 @@ export function buildDepartmentCounselingSummary({
         other: 0,
     });
 
-    const createAreaMap = () =>
-        new Map<CaseArea, MutableCounselingBucket>(
-            CASE_AREAS.map(area => [area, emptyCounselingBucket()]),
-        );
-
-    const createSuicideBandMap = () =>
-        new Map<SuicideDetailBand, MutableCounselingBucket>(
-            SUICIDE_DETAIL_BANDS.map(band => [band, emptyCounselingBucket()]),
-        );
-
-    const areaBucketsByTeam = new Map<string, Map<CaseArea, MutableCounselingBucket>>(
-        [...orderedTeams, UNASSIGNED_TEAM].map(team => [team, createAreaMap()]),
-    );
-    const suicideBandBucketsByTeam = new Map<string, Map<SuicideDetailBand, MutableCounselingBucket>>(
-        orderedTeams
-            .filter(team => isSuicideDomainTeam(team, effectiveGrouping))
-            .map(team => [team, createSuicideBandMap()]),
-    );
-    const distinctProgramsByTeam = new Map<string, Set<Program>>(
-        orderedTeams.map(team => [team, new Set<Program>()]),
+    const bucketsByTeam = new Map<string, MutableCounselingBucket>(
+        [...orderedTeams, UNASSIGNED_TEAM].map(team => [team, emptyCounselingBucket()]),
     );
 
     const hasCounselorSessions = counselorPerformance.some(perf =>
@@ -1767,130 +1078,50 @@ export function buildDepartmentCounselingSummary({
     const hasCategoryBreakdown = hasCounselorSessions || fallbackAssigneeContacts === null;
 
     if (hasCounselorSessions) {
-        const sessionHints = buildClientSessionHints({
-            briefingMembers,
-            registrations,
-            roster: source?.roster || [],
-        });
         for (const perf of counselorPerformance) {
             if (!perf) continue;
             const team = resolveTeamForAssignee(perf.counselorName, staffLookup);
-            const teamMap = areaBucketsByTeam.get(team) || areaBucketsByTeam.get(UNASSIGNED_TEAM)!;
-            const suicideBandMap = suicideBandBucketsByTeam.get(team);
-            const normCounselor = normalizeStaffName(String(perf.counselorName ?? ''));
+            const bucket = bucketsByTeam.get(team) || bucketsByTeam.get(UNASSIGNED_TEAM)!;
             for (const session of perf.allSessions || []) {
                 if (!session || session.category === 'general') continue;
-                let hint: { program?: string; age?: number } | undefined;
-                if (sessionHints.size > 0) {
-                    const key = `${normCounselor}|${toDateKey(session.date)}|${session.category || 'individual'}|${session.type}`;
-                    const queue = sessionHints.get(key);
-                    if (queue && queue.length > 0) hint = queue.shift();
-                }
                 if (!inYearToDate(session.date)) continue;
                 if (team === UNASSIGNED_TEAM) {
                     addUnassignedDiagnostic(_diagnostics, perf.counselorName, 'counseling');
                 }
-                const directProg = String(session.program ?? '').trim();
-                const hintProg = String(hint?.program ?? '').trim();
-                const effectiveProgram = (!directProg || AGE_DEPENDENT_PROGRAM_PREFIX_RE.test(directProg.replace(/\s+/g, '')))
-                    ? (hintProg || directProg)
-                    : directProg;
-                const resolvedAge = toFiniteNonNegativeAge(session.age ?? hint?.age);
-                const area = classifyCaseArea({
-                    team,
-                    subTeam: session.subTeam,
-                    program: effectiveProgram,
-                    age: resolvedAge,
-                    assignee: perf.counselorName,
-                    grouping: effectiveGrouping,
-                    staffLookup,
-                });
-                const applyToBucket = (bucket: MutableCounselingBucket) => {
-                    if (session.category === 'resource') bucket.resource += 1;
-                    else bucket.individual += 1;
-                    const method = sessionTypeToContactMethod(session.type);
-                    if (method) bucket[method] += 1;
-                    else bucket.other += 1;
-                };
-                applyToBucket(teamMap.get(area)!);
-
-                if (suicideBandMap) {
-                    const band = classifySuicideDetailBand({ program: effectiveProgram, age: resolvedAge });
-                    applyToBucket(suicideBandMap.get(band)!);
-                    if (band === UNCLASSIFIED_AREA) {
-                        addUnclassifiedDiagnostic(_diagnostics, team, effectiveProgram, 'counseling');
-                    }
-                } else if (team !== UNASSIGNED_TEAM && area === UNCLASSIFIED_AREA) {
-                    addUnclassifiedDiagnostic(_diagnostics, team, effectiveProgram, 'counseling');
-                }
-
-                if (area !== UNCLASSIFIED_AREA && distinctProgramsByTeam.has(team)) {
-                    distinctProgramsByTeam.get(team)!.add(area);
-                }
+                if (session.category === 'resource') bucket.resource += 1;
+                else bucket.individual += 1;
+                const method = sessionTypeToContactMethod(session.type);
+                if (method) bucket[method] += 1;
+                else bucket.other += 1;
             }
         }
     } else if (fallbackAssigneeContacts) {
         for (const [assignee, byMethod] of Object.entries(fallbackAssigneeContacts)) {
             if (!byMethod) continue;
             const team = resolveTeamForAssignee(assignee, staffLookup);
-            const teamMap = areaBucketsByTeam.get(team) || areaBucketsByTeam.get(UNASSIGNED_TEAM)!;
-            const suicideBandMap = suicideBandBucketsByTeam.get(team);
-            const area = classifyCaseArea({
-                team,
-                assignee,
-                grouping: effectiveGrouping,
-                staffLookup,
-            });
-            const bucket = teamMap.get(area)!;
-            const band = suicideBandMap ? classifySuicideDetailBand({}) : null;
-            const bandBucket = suicideBandMap && band ? suicideBandMap.get(band)! : null;
+            const bucket = bucketsByTeam.get(team) || bucketsByTeam.get(UNASSIGNED_TEAM)!;
             let addedCount = 0;
             for (const method of CONTACT_METHODS) {
                 const count = byMethod[method] || 0;
                 bucket[method] += count;
-                if (bandBucket) bandBucket[method] += count;
                 addedCount += count;
             }
-            if (addedCount > 0) {
-                if (team === UNASSIGNED_TEAM) {
-                    addUnassignedDiagnostic(_diagnostics, assignee, 'counseling', addedCount);
-                } else if (suicideBandMap && band === UNCLASSIFIED_AREA) {
-                    addUnclassifiedDiagnostic(_diagnostics, team, '', 'counseling', addedCount);
-                } else if (!suicideBandMap && area === UNCLASSIFIED_AREA) {
-                    addUnclassifiedDiagnostic(_diagnostics, team, '', 'counseling', addedCount);
-                }
-                if (area !== UNCLASSIFIED_AREA && distinctProgramsByTeam.has(team)) {
-                    distinctProgramsByTeam.get(team)!.add(area);
-                }
+            if (addedCount > 0 && team === UNASSIGNED_TEAM) {
+                addUnassignedDiagnostic(_diagnostics, assignee, 'counseling', addedCount);
             }
         }
     }
 
-    const sumBucketsMap = <K>(bucketsMap: Map<K, MutableCounselingBucket>): MutableCounselingBucket => {
-        const acc = emptyCounselingBucket();
-        for (const b of bucketsMap.values()) {
-            acc.individual += b.individual;
-            acc.resource += b.resource;
-            acc.phone += b.phone;
-            acc.online += b.online;
-            acc.visit += b.visit;
-            acc.walkIn += b.walkIn;
-            acc.other += b.other;
-        }
-        return acc;
-    };
-
     const toRow = (
         label: string,
         bucket: MutableCounselingBucket,
-        flags?: { isUnassigned?: boolean; isUnclassified?: boolean },
+        isUnassigned = false,
     ): DepartmentCounselingRow => {
         const methodSum = bucket.phone + bucket.online + bucket.visit + bucket.walkIn + bucket.other;
         const categorySum = bucket.individual + bucket.resource;
         return {
             team: label,
-            ...(flags?.isUnassigned ? { isUnassigned: true } : {}),
-            ...(flags?.isUnclassified ? { isUnclassified: true } : {}),
+            ...(isUnassigned ? { isUnassigned: true } : {}),
             individual: hasCategoryBreakdown ? bucket.individual : null,
             resource: hasCategoryBreakdown ? bucket.resource : null,
             total: hasCategoryBreakdown ? categorySum : methodSum,
@@ -1903,8 +1134,8 @@ export function buildDepartmentCounselingSummary({
     };
 
     const rows = [
-        ...orderedTeams.map(team => toRow(team, sumBucketsMap(areaBucketsByTeam.get(team)!))),
-        toRow(UNASSIGNED_TEAM, sumBucketsMap(areaBucketsByTeam.get(UNASSIGNED_TEAM)!), { isUnassigned: true }),
+        ...orderedTeams.map(team => toRow(team, bucketsByTeam.get(team)!)),
+        toRow(UNASSIGNED_TEAM, bucketsByTeam.get(UNASSIGNED_TEAM)!, true),
     ];
 
     const sumNum = (pick: (row: DepartmentCounselingRow) => number) =>
@@ -1922,51 +1153,14 @@ export function buildDepartmentCounselingSummary({
         other: sumNum(r => r.other),
     };
 
-    const targetTeams = resolveTargetMultiAreaTeams(
-        orderedTeams,
-        effectiveGrouping.subTeamParent,
-        distinctProgramsByTeam,
-        multiAreaTeams,
-        detailTeams,
-        autoDetectMultiArea,
-    );
-
-    const areaTables: TeamAreaCounselingTable[] = targetTeams.map(team => {
-        const suicideBandMap = suicideBandBucketsByTeam.get(team);
-        if (suicideBandMap) {
-            const bandRows = SUICIDE_DETAIL_BANDS.map(band =>
-                toRow(band, suicideBandMap.get(band)!, band === UNCLASSIFIED_AREA ? { isUnclassified: true } : undefined),
-            );
-            return {
-                team,
-                detailKind: 'suicide_age',
-                hasCategoryBreakdown,
-                rows: bandRows,
-                total: toRow('합계', sumBucketsMap(suicideBandMap)),
-            };
-        }
-        const areaMap = areaBucketsByTeam.get(team)!;
-        const areaRows = CASE_AREAS.map(area =>
-            toRow(area, areaMap.get(area)!, area === UNCLASSIFIED_AREA ? { isUnclassified: true } : undefined),
-        );
-        return {
-            team,
-            hasCategoryBreakdown,
-            rows: areaRows,
-            total: toRow('합계', sumBucketsMap(areaMap)),
-        };
-    });
-
     return {
         hasCategoryBreakdown,
         rows,
         total,
-        areaTables,
     };
 }
 
-export function mergeDepartmentAreaSummaries(
-    orderedTeams: readonly string[],
+export function buildDepartmentSummaries(
     ledgerInput: Omit<Parameters<typeof buildDepartmentLedgerSummary>[0], '_diagnostics'>,
     counselingInput: Omit<Parameters<typeof buildDepartmentCounselingSummary>[0], '_diagnostics'>,
 ): {
@@ -1975,25 +1169,9 @@ export function mergeDepartmentAreaSummaries(
     diagnostics: CaseMeetingClassificationDiagnostics;
 } {
     const collector = createDiagnosticCollector();
-    const initialLedger = buildDepartmentLedgerSummary({ ...ledgerInput, _diagnostics: collector });
-    const initialCounseling = buildDepartmentCounselingSummary({ ...counselingInput, _diagnostics: collector });
-    const unionSet = new Set<string>([
-        ...initialLedger.areaTables.map(t => t.team),
-        ...initialCounseling.areaTables.map(t => t.team),
-    ]);
-    const mergedTeams = listOrderedTeams(orderedTeams).filter(t => unionSet.has(t));
-    const sameLedger = initialLedger.areaTables.length === mergedTeams.length
-        && initialLedger.areaTables.every((t, i) => t.team === mergedTeams[i]);
-    const sameCounseling = initialCounseling.areaTables.length === mergedTeams.length
-        && initialCounseling.areaTables.every((t, i) => t.team === mergedTeams[i]);
-
-    const ledgerSummary = sameLedger
-        ? initialLedger
-        : buildDepartmentLedgerSummary({ ...ledgerInput, multiAreaTeams: mergedTeams });
-    const counselingSummary = sameCounseling
-        ? initialCounseling
-        : buildDepartmentCounselingSummary({ ...counselingInput, multiAreaTeams: mergedTeams });
-    const diagnostics = finalizeClassificationDiagnostics(collector, new Set(mergedTeams));
+    const ledgerSummary = buildDepartmentLedgerSummary({ ...ledgerInput, _diagnostics: collector });
+    const counselingSummary = buildDepartmentCounselingSummary({ ...counselingInput, _diagnostics: collector });
+    const diagnostics = finalizeClassificationDiagnostics(collector);
 
     return {
         ledgerSummary,

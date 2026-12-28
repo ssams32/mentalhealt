@@ -745,7 +745,7 @@ describe('Case analysis load error handling and statistics/reports speed optimiz
             assert.equal(tracker.analysisCalls.length, 1);
             assert.deepEqual(tracker.analysisCalls[0], { view: 'case-meeting' });
             assert.equal(host.textContent.includes('사례분석 데이터를 불러오지 못했습니다'), true);
-            assert.equal(host.textContent.includes('팀별·부서별 실적을 채울 엑셀 자료가 없습니다'), false);
+            assert.equal(host.textContent.includes('부서별 실적을 채울 엑셀 자료가 없습니다'), false);
 
             const retryCmBtn = host.getElementsByTagName('button').find(b => b.textContent.includes('다시 시도'));
             assert.ok(retryCmBtn);
@@ -1032,7 +1032,7 @@ describe('Case analysis load error handling and statistics/reports speed optimiz
         try {
             await waitForHealth(baseUrl);
             const { buildPerformanceReport } = await utilGraph.importModule('utils/performanceReport.mjs');
-            const { buildCaseManagementAuto, buildTeamCaseManagementSummary } = await utilGraph.importModule('utils/caseMeetingReport.mjs');
+            const { buildCaseManagementAuto, buildDepartmentSummaries } = await utilGraph.importModule('utils/caseMeetingReport.mjs');
             const { buildHomeKeyStats } = await utilGraph.importModule('utils/homeKeyStats.mjs');
             const { buildWorkQueue } = await utilGraph.importModule('utils/workQueue.mjs');
 
@@ -1053,23 +1053,40 @@ describe('Case analysis load error handling and statistics/reports speed optimiz
             const autoCm = buildCaseManagementAuto({ source: cmAnalysis.caseMeeting, registrations: cmAnalysis.registrations, month: '2026-11' });
             assert.deepEqual(autoCm, autoFull);
 
-            const teamSummaryFull = buildTeamCaseManagementSummary({
-                source: fullAnalysis.caseMeeting,
-                registrations: fullAnalysis.registrations,
-                counselorPerformance: fullAnalysis.counselorPerformance,
-                month: '2026-11',
-                teams: ['증진팀', '회복팀', '자살예방센터'],
-                users,
-            });
-            const teamSummaryCm = buildTeamCaseManagementSummary({
-                source: cmAnalysis.caseMeeting,
-                registrations: cmAnalysis.registrations,
-                counselorPerformance: cmAnalysis.counselorPerformance,
-                month: '2026-11',
-                teams: ['증진팀', '회복팀', '자살예방센터'],
-                users,
-            });
-            assert.deepEqual(teamSummaryCm, teamSummaryFull);
+            const deptTeams = ['증진팀', '회복팀', '자살예방센터'];
+            const deptSummaryFull = buildDepartmentSummaries(
+                {
+                    month: '2026-11',
+                    teams: deptTeams,
+                    users,
+                    registrations: fullAnalysis.registrations,
+                    source: fullAnalysis.caseMeeting,
+                },
+                {
+                    month: '2026-11',
+                    teams: deptTeams,
+                    users,
+                    counselorPerformance: fullAnalysis.counselorPerformance,
+                    source: fullAnalysis.caseMeeting,
+                },
+            );
+            const deptSummaryCm = buildDepartmentSummaries(
+                {
+                    month: '2026-11',
+                    teams: deptTeams,
+                    users,
+                    registrations: cmAnalysis.registrations,
+                    source: cmAnalysis.caseMeeting,
+                },
+                {
+                    month: '2026-11',
+                    teams: deptTeams,
+                    users,
+                    counselorPerformance: cmAnalysis.counselorPerformance,
+                    source: cmAnalysis.caseMeeting,
+                },
+            );
+            assert.deepEqual(deptSummaryCm, deptSummaryFull);
 
             const staffCmRes = await (await fetch(`${baseUrl}/api/analysis/current?view=case-meeting`, { headers: { Cookie: recoveryCookie } })).json();
             assert.equal(staffCmRes.data.registrations.length, 1);

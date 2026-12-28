@@ -331,7 +331,7 @@ async function waitForHealth(baseUrl, timeoutMs = 15000) {
     throw new Error(`Server at ${baseUrl} did not become healthy within ${timeoutMs}ms`);
 }
 
-describe('Case-meeting department ledger, counseling, and multi-area tables', () => {
+describe('Case-meeting department ledger and counseling tables', () => {
     it('extracts team-level registered, discharged, and end-of-period active headcount from a single 등퇴록대장 Excel file and matches center totals', async () => {
         const excelGraph = transpileGraph(
             ['services/excelAnalysisService.ts', 'utils/caseMeetingReport.ts'],
@@ -448,7 +448,7 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
             for (const forbidden of ['성인', '자살', '아동/청소년', '아청']) {
                 assert.equal(ledgerSummary.rows.some(r => r.team === forbidden), false);
             }
-            assert.equal(ledgerSummary.areaTables.length, 0);
+            assert.equal('areaTables' in ledgerSummary, false);
 
             const rowOf = team => ledgerSummary.rows.find(r => r.team === team);
             assert.deepEqual(rowOf('정신건강증진팀'), {
@@ -526,7 +526,7 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
         }
     });
 
-    it('generates separate area breakdown tables automatically from institution settings or multi-area data without any hardcoded team name, and guarantees area sums equal team totals', async () => {
+    it('rolls sub-team and multi-area records into single department summary rows without generating separate area breakdown tables', async () => {
         const utilGraph = transpileGraph(
             ['utils/caseMeetingReport.ts'],
             { 'types.mjs': 'export {};' },
@@ -534,8 +534,8 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
         );
         try {
             const {
-                CASE_AREAS,
-                mergeDepartmentAreaSummaries,
+                UNASSIGNED_TEAM,
+                buildDepartmentSummaries,
             } = await utilGraph.importModule('utils/caseMeetingReport.mjs');
 
             const centerATeams = ['본소만성팀', '본소생명팀', '서부권역분소'];
@@ -561,33 +561,7 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
             ];
             const centerASubTeams = ['중증파트', '청년파트', '아청파트', '생명파트'];
 
-            const emptySettingsTriggered = mergeDepartmentAreaSummaries(
-                centerATeams,
-                {
-                    month: '2026-11',
-                    teams: centerATeams,
-                    users: centerAUsers,
-                    subTeamParent: '서부권역분소',
-                    subTeams: centerASubTeams,
-                    grouping: centerAGrouping,
-                    registrations: [],
-                    source: { contacts: {}, contactsByAssignee: {}, roster: [], discharges: [], emergencies: [] },
-                },
-                {
-                    month: '2026-11',
-                    teams: centerATeams,
-                    users: centerAUsers,
-                    subTeamParent: '서부권역분소',
-                    subTeams: centerASubTeams,
-                    grouping: centerAGrouping,
-                    counselorPerformance: [],
-                },
-            );
-            assert.deepEqual(emptySettingsTriggered.ledgerSummary.areaTables.map(t => t.team), ['서부권역분소']);
-            assert.deepEqual(emptySettingsTriggered.counselingSummary.areaTables.map(t => t.team), ['서부권역분소']);
-
-            const populatedCenterA = mergeDepartmentAreaSummaries(
-                centerATeams,
+            const populatedCenterA = buildDepartmentSummaries(
                 {
                     month: '2026-11',
                     teams: centerATeams,
@@ -660,40 +634,42 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                 },
             );
 
-            assert.deepEqual(populatedCenterA.ledgerSummary.areaTables.map(t => t.team), ['서부권역분소']);
-            assert.deepEqual(populatedCenterA.counselingSummary.areaTables.map(t => t.team), ['서부권역분소']);
+            assert.equal('areaTables' in populatedCenterA.ledgerSummary, false);
+            assert.equal('areaTables' in populatedCenterA.counselingSummary, false);
 
             const branchLedgerTeamRow = populatedCenterA.ledgerSummary.rows.find(r => r.team === '서부권역분소');
-            const branchLedgerArea = populatedCenterA.ledgerSummary.areaTables[0];
-            assert.deepEqual(branchLedgerArea.rows.map(r => r.team), [...CASE_AREAS]);
-            assert.deepEqual(branchLedgerArea.rows, [
-                { team: '회복', registered: 1, cumulativeRegistered: 1, discharged: 0, cumulativeDischarged: 0, activeHeadcount: 1 },
-                { team: '청년', registered: 0, cumulativeRegistered: 0, discharged: 1, cumulativeDischarged: 1, activeHeadcount: 1 },
-                { team: '아동/청소년', registered: 1, cumulativeRegistered: 1, discharged: 0, cumulativeDischarged: 0, activeHeadcount: 1 },
-                { team: '자살', registered: 1, cumulativeRegistered: 1, discharged: 1, cumulativeDischarged: 1, activeHeadcount: 1 },
-                { team: '미분류', isUnclassified: true, registered: 1, cumulativeRegistered: 1, discharged: 0, cumulativeDischarged: 0, activeHeadcount: 1 },
-            ]);
-            assert.deepEqual(branchLedgerArea.total, {
+            assert.deepEqual(branchLedgerTeamRow, {
+                team: '서부권역분소',
+                registered: 4,
+                cumulativeRegistered: 4,
+                discharged: 2,
+                cumulativeDischarged: 2,
+                activeHeadcount: 5,
+            });
+            assert.deepEqual(populatedCenterA.ledgerSummary.total, {
                 team: '합계',
-                registered: branchLedgerTeamRow.registered,
-                cumulativeRegistered: branchLedgerTeamRow.cumulativeRegistered,
-                discharged: branchLedgerTeamRow.discharged,
-                cumulativeDischarged: branchLedgerTeamRow.cumulativeDischarged,
-                activeHeadcount: branchLedgerTeamRow.activeHeadcount,
+                registered: 5,
+                cumulativeRegistered: 5,
+                discharged: 2,
+                cumulativeDischarged: 2,
+                activeHeadcount: 6,
             });
 
             const branchCounselingTeamRow = populatedCenterA.counselingSummary.rows.find(r => r.team === '서부권역분소');
-            const branchCounselingArea = populatedCenterA.counselingSummary.areaTables[0];
-            assert.deepEqual(branchCounselingArea.rows.map(r => r.team), [...CASE_AREAS]);
-            assert.equal(branchCounselingArea.rows.find(r => r.team === '회복').total, 2);
-            assert.equal(branchCounselingArea.rows.find(r => r.team === '청년').total, 1);
-            assert.equal(branchCounselingArea.rows.find(r => r.team === '아동/청소년').total, 1);
-            assert.equal(branchCounselingArea.rows.find(r => r.team === '자살').total, 1);
-            assert.equal(branchCounselingArea.rows.find(r => r.team === '미분류').total, 1);
+            assert.deepEqual(branchCounselingTeamRow, {
+                team: '서부권역분소',
+                individual: 4,
+                resource: 2,
+                total: 6,
+                phone: 2,
+                online: 1,
+                visit: 1,
+                walkIn: 1,
+                other: 1,
+            });
             for (const field of ['individual', 'resource', 'total', 'phone', 'online', 'visit', 'walkIn', 'other']) {
-                const areaSum = branchCounselingArea.rows.reduce((sum, r) => sum + r[field], 0);
-                assert.equal(areaSum, branchCounselingArea.total[field], `area sum mismatch for ${field}`);
-                assert.equal(branchCounselingArea.total[field], branchCounselingTeamRow[field], `team parity mismatch for ${field}`);
+                const teamSum = populatedCenterA.counselingSummary.rows.reduce((sum, r) => sum + r[field], 0);
+                assert.equal(teamSum, populatedCenterA.counselingSummary.total[field], `team sum mismatch for ${field}`);
             }
 
             const centerBTeams = ['만성회복팀', '생명존중팀', '동부통합사례팀'];
@@ -701,8 +677,7 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                 { name: '문○○', team: '동부통합사례팀', status: 'active' },
                 { name: '배○○', team: '만성회복팀', status: 'active' },
             ];
-            const dataTriggeredCenterB = mergeDepartmentAreaSummaries(
-                centerBTeams,
+            const dataTriggeredCenterB = buildDepartmentSummaries(
                 {
                     month: '2026-11',
                     teams: centerBTeams,
@@ -740,17 +715,21 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                 },
             );
 
-            assert.deepEqual(dataTriggeredCenterB.ledgerSummary.areaTables.map(t => t.team), ['동부통합사례팀']);
-            assert.deepEqual(dataTriggeredCenterB.counselingSummary.areaTables.map(t => t.team), ['동부통합사례팀']);
-            assert.equal(dataTriggeredCenterB.ledgerSummary.areaTables[0].total.activeHeadcount, 3);
-            assert.equal(dataTriggeredCenterB.ledgerSummary.areaTables[0].total.registered, 2);
-            assert.equal(dataTriggeredCenterB.counselingSummary.areaTables[0].total.total, 1);
+            assert.equal('areaTables' in dataTriggeredCenterB.ledgerSummary, false);
+            assert.equal('areaTables' in dataTriggeredCenterB.counselingSummary, false);
+            assert.deepEqual(
+                dataTriggeredCenterB.ledgerSummary.rows.map(r => r.team),
+                ['만성회복팀', '생명존중팀', '동부통합사례팀', UNASSIGNED_TEAM],
+            );
+            assert.equal(dataTriggeredCenterB.ledgerSummary.rows.find(r => r.team === '동부통합사례팀').activeHeadcount, 3);
+            assert.equal(dataTriggeredCenterB.ledgerSummary.rows.find(r => r.team === '동부통합사례팀').registered, 2);
+            assert.equal(dataTriggeredCenterB.counselingSummary.rows.find(r => r.team === '동부통합사례팀').total, 1);
         } finally {
             utilGraph.cleanup();
         }
     });
 
-    it('preserves server view=case-meeting parity, omits removed monthly/age/region tables, and renders department + multi-area tables identically in preview and print', async () => {
+    it('preserves server view=case-meeting parity, omits removed monthly/age/region/area detail tables even when detail settings are configured, and renders department tables identically in preview and print', async () => {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'server-dept-area-parity-'));
         const dataDir = path.join(tmpDir, 'data');
         const attDir = path.join(tmpDir, 'attachments');
@@ -787,6 +766,8 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                 아청세부: '아동/청소년',
                 자살세부: '자살',
             },
+            caseMeetingAutoDetail: true,
+            caseMeetingDetailTeams: ['정신건강증진팀', '자살예방팀', '북부권역센터'],
             caseAnalysisExtraStaff: extraStaff,
             regions: ['중앙동', '푸른동'],
         };
@@ -951,6 +932,8 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                         subTeamParent: globalThis.__deptTestState.settings.subTeamParent,
                         subTeams: globalThis.__deptTestState.settings.subTeams,
                         subTeamReports: globalThis.__deptTestState.settings.subTeamReports,
+                        caseMeetingAutoDetail: globalThis.__deptTestState.settings.caseMeetingAutoDetail,
+                        caseMeetingDetailTeams: globalThis.__deptTestState.settings.caseMeetingDetailTeams,
                     });
                 `,
                 'services/apiClient.mjs': `
@@ -972,8 +955,8 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
         try {
             const {
                 buildCaseMeetingReport,
+                buildDepartmentSummaries,
                 emptyCaseManagementNumbers,
-                mergeDepartmentAreaSummaries,
             } = await graph.importModule('utils/caseMeetingReport.mjs');
             const { default: CaseMeetingDocument } = await graph.importModule('components/reports/CaseMeetingDocument.mjs');
             const { default: CaseMeetingReportView } = await graph.importModule('components/reports/CaseMeetingReportView.mjs');
@@ -992,8 +975,7 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                 grouping,
             };
 
-            const fromFull = mergeDepartmentAreaSummaries(
-                teams,
+            const fromFull = buildDepartmentSummaries(
                 {
                     month: '2026-11',
                     ...staffOpts,
@@ -1005,13 +987,10 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                     ...staffOpts,
                     counselorPerformance: fullPayload.counselorPerformance,
                     source: fullPayload.caseMeeting,
-                    briefingMembers: fullPayload.briefingMembers,
-                    registrations: fullPayload.registrations,
                 },
             );
 
-            const fromProjected = mergeDepartmentAreaSummaries(
-                teams,
+            const fromProjected = buildDepartmentSummaries(
                 {
                     month: '2026-11',
                     ...staffOpts,
@@ -1023,7 +1002,6 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                     ...staffOpts,
                     counselorPerformance: cmPayload.counselorPerformance,
                     source: cmPayload.caseMeeting,
-                    registrations: cmPayload.registrations,
                 },
             );
 
@@ -1051,9 +1029,16 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
 
             const allTables = dom.doc.body.getElementsByTagName('table');
             for (const removedLabel of [
+                '팀별 사례관리 현황 요약',
                 '지역 / 월별 추이 분석',
                 '지역 / 연령별 현황',
                 '부서별 / 연령별 등록자 실적',
+                '북부권역센터 영역별 등록·퇴록·당반기말 현원 실적',
+                '북부권역센터 영역별 상담 실적 (개별상담+자원조정)',
+                '정신건강증진팀 영역별 등록·퇴록·당반기말 현원 실적',
+                '정신건강증진팀 영역별 상담 실적 (개별상담+자원조정)',
+                '자살예방팀 세부 등록·퇴록·당반기말 현원 실적',
+                '자살예방팀 세부 상담 실적 (개별상담+자원조정)',
             ]) {
                 assert.equal(
                     allTables.filter(t => t.getAttribute('aria-label') === removedLabel).length,
@@ -1061,15 +1046,17 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                     `removed table ${removedLabel} must not render`,
                 );
             }
+            for (const tbl of allTables) {
+                const label = tbl.getAttribute('aria-label') || '';
+                assert.equal(label.includes('영역별'), false, `unexpected area table: ${label}`);
+                assert.equal(label.includes('세부 등록'), false, `unexpected detail ledger table: ${label}`);
+                assert.equal(label.includes('세부 상담'), false, `unexpected detail counseling table: ${label}`);
+            }
 
             const deptLedgerTables = allTables.filter(t => t.getAttribute('aria-label') === '부서별 등록·퇴록·당반기말 현원 실적');
-            const areaLedgerTables = allTables.filter(t => t.getAttribute('aria-label') === '북부권역센터 영역별 등록·퇴록·당반기말 현원 실적');
             const deptCounselingTables = allTables.filter(t => t.getAttribute('aria-label') === '부서별 상담 실적 (개별상담+자원조정)');
-            const areaCounselingTables = allTables.filter(t => t.getAttribute('aria-label') === '북부권역센터 영역별 상담 실적 (개별상담+자원조정)');
             assert.equal(deptLedgerTables.length, 2);
-            assert.equal(areaLedgerTables.length, 2);
             assert.equal(deptCounselingTables.length, 2);
-            assert.equal(areaCounselingTables.length, 2);
 
             for (const tbl of deptLedgerTables) {
                 assert.deepEqual(extractTableMatrix(tbl), [
@@ -1082,19 +1069,6 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                     ['북부권역센터', '2', '3', '1', '2', '3'],
                     ['팀 미지정', '0', '0', '0', '0', '0'],
                     ['합계', '3', '4', '2', '4', '7'],
-                ]);
-            }
-
-            for (const tbl of areaLedgerTables) {
-                assert.deepEqual(extractTableMatrix(tbl), [
-                    ['영역 구분', '등록자 수 (당월 · 2026년 1~11월 누적)', '퇴록자 수 (당월 · 2026년 1~11월 누적)', '당반기말 현원수'],
-                    ['11월 등록자 수', '누적 등록자 수', '11월 퇴록자 수', '누적 퇴록자 수'],
-                    ['회복', '1', '1', '0', '0', '1'],
-                    ['청년', '1', '1', '0', '1', '1'],
-                    ['아동/청소년', '0', '0', '0', '0', '0'],
-                    ['자살', '0', '1', '1', '1', '1'],
-                    ['미분류', '0', '0', '0', '0', '0'],
-                    ['합계', '2', '3', '1', '2', '3'],
                 ]);
             }
 
@@ -1112,19 +1086,6 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                 ]);
             }
 
-            for (const tbl of areaCounselingTables) {
-                assert.deepEqual(extractTableMatrix(tbl), [
-                    ['영역 구분', '등록자 상담 실적 (개별+자원조정)', '상담형태별 내역 (건)'],
-                    ['개별상담', '자원조정', '합계', '전화', '온라인', '방문', '내소', '기타'],
-                    ['회복', '1', '0', '1', '1', '0', '0', '0', '0'],
-                    ['청년', '1', '0', '1', '0', '1', '0', '0', '0'],
-                    ['아동/청소년', '0', '0', '0', '0', '0', '0', '0', '0'],
-                    ['자살', '0', '1', '1', '0', '0', '1', '0', '0'],
-                    ['미분류', '0', '0', '0', '0', '0', '0', '0', '0'],
-                    ['합계', '2', '1', '3', '1', '1', '1', '0', '0'],
-                ]);
-            }
-
             const computed = buildCaseMeetingReport({
                 referrals: [],
                 suicideAttempters: [],
@@ -1133,56 +1094,62 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                 month: '2026-11',
                 grouping,
             });
-            const staticHtml = renderToStaticMarkup(
-                React.createElement(CaseMeetingDocument, {
-                    centerName: '푸른시정신건강복지센터',
-                    computed,
-                    departmentLedgerSummary: fromProjected.ledgerSummary,
-                    departmentCounselingSummary: fromProjected.counselingSummary,
-                    input: {
-                        overview: { regularMeetings: '', advisoryMeetings: '', place: '', attendees: '', method: '' },
-                        caseManagement: {
-                            adult: emptyCaseManagementNumbers(),
-                            youth: emptyCaseManagementNumbers(),
-                            suicide: emptyCaseManagementNumbers(),
-                        },
-                        emergencyRefNos: [],
-                        emergencyExcluded: [],
-                        emergencyNotes: {},
+            const docProps = {
+                centerName: '푸른시정신건강복지센터',
+                computed,
+                departmentLedgerSummary: fromProjected.ledgerSummary,
+                departmentCounselingSummary: fromProjected.counselingSummary,
+                input: {
+                    overview: { regularMeetings: '', advisoryMeetings: '', place: '', attendees: '', method: '' },
+                    caseManagement: {
+                        adult: emptyCaseManagementNumbers(),
+                        youth: emptyCaseManagementNumbers(),
+                        suicide: emptyCaseManagementNumbers(),
                     },
-                    photos: [],
-                    editable: false,
-                    onInput: () => {},
-                    onPhoto: () => {},
-                }),
+                    emergencyRefNos: [],
+                    emergencyExcluded: [],
+                    emergencyNotes: {},
+                },
+                photos: [],
+                onInput: () => {},
+                onPhoto: () => {},
+            };
+            const previewStaticHtml = renderToStaticMarkup(
+                React.createElement(CaseMeetingDocument, { ...docProps, editable: true }),
             );
-            assert.ok(staticHtml.includes('1.11월 등록자 현황'));
-            assert.ok(staticHtml.includes('2. 의뢰대상자 현황'));
-            assert.ok(staticHtml.includes('3. 자살 시도자 개인정보의뢰'));
-            assert.ok(staticHtml.includes('4. 치료비 지원 현황'));
-            assert.equal(staticHtml.includes('성인 등록대상자 사례관리 현황'), false);
-            assert.equal(staticHtml.includes('아동/청소년 등록대상자 사례관리 현황'), false);
-            assert.equal(staticHtml.includes('자살 등록대상자 사례관리 현황'), false);
-            assert.equal(staticHtml.includes('지역 / 월별 추이 분석'), false);
-            assert.equal(staticHtml.includes('지역 / 연령별 현황'), false);
-            assert.equal(staticHtml.includes('부서별 / 연령별 등록자 실적'), false);
+            const staticHtml = renderToStaticMarkup(
+                React.createElement(CaseMeetingDocument, { ...docProps, editable: false }),
+            );
+            for (const html of [previewStaticHtml, staticHtml]) {
+                assert.ok(html.includes('1.11월 등록자 현황'));
+                assert.ok(html.includes('2. 의뢰대상자 현황'));
+                assert.ok(html.includes('3. 자살 시도자 개인정보의뢰'));
+                assert.ok(html.includes('4. 치료비 지원 현황'));
+                assert.equal(html.includes('성인 등록대상자 사례관리 현황'), false);
+                assert.equal(html.includes('아동/청소년 등록대상자 사례관리 현황'), false);
+                assert.equal(html.includes('자살 등록대상자 사례관리 현황'), false);
+                assert.equal(html.includes('팀별 사례관리 현황 요약'), false);
+                assert.equal(html.includes('지역 / 월별 추이 분석'), false);
+                assert.equal(html.includes('지역 / 연령별 현황'), false);
+                assert.equal(html.includes('부서별 / 연령별 등록자 실적'), false);
+                assert.equal(html.includes('영역별 등록'), false);
+                assert.equal(html.includes('영역별 상담 실적'), false);
+                assert.equal(html.includes('세부 등록'), false);
+                assert.equal(html.includes('세부 상담 실적'), false);
 
-            const idx4 = staticHtml.indexOf('4. 치료비 지원 현황');
-            const idx5 = staticHtml.indexOf('5. 응급개입 현황');
-            const idxDeptLedger = staticHtml.indexOf('부서별 등록 · 퇴록 · 당반기말 현원 실적 (11월)');
-            const idxAreaLedger = staticHtml.indexOf('북부권역센터 영역별 등록 · 퇴록 · 당반기말 현원 실적 (11월)');
-            const idxDeptCounseling = staticHtml.indexOf('부서별 상담 실적 — 개별상담 + 자원조정 (2026년 1~11월 누적)');
-            const idxAreaCounseling = staticHtml.indexOf('북부권역센터 영역별 상담 실적 — 개별상담 + 자원조정 (2026년 1~11월 누적)');
-            const idxCharts = staticHtml.indexOf('분포 그래프');
-            assert.ok(
-                idx4 > 0
-                && idx5 > idx4
-                && idxDeptLedger > idx5
-                && idxAreaLedger > idxDeptLedger
-                && idxDeptCounseling > idxAreaLedger
-                && idxAreaCounseling > idxDeptCounseling
-                && idxCharts > idxAreaCounseling,
-            );
+                const idx4 = html.indexOf('4. 치료비 지원 현황');
+                const idx5 = html.indexOf('5. 응급개입 현황');
+                const idxDeptLedger = html.indexOf('부서별 등록 · 퇴록 · 당반기말 현원 실적 (11월)');
+                const idxDeptCounseling = html.indexOf('부서별 상담 실적 — 개별상담 + 자원조정 (2026년 1~11월 누적)');
+                const idxCharts = html.indexOf('분포 그래프');
+                assert.ok(
+                    idx4 > 0
+                    && idx5 > idx4
+                    && idxDeptLedger > idx5
+                    && idxDeptCounseling > idxDeptLedger
+                    && idxCharts > idxDeptCounseling,
+                );
+            }
         } finally {
             if (viewRoot) {
                 await act(async () => {
@@ -1195,7 +1162,7 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
         }
     });
 
-    it('computes year-to-date cumulative registered and discharged counts strictly from Jan 1 through report month end across teams and multi-area tables', async () => {
+    it('computes year-to-date cumulative registered and discharged counts strictly from Jan 1 through report month end across teams', async () => {
         const graph = transpileGraph(
             CASE_MEETING_VIEW_FILES,
             {
@@ -1327,19 +1294,8 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                 activeHeadcount: 4,
             });
 
-            assert.equal(novSummary.areaTables.length, 1);
-            const novArea = novSummary.areaTables[0];
-            assert.deepEqual(novArea.rows, [
-                { team: '회복', registered: 0, cumulativeRegistered: 1, discharged: 0, cumulativeDischarged: 1, activeHeadcount: 1 },
-                { team: '청년', registered: 0, cumulativeRegistered: 0, discharged: 0, cumulativeDischarged: 0, activeHeadcount: 0 },
-                { team: '아동/청소년', registered: 1, cumulativeRegistered: 1, discharged: 0, cumulativeDischarged: 0, activeHeadcount: 1 },
-                { team: '자살', registered: 1, cumulativeRegistered: 2, discharged: 1, cumulativeDischarged: 1, activeHeadcount: 0 },
-                { team: '미분류', isUnclassified: true, registered: 0, cumulativeRegistered: 0, discharged: 0, cumulativeDischarged: 0, activeHeadcount: 0 },
-            ]);
+            assert.equal('areaTables' in novSummary, false);
             for (const field of ['registered', 'cumulativeRegistered', 'discharged', 'cumulativeDischarged', 'activeHeadcount']) {
-                const areaSum = novArea.rows.reduce((sum, r) => sum + r[field], 0);
-                assert.equal(areaSum, novArea.total[field], `nov area sum mismatch for ${field}`);
-                assert.equal(novArea.total[field], novByTeam['남부통합권역팀'][field], `nov team total mismatch for ${field}`);
                 const allTeamsSum = novSummary.rows.reduce((sum, r) => sum + r[field], 0);
                 assert.equal(allTeamsSum, novSummary.total[field], `nov overall sum mismatch for ${field}`);
             }
@@ -1354,7 +1310,8 @@ describe('Case-meeting department ledger, counseling, and multi-area tables', ()
                 registrations,
                 source,
             });
-            for (const row of [...janSummary.rows, janSummary.total, ...janSummary.areaTables[0].rows, janSummary.areaTables[0].total]) {
+            assert.equal('areaTables' in janSummary, false);
+            for (const row of [...janSummary.rows, janSummary.total]) {
                 assert.equal(row.registered, row.cumulativeRegistered);
                 assert.equal(row.discharged, row.cumulativeDischarged);
             }

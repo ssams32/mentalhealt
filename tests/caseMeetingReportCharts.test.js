@@ -584,7 +584,7 @@ describe('Case meeting report charts: 1:1 table alignment, out-of-period exclusi
             });
 
             assert.equal(
-                mountNode.innerHTML.includes('직원 목록이나 기관 설정을 불러오지 못해 팀별 요약이 팀 미지정으로 표시될 수 있습니다.'),
+                mountNode.innerHTML.includes('직원 목록이나 기관 설정을 불러오지 못해 부서별 실적이 팀 미지정으로 표시될 수 있습니다.'),
                 true
             );
 
@@ -732,6 +732,7 @@ describe('Case meeting report charts: 1:1 table alignment, out-of-period exclusi
             assert.equal(mountNode.textContent.includes('성인 등록대상자 사례관리 현황'), false);
             assert.equal(mountNode.textContent.includes('아동/청소년 등록대상자 사례관리 현황'), false);
             assert.equal(mountNode.textContent.includes('자살 등록대상자 사례관리 현황'), false);
+            assert.equal(mountNode.textContent.includes('팀별 사례관리 현황 요약'), false);
 
             const buttons = mountNode.querySelectorAll('button');
             const saveBtnBefore = buttons.find(b => b.textContent.includes('저장'));
@@ -754,6 +755,7 @@ describe('Case meeting report charts: 1:1 table alignment, out-of-period exclusi
             });
 
             const printContainer = env.doc.body.getElementsByClassName('print-only')[0];
+            assert.equal(printContainer.innerHTML.includes('팀별 사례관리 현황 요약'), false);
             assert.equal(printContainer.innerHTML.includes('4. 치료비 지원 현황'), true);
             assert.equal(printContainer.innerHTML.includes('>215<'), true);
             assert.equal(printContainer.innerHTML.includes('>28<'), true);

@@ -3,8 +3,8 @@ import { CaseMeetingOverview, CaseMeetingReportInput, CaseMeetingTreatmentSuppor
 import {
     CaseMeetingReport, DepartmentCounselingRow, DepartmentCounselingSummary,
     DepartmentLedgerRow, DepartmentLedgerSummary, EmergencyCandidate,
-    TREATMENT_SUPPORT_FIELDS, TeamCaseManagementSummary,
-    buildDepartmentCounselingSummary, buildDepartmentLedgerSummary, buildTeamCaseManagementSummary,
+    TREATMENT_SUPPORT_FIELDS,
+    buildDepartmentCounselingSummary, buildDepartmentLedgerSummary,
     resolveTreatmentSupport, selectedEmergencyKeys,
 } from '../../utils/caseMeetingReport';
 import { MonthlyReferralCharts, emptyPerformanceReportCharts, monthDateRange } from '../../utils/performanceReport';
@@ -46,7 +46,6 @@ interface CaseMeetingDocumentProps {
     centerName: string;
     computed: CaseMeetingReport;
     monthlyCharts?: MonthlyReferralCharts;
-    teamSummary?: TeamCaseManagementSummary;
     departmentLedgerSummary?: DepartmentLedgerSummary;
     departmentCounselingSummary?: DepartmentCounselingSummary;
     input: CaseMeetingReportInput;
@@ -64,7 +63,6 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({
     centerName,
     computed,
     monthlyCharts,
-    teamSummary,
     departmentLedgerSummary,
     departmentCounselingSummary,
     input,
@@ -83,10 +81,8 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({
         };
     })();
     const ageBarHeight = Math.max(160, chartSection.charts.age.length * 30 + 40);
-    const resolvedTeamSummary = teamSummary ?? buildTeamCaseManagementSummary({ source: null, registrations: [], month: computed.month, teams: [] });
-    const fallbackTeams = resolvedTeamSummary.rows.filter(row => !row.isUnassigned).map(row => row.team);
-    const resolvedDepartmentLedger = departmentLedgerSummary ?? buildDepartmentLedgerSummary({ month: computed.month, teams: fallbackTeams });
-    const resolvedDepartmentCounseling = departmentCounselingSummary ?? buildDepartmentCounselingSummary({ month: computed.month, teams: fallbackTeams });
+    const resolvedDepartmentLedger = departmentLedgerSummary ?? buildDepartmentLedgerSummary({ month: computed.month, teams: [] });
+    const resolvedDepartmentCounseling = departmentCounselingSummary ?? buildDepartmentCounselingSummary({ month: computed.month, teams: [] });
     const selectedKeys = selectedEmergencyKeys(computed.emergencyCandidates, input);
     const selected = computed.emergencyCandidates.filter(candidate => selectedKeys.includes(candidate.key));
     const noteOf = (candidate: EmergencyCandidate) => ({
@@ -218,8 +214,6 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({
                     </table>
                 </div>
 
-                <TeamCaseManagementTable month={month} summary={resolvedTeamSummary} />
-
                 <div style={{ ...Bar, background: PINK_BAR, textAlign: 'center' }}>5. 응급개입 현황 ({selected.length}건)</div>
                 <table style={{ ...table, margin: '-1px 0 -1px -1px', width: 'calc(100% + 2px)' }}>
                     <colgroup>{['6%', '13%', '9%', '12%', '19%', '7%', '17%', '11%', '6%'].map((width, i) => <col key={i} style={{ width }} />)}</colgroup>
@@ -264,29 +258,6 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({
                                     rows={resolvedDepartmentLedger.rows}
                                     total={resolvedDepartmentLedger.total}
                                 />
-                                {resolvedDepartmentLedger.areaTables.map(areaTable => {
-                                    const isSuicideDetail = areaTable.detailKind === 'suicide_age';
-                                    return (
-                                        <LedgerSummaryTable
-                                            key={`ledger-area-${areaTable.team}`}
-                                            title={isSuicideDetail
-                                                ? `${areaTable.team} 세부 등록 · 퇴록 · 당반기말 현원 실적 (${month}월)`
-                                                : `${areaTable.team} 영역별 등록 · 퇴록 · 당반기말 현원 실적 (${month}월)`}
-                                            subtitle={isSuicideDetail
-                                                ? `(등퇴록대장 · ${areaTable.team} 대상별 합계 · 단위: 명)`
-                                                : `(등퇴록대장 · ${areaTable.team} 영역별 합계 · 단위: 명)`}
-                                            ariaLabel={isSuicideDetail
-                                                ? `${areaTable.team} 세부 등록·퇴록·당반기말 현원 실적`
-                                                : `${areaTable.team} 영역별 등록·퇴록·당반기말 현원 실적`}
-                                            firstHeader={isSuicideDetail ? '세부 구분' : '영역 구분'}
-                                            year={year}
-                                            month={month}
-                                            rows={areaTable.rows}
-                                            total={areaTable.total}
-                                            isAreaBreakdown
-                                        />
-                                    );
-                                })}
                                 <CounselingSummaryTable
                                     title={`부서별 상담 실적 — 개별상담 + 자원조정 (${cumulativePeriodLabel})`}
                                     subtitle="(등록자 · 담당자 소속팀 기준 · 당해연도 누적 · 단위: 건)"
@@ -295,27 +266,6 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({
                                     rows={resolvedDepartmentCounseling.rows}
                                     total={resolvedDepartmentCounseling.total}
                                 />
-                                {resolvedDepartmentCounseling.areaTables.map(areaTable => {
-                                    const isSuicideDetail = areaTable.detailKind === 'suicide_age';
-                                    return (
-                                        <CounselingSummaryTable
-                                            key={`counseling-area-${areaTable.team}`}
-                                            title={isSuicideDetail
-                                                ? `${areaTable.team} 세부 상담 실적 — 개별상담 + 자원조정 (${cumulativePeriodLabel})`
-                                                : `${areaTable.team} 영역별 상담 실적 — 개별상담 + 자원조정 (${cumulativePeriodLabel})`}
-                                            subtitle={isSuicideDetail
-                                                ? `(등록자 · ${areaTable.team} 대상별 누적 합계 · 단위: 건)`
-                                                : `(등록자 · ${areaTable.team} 영역별 누적 합계 · 단위: 건)`}
-                                            ariaLabel={isSuicideDetail
-                                                ? `${areaTable.team} 세부 상담 실적 (개별상담+자원조정)`
-                                                : `${areaTable.team} 영역별 상담 실적 (개별상담+자원조정)`}
-                                            firstHeader={isSuicideDetail ? '세부 구분' : '영역 구분'}
-                                            rows={areaTable.rows}
-                                            total={areaTable.total}
-                                            isAreaBreakdown
-                                        />
-                                    );
-                                })}
                             </>
                         );
                     })()}
@@ -423,74 +373,10 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({
     );
 };
 
-const TEAM_SUMMARY_BAR = '#dce6f1';
-const TEAM_SUMMARY_HEAD = '#edf2f8';
-const TEAM_SUMMARY_WIDTHS = ['18%', '8%', '8%', '8%', '8%', '10%', '10%', '10%', '10%', '10%'];
+const DEPT_SUMMARY_BAR = '#dce6f1';
+const DEPT_SUMMARY_HEAD = '#edf2f8';
 const formatSummaryValue = (value: number | null) => (value === null ? '-' : value.toLocaleString('ko-KR'));
 
-const TeamCaseManagementTable: React.FC<{ month: number; summary: TeamCaseManagementSummary }> = ({ month, summary }) => {
-    const summaryHead: React.CSSProperties = { ...headCell, background: TEAM_SUMMARY_HEAD };
-    const hasUnknownContacts = summary.rows.some(row => row.contacts === null);
-    return (
-        <div style={{ breakInside: 'avoid' }}>
-            <div style={{ ...Bar, background: TEAM_SUMMARY_BAR, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>팀별 사례관리 현황 요약 ({month}월)</span>
-                <span style={{ fontSize: 12, fontWeight: 600, paddingRight: 6 }}>(단위: 명, 건)</span>
-            </div>
-            <div style={{ borderBottom: LINE, padding: '3px 10px', fontSize: 11, color: '#334155', background: '#f8fafc' }}>
-                담당자 소속팀 기준 · 팀을 알 수 없는 건은 팀 미지정으로 표시 · 부서별 당월·당해연도 누적 등록·퇴록·당반기말 현원 실적과 당해연도 누적 상담 실적(개별상담+자원조정) 및 지정 부서 세부 표는 하단에 표시되며 치료비 지원은 4번 치료비 지원 현황에 별도 표시
-                {hasUnknownContacts && ' · 팀별 건수가 비어 있으면 엑셀을 다시 분석해 주세요.'}
-            </div>
-            <table aria-label="팀별 사례관리 현황 요약" style={{ ...table, margin: '-1px 0 -1px -1px', width: 'calc(100% + 2px)' }}>
-                <colgroup>{TEAM_SUMMARY_WIDTHS.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>
-                <thead>
-                    <tr>
-                        <th rowSpan={2} style={summaryHead}>팀 구분</th>
-                        <th colSpan={3} style={summaryHead}>{month}월 등록 (명)</th>
-                        <th rowSpan={2} style={{ ...summaryHead, whiteSpace: 'pre-line' }}>{`${month}월\n퇴록 (명)`}</th>
-                        <th colSpan={5} style={summaryHead}>사례관리 건수 (연인원)</th>
-                    </tr>
-                    <tr>
-                        {['계', '남', '여', '소계', '전화', '온라인', '방문', '내소'].map(title => <th key={title} style={summaryHead}>{title}</th>)}
-                    </tr>
-                </thead>
-                <tbody>
-                    {summary.rows.map(row => (
-                        <tr key={row.team} style={{ breakInside: 'avoid', background: row.isUnassigned ? '#fffaf5' : undefined }}>
-                            <th scope="row" style={{ ...headCell, background: row.isUnassigned ? '#fff7ed' : '#fafafa', color: row.isUnassigned ? '#9a3412' : '#000' }}>{row.team}</th>
-                            <td style={{ ...cell, fontWeight: 700 }}>{formatSummaryValue(row.registered)}</td>
-                            <td style={cell}>{formatSummaryValue(row.registeredMale)}</td>
-                            <td style={cell}>{formatSummaryValue(row.registeredFemale)}</td>
-                            <td style={cell}>{formatSummaryValue(row.discharged)}</td>
-                            <td style={{ ...cell, fontWeight: 700 }}>{formatSummaryValue(row.contacts)}</td>
-                            <td style={cell}>{formatSummaryValue(row.phone)}</td>
-                            <td style={cell}>{formatSummaryValue(row.online)}</td>
-                            <td style={cell}>{formatSummaryValue(row.visit)}</td>
-                            <td style={cell}>{formatSummaryValue(row.walkIn)}</td>
-                        </tr>
-                    ))}
-                </tbody>
-                <tfoot>
-                    <tr style={{ breakInside: 'avoid', background: TEAM_SUMMARY_HEAD, fontWeight: 700 }}>
-                        <th scope="row" style={summaryHead}>{summary.total.team}</th>
-                        <td style={summaryHead}>{formatSummaryValue(summary.total.registered)}</td>
-                        <td style={summaryHead}>{formatSummaryValue(summary.total.registeredMale)}</td>
-                        <td style={summaryHead}>{formatSummaryValue(summary.total.registeredFemale)}</td>
-                        <td style={summaryHead}>{formatSummaryValue(summary.total.discharged)}</td>
-                        <td style={summaryHead}>{formatSummaryValue(summary.total.contacts)}</td>
-                        <td style={summaryHead}>{formatSummaryValue(summary.total.phone)}</td>
-                        <td style={summaryHead}>{formatSummaryValue(summary.total.online)}</td>
-                        <td style={summaryHead}>{formatSummaryValue(summary.total.visit)}</td>
-                        <td style={summaryHead}>{formatSummaryValue(summary.total.walkIn)}</td>
-                    </tr>
-                </tfoot>
-            </table>
-        </div>
-    );
-};
-
-const AREA_BREAKDOWN_BAR = '#e8eef7';
-const AREA_BREAKDOWN_HEAD = '#f1f5f9';
 const DEPT_LEDGER_WIDTHS = ['18%', '16%', '17%', '16%', '17%', '16%'];
 const DEPT_COUNSELING_WIDTHS = ['17%', '11%', '11%', '12%', '10%', '10%', '10%', '10%', '9%'];
 
@@ -503,21 +389,18 @@ const LedgerSummaryTable: React.FC<{
     month: number;
     rows: readonly DepartmentLedgerRow[];
     total: DepartmentLedgerRow;
-    isAreaBreakdown?: boolean;
-}> = ({ title, subtitle, ariaLabel, firstHeader, year, month, rows, total, isAreaBreakdown = false }) => {
-    const headBg = isAreaBreakdown ? AREA_BREAKDOWN_HEAD : TEAM_SUMMARY_HEAD;
-    const barBg = isAreaBreakdown ? AREA_BREAKDOWN_BAR : TEAM_SUMMARY_BAR;
+}> = ({ title, subtitle, ariaLabel, firstHeader, year, month, rows, total }) => {
     const compactCell: React.CSSProperties = { ...cell, padding: '4px 4px', fontSize: 12 };
-    const compactHead: React.CSSProperties = { ...compactCell, fontWeight: 700, background: headBg };
+    const compactHead: React.CSSProperties = { ...compactCell, fontWeight: 700, background: DEPT_SUMMARY_HEAD };
     const hasMissingHeadcount = rows.some(row => row.activeHeadcount === null);
     const cumulativePeriodLabel = month > 1 ? `${year}년 1~${month}월 누적` : `${year}년 1월 누적`;
     return (
         <div style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
-            <div style={{ ...Bar, background: barBg, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ ...Bar, background: DEPT_SUMMARY_BAR, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span>{title}</span>
                 <span style={{ fontSize: 12, fontWeight: 600, paddingRight: 6 }}>{subtitle}</span>
             </div>
-            {!isAreaBreakdown && hasMissingHeadcount && (
+            {hasMissingHeadcount && (
                 <div style={{ borderBottom: LINE, padding: '3px 10px', fontSize: 11, color: '#334155', background: '#f8fafc' }}>
                     등퇴록대장(등록_리스트 · 퇴록_리스트 · 기준일 회원수_리스트) 엑셀을 사례분석시스템에서 다시 분석하면 당월 · 당해연도 누적 등록 · 퇴록 및 당반기말 현원수가 자동 표시됩니다.
                 </div>
@@ -540,7 +423,7 @@ const LedgerSummaryTable: React.FC<{
                 </thead>
                 <tbody>
                     {rows.map(row => {
-                        const isMuted = Boolean(row.isUnassigned || row.isUnclassified);
+                        const isMuted = Boolean(row.isUnassigned);
                         return (
                             <tr key={row.team} style={{ breakInside: 'avoid', background: isMuted ? '#fffaf5' : undefined }}>
                                 <th
@@ -566,7 +449,7 @@ const LedgerSummaryTable: React.FC<{
                     })}
                 </tbody>
                 <tfoot>
-                    <tr style={{ breakInside: 'avoid', background: headBg, fontWeight: 700 }}>
+                    <tr style={{ breakInside: 'avoid', background: DEPT_SUMMARY_HEAD, fontWeight: 700 }}>
                         <th scope="row" style={compactHead}>{total.team}</th>
                         <td style={compactHead}>{formatSummaryValue(total.registered)}</td>
                         <td style={compactHead}>{formatSummaryValue(total.cumulativeRegistered)}</td>
@@ -587,15 +470,12 @@ const CounselingSummaryTable: React.FC<{
     firstHeader: string;
     rows: readonly DepartmentCounselingRow[];
     total: DepartmentCounselingRow;
-    isAreaBreakdown?: boolean;
-}> = ({ title, subtitle, ariaLabel, firstHeader, rows, total, isAreaBreakdown = false }) => {
-    const headBg = isAreaBreakdown ? AREA_BREAKDOWN_HEAD : TEAM_SUMMARY_HEAD;
-    const barBg = isAreaBreakdown ? AREA_BREAKDOWN_BAR : TEAM_SUMMARY_BAR;
+}> = ({ title, subtitle, ariaLabel, firstHeader, rows, total }) => {
     const compactCell: React.CSSProperties = { ...cell, padding: '4px 2px', fontSize: 12 };
-    const compactHead: React.CSSProperties = { ...compactCell, fontWeight: 700, background: headBg };
+    const compactHead: React.CSSProperties = { ...compactCell, fontWeight: 700, background: DEPT_SUMMARY_HEAD };
     return (
         <div style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
-            <div style={{ ...Bar, background: barBg, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ ...Bar, background: DEPT_SUMMARY_BAR, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span>{title}</span>
                 <span style={{ fontSize: 12, fontWeight: 600, paddingRight: 6 }}>{subtitle}</span>
             </div>
@@ -615,7 +495,7 @@ const CounselingSummaryTable: React.FC<{
                 </thead>
                 <tbody>
                     {rows.map(row => {
-                        const isMuted = Boolean(row.isUnassigned || row.isUnclassified);
+                        const isMuted = Boolean(row.isUnassigned);
                         return (
                             <tr key={row.team} style={{ breakInside: 'avoid', background: isMuted ? '#fffaf5' : undefined }}>
                                 <th
@@ -644,7 +524,7 @@ const CounselingSummaryTable: React.FC<{
                     })}
                 </tbody>
                 <tfoot>
-                    <tr style={{ breakInside: 'avoid', background: headBg, fontWeight: 700 }}>
+                    <tr style={{ breakInside: 'avoid', background: DEPT_SUMMARY_HEAD, fontWeight: 700 }}>
                         <th scope="row" style={compactHead}>{total.team}</th>
                         <td style={compactHead}>{formatSummaryValue(total.individual)}</td>
                         <td style={compactHead}>{formatSummaryValue(total.resource)}</td>
