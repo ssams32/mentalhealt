@@ -2668,4 +2668,165 @@ $cycle = Invoke-MhisCollectorCycle -Config $cfg -PlatformAdapter $adapter -Invok
       await srv.close();
     }
   });
+
+  it('15. HashSet 반환 파이프라인 풀어헤침 방지(StrictMode 회귀 + 수집기 전체 AST 정적 검증): 0·1·다건 원소에서도 .Count·.Contains·타입 바인딩이 깨지지 않는다', () => {
+    const psFiles = [
+      'MhisStatsCollectorCore.psm1',
+      'MhisWindowsPlatform.psm1',
+      'mhis-stats-collector.ps1',
+      'install-collector.ps1',
+      'uninstall-collector.ps1',
+    ];
+    const encProbePath = path.join(tempRoot, 'hashset-bind-probe.xls');
+    const outProbePath = path.join(tempRoot, 'hashset-bind-probe.xlsx');
+    fs.writeFileSync(encProbePath, buildFakeEncryptedOle2Buffer());
+
+    const out = runPwshJson(`
+Set-StrictMode -Version Latest
+Import-Module ${JSON.stringify(platformModulePath)} -Force
+$mod = Get-Module MhisWindowsPlatform
+
+$runtime = & $mod {
+    Set-StrictMode -Version Latest
+    $cfg = [PSCustomObject]@{ MhisProcessNames = @('MiPlatform330U', 'MiPlatform330') }
+
+    $script:mockProcMode = 'ZERO'
+    function Get-Process {
+        param([string]$Name, $ErrorAction)
+        if ($script:mockProcMode -eq 'ZERO') {
+            return
+        }
+        if ($script:mockProcMode -eq 'ONE') {
+            if ($Name -eq 'MiPlatform330U') {
+                return [PSCustomObject]@{ Id = 4321 }
+            }
+            return
+        }
+        if ($script:mockProcMode -eq 'MANY') {
+            if ($Name -eq 'MiPlatform330U') {
+                return @([PSCustomObject]@{ Id = 1001 }, [PSCustomObject]@{ Id = 2002 })
+            }
+            if ($Name -eq 'MiPlatform330') {
+                return @([PSCustomObject]@{ Id = 1001 }, [PSCustomObject]@{ Id = 3003 })
+            }
+        }
+    }
+
+    $set0 = Get-WindowsMhisMatchedProcessIds -Config $cfg
+    $script:mockProcMode = 'ONE'
+    $set1 = Get-WindowsMhisMatchedProcessIds -Config $cfg
+    $script:mockProcMode = 'MANY'
+    $setMany = Get-WindowsMhisMatchedProcessIds -Config $cfg
+
+    $script:mockProcMode = 'ZERO'
+    $origIsWin = $script:IsWindowsHost
+    $script:IsWindowsHost = $true
+    try {
+        $doctorSnap = Get-WindowsMhisSnapshot -Config $cfg
+    } finally {
+        $script:IsWindowsHost = $origIsWin
+    }
+    $doctorLogin = Test-MhisLoginSnapshot -Snapshot $doctorSnap
+
+    $wbNames = Get-OpenExcelWorkbookNames
+    $saveRes = Save-PopupWorkbookAsNormalizedXlsx \`
+        -PreviousWorkbookNames $wbNames \`
+        -TargetXlsxPath ${JSON.stringify(outProbePath)} \`
+        -RawSavedFilePath ${JSON.stringify(encProbePath)} \`
+        -FilePassword ''
+
+    return [PSCustomObject]@{
+        pid0IsHashSet      = ($set0 -is [System.Collections.Generic.HashSet[uint32]])
+        pid0Count          = $set0.Count
+        pid0Contains4321   = $set0.Contains([uint32]4321)
+        pid1IsHashSet      = ($set1 -is [System.Collections.Generic.HashSet[uint32]])
+        pid1Count          = $set1.Count
+        pid1Contains4321   = $set1.Contains([uint32]4321)
+        pid1Contains9999   = $set1.Contains([uint32]9999)
+        pidManyIsHashSet   = ($setMany -is [System.Collections.Generic.HashSet[uint32]])
+        pidManyCount       = $setMany.Count
+        pidManyContainsAll = ($setMany.Contains([uint32]1001) -and $setMany.Contains([uint32]2002) -and $setMany.Contains([uint32]3003))
+        doctorProcessFound = $doctorSnap.ProcessFound
+        doctorReasonCode   = $doctorLogin.ReasonCode
+        wbIsHashSet        = ($wbNames -is [System.Collections.Generic.HashSet[string]])
+        wbCount            = $wbNames.Count
+        wbContainsSample   = $wbNames.Contains('Book1.xlsx')
+        wbIgnoreCase       = ($wbNames.Comparer -eq [System.StringComparer]::OrdinalIgnoreCase)
+        saveBoundStatus    = $saveRes.Status
+    }
+}
+
+$files = @(${psFiles.map((f) => JSON.stringify(path.join(collectorDir, f))).join(', ')})
+$violations = [System.Collections.Generic.List[string]]::new()
+$unaryCommaTargets = @{}
+
+foreach ($f in $files) {
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$tokens, [ref]$parseErrors)
+    $fileName = [System.IO.Path]::GetFileName($f)
+    $funcs = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
+    foreach ($fn in $funcs) {
+        $collVars = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $assigns = $fn.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)
+        foreach ($a in $assigns) {
+            if ($a.Left -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                $rhs = $a.Right.Extent.Text
+                if ($rhs -match 'HashSet\\[|Generic\\.List\\[|ArrayList|Queue\\[|Stack\\[|LinkedList\\[|SortedSet\\[') {
+                    [void]$collVars.Add($a.Left.VariablePath.UserPath)
+                }
+            }
+        }
+        $rets = $fn.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.ReturnStatementAst] }, $true)
+        foreach ($r in $rets) {
+            if ($null -eq $r.Pipeline) { continue }
+            $pureExpr = $r.Pipeline.GetPureExpression()
+            if ($pureExpr -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                $varName = $pureExpr.VariablePath.UserPath
+                if ($collVars.Contains($varName)) {
+                    [void]$violations.Add(('{0}:L{1}:{2}:return ${3}' -f $fileName, $r.Extent.StartLineNumber, $fn.Name, $varName))
+                }
+            } elseif (
+                $pureExpr -is [System.Management.Automation.Language.ArrayLiteralAst] -and
+                $pureExpr.Elements.Count -eq 1 -and
+                $pureExpr.Elements[0] -is [System.Management.Automation.Language.VariableExpressionAst]
+            ) {
+                $innerVar = $pureExpr.Elements[0].VariablePath.UserPath
+                if ($collVars.Contains($innerVar)) {
+                    $unaryCommaTargets[$fn.Name] = $true
+                }
+            }
+        }
+    }
+}
+
+[PSCustomObject]@{
+    runtime           = $runtime
+    violations        = @($violations)
+    unaryCommaTargets = $unaryCommaTargets
+} | ConvertTo-Json -Depth 6 -Compress
+`);
+
+    assert.equal(out.runtime.pid0IsHashSet, true);
+    assert.equal(out.runtime.pid0Count, 0);
+    assert.equal(out.runtime.pid0Contains4321, false);
+    assert.equal(out.runtime.pid1IsHashSet, true);
+    assert.equal(out.runtime.pid1Count, 1);
+    assert.equal(out.runtime.pid1Contains4321, true);
+    assert.equal(out.runtime.pid1Contains9999, false);
+    assert.equal(out.runtime.pidManyIsHashSet, true);
+    assert.equal(out.runtime.pidManyCount, 3);
+    assert.equal(out.runtime.pidManyContainsAll, true);
+    assert.equal(out.runtime.doctorProcessFound, false);
+    assert.equal(out.runtime.doctorReasonCode, 'MHIS_PROCESS_NOT_RUNNING');
+    assert.equal(out.runtime.wbIsHashSet, true);
+    assert.equal(out.runtime.wbCount, 0);
+    assert.equal(out.runtime.wbContainsSample, false);
+    assert.equal(out.runtime.wbIgnoreCase, true);
+    assert.equal(out.runtime.saveBoundStatus, 'PASSWORD_BLOCKED');
+
+    assert.deepEqual(out.violations, []);
+    assert.equal(out.unaryCommaTargets['Get-WindowsMhisMatchedProcessIds'], true);
+    assert.equal(out.unaryCommaTargets['Get-OpenExcelWorkbookNames'], true);
+  });
 });

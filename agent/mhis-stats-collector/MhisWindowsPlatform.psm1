@@ -363,10 +363,11 @@ function Get-WindowsMhisMatchedProcessIds {
         if ([string]::IsNullOrWhiteSpace([string]$pName)) { continue }
         $found = @(Get-Process -Name ([string]$pName) -ErrorAction SilentlyContinue)
         foreach ($proc in $found) {
+            if ($null -eq $proc) { continue }
             [void]$pidSet.Add([uint32]$proc.Id)
         }
     }
-    return $pidSet
+    return ,$pidSet
 }
 
 function Get-WindowsMhisTopWindows {
@@ -2286,7 +2287,7 @@ function Get-OpenExcelWorkbookNames {
         }
     } catch {
     }
-    return $names
+    return ,$names
 }
 
 function Read-ExcelPasswordModal {
@@ -2371,7 +2372,7 @@ function Read-ExcelPasswordModal {
 
 function Save-PopupWorkbookAsNormalizedXlsx {
     param(
-        [Parameter(Mandatory = $true)][System.Collections.Generic.HashSet[string]]$PreviousWorkbookNames,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][System.Collections.Generic.HashSet[string]]$PreviousWorkbookNames,
         [Parameter(Mandatory = $true)][string]$TargetXlsxPath,
         [string]$RawSavedFilePath = '',
         [string]$FilePassword = ''

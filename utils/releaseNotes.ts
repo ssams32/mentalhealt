@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.13';
+export const APP_VERSION = '3.4.14';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-28',
+        changes: [
+            'MHIS 수집 프로그램 상태 점검에서 MHIS 창을 확인하다 멈추던 오류를 고쳤습니다. 관리자 화면에서 수집 프로그램을 다시 내려받아 설치하면 적용됩니다.',
+        ],
+    },
+    {
+        version: '3.4.13',
         date: '2026-12-23',
         changes: [
             '사례회의 결과보고 실적 분류를 바로잡았습니다. 당반기말 현원수가 비어 보이던 문제를 고치고, 자살 담당자가 맡은 청년·청소년 자살고위험 건은 자살팀 실적으로 잡힙니다. 부서별 등퇴록·현원과 상담 실적 표는 팀 합계로 나오고, 세부 내역은 기관 설정에서 지정한 부서에만 붙습니다. 상담 실적은 당해연도 누적으로 표시되며, 팀 미지정·미분류 원인을 건수로 확인하는 진단도 함께 나옵니다. 기존 분석본은 등퇴록대장이 포함된 엑셀을 한 번 다시 분석하면 현원수가 채워집니다.',
