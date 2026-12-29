@@ -6,12 +6,15 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import React from 'react';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { transpileGraph } from './caseMeetingTranspile.js';
 import { hashPassword } from '../server/auth/passwordHash.js';
 import {
     OCRO_COMMIT_SHA,
@@ -99,7 +102,7 @@ function populateSyntheticOcroBundle(rootDir) {
         const content =
             relPath === 'index.html'
                 ? Buffer.from('<!DOCTYPE html><html lang="ko"><head><meta http-equiv="Content-Security-Policy" content="default-src \'self\'; connect-src \'none\';"></head><body>OCRO Test</body></html>\n', 'utf8')
-                : Buffer.from(`/* synthetic ${relPath} */\nwindow.__OCRO_FILE__ = ${JSON.stringify(relPath)};\n`, 'utf8');
+                : Buffer.from(`window.__OCRO_FILE__ = ${JSON.stringify(relPath)};\n`, 'utf8');
         fs.writeFileSync(fullPath, content);
         expectedMd5.set(relPath, md5Hex(content));
     }
@@ -142,7 +145,8 @@ function seedTestDataDir(dataDir) {
         path.join(dataDir, 'Settings.json'),
         JSON.stringify({
             setupCompleted: true,
-            orgName: '테스트센터',
+            orgName: '테스트정신건강복지센터',
+            orgShortName: '테스트센터',
             teams: [
                 { name: '증진팀', code: 'JJ' },
                 { name: '회복팀', code: 'HB' },
@@ -166,15 +170,130 @@ async function loginAndGetCookie(baseUrl, username, password) {
     return (res.headers.get('set-cookie') || '').split(';')[0];
 }
 
-describe('OCRO admin-only embed (/ocro/, traversal defense, build fetcher, and Sidebar visibility)', () => {
+function createAppsScriptRuntime(scriptProperties = {}) {
+    const sheets = new Map();
+    const driveFiles = new Map();
+
+    const makeSheet = (name) => {
+        const rows = [];
+        return {
+            name,
+            rows,
+            getLastRow: () => rows.length,
+            appendRow: (row) => rows.push([...row]),
+        };
+    };
+
+    const spreadsheet = {
+        getSheetByName: (name) => sheets.get(name) || null,
+        insertSheet: (name) => {
+            const created = makeSheet(name);
+            sheets.set(name, created);
+            return created;
+        },
+    };
+
+    const folder = {
+        getFilesByName: (fileName) => {
+            let consumed = false;
+            const existing = driveFiles.get(fileName);
+            return {
+                hasNext: () => Boolean(existing && !consumed),
+                next: () => {
+                    consumed = true;
+                    return {
+                        getBlob: () => ({
+                            getDataAsString: () => driveFiles.get(fileName) || '',
+                        }),
+                        setContent: (nextContent) => {
+                            driveFiles.set(fileName, String(nextContent));
+                        },
+                    };
+                },
+            };
+        },
+        createFile: (fileName, content) => {
+            driveFiles.set(fileName, String(content));
+        },
+    };
+
+    const gsCode = fs.readFileSync(path.join(repoRoot, 'docs/ocro-feedback-collector.gs'), 'utf8');
+    const context = vm.createContext({
+        JSON,
+        Date,
+        Math,
+        String,
+        Number,
+        Boolean,
+        Array,
+        Object,
+        RegExp,
+        isNaN,
+        ContentService: {
+            MimeType: { JSON: 'application/json' },
+            createTextOutput: (text) => {
+                let mime = 'text/plain';
+                return {
+                    setMimeType(nextMime) {
+                        mime = nextMime;
+                        return this;
+                    },
+                    getContent: () => text,
+                    getMimeType: () => mime,
+                };
+            },
+        },
+        PropertiesService: {
+            getScriptProperties: () => ({
+                getProperty: (k) => (Object.prototype.hasOwnProperty.call(scriptProperties, k) ? scriptProperties[k] : null),
+            }),
+        },
+        SpreadsheetApp: {
+            getActiveSpreadsheet: () => spreadsheet,
+            openById: () => spreadsheet,
+        },
+        DriveApp: {
+            getFolderById: (id) => {
+                if (!id) throw new Error('Missing folder id');
+                return folder;
+            },
+        },
+        LockService: {
+            getScriptLock: () => ({
+                tryLock: () => true,
+                releaseLock: () => {},
+            }),
+        },
+    });
+
+    vm.runInContext(gsCode, context, { filename: 'ocro-feedback-collector.gs' });
+
+    return {
+        sheets,
+        driveFiles,
+        invokeDoPost(rawBody, queryParams = {}) {
+            const output = context.doPost({
+                parameter: queryParams,
+                postData: { contents: rawBody, type: 'application/json' },
+            });
+            return {
+                mimeType: output.getMimeType(),
+                text: output.getContent(),
+                json: JSON.parse(output.getContent()),
+            };
+        },
+    };
+}
+
+describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API 및 Apps Script 수집기 검증', () => {
     it('defines the exact 47 whitelisted runtime files and pinned OCRO repository/commit', () => {
         assert.equal(OCRO_GITHUB_REPO, 'ssams32/offline-counseling-record-organizer');
-        assert.equal(OCRO_COMMIT_SHA, 'ca3fdc159c825f62f3a06a83d82003439efd3cb6');
+        assert.equal(OCRO_COMMIT_SHA, 'bf841f4eaf94f1b4e5553791f7105de4c31f1521');
         assert.equal(OCRO_RUNTIME_FILE_LIST.length, 47);
         assert.equal(new Set(OCRO_RUNTIME_FILE_LIST).size, 47);
     });
 
-    it('blocks unauthenticated and non-admin requests, serves exact bytes with security/cache headers to admins, and blocks ../ and symlink escapes', async () => {
+    it('blocks unauthenticated and logged-out requests, allows all logged-in staff roles on /ocro/, removes /api/ocro/error-patterns, and blocks traversal/symlink escapes', async () => {
         const port = await getFreePort();
         const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ocro-embed-server-'));
         const dataDir = path.join(tmpRoot, 'data');
@@ -220,48 +339,63 @@ describe('OCRO admin-only embed (/ocro/, traversal defense, build fetcher, and S
             const managerCookie = await loginAndGetCookie(baseUrl, 'manager_test', 'ManagerPass2026!');
             const adminCookie = await loginAndGetCookie(baseUrl, 'admin_test', 'AdminPass2026!');
 
-            for (const cookie of [staffCookie, managerCookie]) {
-                const resRoot = await fetch(`${baseUrl}/ocro/`, {
+            for (const [roleLabel, cookie] of [
+                ['user', staffCookie],
+                ['manager', managerCookie],
+                ['admin', adminCookie],
+            ]) {
+                const resRoot = await fetch(`${baseUrl}/ocro/?session=${roleLabel}-1`, {
                     headers: { Cookie: cookie },
                     redirect: 'manual',
                 });
-                assert.equal(resRoot.status, 403);
+                assert.equal(resRoot.status, 200, `Expected 200 on /ocro/ for ${roleLabel}`);
+                assert.equal(resRoot.headers.get('x-content-type-options'), 'nosniff');
+                assert.equal(resRoot.headers.get('referrer-policy'), 'no-referrer');
+                assert.equal(resRoot.headers.get('cache-control'), 'no-cache');
+                const indexBuf = Buffer.from(await resRoot.arrayBuffer());
+                assert.equal(md5Hex(indexBuf), expectedMd5.get('index.html'));
+
                 const resJs = await fetch(`${baseUrl}/ocro/app.js?v=wave33`, {
                     headers: { Cookie: cookie },
                 });
-                assert.equal(resJs.status, 403);
+                assert.equal(resJs.status, 200, `Expected 200 on /ocro/app.js for ${roleLabel}`);
+                const jsBuf = Buffer.from(await resJs.arrayBuffer());
+                assert.equal(md5Hex(jsBuf), expectedMd5.get('app.js'));
             }
 
             const slashRedirect = await fetch(`${baseUrl}/ocro`, {
-                headers: { Cookie: adminCookie },
+                headers: { Cookie: staffCookie },
                 redirect: 'manual',
             });
             assert.equal(slashRedirect.status, 302);
             assert.equal(slashRedirect.headers.get('location'), '/ocro/');
 
-            const indexRes = await fetch(`${baseUrl}/ocro/`, {
+            const removedPatternsGet = await fetch(`${baseUrl}/api/ocro/error-patterns`, {
                 headers: { Cookie: adminCookie },
             });
-            assert.equal(indexRes.status, 200);
-            assert.equal(indexRes.headers.get('x-content-type-options'), 'nosniff');
-            assert.equal(indexRes.headers.get('referrer-policy'), 'no-referrer');
-            assert.equal(indexRes.headers.get('cache-control'), 'no-cache');
-            const indexBuf = Buffer.from(await indexRes.arrayBuffer());
-            assert.equal(md5Hex(indexBuf), expectedMd5.get('index.html'));
+            assert.equal(removedPatternsGet.status, 404);
+
+            const removedPatternsPost = await fetch(`${baseUrl}/api/ocro/error-patterns`, {
+                method: 'POST',
+                headers: {
+                    Cookie: adminCookie,
+                    Origin: baseUrl,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ eventKind: 'STAGE_FAILURE' }),
+            });
+            assert.equal(removedPatternsPost.status, 404);
 
             for (const sampleFile of [
                 'styles.css',
-                'app.js',
                 'data/templates.js',
                 'engine/organizer.js',
                 'vendor/onnxruntime-web/ort-bundle.js',
             ]) {
                 const assetRes = await fetch(`${baseUrl}/ocro/${sampleFile}?v=wave33`, {
-                    headers: { Cookie: adminCookie },
+                    headers: { Cookie: staffCookie },
                 });
                 assert.equal(assetRes.status, 200, `Expected 200 for ${sampleFile}`);
-                assert.equal(assetRes.headers.get('x-content-type-options'), 'nosniff');
-                assert.equal(assetRes.headers.get('referrer-policy'), 'no-referrer');
                 const buf = Buffer.from(await assetRes.arrayBuffer());
                 assert.equal(md5Hex(buf), expectedMd5.get(sampleFile));
             }
@@ -289,24 +423,35 @@ describe('OCRO admin-only embed (/ocro/, traversal defense, build fetcher, and S
                 '/ocro/..%5cpackage.json',
             ];
             for (const badPath of traversalPaths) {
-                const rawRes = await rawHttpGet(port, badPath, { Cookie: adminCookie });
+                const rawRes = await rawHttpGet(port, badPath, { Cookie: staffCookie });
                 assert.equal(rawRes.status, 403, `Expected 403 for traversal path ${badPath}, got ${rawRes.status}`);
             }
 
             fs.unlinkSync(path.join(ocroDir, 'styles.css'));
             fs.symlinkSync(outsideSecretPath, path.join(ocroDir, 'styles.css'));
             const symlinkEscape = await fetch(`${baseUrl}/ocro/styles.css`, {
-                headers: { Cookie: adminCookie },
+                headers: { Cookie: staffCookie },
             });
             assert.equal(symlinkEscape.status, 403);
             assert.equal((await symlinkEscape.text()).includes('OUTSIDE_SECRET_CONTENT'), false);
+
+            const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+                method: 'POST',
+                headers: { Cookie: staffCookie, Origin: baseUrl },
+            });
+            assert.equal(logoutRes.status, 200);
+
+            const afterLogoutRes = await fetch(`${baseUrl}/ocro/`, {
+                headers: { Cookie: staffCookie },
+            });
+            assert.equal(afterLogoutRes.status, 401);
         } finally {
             await stopChild(child);
             fs.rmSync(tmpRoot, { recursive: true, force: true });
         }
     });
 
-    it('returns 404 with OCRO_DIR guidance message for admin when OCRO_DIR is absent while still blocking non-admins', async () => {
+    it('returns 404 with OCRO_DIR guidance message for logged-in staff when OCRO_DIR is absent while blocking unauthenticated requests', async () => {
         const port = await getFreePort();
         const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ocro-missing-dir-'));
         const dataDir = path.join(tmpRoot, 'data');
@@ -332,15 +477,13 @@ describe('OCRO admin-only embed (/ocro/, traversal defense, build fetcher, and S
         try {
             await waitForServer(baseUrl);
 
+            const unauthRes = await fetch(`${baseUrl}/ocro/`);
+            assert.equal(unauthRes.status, 401);
+
             const staffCookie = await loginAndGetCookie(baseUrl, 'staff_test', 'StaffPass2026!');
             const staffRes = await fetch(`${baseUrl}/ocro/`, { headers: { Cookie: staffCookie } });
-            assert.equal(staffRes.status, 403);
-
-            const adminCookie = await loginAndGetCookie(baseUrl, 'admin_test', 'AdminPass2026!');
-            const adminRes = await fetch(`${baseUrl}/ocro/`, { headers: { Cookie: adminCookie } });
-            assert.equal(adminRes.status, 404);
-            const text = await adminRes.text();
-            assert.match(text, /OCRO_DIR/);
+            assert.equal(staffRes.status, 404);
+            assert.match(await staffRes.text(), /OCRO_DIR/);
         } finally {
             await stopChild(child);
             fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -417,8 +560,8 @@ describe('OCRO admin-only embed (/ocro/, traversal defense, build fetcher, and S
         }
     });
 
-    it('renders 상담기록 정리기 inside the 엠히스 보조도구 group with matching style only for admin and hides it for non-admin roles', async () => {
-        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocro-sidebar-test-'));
+    it('renders 접수상담 정리기 in Sidebar for all staff roles, isolates iframe session URLs/storage across user switches and logouts, and disables send when URL is unconfigured', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocro-ui-test-'));
         try {
             const reactUrl = pathToFileURL(require.resolve('react')).href;
             const lucideUrl = pathToFileURL(require.resolve('lucide-react')).href;
@@ -469,24 +612,21 @@ describe('OCRO admin-only embed (/ocro/, traversal defense, build fetcher, and S
             compileTs('constants.ts');
             compileTs('utils/releaseNotes.ts');
             compileTs('utils/permissionFlags.ts');
+            compileTs('utils/safeLocalStorage.ts');
+            compileTs('utils/sessionCleanup.ts');
             const sidebarPath = compileTs('components/layout/Sidebar.tsx');
-            const { default: Sidebar } = await import(pathToFileURL(sidebarPath).href);
+            const workspacePath = compileTs('components/ocro/OcroOrganizerWorkspace.tsx');
 
-            const baseProps = {
-                activePage: 'home',
-                setActivePage: () => {},
-                onLogout: () => {},
-            };
-            const adminUser = {
-                id: 'admin-1',
-                username: 'admin1',
-                name: '김○○',
-                role: 'admin',
-                team: '증진팀',
-                status: 'active',
-                createdDate: '2026-12-28',
-                lastLogin: '',
-            };
+            const { default: Sidebar } = await import(pathToFileURL(sidebarPath).href);
+            const {
+                default: OcroOrganizerWorkspace,
+                OCRO_FEEDBACK_PRIVACY_NOTICE,
+                buildOcroSessionKey,
+                buildOcroIframeSrc,
+                teardownOcroIframe,
+            } = await import(pathToFileURL(workspacePath).href);
+
+            assert.equal(OCRO_FEEDBACK_PRIVACY_NOTICE, '상담기록 내용은 적지 마세요');
 
             const extractToolsSection = (html) => {
                 const match = html.match(/<p[^>]*>엠히스 보조도구<\/p>([\s\S]*?)<\/div>\s*<\/nav>/);
@@ -494,79 +634,825 @@ describe('OCRO admin-only embed (/ocro/, traversal defense, build fetcher, and S
                 return match[1];
             };
 
-            const extractButtonClasses = (sectionHtml) =>
+            const extractButtons = (sectionHtml) =>
                 Array.from(sectionHtml.matchAll(/<button\s+class="([^"]+)"[^>]*>[\s\S]*?<span[^>]*>([^<]+)<\/span>\s*<\/button>/g)).map(
                     ([, className, label]) => ({ label, className }),
                 );
 
-            const adminHtml = renderToStaticMarkup(
-                React.createElement(Sidebar, {
-                    ...baseProps,
-                    currentUser: adminUser,
-                }),
-            );
-            const adminToolsHtml = extractToolsSection(adminHtml);
-            const adminToolButtons = extractButtonClasses(adminToolsHtml);
-            assert.deepEqual(
-                adminToolButtons.map((b) => b.label),
-                ['MSE 보조도구', '가계도 보조도구', '상담기록 정리기'],
-            );
-            assert.equal(adminToolButtons[2].className, adminToolButtons[0].className);
-            assert.equal(adminToolButtons[2].className, adminToolButtons[1].className);
-
-            const afterNavHtml = adminHtml.split('</nav>')[1] || '';
-            assert.match(afterNavHtml, /관리자 페이지/);
-            assert.doesNotMatch(afterNavHtml, /상담기록 정리기/);
-
-            const activeOcroButtons = extractButtonClasses(
-                extractToolsSection(
-                    renderToStaticMarkup(
-                        React.createElement(Sidebar, {
-                            ...baseProps,
-                            activePage: 'ocroOrganizer',
-                            currentUser: adminUser,
-                        }),
-                    ),
-                ),
-            );
-            const activeMseButtons = extractButtonClasses(
-                extractToolsSection(
-                    renderToStaticMarkup(
-                        React.createElement(Sidebar, {
-                            ...baseProps,
-                            activePage: 'mseAssistant',
-                            currentUser: adminUser,
-                        }),
-                    ),
-                ),
-            );
-            assert.equal(activeOcroButtons[2].className, activeMseButtons[0].className);
-
-            for (const role of ['user', 'manager']) {
-                const nonAdminHtml = renderToStaticMarkup(
+            for (const role of ['admin', 'manager', 'user']) {
+                const html = renderToStaticMarkup(
                     React.createElement(Sidebar, {
-                        ...baseProps,
+                        activePage: 'home',
+                        setActivePage: () => {},
+                        onLogout: () => {},
                         currentUser: {
                             id: `${role}-1`,
                             username: `${role}1`,
-                            name: '박○○',
+                            name: '김○○',
                             role,
-                            team: '회복팀',
+                            team: '증진팀',
                             status: 'active',
-                            createdDate: '2026-12-28',
+                            createdDate: '2026-12-29',
                             lastLogin: '',
                         },
                     }),
                 );
-                assert.doesNotMatch(nonAdminHtml, /상담기록 정리기/);
-                const nonAdminToolButtons = extractButtonClasses(extractToolsSection(nonAdminHtml));
+                assert.doesNotMatch(html, /상담기록 정리기/);
+                const toolButtons = extractButtons(extractToolsSection(html));
                 assert.deepEqual(
-                    nonAdminToolButtons.map((b) => b.label),
-                    ['MSE 보조도구', '가계도 보조도구'],
+                    toolButtons.map((b) => b.label),
+                    ['MSE 보조도구', '가계도 보조도구', '접수상담 정리기'],
                 );
+                assert.equal(toolButtons[2].className, toolButtons[0].className);
+            }
+
+            const staffUserA = {
+                id: 'u-staff-a',
+                username: 'staff_a',
+                name: '박○○',
+                role: 'user',
+                team: '회복팀',
+                status: 'active',
+                createdDate: '2026-12-29',
+                lastLogin: '',
+            };
+            const staffUserB = {
+                ...staffUserA,
+                id: 'u-staff-b',
+                username: 'staff_b',
+                name: '최○○',
+            };
+
+            const unconfiguredHtml = renderToStaticMarkup(
+                React.createElement(OcroOrganizerWorkspace, {
+                    currentUser: staffUserA,
+                    active: true,
+                    visited: true,
+                    sessionEpoch: 1,
+                    feedbackConfigured: false,
+                    onSubmitFeedback: async () => {},
+                }),
+            );
+            assert.match(unconfiguredHtml, /상담기록 내용은 적지 마세요/);
+            assert.match(unconfiguredHtml, /data-testid="ocro-feedback-unconfigured-notice"/);
+            assert.match(unconfiguredHtml, /data-testid="ocro-feedback-submit"\s+disabled=""/);
+            assert.match(unconfiguredHtml, /src="\/ocro\/\?session=u-staff-a-1"/);
+
+            const switchedUserHtml = renderToStaticMarkup(
+                React.createElement(OcroOrganizerWorkspace, {
+                    currentUser: staffUserB,
+                    active: true,
+                    visited: true,
+                    sessionEpoch: 2,
+                    feedbackConfigured: true,
+                    onSubmitFeedback: async () => {},
+                }),
+            );
+            assert.doesNotMatch(switchedUserHtml, /data-testid="ocro-feedback-unconfigured-notice"/);
+            assert.match(switchedUserHtml, /src="\/ocro\/\?session=u-staff-b-2"/);
+
+            const reloginSameUserSrc = buildOcroIframeSrc(buildOcroSessionKey('u-staff-a', 3));
+            assert.notEqual(reloginSameUserSrc, '/ocro/?session=u-staff-a-1');
+            assert.equal(reloginSameUserSrc, '/ocro/?session=u-staff-a-3');
+
+            const makeStorage = (seed) => {
+                const map = new Map(Object.entries(seed));
+                return {
+                    get length() {
+                        return map.size;
+                    },
+                    key: (i) => Array.from(map.keys())[i] ?? null,
+                    getItem: (k) => (map.has(k) ? map.get(k) : null),
+                    setItem: (k, v) => map.set(k, String(v)),
+                    removeItem: (k) => map.delete(k),
+                    keys: () => Array.from(map.keys()),
+                };
+            };
+
+            const origWindow = globalThis.window;
+            const mockLocal = makeStorage({
+                'ocro.draft': 'leftover-memo',
+                'ocro_state': 'leftover-state',
+                'ocro-last': 'leftover-last',
+                keep_unrelated: 'ok',
+            });
+            const mockSession = makeStorage({
+                'ocro.temp': 'session-memo',
+            });
+            let replacedLocation = '';
+            const fakeIframe = {
+                src: '/ocro/?session=u-staff-a-1',
+                contentWindow: {
+                    location: {
+                        replace: (target) => {
+                            replacedLocation = target;
+                        },
+                    },
+                },
+            };
+
+            try {
+                globalThis.window = { localStorage: mockLocal, sessionStorage: mockSession };
+                teardownOcroIframe(fakeIframe);
+                assert.equal(replacedLocation, 'about:blank');
+                assert.equal(fakeIframe.src, 'about:blank');
+                assert.deepEqual(mockLocal.keys(), ['keep_unrelated']);
+                assert.deepEqual(mockSession.keys(), []);
+            } finally {
+                globalThis.window = origWindow;
             }
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it('interactively mounts OrgSettingsPanel and OcroOrganizerWorkspace to verify admin URL save, send enablement, feedback submission, and live iframe teardown on account switch', async () => {
+        class MiniNode {
+            constructor(tag) {
+                this.nodeType = tag === '#text' ? 3 : tag === '#comment' ? 8 : 1;
+                this.nodeName = tag.toUpperCase();
+                this.tagName = this.nodeType === 1 ? tag.toUpperCase() : undefined;
+                this.namespaceURI = 'http://www.w3.org/1999/xhtml';
+                this.childNodes = [];
+                this.parentNode = null;
+                this.attributes = new Map();
+                this.style = {};
+                this._text = '';
+                this.ownerDocument = null;
+                this._listeners = new Map();
+                this.value = '';
+                this.src = '';
+            }
+            get children() {
+                return this.childNodes.filter((c) => c.nodeType === 1);
+            }
+            get options() {
+                return this.children.filter((c) => c.tagName === 'OPTION');
+            }
+            get firstChild() {
+                return this.childNodes[0] || null;
+            }
+            get nextSibling() {
+                if (!this.parentNode) return null;
+                const idx = this.parentNode.childNodes.indexOf(this);
+                return this.parentNode.childNodes[idx + 1] || null;
+            }
+            set textContent(v) {
+                this.childNodes = [];
+                if (this.nodeType === 3) {
+                    this._text = String(v ?? '');
+                } else if (v !== '' && v != null) {
+                    const t = new MiniNode('#text');
+                    t._text = String(v);
+                    t.ownerDocument = this.ownerDocument;
+                    this.appendChild(t);
+                }
+            }
+            get textContent() {
+                return this.nodeType === 3 ? this._text : this.childNodes.map((c) => c.textContent).join('');
+            }
+            appendChild(child) {
+                if (child.parentNode) child.parentNode.removeChild(child);
+                child.parentNode = this;
+                this.childNodes.push(child);
+                return child;
+            }
+            insertBefore(child, ref) {
+                if (!ref) return this.appendChild(child);
+                if (child.parentNode) child.parentNode.removeChild(child);
+                const idx = this.childNodes.indexOf(ref);
+                child.parentNode = this;
+                if (idx === -1) this.childNodes.push(child);
+                else this.childNodes.splice(idx, 0, child);
+                return child;
+            }
+            removeChild(child) {
+                const idx = this.childNodes.indexOf(child);
+                if (idx !== -1) {
+                    this.childNodes.splice(idx, 1);
+                    child.parentNode = null;
+                }
+                return child;
+            }
+            setAttribute(k, v) {
+                this.attributes.set(k, String(v));
+                if (k === 'src') this.src = String(v);
+            }
+            removeAttribute(k) {
+                this.attributes.delete(k);
+            }
+            getAttribute(k) {
+                return this.attributes.get(k) ?? null;
+            }
+            hasAttribute(k) {
+                return this.attributes.has(k);
+            }
+            addEventListener(type, fn) {
+                if (!this._listeners.has(type)) this._listeners.set(type, []);
+                this._listeners.get(type).push(fn);
+            }
+            removeEventListener(type, fn) {
+                if (!this._listeners.has(type)) return;
+                this._listeners.set(type, this._listeners.get(type).filter((f) => f !== fn));
+            }
+            findAll(pred) {
+                const out = [];
+                for (const c of this.childNodes) {
+                    if (c.nodeType === 1) {
+                        if (pred(c)) out.push(c);
+                        out.push(...c.findAll(pred));
+                    }
+                }
+                return out;
+            }
+        }
+
+        const makeStorage = (seed = {}) => {
+            const map = new Map(Object.entries(seed));
+            return {
+                get length() {
+                    return map.size;
+                },
+                key: (i) => Array.from(map.keys())[i] ?? null,
+                getItem: (k) => (map.has(k) ? map.get(k) : null),
+                setItem: (k, v) => map.set(k, String(v)),
+                removeItem: (k) => map.delete(k),
+                keys: () => Array.from(map.keys()),
+            };
+        };
+
+        const savedGlobals = {};
+        const globalKeys = ['window', 'document', 'localStorage', 'sessionStorage', 'HTMLElement', 'HTMLIFrameElement', 'Element', 'Node', 'IS_REACT_ACT_ENVIRONMENT'];
+        for (const k of globalKeys) savedGlobals[k] = globalThis[k];
+
+        class MiniIFrame {}
+        const doc = {
+            nodeType: 9,
+            title: '',
+            documentElement: new MiniNode('html'),
+            body: new MiniNode('body'),
+            activeElement: null,
+            defaultView: null,
+            createElement(tag) {
+                const el = new MiniNode(tag);
+                el.ownerDocument = doc;
+                return el;
+            },
+            createElementNS(_ns, tag) {
+                return doc.createElement(tag);
+            },
+            createTextNode(txt) {
+                const t = new MiniNode('#text');
+                t._text = String(txt ?? '');
+                t.ownerDocument = doc;
+                return t;
+            },
+            createComment() {
+                const c = new MiniNode('#comment');
+                c.ownerDocument = doc;
+                return c;
+            },
+            addEventListener() {},
+            removeEventListener() {},
+        };
+        doc.body.ownerDocument = doc;
+        doc.documentElement.ownerDocument = doc;
+
+        const localStore = makeStorage({ 'ocro.cachedDraft': 'sensitive-leftover' });
+        const sessionStore = makeStorage({ 'ocro_session_memo': 'sensitive-session' });
+
+        let updatedSettingsPayloads = [];
+        const graph = transpileGraph(
+            [
+                'utils/safeLocalStorage.ts',
+                'utils/sessionCleanup.ts',
+                'services/orgConfig.ts',
+                'components/ocro/OcroOrganizerWorkspace.tsx',
+                'components/setup/OrgSettingsPanel.tsx',
+            ],
+            {
+                'types.mjs': 'export {};',
+                'constants.mjs': `
+                    export const TEAM_CODES = { 증진팀: 'JJ' };
+                    export const TEAMS_CONFIG = { 증진팀: { title: '증진팀', icon: 'fa-users' } };
+                `,
+                'utils/caseMeetingReport.mjs': `
+                    export const BY_AGE = 'BY_AGE';
+                    export const REPORT_GROUPS = ['회복', '청년', '아동/청소년', '자살', 'BY_AGE', ''];
+                `,
+                'services/apiClient.mjs': `
+                    export const apiClient = {
+                        getSettings: async () => ({
+                            orgName: '테스트정신건강복지센터',
+                            orgShortName: '테스트센터',
+                            region: '중부',
+                            setupCompleted: true,
+                            teams: [{ name: '증진팀', code: 'JJ', report: '' }],
+                            subTeams: [],
+                            subTeamParent: '',
+                            subTeamReports: {},
+                            regions: ['중리동'],
+                            referralPaths: ['보건소'],
+                            surveyPublicUrl: '',
+                            ocroFeedbackUrl: '',
+                            ocroFeedbackConfigured: false,
+                        }),
+                        getSurveyReadiness: async () => ({
+                            mode: 'mock',
+                            readiness: {
+                                trackAUrlConfigured: true,
+                                serviceAuthConfigured: true,
+                                privateKeyReadableAndParseable: true,
+                                workerIdConfigured: true,
+                            },
+                        }),
+                        getSurveySyncStatus: async () => ({
+                            autoSyncEnabled: false,
+                            intervalMinutes: 5,
+                            lastSyncAt: null,
+                            lastResult: null,
+                            lastImportedCount: 0,
+                            lastFailedCount: 0,
+                        }),
+                        updateSettings: async (payload) => {
+                            globalThis.__ocroSettingsPayloads.push(payload);
+                            return {
+                                success: true,
+                                settings: {
+                                    ...payload,
+                                    teams: payload.teams.map((t) => ({ name: t.name, code: t.code, report: t.report || '' })),
+                                    subTeams: [],
+                                    subTeamReports: {},
+                                    ocroFeedbackConfigured: Boolean(payload.ocroFeedbackUrl),
+                                },
+                                renamed: {},
+                            };
+                        },
+                    };
+                `,
+            },
+            'ocro-interactive-dom-',
+        );
+
+        globalThis.__ocroSettingsPayloads = updatedSettingsPayloads;
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        globalThis.Node = MiniNode;
+        globalThis.Element = MiniNode;
+        globalThis.HTMLElement = MiniNode;
+        globalThis.HTMLIFrameElement = MiniIFrame;
+        globalThis.localStorage = localStore;
+        globalThis.sessionStorage = sessionStore;
+        globalThis.document = doc;
+        globalThis.window = {
+            document: doc,
+            localStorage: localStore,
+            sessionStorage: sessionStore,
+            HTMLIFrameElement: MiniIFrame,
+            confirm: () => true,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+        };
+        doc.defaultView = globalThis.window;
+
+        let settingsRoot = null;
+        let workspaceRoot = null;
+
+        try {
+            const { default: OrgSettingsPanel } = await graph.importModule('components/setup/OrgSettingsPanel.mjs');
+            const { default: OcroOrganizerWorkspace } = await graph.importModule('components/ocro/OcroOrganizerWorkspace.mjs');
+
+            const settingsHost = doc.createElement('div');
+            doc.body.appendChild(settingsHost);
+            settingsRoot = createRoot(settingsHost);
+
+            await act(async () => {
+                settingsRoot.render(React.createElement(OrgSettingsPanel));
+            });
+            await act(async () => {
+                await new Promise((r) => setTimeout(r, 30));
+            });
+
+            const urlInput = settingsHost.findAll((n) => n.getAttribute('id') === 'org-ocro-feedback-url')[0];
+            assert.ok(urlInput, 'Expected #org-ocro-feedback-url input in OrgSettingsPanel');
+
+            const findReactProps = (node) => {
+                const propKey = Object.keys(node).find((k) => k.startsWith('__reactProps$'));
+                return propKey ? node[propKey] : null;
+            };
+
+            await act(async () => {
+                findReactProps(urlInput).onChange({
+                    target: { value: '  https://script.google.com/macros/s/deploy-test/exec  ' },
+                });
+            });
+
+            const saveBtn = settingsHost.findAll((n) => n.tagName === 'BUTTON' && n.textContent.includes('기관 설정 저장'))[0];
+            assert.ok(saveBtn, 'Expected 기관 설정 저장 button');
+
+            await act(async () => {
+                await findReactProps(saveBtn).onClick();
+            });
+
+            assert.equal(updatedSettingsPayloads.length, 1);
+            assert.equal(
+                updatedSettingsPayloads[0].ocroFeedbackUrl,
+                'https://script.google.com/macros/s/deploy-test/exec',
+            );
+
+            const submittedMessages = [];
+            const wsHost = doc.createElement('div');
+            doc.body.appendChild(wsHost);
+            workspaceRoot = createRoot(wsHost);
+
+            const userA = {
+                id: 'staff-a',
+                username: 'staff_a',
+                name: '김○○',
+                role: 'user',
+                team: '증진팀',
+                status: 'active',
+                createdDate: '2026-12-29',
+                lastLogin: '',
+            };
+            const userB = {
+                ...userA,
+                id: 'staff-b',
+                username: 'staff_b',
+                name: '이○○',
+            };
+
+            await act(async () => {
+                workspaceRoot.render(
+                    React.createElement(OcroOrganizerWorkspace, {
+                        currentUser: userA,
+                        active: true,
+                        visited: true,
+                        sessionEpoch: 1,
+                        feedbackConfigured: true,
+                        onSubmitFeedback: async (msg) => {
+                            submittedMessages.push(msg);
+                        },
+                    }),
+                );
+            });
+
+            const firstIframe = wsHost.findAll((n) => n.tagName === 'IFRAME')[0];
+            assert.ok(firstIframe);
+            assert.equal(firstIframe.getAttribute('src'), '/ocro/?session=staff-a-1');
+            let firstIframeReplacedTo = '';
+            firstIframe.contentWindow = {
+                location: {
+                    replace: (url) => {
+                        firstIframeReplacedTo = url;
+                    },
+                },
+            };
+
+            const feedbackInput = wsHost.findAll((n) => n.getAttribute('data-testid') === 'ocro-feedback-input')[0];
+            const feedbackForm = wsHost.findAll((n) => n.getAttribute('data-testid') === 'ocro-feedback-form')[0];
+            await act(async () => {
+                findReactProps(feedbackInput).onChange({
+                    target: { value: '  문단 번호 정렬이 깔끔합니다.  ' },
+                });
+            });
+            await act(async () => {
+                await findReactProps(feedbackForm).onSubmit({ preventDefault: () => {} });
+            });
+            assert.deepEqual(submittedMessages, ['문단 번호 정렬이 깔끔합니다.']);
+            assert.equal(wsHost.textContent.includes('의견을 보냈습니다'), true);
+
+            await act(async () => {
+                findReactProps(feedbackInput).onChange({
+                    target: { value: '전환 전 입력 중이던 초안' },
+                });
+            });
+
+            await act(async () => {
+                workspaceRoot.render(
+                    React.createElement(OcroOrganizerWorkspace, {
+                        currentUser: userB,
+                        active: true,
+                        visited: true,
+                        sessionEpoch: 2,
+                        feedbackConfigured: true,
+                        onSubmitFeedback: async (msg) => {
+                            submittedMessages.push(msg);
+                        },
+                    }),
+                );
+            });
+
+            assert.equal(firstIframeReplacedTo, 'about:blank');
+            assert.equal(firstIframe.src, 'about:blank');
+            assert.deepEqual(localStore.keys(), []);
+            assert.deepEqual(sessionStore.keys(), []);
+
+            const secondIframe = wsHost.findAll((n) => n.tagName === 'IFRAME')[0];
+            assert.ok(secondIframe);
+            assert.notEqual(secondIframe, firstIframe);
+            assert.equal(secondIframe.getAttribute('src'), '/ocro/?session=staff-b-2');
+
+            const switchedInput = wsHost.findAll((n) => n.getAttribute('data-testid') === 'ocro-feedback-input')[0];
+            assert.equal(findReactProps(switchedInput).value, '');
+        } finally {
+            if (settingsRoot) {
+                await act(async () => settingsRoot.unmount());
+            }
+            if (workspaceRoot) {
+                await act(async () => workspaceRoot.unmount());
+            }
+            delete globalThis.__ocroSettingsPayloads;
+            for (const k of globalKeys) {
+                if (savedGlobals[k] === undefined) delete globalThis[k];
+                else globalThis[k] = savedGlobals[k];
+            }
+            graph.cleanup();
+        }
+    });
+
+    it('proxies staff feedback through /api/ocro/feedback to the Google Apps Script collector (including 302 redirect, payload validation, formula escaping, and centerCode separation)', async () => {
+        const gasRuntime = createAppsScriptRuntime({
+            SHARED_TOKEN: 'secret-collect-token-2026',
+            DRIVE_FOLDER_ID: 'folder-drive-mock-1',
+        });
+
+        const invalidDirect = gasRuntime.invokeDoPost('not-json', { token: 'secret-collect-token-2026' });
+        assert.equal(invalidDirect.json.ok, false);
+        assert.match(invalidDirect.json.error, /INVALID_JSON/);
+
+        const wrongTokenDirect = gasRuntime.invokeDoPost(
+            JSON.stringify({
+                schema: 'OCRO_FEEDBACK_V1',
+                centerCode: '테스트센터',
+                message: '정상 의견',
+            }),
+            { token: 'wrong-token' },
+        );
+        assert.equal(wrongTokenDirect.json.ok, false);
+        assert.match(wrongTokenDirect.json.error, /UNAUTHORIZED/);
+
+        const extraFieldDirect = gasRuntime.invokeDoPost(
+            JSON.stringify({
+                schema: 'OCRO_FEEDBACK_V1',
+                centerCode: '테스트센터',
+                message: '정상 의견',
+                rawCounselingRecord: '절대 허용 안 됨',
+            }),
+            { token: 'secret-collect-token-2026' },
+        );
+        assert.equal(extraFieldDirect.json.ok, false);
+        assert.match(extraFieldDirect.json.error, /UNEXPECTED_FIELD/);
+
+        const echoPayloads = new Map();
+        const gasServer = http.createServer((req, res) => {
+            const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
+            if (req.method === 'POST' && parsedUrl.pathname === '/macros/s/deployment-1/exec') {
+                const chunks = [];
+                req.on('data', (c) => chunks.push(c));
+                req.on('end', () => {
+                    const rawBody = Buffer.concat(chunks).toString('utf8');
+                    const queryParams = Object.fromEntries(parsedUrl.searchParams.entries());
+                    const result = gasRuntime.invokeDoPost(rawBody, queryParams);
+                    const echoKey = crypto.randomBytes(8).toString('hex');
+                    echoPayloads.set(echoKey, result);
+                    res.writeHead(302, {
+                        Location: `/macros/echo?user_content_key=${echoKey}`,
+                    });
+                    res.end();
+                });
+                return;
+            }
+            if (req.method === 'GET' && parsedUrl.pathname === '/macros/echo') {
+                const key = parsedUrl.searchParams.get('user_content_key') || '';
+                const stored = echoPayloads.get(key);
+                if (!stored) {
+                    res.writeHead(404);
+                    res.end('Not found');
+                    return;
+                }
+                echoPayloads.delete(key);
+                res.writeHead(200, { 'Content-Type': `${stored.mimeType}; charset=utf-8` });
+                res.end(stored.text);
+                return;
+            }
+            res.writeHead(404);
+            res.end('Unknown path');
+        });
+
+        await new Promise((resolve) => gasServer.listen(0, '127.0.0.1', resolve));
+        const gasPort = gasServer.address().port;
+
+        const port = await getFreePort();
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ocro-feedback-e2e-'));
+        const dataDir = path.join(tmpRoot, 'data');
+        const attDir = path.join(tmpRoot, 'attachments');
+        fs.mkdirSync(attDir, { recursive: true });
+        seedTestDataDir(dataDir);
+
+        const baseUrl = `http://127.0.0.1:${port}`;
+        const child = spawn(process.execPath, [path.join(repoRoot, 'server.js')], {
+            env: {
+                ...process.env,
+                PORT: String(port),
+                NODE_ENV: 'test',
+                DATA_DIR: dataDir,
+                ATTACHMENTS_DIR: attDir,
+                SURVEY_TRACK_A_MODE: 'mock',
+                VOICE_SYSTEM_ENABLED: 'false',
+            },
+            stdio: 'ignore',
+        });
+
+        try {
+            await waitForServer(baseUrl);
+
+            const staffCookie = await loginAndGetCookie(baseUrl, 'staff_test', 'StaffPass2026!');
+            const adminCookie = await loginAndGetCookie(baseUrl, 'admin_test', 'AdminPass2026!');
+
+            const unauthFeedback = await fetch(`${baseUrl}/api/ocro/feedback`, {
+                method: 'POST',
+                headers: { Origin: baseUrl, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: '비로그인 전송 차단 확인' }),
+            });
+            assert.equal(unauthFeedback.status, 401);
+
+            const unconfiguredStaffSettings = await (
+                await fetch(`${baseUrl}/api/settings`, { headers: { Cookie: staffCookie } })
+            ).json();
+            assert.equal(unconfiguredStaffSettings.ocroFeedbackConfigured, false);
+
+            const beforeConfiguredPost = await fetch(`${baseUrl}/api/ocro/feedback`, {
+                method: 'POST',
+                headers: {
+                    Cookie: staffCookie,
+                    Origin: baseUrl,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ message: '수집 주소 미등록 상태 테스트' }),
+            });
+            assert.equal(beforeConfiguredPost.status, 400);
+            const beforeConfiguredJson = await beforeConfiguredPost.json();
+            assert.equal(beforeConfiguredJson.error.code, 'FEEDBACK_URL_NOT_CONFIGURED');
+
+            const staffPutForbidden = await fetch(`${baseUrl}/api/settings`, {
+                method: 'PUT',
+                headers: {
+                    Cookie: staffCookie,
+                    Origin: baseUrl,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    ocroFeedbackUrl: `http://127.0.0.1:${gasPort}/macros/s/deployment-1/exec`,
+                }),
+            });
+            assert.equal(staffPutForbidden.status, 403);
+
+            for (const badUrl of [
+                'ftp://script.google.com/macros/s/abc/exec',
+                'http://192.168.0.10/macros/s/abc/exec',
+                'http://169.254.169.254/latest/meta-data',
+            ]) {
+                const badPut = await fetch(`${baseUrl}/api/settings`, {
+                    method: 'PUT',
+                    headers: {
+                        Cookie: adminCookie,
+                        Origin: baseUrl,
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ ocroFeedbackUrl: badUrl }),
+                });
+                assert.equal(badPut.status, 400, `Expected 400 for invalid URL ${badUrl}`);
+            }
+
+            const collectorUrlCenterA = `http://127.0.0.1:${gasPort}/macros/s/deployment-1/exec?token=secret-collect-token-2026`;
+            const saveUrlRes = await fetch(`${baseUrl}/api/settings`, {
+                method: 'PUT',
+                headers: {
+                    Cookie: adminCookie,
+                    Origin: baseUrl,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ ocroFeedbackUrl: collectorUrlCenterA }),
+            });
+            assert.equal(saveUrlRes.status, 200);
+
+            const adminSettingsAfter = await (
+                await fetch(`${baseUrl}/api/settings`, { headers: { Cookie: adminCookie } })
+            ).json();
+            assert.equal(adminSettingsAfter.ocroFeedbackConfigured, true);
+            assert.equal(adminSettingsAfter.ocroFeedbackUrl, collectorUrlCenterA);
+
+            const staffSettingsAfter = await (
+                await fetch(`${baseUrl}/api/settings`, { headers: { Cookie: staffCookie } })
+            ).json();
+            assert.equal(staffSettingsAfter.ocroFeedbackConfigured, true);
+            assert.equal(staffSettingsAfter.ocroFeedbackUrl, '');
+
+            const emptyPost = await fetch(`${baseUrl}/api/ocro/feedback`, {
+                method: 'POST',
+                headers: {
+                    Cookie: staffCookie,
+                    Origin: baseUrl,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ message: '   ' }),
+            });
+            assert.equal(emptyPost.status, 400);
+
+            const tooLongPost = await fetch(`${baseUrl}/api/ocro/feedback`, {
+                method: 'POST',
+                headers: {
+                    Cookie: staffCookie,
+                    Origin: baseUrl,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ message: '가'.repeat(2001) }),
+            });
+            assert.equal(tooLongPost.status, 400);
+
+            const okPostCenterA = await fetch(`${baseUrl}/api/ocro/feedback`, {
+                method: 'POST',
+                headers: {
+                    Cookie: staffCookie,
+                    Origin: baseUrl,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    message: '=HYPERLINK("http://evil","수식주입방지확인") 문단 요약 항목 순서가 자연스럽습니다.',
+                    appVersion: '3.4.15',
+                }),
+            });
+            assert.equal(okPostCenterA.status, 200);
+            const okJsonA = await okPostCenterA.json();
+            assert.equal(okJsonA.ok, true);
+            assert.equal(okJsonA.centerCode, '테스트센터');
+
+            const collectorUrlCenterB = `http://127.0.0.1:${gasPort}/macros/s/deployment-1/exec?token=secret-collect-token-2026&centerCode=CENTER_SOUTH`;
+            const saveCenterBRes = await fetch(`${baseUrl}/api/settings`, {
+                method: 'PUT',
+                headers: {
+                    Cookie: adminCookie,
+                    Origin: baseUrl,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ ocroFeedbackUrl: collectorUrlCenterB }),
+            });
+            assert.equal(saveCenterBRes.status, 200);
+
+            const okPostCenterB = await fetch(`${baseUrl}/api/ocro/feedback`, {
+                method: 'POST',
+                headers: {
+                    Cookie: adminCookie,
+                    Origin: baseUrl,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    message: '복사 버튼 위치가 상단에도 있으면 편하겠습니다.',
+                    appVersion: '3.4.15',
+                }),
+            });
+            assert.equal(okPostCenterB.status, 200);
+            const okJsonB = await okPostCenterB.json();
+            assert.equal(okJsonB.centerCode, 'CENTER_SOUTH');
+
+            const masterSheet = gasRuntime.sheets.get('전체_의견');
+            const centerASheet = gasRuntime.sheets.get('센터_테스트센터');
+            const centerBSheet = gasRuntime.sheets.get('센터_CENTER_SOUTH');
+            assert.ok(masterSheet, 'Expected 전체_의견 sheet to be created');
+            assert.ok(centerASheet, 'Expected 센터_테스트센터 sheet to be created');
+            assert.ok(centerBSheet, 'Expected 센터_CENTER_SOUTH sheet to be created');
+
+            assert.equal(masterSheet.rows.length, 3);
+            assert.equal(centerASheet.rows.length, 2);
+            assert.equal(centerBSheet.rows.length, 2);
+
+            assert.equal(centerASheet.rows[1][2], '테스트센터');
+            assert.equal(centerASheet.rows[1][4], 'user');
+            assert.equal(centerASheet.rows[1][6].startsWith("'=HYPERLINK"), true);
+            assert.equal(centerASheet.rows[1].join('|').includes('박○○'), false);
+            assert.equal(centerASheet.rows[1].join('|').includes('staff_test'), false);
+
+            assert.equal(centerBSheet.rows[1][2], 'CENTER_SOUTH');
+            assert.equal(centerBSheet.rows[1][4], 'admin');
+
+            assert.equal(gasRuntime.driveFiles.has('ocro-feedback-테스트센터.jsonl'), true);
+            assert.equal(gasRuntime.driveFiles.has('ocro-feedback-CENTER_SOUTH.jsonl'), true);
+            const parsedDriveA = JSON.parse(gasRuntime.driveFiles.get('ocro-feedback-테스트센터.jsonl').trim());
+            assert.equal(parsedDriveA.centerCode, '테스트센터');
+
+            const activityRes = await fetch(`${baseUrl}/api/activity`, {
+                headers: { Cookie: adminCookie },
+            });
+            assert.equal(activityRes.status, 200);
+            const activityJson = await activityRes.json();
+            const feedbackLogs = (activityJson.entries || []).filter((entry) =>
+                JSON.stringify(entry).includes('/api/ocro/feedback'),
+            );
+            assert.equal(feedbackLogs.length, 0);
+        } finally {
+            await stopChild(child);
+            await new Promise((resolve) => gasServer.close(resolve));
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
         }
     });
 });

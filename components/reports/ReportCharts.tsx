@@ -111,7 +111,7 @@ const PrintReportCardHeader: React.FC<{
     isEmpty: boolean;
     topSummary: TopRankSummary | null;
 }> = ({ title, titleColor, total, isEmpty, topSummary }) => (
-    <div style={{ marginBottom: 6 }}>
+    <div style={{ marginBottom: 4 }}>
         <div
             style={{
                 display: 'flex',
@@ -151,8 +151,8 @@ const PrintReportCardHeader: React.FC<{
         {!isEmpty && topSummary && (
             <div
                 style={{
-                    marginTop: 5,
-                    paddingBottom: 6,
+                    marginTop: 4,
+                    paddingBottom: 5,
                     borderBottom: '1px solid #e2e8f0',
                 }}
             >
@@ -193,11 +193,11 @@ const PrintReportChartLegend: React.FC<{
         data-chart-legend={title}
         style={{
             marginTop: 'auto',
-            paddingTop: 7,
+            paddingTop: 5,
             borderTop: '1px solid #e2e8f0',
             display: 'grid',
             gridTemplateColumns: columns === 3 ? 'repeat(3, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))',
-            gap: '4px 6px',
+            gap: '3px 6px',
         }}
     >
         {data.map((item, index) => {
@@ -216,8 +216,8 @@ const PrintReportChartLegend: React.FC<{
                         display: 'flex',
                         alignItems: 'flex-start',
                         gap: 5,
-                        borderRadius: 7,
-                        padding: '3px 7px',
+                        borderRadius: 6,
+                        padding: '2px 6px',
                         backgroundColor: isLeader ? '#FFFBEB' : isZero ? '#ffffff' : '#f8fafc',
                         border: isLeader
                             ? '1px solid #FDE68A'
@@ -225,8 +225,8 @@ const PrintReportChartLegend: React.FC<{
                               ? '1px dashed #cbd5e1'
                               : '1px solid #e2e8f0',
                         opacity: isZero ? 0.65 : 1,
-                        fontSize: 11.5,
-                        lineHeight: 1.38,
+                        fontSize: 11,
+                        lineHeight: 1.32,
                         wordBreak: 'keep-all',
                         WebkitPrintColorAdjust: 'exact',
                         printColorAdjust: 'exact',
@@ -530,7 +530,7 @@ export const ReportPieChart = React.memo(({
     const resolvedOuterRadius = fixedSize ? Math.max(54, Math.min(78, Math.round(fixedMinDim * 0.36))) : 84;
     const resolvedInnerRadius = fixedSize ? Math.round(resolvedOuterRadius * 0.62) : 52;
     const pieMargin = fixedSize
-        ? { top: 14, right: 20, bottom: 14, left: 20 }
+        ? { top: 10, right: 18, bottom: 10, left: 18 }
         : { top: 18, right: 24, bottom: 18, left: 24 };
 
     const pieElement = (
@@ -561,7 +561,7 @@ export const ReportPieChart = React.memo(({
                     border: titleColor ? '1px solid #333' : '1px solid #cbd5e1',
                     borderRadius: titleColor ? 6 : 12,
                     background: '#ffffff',
-                    padding: '10px 12px',
+                    padding: '8px 10px',
                     display: 'flex',
                     flexDirection: 'column',
                     breakInside: 'avoid',
@@ -587,7 +587,7 @@ export const ReportPieChart = React.memo(({
                                 alignItems: 'center',
                                 justifyContent: 'center',
                                 overflow: 'hidden',
-                                margin: '2px 0 4px',
+                                margin: '2px 0',
                             }}
                         >
                             <div
@@ -807,7 +807,7 @@ export const ReportBarChart = React.memo(({
             <Tooltip content={<CustomTooltip />} />
             <Bar
                 dataKey="value"
-                barSize={18}
+                barSize={fixedSize ? 15 : 18}
                 radius={[0, 6, 6, 0]}
                 isAnimationActive={false}
             >
@@ -830,7 +830,8 @@ export const ReportBarChart = React.memo(({
     );
 
     if (fixedSize) {
-        const resolvedFixedHeight = Math.max(fixedSize.height, normalizedBarData.length * rowHeight + 28);
+        const fixedRowHeight = hasMultiLineTick ? 36 : 24;
+        const resolvedFixedHeight = Math.max(fixedSize.height, normalizedBarData.length * fixedRowHeight + 24);
         return (
             <div
                 data-report-chart={title}
@@ -838,7 +839,7 @@ export const ReportBarChart = React.memo(({
                     border: titleColor ? '1px solid #333' : '1px solid #cbd5e1',
                     borderRadius: titleColor ? 6 : 12,
                     background: '#ffffff',
-                    padding: '10px 12px',
+                    padding: '8px 10px',
                     display: 'flex',
                     flexDirection: 'column',
                     breakInside: 'avoid',
@@ -864,7 +865,7 @@ export const ReportBarChart = React.memo(({
                                 alignItems: 'center',
                                 justifyContent: 'center',
                                 overflow: 'hidden',
-                                margin: '2px 0 4px',
+                                margin: '2px 0',
                             }}
                         >
                             <BarChart
@@ -872,7 +873,7 @@ export const ReportBarChart = React.memo(({
                                 height={resolvedFixedHeight}
                                 data={normalizedBarData}
                                 layout="vertical"
-                                margin={{ top: 8, right: 94, left: 6, bottom: 8 }}
+                                margin={{ top: 4, right: 94, left: 6, bottom: 4 }}
                             >
                                 {barChartChildren}
                             </BarChart>

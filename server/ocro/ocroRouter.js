@@ -3,7 +3,7 @@ import path from 'node:path';
 import { OCRO_DEFAULT_DIR, OCRO_RUNTIME_FILES } from './ocroFiles.js';
 
 const MISSING_OCRO_DIR_MESSAGE =
-    'OCRO 상담기록 정리기 파일이 준비되지 않았습니다. 로컬 개발 환경에서는 OCRO_DIR 환경변수에 OCRO 런타임 폴더 경로를 지정해 서버를 실행해 주세요.';
+    '접수상담 정리기 파일이 준비되지 않았습니다. 로컬 개발 환경에서는 OCRO_DIR 환경변수에 OCRO 런타임 폴더 경로를 지정해 서버를 실행해 주세요.';
 
 function hasTraversalOrInvalidSegments(candidate) {
     if (candidate.includes('\\') || candidate.includes('\0') || candidate.startsWith('/')) {
@@ -62,18 +62,18 @@ function isOcroBundleReady(ocroDir) {
 }
 
 export function createOcroMiddleware({
-    requireAdmin,
+    requireAuth,
     getOcroDir = () => process.env.OCRO_DIR || OCRO_DEFAULT_DIR,
 } = {}) {
-    if (typeof requireAdmin !== 'function') {
-        throw new Error('createOcroMiddleware requires requireAdmin middleware');
+    if (typeof requireAuth !== 'function') {
+        throw new Error('createOcroMiddleware requires requireAuth middleware');
     }
 
     return (req, res) => {
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Referrer-Policy', 'no-referrer');
 
-        requireAdmin(req, res, () => {
+        requireAuth(req, res, () => {
             if (req.method !== 'GET' && req.method !== 'HEAD') {
                 res.setHeader('Allow', 'GET, HEAD');
                 return res.status(405).json({

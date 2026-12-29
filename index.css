@@ -124,6 +124,17 @@
 }
 
 @media print {
+  html,
+  body {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
   body * {
     visibility: hidden !important;
   }
@@ -159,6 +170,9 @@
     body > .performance-report-print,
     body > .case-meeting-report-print {
       position: static !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      background: #ffffff !important;
     }
   }
 

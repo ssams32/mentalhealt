@@ -154,6 +154,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
     const [pathsText, setPathsText] = useState('');
     const [surveyPublicUrl, setSurveyPublicUrl] = useState('');
     const [savedSurveyUrl, setSavedSurveyUrl] = useState('');
+    const [ocroFeedbackUrl, setOcroFeedbackUrl] = useState('');
     const [budgetDocType, setBudgetDocType] = useState<BudgetDocType>('proposal');
     const [suicideAccessScope, setSuicideAccessScope] = useState<SuicideAccessScope>('suicide_team');
     const [anonymizeDestroyedSuicide, setAnonymizeDestroyedSuicide] = useState<boolean>(false);
@@ -172,6 +173,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             setPathsText((s.referralPaths || []).join('\n'));
             setSurveyPublicUrl(s.surveyPublicUrl || '');
             setSavedSurveyUrl(s.surveyPublicUrl || '');
+            setOcroFeedbackUrl(s.ocroFeedbackUrl || '');
             setBudgetDocType(normalizeBudgetDocType(s.budgetDocType));
             setSuicideAccessScope(normalizeSuicideAccessScope(s.suicideAccessScope));
             setAnonymizeDestroyedSuicide(normalizeAnonymizeDestroyedSuicide(s.anonymizeDestroyedSuicide));
@@ -185,6 +187,7 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             setRegionsText(c.regions.join('\n')); setPathsText(c.referralPaths.join('\n'));
             setSurveyPublicUrl(c.surveyPublicUrl);
             setSavedSurveyUrl(c.surveyPublicUrl);
+            setOcroFeedbackUrl(c.ocroFeedbackUrl);
             setBudgetDocType(normalizeBudgetDocType(c.budgetDocType));
             setSuicideAccessScope(normalizeSuicideAccessScope(c.suicideAccessScope));
             setAnonymizeDestroyedSuicide(normalizeAnonymizeDestroyedSuicide(c.anonymizeDestroyedSuicide));
@@ -243,11 +246,13 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
                 regions: regionsText.split('\n').map(s => s.trim()).filter(Boolean),
                 referralPaths: pathsText.split('\n').map(s => s.trim()).filter(Boolean),
                 surveyPublicUrl: surveyPublicUrl.trim(),
+                ocroFeedbackUrl: ocroFeedbackUrl.trim(),
                 budgetDocType,
                 suicideAccessScope,
                 anonymizeDestroyedSuicide,
             });
             setSavedSurveyUrl(surveyPublicUrl.trim());
+            setOcroFeedbackUrl(saved.settings?.ocroFeedbackUrl ?? ocroFeedbackUrl.trim());
             setBudgetDocType(normalizeBudgetDocType(saved.settings?.budgetDocType ?? budgetDocType));
             setSuicideAccessScope(normalizeSuicideAccessScope(saved.settings?.suicideAccessScope ?? suicideAccessScope));
             setAnonymizeDestroyedSuicide(normalizeAnonymizeDestroyedSuicide(saved.settings?.anonymizeDestroyedSuicide ?? anonymizeDestroyedSuicide));
@@ -507,6 +512,18 @@ const OrgSettingsPanel: React.FC<OrgSettingsPanelProps> = ({ showToast }) => {
             </div>
 
             <SurveyConnectionStatus savedUrl={savedSurveyUrl} />
+
+            <div>
+                <label className={labelCls} htmlFor="org-ocro-feedback-url">접수상담 정리기 의견 수집 주소 (구글 드라이브 수집 프로그램)</label>
+                <input
+                    id="org-ocro-feedback-url"
+                    className={inputCls}
+                    value={ocroFeedbackUrl}
+                    onChange={e => setOcroFeedbackUrl(e.target.value)}
+                    placeholder="예: https://script.google.com/macros/s/.../exec"
+                />
+                <p className="text-xs text-slate-400 mt-1 ml-1">접수상담 정리기 화면에서 직원이 보낸 의견을 전달받을 구글 드라이브 수집 프로그램(Apps Script 웹 앱) 주소입니다. 비워 두면 의견 보내기 버튼이 비활성화됩니다.</p>
+            </div>
 
             <div className="flex justify-end">
                 <button onClick={handleSave} disabled={saving} className="px-8 py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 transition shadow-lg shadow-blue-600/20 disabled:opacity-50">

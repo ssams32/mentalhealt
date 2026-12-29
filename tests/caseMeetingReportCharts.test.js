@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { transpileGraph, CASE_MEETING_DOCUMENT_FILES, CASE_MEETING_VIEW_FILES } from './caseMeetingTranspile.js';
@@ -783,6 +785,156 @@ describe('Case meeting report charts: 1:1 table alignment, out-of-period exclusi
             });
         } finally {
             delete globalThis.__savedReportCalls;
+            env.restore();
+            graph.cleanup();
+        }
+    });
+
+    it('resets html/body background and removes redundant print padding in index.css @media print so the last page has no gray box below the final chart', () => {
+        const css = readFileSync(resolve(process.cwd(), 'index.css'), 'utf8');
+        const printStart = css.indexOf('@media print');
+        assert.ok(printStart >= 0, 'expected @media print block in index.css');
+
+        let depth = 0;
+        let printEnd = -1;
+        for (let i = css.indexOf('{', printStart); i < css.length; i += 1) {
+            if (css[i] === '{') depth += 1;
+            else if (css[i] === '}') {
+                depth -= 1;
+                if (depth === 0) {
+                    printEnd = i + 1;
+                    break;
+                }
+            }
+        }
+        assert.ok(printEnd > printStart, 'expected closed @media print block');
+        const printBlock = css.slice(printStart, printEnd);
+
+        const rootRuleMatch = printBlock.match(/html\s*,\s*body\s*\{([^}]*)\}/);
+        assert.ok(rootRuleMatch, 'expected html, body reset inside @media print');
+        const rootRule = rootRuleMatch[1];
+        assert.match(rootRule, /background\s*:\s*(#ffffff|white)\s*!important/i);
+        assert.match(rootRule, /background-color\s*:\s*(#ffffff|white)\s*!important/i);
+        assert.match(rootRule, /height\s*:\s*auto\s*!important/i);
+        assert.match(rootRule, /min-height\s*:\s*0\s*!important/i);
+        assert.match(rootRule, /margin\s*:\s*0\s*!important/i);
+        assert.match(rootRule, /padding\s*:\s*0\s*!important/i);
+
+        const caseMeetingRuleMatch = printBlock.match(
+            /body\s*>\s*\.performance-report-print\s*,\s*body\s*>\s*\.case-meeting-report-print\s*\{([^}]*)\}/
+        );
+        assert.ok(caseMeetingRuleMatch, 'expected static print container rule for case-meeting-report-print');
+        const caseMeetingRule = caseMeetingRuleMatch[1];
+        assert.match(caseMeetingRule, /position\s*:\s*static\s*!important/i);
+        assert.match(caseMeetingRule, /padding\s*:\s*0\s*!important/i);
+        assert.match(caseMeetingRule, /background\s*:\s*(#ffffff|white)\s*!important/i);
+    });
+
+    it('keeps Section IV print charts compact within A4 bounds with no fixed card height or trailing photo block when no photos exist', async () => {
+        const graph = transpileGraph(CASE_MEETING_DOCUMENT_FILES, { 'types.mjs': 'export {};' });
+        const env = createZeroSizeDomEnvironment();
+        try {
+            const { buildMonthlyReferralCharts } = await graph.importModule('utils/performanceReport.mjs');
+            const { buildCaseMeetingReport, emptyCaseManagementNumbers } = await graph.importModule(
+                'utils/caseMeetingReport.mjs'
+            );
+            const { default: CaseMeetingDocument } = await graph.importModule(
+                'components/reports/CaseMeetingDocument.mjs'
+            );
+
+            const multiAgeReferrals = [15, 25, 35, 45, 55, 65, 75, 85, null].map((age, idx) => ({
+                refNo: `AGE-26-${idx + 1}`,
+                name: '김○○',
+                requestDate: `2026-11-${String(idx + 1).padStart(2, '0')}`,
+                referralPath: ['경찰서', '보건소', '자가의뢰', '주민센터'][idx % 4],
+                team: ['증진팀', '회복팀', '아동청소년', '자살예방센터'][idx % 4],
+                criLevel: ['a', 'b', 'c', 'd'][idx % 4],
+                actionResult: '지속상담',
+                diagnosisName: ['우울증', '조현병', '불안장애', '기타'][idx % 4],
+                region: '가짜동',
+                age,
+                gender: idx % 2 === 0 ? '여성' : '남성',
+                assignee: '박○○',
+                closureStatus: '미종결',
+                notes: [],
+            }));
+
+            const computed = buildCaseMeetingReport({
+                referrals: multiAgeReferrals,
+                suicideAttempters: [],
+                registrations: [],
+                excelEmergencies: [],
+                month: '2026-11',
+                grouping: FAKE_GROUPING,
+            });
+            const monthlyCharts = buildMonthlyReferralCharts({
+                referrals: multiAgeReferrals,
+                month: '2026-11',
+            });
+            const emptyInput = {
+                overview: { regularMeetings: '', advisoryMeetings: '', place: '', attendees: '', method: '' },
+                caseManagement: {
+                    adult: emptyCaseManagementNumbers(),
+                    youth: emptyCaseManagementNumbers(),
+                    suicide: emptyCaseManagementNumbers(),
+                },
+                emergencyRefNos: [],
+                emergencyExcluded: [],
+                emergencyNotes: {},
+            };
+
+            const mountNode = env.doc.createElement('div');
+            env.doc.body.appendChild(mountNode);
+            const root = createRoot(mountNode);
+
+            await act(async () => {
+                root.render(
+                    React.createElement(CaseMeetingDocument, {
+                        centerName: '가짜정신건강복지센터',
+                        computed,
+                        monthlyCharts,
+                        input: emptyInput,
+                        photos: Array.from({ length: 4 }, () => ({ url: '', caption: '' })),
+                        editable: false,
+                        onInput: () => {},
+                        onPhoto: () => {},
+                    })
+                );
+            });
+
+            const surfaces = mountNode
+                .getElementsByClassName('recharts-surface')
+                .filter(node => Number(node.getAttribute('width')) >= 200);
+            assert.equal(surfaces.length, 5);
+
+            const donutSurfaces = surfaces.slice(0, 4);
+            for (const donut of donutSurfaces) {
+                const width = Number(donut.getAttribute('width'));
+                const height = Number(donut.getAttribute('height'));
+                assert.ok(width >= 240 && width <= 296, `unexpected donut width: ${width}`);
+                assert.ok(height >= 140 && height <= 168, `unexpected donut height: ${height}`);
+            }
+
+            const ageSurface = surfaces[4];
+            const barWidth = Number(ageSurface.getAttribute('width'));
+            const barHeight = Number(ageSurface.getAttribute('height'));
+            assert.ok(barWidth >= 500 && barWidth <= 600, `unexpected age bar width: ${barWidth}`);
+            assert.ok(barHeight >= 200 && barHeight <= 260, `expected compact 9-band age bar height, got ${barHeight}`);
+
+            const ageCard = mountNode
+                .querySelectorAll('div')
+                .find(el => el.getAttribute('data-report-chart') === '연령대별 분포');
+            assert.ok(ageCard, 'expected 연령대별 분포 chart card');
+            assert.equal(ageCard.style.background, '#ffffff');
+            assert.equal(ageCard.style.height, undefined);
+            assert.equal(ageCard.style.minHeight, undefined);
+
+            assert.equal(mountNode.innerHTML.includes('>관련사진<'), false);
+
+            await act(async () => {
+                root.unmount();
+            });
+        } finally {
             env.restore();
             graph.cleanup();
         }

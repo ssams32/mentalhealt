@@ -58,6 +58,8 @@ export interface OrgSettings {
     regions: string[];
     referralPaths: string[];
     surveyPublicUrl: string;
+    ocroFeedbackUrl: string;
+    ocroFeedbackConfigured: boolean;
     homeWorkQueueVisible: boolean;
     budgetDocType: BudgetDocType;
     notificationEmail: string;
@@ -102,6 +104,8 @@ export const DEFAULT_SETTINGS: OrgSettings = {
     regions: [],
     referralPaths: [...DEFAULT_REFERRAL_PATHS],
     surveyPublicUrl: '',
+    ocroFeedbackUrl: '',
+    ocroFeedbackConfigured: false,
     homeWorkQueueVisible: true,
     budgetDocType: 'proposal',
     notificationEmail: '',
@@ -138,6 +142,10 @@ export function sanitizeOrgSettings(raw: any): OrgSettings | null {
     const teams = Array.isArray(raw.teams) && raw.teams.length > 0
         ? raw.teams.filter((t: any) => t && t.name).map((t: any) => ({ name: String(t.name), code: String(t.code || 'ET'), report: (t.report ?? '') as ReportGroup }))
         : null;
+    const ocroFeedbackUrl = typeof raw.ocroFeedbackUrl === 'string' ? raw.ocroFeedbackUrl.trim() : '';
+    const ocroFeedbackConfigured = typeof raw.ocroFeedbackConfigured === 'boolean'
+        ? raw.ocroFeedbackConfigured
+        : Boolean(ocroFeedbackUrl);
     if (!teams) {
         return {
             ...DEFAULT_SETTINGS,
@@ -148,6 +156,8 @@ export function sanitizeOrgSettings(raw: any): OrgSettings | null {
             regions: [...DEFAULT_SETTINGS.regions],
             referralPaths: [...DEFAULT_SETTINGS.referralPaths],
             setupCompleted: raw.setupCompleted !== false,
+            ocroFeedbackUrl,
+            ocroFeedbackConfigured,
             budgetDocType: normalizeBudgetDocType(raw.budgetDocType),
             notificationEmail: typeof raw.notificationEmail === 'string' ? raw.notificationEmail.trim() : '',
             suicideAccessScope: normalizeSuicideAccessScope(raw.suicideAccessScope),
@@ -170,6 +180,8 @@ export function sanitizeOrgSettings(raw: any): OrgSettings | null {
         regions: Array.isArray(raw.regions) && raw.regions.length > 0 ? raw.regions.map(String) : [...DEFAULT_SETTINGS.regions],
         referralPaths: Array.isArray(raw.referralPaths) && raw.referralPaths.length > 0 ? raw.referralPaths.map(String) : [...DEFAULT_SETTINGS.referralPaths],
         surveyPublicUrl: typeof raw.surveyPublicUrl === 'string' ? raw.surveyPublicUrl.trim() : '',
+        ocroFeedbackUrl,
+        ocroFeedbackConfigured,
         homeWorkQueueVisible: raw.homeWorkQueueVisible !== false,
         budgetDocType: normalizeBudgetDocType(raw.budgetDocType),
         notificationEmail: typeof raw.notificationEmail === 'string' ? raw.notificationEmail.trim() : '',
@@ -228,6 +240,15 @@ export async function refreshOrgConfig(): Promise<OrgSettings> {
 /** 이 센터의 Track A 설문 배포 주소. 관리자 페이지 > 기관 설정에서 입력하며, 없으면 빈 문자열. */
 export function getSurveyPublicUrl(): string {
     return getOrgConfig().surveyPublicUrl;
+}
+
+export function getOcroFeedbackUrl(): string {
+    return getOrgConfig().ocroFeedbackUrl;
+}
+
+export function isOcroFeedbackConfigured(): boolean {
+    const cfg = getOrgConfig();
+    return cfg.ocroFeedbackConfigured || Boolean(cfg.ocroFeedbackUrl);
 }
 
 /** 동기 조회. initOrgConfig() 이전에 호출되면 폴백 기본값 반환. */

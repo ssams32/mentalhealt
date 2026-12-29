@@ -126,6 +126,7 @@ const UNRECORDED_ROUTES = [
     /^\/api\/website-referrals\/mark-seen$/,
     /^\/api\/surveys\/admin\/purge-demo\/dry-run$/,
     /^\/api\/suicide-share\//,
+    /^\/api\/ocro\/feedback(?:\/|$)/,
 ];
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);

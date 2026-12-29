@@ -37,6 +37,13 @@ export function removeLedgerCacheLeftByOlderVersions(): void {
     LEDGER_CACHE_KEYS.forEach(safeLocalStorage.removeItem);
 }
 
+export function clearOcroBrowserStorage(): void {
+    if (typeof window !== 'undefined') {
+        removeKeysByPrefix(window.localStorage, ['ocro.', 'ocro_', 'ocro-']);
+        removeKeysByPrefix(window.sessionStorage, ['ocro.', 'ocro_', 'ocro-']);
+    }
+}
+
 export function clearBrowserStoredClientData(): void {
     removeLedgerCacheLeftByOlderVersions();
     safeLocalStorage.removeItem(CASE_ANALYSIS_DRAFT_KEY);
@@ -44,7 +51,7 @@ export function clearBrowserStoredClientData(): void {
     MSE_LOCAL_KEYS.forEach(safeLocalStorage.removeItem);
     SESSION_KEYS.forEach(safeSessionStorage.removeItem);
     if (typeof window !== 'undefined') {
-        removeKeysByPrefix(window.localStorage, ['budget_', 'mse.', 'mse_']);
-        removeKeysByPrefix(window.sessionStorage, ['budget_', 'mse.', 'mse_']);
+        removeKeysByPrefix(window.localStorage, ['budget_', 'mse.', 'mse_', 'ocro.', 'ocro_', 'ocro-']);
+        removeKeysByPrefix(window.sessionStorage, ['budget_', 'mse.', 'mse_', 'ocro.', 'ocro_', 'ocro-']);
     }
 }

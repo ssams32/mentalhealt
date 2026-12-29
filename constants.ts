@@ -99,7 +99,7 @@ export const PAGES_CONFIG: Record<string, PageConfig> = {
         activeText: 'text-teal-700'
     },
     ocroOrganizer: {
-        title: '상담기록 정리기',
+        title: '접수상담 정리기',
         icon: 'fa-solid fa-file-lines',
         color: 'text-indigo-600',
         bg: 'bg-indigo-50',

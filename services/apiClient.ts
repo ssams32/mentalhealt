@@ -1573,6 +1573,13 @@ class ApiClient {
     async triggerManualUpdate(): Promise<ManualUpdateTriggerResult> {
         return this.request<ManualUpdateTriggerResult>('/system/manual-update', { method: 'POST' }, 0, 25000);
     }
+
+    async submitOcroFeedback(payload: { message: string; appVersion?: string }): Promise<{ ok: boolean; centerCode?: string }> {
+        return this.request<{ ok: boolean; centerCode?: string }>('/ocro/feedback', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+        });
+    }
 }
 
 /**

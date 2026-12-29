@@ -4,10 +4,10 @@ import { initialReferrals, initialSuicideAttempterReferrals, PAGES_CONFIG, VOICE
 import { apiClient, registerSessionExpiredHandler, notifySessionExpired, resetSessionExpiredGuard } from './services/apiClient';
 import { safeSessionStorage } from './utils/safeLocalStorage';
 import { todayKST } from './utils/date';
-import { clearBrowserStoredClientData, removeLedgerCacheLeftByOlderVersions } from './utils/sessionCleanup';
+import { clearBrowserStoredClientData, clearOcroBrowserStorage, removeLedgerCacheLeftByOlderVersions } from './utils/sessionCleanup';
 import LoginScreen from './components/auth/LoginScreen';
 import SetupWizard from './components/setup/SetupWizard';
-import { initOrgConfig, refreshOrgConfig, subscribeOrgConfig, getTeams, getRegions, getOrgShortName, getSuicideAccessScope, getAnonymizeDestroyedSuicide } from './services/orgConfig';
+import { initOrgConfig, refreshOrgConfig, subscribeOrgConfig, getOrgConfig, getTeams, getRegions, getOrgShortName, getSuicideAccessScope, getAnonymizeDestroyedSuicide } from './services/orgConfig';
 import Sidebar from './components/layout/Sidebar';
 import ManualLinksBar from './components/layout/ManualLinksBar';
 import ReferralDashboardV2 from './components/referrals/ReferralDashboardV2';
@@ -52,6 +52,8 @@ import {
     prepareReferralForUpdate,
 } from './utils/clientIdentity';
 import { loadReferralsWithGuard } from './utils/referralLoadGuard';
+import OcroOrganizerWorkspace from './components/ocro/OcroOrganizerWorkspace';
+import { APP_VERSION } from './utils/releaseNotes';
 
 const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
 const DataManagementPage = lazyPage(() => import('./components/data/DataManagementPage'));
@@ -691,16 +693,41 @@ function App() {
         mseAssistant: false,
         ocroOrganizer: false,
     });
+    const [ocroSessionEpoch, setOcroSessionEpoch] = useState(1);
+    const currentUserIdentity = currentUser ? String(currentUser.id || currentUser.username || '') : '';
+    const prevOcroUserIdentityRef = useRef(currentUserIdentity);
+
+    useEffect(() => {
+        if (prevOcroUserIdentityRef.current === currentUserIdentity) {
+            return;
+        }
+        prevOcroUserIdentityRef.current = currentUserIdentity;
+        clearOcroBrowserStorage();
+        setOcroSessionEpoch((prev) => prev + 1);
+        setVisitedTools((prev) => {
+            if (!currentUserIdentity || activePage !== 'ocroOrganizer') {
+                return prev.ocroOrganizer ? { ...prev, ocroOrganizer: false } : prev;
+            }
+            return prev;
+        });
+    }, [currentUserIdentity, activePage]);
 
     useEffect(() => {
         if (activePage === 'genogram') {
             setVisitedTools(prev => prev.genogram ? prev : { ...prev, genogram: true });
         } else if (activePage === 'mseAssistant') {
             setVisitedTools(prev => prev.mseAssistant ? prev : { ...prev, mseAssistant: true });
-        } else if (activePage === 'ocroOrganizer' && currentUser?.role === 'admin') {
+        } else if (activePage === 'ocroOrganizer' && currentUser) {
             setVisitedTools(prev => prev.ocroOrganizer ? prev : { ...prev, ocroOrganizer: true });
         }
-    }, [activePage, currentUser?.role]);
+    }, [activePage, currentUser]);
+
+    const handleSubmitOcroFeedback = useCallback(async (message: string) => {
+        await apiClient.submitOcroFeedback({
+            message,
+            appVersion: APP_VERSION,
+        });
+    }, []);
 
     const clearClientSessionData = useCallback(() => {
         clearBrowserStoredClientData();
@@ -727,6 +754,7 @@ function App() {
         setSurveyPendingCount(0);
         setVoicePendingCount(0);
         setVisitedTools({ genogram: false, mseAssistant: false, ocroOrganizer: false });
+        setOcroSessionEpoch((prev) => prev + 1);
     }, []);
 
     const handleToastClose = useCallback(() => {
@@ -1871,31 +1899,15 @@ function App() {
                                 sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
                             />
                         )}
-                        {currentUser.role === 'admin' && visitedTools.ocroOrganizer && (
-                            <div
-                                hidden={activePage !== 'ocroOrganizer'}
-                                className={activePage === 'ocroOrganizer' ? 'w-full h-full flex flex-col flex-1 min-h-0' : 'hidden'}
-                            >
-                                <div className="flex-none px-4 py-1.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
-                                    <span className="font-bold text-slate-600">상담기록 정리기 (관리자 전용 · 브라우저 내 오프라인 처리)</span>
-                                    <a
-                                        href="/ocro/"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="font-bold text-indigo-600 hover:text-indigo-800 underline underline-offset-2"
-                                    >
-                                        새 탭에서 열기 ↗
-                                    </a>
-                                </div>
-                                <iframe
-                                    src="/ocro/"
-                                    title="상담기록 정리기"
-                                    className="w-full h-full border-0 flex-1"
-                                    allow="clipboard-read; clipboard-write"
-                                    sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
-                                />
-                            </div>
-                        )}
+                        <OcroOrganizerWorkspace
+                            currentUser={currentUser}
+                            active={activePage === 'ocroOrganizer'}
+                            visited={visitedTools.ocroOrganizer}
+                            sessionEpoch={ocroSessionEpoch}
+                            feedbackConfigured={Boolean(getOrgConfig()?.ocroFeedbackConfigured || getOrgConfig()?.ocroFeedbackUrl)}
+                            onSubmitFeedback={handleSubmitOcroFeedback}
+                            showToast={showToast}
+                        />
                     </div>
                 </main>
                 {mhisModalTarget && activeMhisRow && (

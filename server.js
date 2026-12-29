@@ -117,6 +117,7 @@ import { createSuicideShareRouter } from './server/suicide-share/suicideShareRou
 import { syncWatchtowerNotifyEnvFile } from './server/settings/watchtowerNotify.js';
 import { createWatchtowerUpdateRouter } from './server/system/watchtowerUpdate.js';
 import { createOcroMiddleware } from './server/ocro/ocroRouter.js';
+import { createOcroFeedbackRouter, validateOcroFeedbackUrl } from './server/ocro/ocroFeedbackRouter.js';
 
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1164,7 +1165,11 @@ app.use('/api/case-meeting-reports', createCaseMeetingReports({ getData, persist
 const backupService = createBackupService({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, privateAudioDir });
 app.use('/api/backup', createBackupRouter({ backupService, requireAdmin }));
 app.use('/api/system/manual-update', createWatchtowerUpdateRouter({ requireAdmin }));
-app.use('/ocro', createOcroMiddleware({ requireAdmin }));
+app.use('/ocro', createOcroMiddleware({ requireAuth }));
+app.use('/api/ocro/feedback', createOcroFeedbackRouter({
+    requireAuth,
+    getOrgSettings: () => getOrgSettings(),
+}));
 
 // Stage 1: JSON 자산관리 API (기존 /api/pcassets와 별개 경로, 기존 라우트 미변경)
 const assetRouter = createAssetRouter({ requireAuth, requireAdmin, getData, persistData, photoStore: createPhotoStore(path.join(ATTACHMENTS_DIR, 'asset-photos')) });
@@ -1372,6 +1377,7 @@ const getOrgSettings = () => {
             ...normalized,
             budgetDocType: normalized.budgetDocType === 'resolution' ? 'resolution' : 'proposal',
             notificationEmail: typeof normalized.notificationEmail === 'string' ? normalized.notificationEmail.trim() : '',
+            ocroFeedbackUrl: typeof normalized.ocroFeedbackUrl === 'string' ? normalized.ocroFeedbackUrl.trim() : '',
             suicideAccessScope: normalized.suicideAccessScope === 'all_staff' ? 'all_staff' : 'suicide_team',
             anonymizeDestroyedSuicide: normalized.anonymizeDestroyedSuicide === true,
         };
@@ -1421,7 +1427,11 @@ app.get('/api/settings', optionalAuth, async (req, res) => {
                 orgShortName: s.orgShortName || '',
             });
         }
-        res.json(s);
+        const ocroFeedbackConfigured = Boolean(s.ocroFeedbackUrl);
+        if (req.auth.role === 'admin') {
+            return res.json({ ...s, ocroFeedbackConfigured });
+        }
+        res.json({ ...s, ocroFeedbackUrl: '', ocroFeedbackConfigured });
     } catch (e) {
         console.error('GET /api/settings error:', e);
         res.status(500).json({ success: false, error: e.message });
@@ -1459,6 +1469,13 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
                 }
             }
             body.surveyPublicUrl = raw;
+        }
+        if (body.ocroFeedbackUrl !== undefined) {
+            const feedbackUrlCheck = validateOcroFeedbackUrl(body.ocroFeedbackUrl);
+            if (!feedbackUrlCheck.ok) {
+                return res.status(400).json({ success: false, error: feedbackUrlCheck.error });
+            }
+            body.ocroFeedbackUrl = feedbackUrlCheck.url;
         }
         if (body.homeWorkQueueVisible !== undefined && typeof body.homeWorkQueueVisible !== 'boolean') {
             return res.status(400).json({ success: false, error: '홈 화면 "오늘 할 일" 표시 설정은 켜기 또는 끄기여야 합니다.' });
@@ -1567,7 +1584,14 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
             }
             throw persistErr;
         }
-        res.json({ success: true, settings: withReportGroups(merged), renamed: counts });
+        res.json({
+            success: true,
+            settings: {
+                ...withReportGroups(merged),
+                ocroFeedbackConfigured: Boolean(merged.ocroFeedbackUrl),
+            },
+            renamed: counts,
+        });
     } catch (e) {
         console.error('PUT /api/settings error:', e);
         res.status(500).json({ success: false, error: e.message });

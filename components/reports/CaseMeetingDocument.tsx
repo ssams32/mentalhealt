@@ -16,7 +16,7 @@ const NAVY = '#1f3864';
 const LINE = '1px solid #333';
 const PINK_BAR = '#f2dcdb';
 const FONT = "'맑은 고딕', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
-const CASE_MEETING_DONUT_SIZE = { width: 310, height: 185 };
+const CASE_MEETING_DONUT_SIZE = { width: 288, height: 160 };
 const CASE_MEETING_BAR_WIDTH = 580;
 
 const PURPOSE = [
@@ -80,7 +80,7 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({
             charts: emptyPerformanceReportCharts(),
         };
     })();
-    const ageBarHeight = Math.max(160, chartSection.charts.age.length * 30 + 40);
+    const ageBarHeight = Math.max(132, chartSection.charts.age.length * 24 + 28);
     const resolvedDepartmentLedger = departmentLedgerSummary ?? buildDepartmentLedgerSummary({ month: computed.month, teams: [] });
     const resolvedDepartmentCounseling = departmentCounselingSummary ?? buildDepartmentCounselingSummary({ month: computed.month, teams: [] });
     const selectedKeys = selectedEmergencyKeys(computed.emergencyCandidates, input);
@@ -287,10 +287,10 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({
                     </div>
                 ) : (
                     <div>
-                        <div style={{ breakInside: 'avoid', pageBreakInside: 'avoid', marginBottom: 12 }}>
+                        <div style={{ breakInside: 'avoid', pageBreakInside: 'avoid', marginBottom: 8 }}>
                             <SectionTitle numeral="Ⅳ">분포 그래프</SectionTitle>
-                            <p style={{ fontSize: 13, color: '#475569', margin: '-6px 0 10px 4px' }}>{chartSection.period.label}</p>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                            <p style={{ fontSize: 13, color: '#475569', margin: '-6px 0 6px 4px' }}>{chartSection.period.label}</p>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                                 <ReportPieChart
                                     title="의뢰경로별 분포"
                                     data={chartSection.charts.referralPath}
@@ -311,8 +311,8 @@ const CaseMeetingDocument: React.FC<CaseMeetingDocumentProps> = ({
                             style={{
                                 display: 'grid',
                                 gridTemplateColumns: '1fr 1fr',
-                                gap: 12,
-                                marginBottom: 12,
+                                gap: 10,
+                                marginBottom: 8,
                                 breakInside: 'avoid',
                                 pageBreakInside: 'avoid',
                             }}
