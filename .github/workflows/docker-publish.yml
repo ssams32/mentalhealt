@@ -51,6 +51,8 @@ jobs:
           push: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            OCRO_GITHUB_TOKEN=${{ secrets.OCRO_GITHUB_TOKEN }}
 
       - name: Smoke test Docker image
         id: smoke
