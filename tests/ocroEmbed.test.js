@@ -288,7 +288,7 @@ function createAppsScriptRuntime(scriptProperties = {}) {
 describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API 및 Apps Script 수집기 검증', () => {
     it('defines the exact 47 whitelisted runtime files and pinned OCRO repository/commit', () => {
         assert.equal(OCRO_GITHUB_REPO, 'ssams32/offline-counseling-record-organizer');
-        assert.equal(OCRO_COMMIT_SHA, 'bf841f4eaf94f1b4e5553791f7105de4c31f1521');
+        assert.equal(OCRO_COMMIT_SHA, '040d294e37e5e48398bb4c0c748101592d6cc149');
         assert.equal(OCRO_RUNTIME_FILE_LIST.length, 47);
         assert.equal(new Set(OCRO_RUNTIME_FILE_LIST).size, 47);
     });
