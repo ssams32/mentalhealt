@@ -51,6 +51,7 @@ interface ReferralEditorProps {
     mode?: 'modal' | 'workspace';
     onPreviewRequest?: (file: Attachment) => void;
     onOpenMhisTransfer?: (referral: Referral) => void;
+    onOpenOcroOrganizer?: (referral: Referral) => void;
     existingReferrals?: Referral[];
     siblingReferrals?: Referral[];
     onSelectReferral?: (referral: Referral) => void;
@@ -79,6 +80,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
     mode = 'modal',
     onPreviewRequest,
     onOpenMhisTransfer,
+    onOpenOcroOrganizer,
     existingReferrals,
     siblingReferrals,
     onSelectReferral
@@ -929,6 +931,17 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                             {/* Status moved below manual save button */}
                         </div>
 
+                        {isEditing && onOpenOcroOrganizer && (
+                            <button
+                                type="button"
+                                data-testid="btn-detail-open-ocro"
+                                onClick={() => onOpenOcroOrganizer({ ...(referralData || {}), ...(formData as Referral) } as Referral)}
+                                className="flex items-center gap-1.5 px-3 py-1.5 h-10 bg-teal-50 border border-teal-200 text-teal-700 hover:bg-teal-100 rounded-xl font-black text-xs transition-all shrink-0 whitespace-nowrap"
+                            >
+                                <FileText size={14} className="shrink-0" />
+                                <span>상담기록 정리</span>
+                            </button>
+                        )}
                         {isEditing && referralData?.refNo && onOpenMhisTransfer && (
                             <button
                                 type="button"

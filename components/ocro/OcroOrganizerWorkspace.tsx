@@ -1,8 +1,85 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { User } from '../../types';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Referral, User } from '../../types';
 import { clearOcroBrowserStorage } from '../../utils/sessionCleanup';
 
 export const OCRO_FEEDBACK_PRIVACY_NOTICE = '상담기록 내용은 적지 마세요';
+
+export interface OcroPrefillContext {
+    maskedName: string;
+    age: number | null;
+    gender: string;
+    referralSource: string;
+    consultMethod: string;
+    scaleSummary: string;
+    modeHint?: 'AUTO' | 'TYPE_1' | 'TYPE_2' | 'TYPE_3' | 'TYPE_4' | 'TYPE_INDIVIDUAL';
+}
+
+function stripPiiDigits(raw: unknown, maxLen = 40): string {
+    return String(raw ?? '')
+        .replace(/\d{6}-?[1-4]\d{6}/g, '')
+        .replace(/0\d{1,2}-\d{3,4}-\d{4}/g, '')
+        .replace(/01[016789]\d{7,8}/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, maxLen);
+}
+
+export function maskClientNameForOcro(rawName: unknown): string {
+    const cleaned = stripPiiDigits(rawName, 16)
+        .replace(/\([^)]*\)/g, '')
+        .trim();
+    if (!cleaned) return '';
+    if (/[○◯*xX_]/.test(cleaned)) return cleaned.slice(0, 10);
+    const korMatch = cleaned.match(/^[가-힣]/);
+    if (korMatch) return `${korMatch[0]}○○`;
+    return `${cleaned[0]}○○`;
+}
+
+export function buildOcroPrefillFromReferral(referral: Partial<Referral> | null | undefined): OcroPrefillContext | null {
+    if (!referral || typeof referral !== 'object') return null;
+
+    const maskedName = maskClientNameForOcro(referral.name);
+    const rawAge = Number(referral.age);
+    const age = Number.isFinite(rawAge) && rawAge >= 1 && rawAge <= 120 ? Math.round(rawAge) : null;
+
+    const g = String(referral.gender || '').trim();
+    const gender = g === '남성' || g === '남' ? '남' : g === '여성' || g === '여' ? '여' : '';
+
+    const sourceParts = [
+        stripPiiDigits(referral.referralPath, 24),
+        stripPiiDigits(referral.requestAgency || referral.agency, 24),
+    ].filter(Boolean);
+    const uniqueSourceParts = Array.from(new Set(sourceParts));
+    const referralSource = uniqueSourceParts.join(' · ').slice(0, 40);
+
+    const consultMethod = referral.phoneRequest
+        ? '전화상담'
+        : referral.writtenRequest
+          ? '내소(대면)'
+          : '';
+
+    const scaleBits: string[] = [];
+    if (referral.criLevel && /^[a-e]$/i.test(String(referral.criLevel))) {
+        scaleBits.push(`CRI ${String(referral.criLevel).toUpperCase()}등급`);
+    }
+    if (referral.suicideRiskLevel && referral.suicideRiskLevel !== '미평가') {
+        scaleBits.push(`자살위험도 ${stripPiiDigits(referral.suicideRiskLevel, 10)}`);
+    }
+    const scaleSummary = scaleBits.join(' · ').slice(0, 48);
+
+    const modeHint: OcroPrefillContext['modeHint'] =
+        referral.registrationStatus === '등록' ? 'TYPE_INDIVIDUAL' : 'AUTO';
+
+    return {
+        maskedName,
+        age,
+        gender,
+        referralSource,
+        consultMethod,
+        scaleSummary,
+        modeHint,
+    };
+}
 
 export function buildOcroSessionKey(userIdentity: string, sessionEpoch: number): string {
     return `${userIdentity || 'anonymous'}-${sessionEpoch}`;
@@ -31,6 +108,33 @@ export interface OcroOrganizerWorkspaceProps {
     feedbackConfigured: boolean;
     onSubmitFeedback: (message: string) => Promise<void>;
     showToast?: (message: string) => void;
+    prefillContext?: OcroPrefillContext | null;
+    prefillSeq?: number;
+}
+
+async function writeTextToParentClipboard(text: string): Promise<boolean> {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch {}
+    }
+    if (typeof document !== 'undefined' && document.body && typeof document.createElement === 'function') {
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', 'true');
+            ta.style.position = 'fixed';
+            ta.style.left = '-9999px';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+            document.body.removeChild(ta);
+            if (ok) return true;
+        } catch {}
+    }
+    return false;
 }
 
 const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
@@ -41,8 +145,11 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
     feedbackConfigured,
     onSubmitFeedback,
     showToast,
+    prefillContext = null,
+    prefillSeq = 0,
 }) => {
     const iframeRef = useRef<HTMLIFrameElement | null>(null);
+    const [iframeReady, setIframeReady] = useState(false);
     const [feedbackText, setFeedbackText] = useState('');
     const [isSending, setIsSending] = useState(false);
     const [feedbackResult, setFeedbackResult] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
@@ -51,15 +158,60 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
     const sessionKey = buildOcroSessionKey(userIdentity, sessionEpoch);
     const iframeSrc = buildOcroIframeSrc(sessionKey);
 
+    const postPrefillToIframe = useCallback((ctx: OcroPrefillContext | null | undefined) => {
+        if (!ctx) return;
+        const win = iframeRef.current?.contentWindow;
+        if (!win || typeof win.postMessage !== 'function') return;
+        try {
+            win.postMessage(
+                {
+                    type: 'OCRO_PREFILL_CONTEXT',
+                    payload: ctx,
+                },
+                '*',
+            );
+        } catch {}
+    }, []);
+
     useEffect(() => {
         setFeedbackText('');
         setFeedbackResult(null);
         setIsSending(false);
+        setIframeReady(false);
         const mountedIframe = iframeRef.current;
         return () => {
             teardownOcroIframe(mountedIframe);
         };
     }, [sessionKey]);
+
+    useEffect(() => {
+        if (!iframeReady || !prefillContext) return;
+        postPrefillToIframe(prefillContext);
+    }, [iframeReady, prefillContext, prefillSeq, postPrefillToIframe]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+        const handleMessage = (ev: MessageEvent) => {
+            const frameWin = iframeRef.current?.contentWindow;
+            if (!frameWin || ev.source !== frameWin) return;
+            const data = ev.data;
+            if (!data || typeof data !== 'object' || data.type !== 'OCRO_COPY_REQUEST') return;
+            const text = String(data.payload?.text ?? '');
+            const requestId = data.requestId;
+            void writeTextToParentClipboard(text).then((ok) => {
+                try {
+                    frameWin.postMessage({ type: 'OCRO_COPY_ACK', requestId, ok }, '*');
+                } catch {}
+                if (ok) {
+                    showToast?.('클립보드에 복사되었습니다.');
+                }
+            });
+        };
+        window.addEventListener('message', handleMessage);
+        return () => {
+            window.removeEventListener('message', handleMessage);
+        };
+    }, [showToast]);
 
     if (!visited) {
         return null;
@@ -181,8 +333,14 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
                 title="접수상담 정리기"
                 data-testid="ocro-organizer-iframe"
                 className="w-full h-full border-0 flex-1"
-                allow="clipboard-read; clipboard-write"
-                sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
+                allow="clipboard-write"
+                sandbox="allow-scripts"
+                onLoad={() => {
+                    setIframeReady(true);
+                    if (prefillContext) {
+                        postPrefillToIframe(prefillContext);
+                    }
+                }}
             />
         </div>
     );

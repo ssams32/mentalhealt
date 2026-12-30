@@ -288,7 +288,7 @@ function createAppsScriptRuntime(scriptProperties = {}) {
 describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API 및 Apps Script 수집기 검증', () => {
     it('defines the exact 47 whitelisted runtime files and pinned OCRO repository/commit', () => {
         assert.equal(OCRO_GITHUB_REPO, 'ssams32/offline-counseling-record-organizer');
-        assert.equal(OCRO_COMMIT_SHA, '4fda747ae860d6fca1bdb41d016787a08d969343');
+        assert.equal(OCRO_COMMIT_SHA, 'f3deffdc11cbbee0a1ce2fd5dfb2dcd80290ea63');
         assert.equal(OCRO_RUNTIME_FILE_LIST.length, 47);
         assert.equal(new Set(OCRO_RUNTIME_FILE_LIST).size, 47);
     });
@@ -435,6 +435,23 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             assert.equal(symlinkEscape.status, 403);
             assert.equal((await symlinkEscape.text()).includes('OUTSIDE_SECRET_CONTENT'), false);
 
+            // Opaque null-origin sandboxed iframe (Sec-Fetch-Dest: iframe) scoped ticket + instant logout revocation
+            const iframeNavRes = await fetch(`${baseUrl}/ocro/?session=user-1`, {
+                headers: { Cookie: staffCookie, 'Sec-Fetch-Dest': 'iframe' },
+                redirect: 'manual',
+            });
+            assert.equal(iframeNavRes.status, 302);
+            const scopedLoc = iframeNavRes.headers.get('location') || '';
+            assert.match(scopedLoc, /^\/ocro\/_s\/[0-9a-f]{48}\/\?session=user-1$/);
+
+            const scopedBase = scopedLoc.split('?')[0];
+            const nullOriginSubresource = await fetch(`${baseUrl}${scopedBase}app.js?v=wave36`, {
+                headers: { Origin: 'null' },
+            });
+            assert.equal(nullOriginSubresource.status, 200);
+            assert.equal(nullOriginSubresource.headers.get('cross-origin-resource-policy'), 'cross-origin');
+            assert.equal(md5Hex(Buffer.from(await nullOriginSubresource.arrayBuffer())), expectedMd5.get('app.js'));
+
             const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
                 method: 'POST',
                 headers: { Cookie: staffCookie, Origin: baseUrl },
@@ -445,6 +462,11 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
                 headers: { Cookie: staffCookie },
             });
             assert.equal(afterLogoutRes.status, 401);
+
+            const afterLogoutScopedRes = await fetch(`${baseUrl}${scopedBase}app.js?v=wave36`, {
+                headers: { Origin: 'null' },
+            });
+            assert.equal(afterLogoutScopedRes.status, 401);
         } finally {
             await stopChild(child);
             fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -623,10 +645,44 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
                 OCRO_FEEDBACK_PRIVACY_NOTICE,
                 buildOcroSessionKey,
                 buildOcroIframeSrc,
+                buildOcroPrefillFromReferral,
                 teardownOcroIframe,
             } = await import(pathToFileURL(workspacePath).href);
 
             assert.equal(OCRO_FEEDBACK_PRIVACY_NOTICE, '상담기록 내용은 적지 마세요');
+
+            const prefillSample = buildOcroPrefillFromReferral({
+                refNo: 'REF-2026-001',
+                name: '김영희',
+                phone: '010-9876-5432',
+                birthDate: '480312-2345678',
+                address: '경기도 이천시 중리천로 123',
+                age: 78,
+                gender: '여성',
+                referralPath: '방문보건·이동상담 010-9876-5432',
+                requestAgency: '경로당 이동상담',
+                phoneRequest: false,
+                writtenRequest: true,
+                criLevel: 'b',
+                suicideRiskLevel: '중',
+                registrationStatus: '미등록',
+                interventionContent: '실제 상담원문 비공개 메모',
+            });
+            assert.deepEqual(prefillSample, {
+                maskedName: '김○○',
+                age: 78,
+                gender: '여',
+                referralSource: '방문보건·이동상담 · 경로당 이동상담',
+                consultMethod: '내소(대면)',
+                scaleSummary: 'CRI B등급 · 자살위험도 중',
+                modeHint: 'AUTO',
+            });
+            const serializedPrefill = JSON.stringify(prefillSample);
+            assert.equal(serializedPrefill.includes('김영희'), false);
+            assert.equal(serializedPrefill.includes('010-9876-5432'), false);
+            assert.equal(serializedPrefill.includes('480312'), false);
+            assert.equal(serializedPrefill.includes('중리천로'), false);
+            assert.equal(serializedPrefill.includes('비공개 메모'), false);
 
             const extractToolsSection = (html) => {
                 const match = html.match(/<p[^>]*>엠히스 보조도구<\/p>([\s\S]*?)<\/div>\s*<\/nav>/);
@@ -697,6 +753,8 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             assert.match(unconfiguredHtml, /data-testid="ocro-feedback-unconfigured-notice"/);
             assert.match(unconfiguredHtml, /data-testid="ocro-feedback-submit"\s+disabled=""/);
             assert.match(unconfiguredHtml, /src="\/ocro\/\?session=u-staff-a-1"/);
+            assert.match(unconfiguredHtml, /sandbox="allow-scripts"/);
+            assert.doesNotMatch(unconfiguredHtml, /allow-same-origin/);
 
             const switchedUserHtml = renderToStaticMarkup(
                 React.createElement(OcroOrganizerWorkspace, {

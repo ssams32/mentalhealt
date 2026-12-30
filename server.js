@@ -1165,7 +1165,7 @@ app.use('/api/case-meeting-reports', createCaseMeetingReports({ getData, persist
 const backupService = createBackupService({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, privateAudioDir });
 app.use('/api/backup', createBackupRouter({ backupService, requireAdmin }));
 app.use('/api/system/manual-update', createWatchtowerUpdateRouter({ requireAdmin }));
-app.use('/ocro', createOcroMiddleware({ requireAuth }));
+app.use('/ocro', createOcroMiddleware({ requireAuth, authService }));
 app.use('/api/ocro/feedback', createOcroFeedbackRouter({
     requireAuth,
     getOrgSettings: () => getOrgSettings(),

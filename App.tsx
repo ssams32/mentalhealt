@@ -52,7 +52,7 @@ import {
     prepareReferralForUpdate,
 } from './utils/clientIdentity';
 import { loadReferralsWithGuard } from './utils/referralLoadGuard';
-import OcroOrganizerWorkspace from './components/ocro/OcroOrganizerWorkspace';
+import OcroOrganizerWorkspace, { buildOcroPrefillFromReferral, type OcroPrefillContext } from './components/ocro/OcroOrganizerWorkspace';
 import { APP_VERSION } from './utils/releaseNotes';
 
 const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
@@ -694,6 +694,10 @@ function App() {
         ocroOrganizer: false,
     });
     const [ocroSessionEpoch, setOcroSessionEpoch] = useState(1);
+    const [ocroPrefillState, setOcroPrefillState] = useState<{ seq: number; context: OcroPrefillContext | null }>({
+        seq: 0,
+        context: null,
+    });
     const currentUserIdentity = currentUser ? String(currentUser.id || currentUser.username || '') : '';
     const prevOcroUserIdentityRef = useRef(currentUserIdentity);
 
@@ -703,6 +707,7 @@ function App() {
         }
         prevOcroUserIdentityRef.current = currentUserIdentity;
         clearOcroBrowserStorage();
+        setOcroPrefillState({ seq: 0, context: null });
         setOcroSessionEpoch((prev) => prev + 1);
         setVisitedTools((prev) => {
             if (!currentUserIdentity || activePage !== 'ocroOrganizer') {
@@ -727,6 +732,13 @@ function App() {
             message,
             appVersion: APP_VERSION,
         });
+    }, []);
+
+    const handleOpenOcroFromReferral = useCallback((referral: Referral) => {
+        const ctx = buildOcroPrefillFromReferral(referral);
+        setOcroPrefillState((prev) => ({ seq: prev.seq + 1, context: ctx }));
+        setVisitedTools((prev) => (prev.ocroOrganizer ? prev : { ...prev, ocroOrganizer: true }));
+        setActivePage('ocroOrganizer');
     }, []);
 
     const clearClientSessionData = useCallback(() => {
@@ -1590,6 +1602,7 @@ function App() {
                     onCancelMhisQueue={(queueId) => {
                         void handleCancelMhisQueue(queueId);
                     }}
+                    onOpenOcroOrganizer={handleOpenOcroFromReferral}
                     showToast={showToast}
                 />;
             case 'suicideAttempters':
@@ -1907,6 +1920,8 @@ function App() {
                             feedbackConfigured={Boolean(getOrgConfig()?.ocroFeedbackConfigured || getOrgConfig()?.ocroFeedbackUrl)}
                             onSubmitFeedback={handleSubmitOcroFeedback}
                             showToast={showToast}
+                            prefillContext={ocroPrefillState.context}
+                            prefillSeq={ocroPrefillState.seq}
                         />
                     </div>
                 </main>

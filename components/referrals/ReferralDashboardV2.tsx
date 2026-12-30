@@ -75,6 +75,7 @@ interface ReferralDashboardV2Props {
     isLoading?: boolean;
     onOpenMhisTransfer?: (referral: Referral) => void;
     onCancelMhisQueue?: (queueId: string, referral: Referral) => void;
+    onOpenOcroOrganizer?: (referral: Referral) => void;
     showToast: (message: string) => void;
 }
 
@@ -94,6 +95,7 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
     isLoading = false,
     onOpenMhisTransfer,
     onCancelMhisQueue,
+    onOpenOcroOrganizer,
     showToast,
 }) => {
     // --- State: Filters ---
@@ -913,6 +915,19 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                                     </div>
                                     {viewMode === 'standard' && (
                                         <div className="flex items-center gap-1.5">
+                                            {onOpenOcroOrganizer && (
+                                                <button
+                                                    type="button"
+                                                    data-testid={`btn-open-ocro-${referral.refNo}`}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onOpenOcroOrganizer(referral);
+                                                    }}
+                                                    className="text-[10px] font-bold text-teal-700 bg-teal-50 border border-teal-200 hover:bg-teal-100 px-2 py-1 rounded-md transition-colors whitespace-nowrap"
+                                                >
+                                                    상담기록 정리
+                                                </button>
+                                            )}
                                             {referral.mhisTransferStatus === 'QUEUED' && referral.mhisActiveQueueId && onCancelMhisQueue && (
                                                 <button
                                                     type="button"
@@ -1079,6 +1094,7 @@ const ReferralDashboardV2: React.FC<ReferralDashboardV2Props> = ({
                         showToast={showToast}
                         onPreviewRequest={(file) => setPreviewFile(file)}
                         onOpenMhisTransfer={viewMode === 'standard' ? onOpenMhisTransfer : undefined}
+                        onOpenOcroOrganizer={viewMode === 'standard' ? onOpenOcroOrganizer : undefined}
                         siblingReferrals={siblingDuplicateReferrals}
                         onSelectReferral={(target) => {
                             if (confirmLeaveWithUnsavedChanges()) {
