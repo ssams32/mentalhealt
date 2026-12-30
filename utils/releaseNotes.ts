@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.15';
+export const APP_VERSION = '3.4.16';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-30',
+        changes: [
+            '접수상담 정리기 디자인을 차분하게 다듬고, 정리 중 경과시간이 보이게 했습니다. 개별상담 양식도 추가됐습니다.',
+        ],
+    },
+    {
+        version: '3.4.15',
         date: '2026-12-29',
         changes: [
             '엠히스 보조도구에 접수상담 정리기가 생겼습니다. 직원 전원이 쓸 수 있으며, 비정형 상담 메모를 브라우저 안에서만 정리합니다. 기록 내용은 서버로 전송되지 않습니다. 사례회의 결과보고서 마지막 그래프 출력도 고쳤습니다.',
