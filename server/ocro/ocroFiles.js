@@ -1,5 +1,5 @@
 export const OCRO_GITHUB_REPO = 'ssams32/offline-counseling-record-organizer';
-export const OCRO_COMMIT_SHA = '040d294e37e5e48398bb4c0c748101592d6cc149';
+export const OCRO_COMMIT_SHA = '4fda747ae860d6fca1bdb41d016787a08d969343';
 export const OCRO_DEFAULT_DIR = '/app/ocro';
 
 export const OCRO_RUNTIME_FILE_LIST = Object.freeze([
