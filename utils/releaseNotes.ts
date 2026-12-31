@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.17';
+export const APP_VERSION = '3.4.18';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-31',
+        changes: [
+            '접수상담 정리기에서 상담 문장 끝에 공백 없이 붙은 한영 키보드 오타·자음모음 연타와 일상 메신저 안부 오입력을 자동으로 분리해 정리 본문·복사본에서 제외하고 문장 추적표에서만 확인하도록 정화했습니다(비식별 성씨 표기·영문 임상 약어·약물 용량은 그대로 보호하며, 아동 예시 상담결과 문장도 보완했습니다).',
+        ],
+    },
+    {
+        version: '3.4.17',
         date: '2026-12-31',
         changes: [
             '접수상담 정리기 분류 모델을 고도화했습니다. 침습 강박과 실제 타해 위기 구분, 성인 주의력결핍의 어린 시절 회상, 정신건강복지법 입원·외래치료지원 조항, 학교밖청소년·도박·약물 교체 시제 및 다자 대화 전사 정리 정확도를 높였습니다.',
