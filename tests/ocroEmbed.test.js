@@ -288,7 +288,7 @@ function createAppsScriptRuntime(scriptProperties = {}) {
 describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API 및 Apps Script 수집기 검증', () => {
     it('defines the exact 47 whitelisted runtime files and pinned OCRO repository/commit', () => {
         assert.equal(OCRO_GITHUB_REPO, 'ssams32/offline-counseling-record-organizer');
-        assert.equal(OCRO_COMMIT_SHA, '2f733ebe27b9cbf8329bcaf0519d391c54cebb84');
+        assert.equal(OCRO_COMMIT_SHA, '039f47641a5813751b0409df3590a1434b4fc341');
         assert.equal(OCRO_RUNTIME_FILE_LIST.length, 47);
         assert.equal(new Set(OCRO_RUNTIME_FILE_LIST).size, 47);
     });
@@ -332,8 +332,11 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             assert.equal(unauthIndex.headers.get('x-content-type-options'), 'nosniff');
             assert.equal(unauthIndex.headers.get('referrer-policy'), 'no-referrer');
 
-            const unauthAsset = await fetch(`${baseUrl}/ocro/app.js?v=wave33`);
+            const unauthAsset = await fetch(`${baseUrl}/ocro/app.js?v=wave42`);
             assert.equal(unauthAsset.status, 401);
+
+            const unauthFixedAssetsRoute = await fetch(`${baseUrl}/ocro/_assets/app.js?v=wave42`);
+            assert.equal(unauthFixedAssetsRoute.status, 401);
 
             const staffCookie = await loginAndGetCookie(baseUrl, 'staff_test', 'StaffPass2026!');
             const managerCookie = await loginAndGetCookie(baseUrl, 'manager_test', 'ManagerPass2026!');
@@ -445,12 +448,36 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             assert.match(scopedLoc, /^\/ocro\/_s\/[0-9a-f]{48}\/\?session=user-1$/);
 
             const scopedBase = scopedLoc.split('?')[0];
-            const nullOriginSubresource = await fetch(`${baseUrl}${scopedBase}app.js?v=wave36`, {
+            const ticketMatch = scopedBase.match(/^\/ocro\/_s\/([0-9a-f]{48})\/$/);
+            assert.ok(ticketMatch, 'Expected 48-hex scoped ticketId');
+            const scopedTicketId = ticketMatch[1];
+
+            const scopedIndexRes = await fetch(`${baseUrl}${scopedLoc}`, {
+                headers: { Origin: 'null' },
+            });
+            assert.equal(scopedIndexRes.status, 200);
+            const scopedIndexHtml = await scopedIndexRes.text();
+            assert.match(scopedIndexHtml, new RegExp(`<base href="/ocro/_assets/${scopedTicketId}/">`));
+
+            const nullOriginSubresource = await fetch(`${baseUrl}/ocro/_assets/${scopedTicketId}/app.js?v=wave42`, {
                 headers: { Origin: 'null' },
             });
             assert.equal(nullOriginSubresource.status, 200);
             assert.equal(nullOriginSubresource.headers.get('cross-origin-resource-policy'), 'cross-origin');
+            assert.equal(nullOriginSubresource.headers.get('cache-control'), 'private, max-age=604800, immutable');
             assert.equal(md5Hex(Buffer.from(await nullOriginSubresource.arrayBuffer())), expectedMd5.get('app.js'));
+
+            // >10KB model asset Brotli/Gzip compression verification
+            const largeJsPayload = Buffer.from(`window.__OCRO_MODEL__ = "${'A1B2C3D4'.repeat(4096)}";\n`, 'utf8');
+            fs.writeFileSync(path.join(ocroDir, 'data', 'organizer-model.js'), largeJsPayload);
+            const brRawRes = await rawHttpGet(port, `/ocro/_assets/${scopedTicketId}/data/organizer-model.js?v=wave42`, {
+                'Accept-Encoding': 'br, gzip',
+                Origin: 'null',
+            });
+            assert.equal(brRawRes.status, 200);
+            assert.equal(brRawRes.headers['content-encoding'], 'br');
+            assert.equal(brRawRes.headers['cache-control'], 'private, max-age=604800, immutable');
+            assert.ok(brRawRes.body.length < largeJsPayload.length * 0.5, 'Expected >50% Brotli transfer compression on >10KB asset');
 
             const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
                 method: 'POST',
@@ -463,10 +490,20 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             });
             assert.equal(afterLogoutRes.status, 401);
 
-            const afterLogoutScopedRes = await fetch(`${baseUrl}${scopedBase}app.js?v=wave36`, {
+            const afterLogoutScopedRes = await fetch(`${baseUrl}${scopedBase}app.js?v=wave42`, {
                 headers: { Origin: 'null' },
             });
             assert.equal(afterLogoutScopedRes.status, 401);
+
+            const afterLogoutAssetsRes = await fetch(`${baseUrl}/ocro/_assets/${scopedTicketId}/data/organizer-model.js?v=wave42`, {
+                headers: { Origin: 'null' },
+            });
+            assert.equal(afterLogoutAssetsRes.status, 401);
+
+            const afterLogoutCookieAssetsRes = await fetch(`${baseUrl}/ocro/_assets/app.js?v=wave42`, {
+                headers: { Cookie: staffCookie },
+            });
+            assert.equal(afterLogoutCookieAssetsRes.status, 401);
         } finally {
             await stopChild(child);
             fs.rmSync(tmpRoot, { recursive: true, force: true });

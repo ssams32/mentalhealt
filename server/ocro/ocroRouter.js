@@ -1,11 +1,66 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { OCRO_DEFAULT_DIR, OCRO_RUNTIME_FILES } from './ocroFiles.js';
 
 const FRAME_TICKET_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_FRAME_TICKETS = 500;
 const FRAME_TICKET_ID_RE = /^[0-9a-f]{48}$/;
+const COMPRESS_MIN_BYTES = 10 * 1024;
+const IMMUTABLE_ASSET_CACHE_CONTROL = 'private, max-age=604800, immutable';
+const COMPRESSED_CACHE_DIR = path.join(os.tmpdir(), 'ocro-http-compressed-cache-v1');
+
+function resolveMimeType(relPath) {
+    if (relPath.endsWith('.html')) return 'text/html; charset=utf-8';
+    if (relPath.endsWith('.css')) return 'text/css; charset=utf-8';
+    if (relPath.endsWith('.js')) return 'application/javascript; charset=utf-8';
+    if (relPath.endsWith('.json')) return 'application/json; charset=utf-8';
+    if (relPath.endsWith('.wasm')) return 'application/wasm';
+    return 'application/octet-stream';
+}
+
+function selectAcceptedEncoding(acceptEncodingHeader) {
+    const raw = String(acceptEncodingHeader || '').toLowerCase();
+    if (!raw) return null;
+    if (/\bbr\b/.test(raw) && !/\bbr\s*;\s*q\s*=\s*0(?:\.0+)?\b/.test(raw)) return 'br';
+    if (/\bgzip\b/.test(raw) && !/\bgzip\s*;\s*q\s*=\s*0(?:\.0+)?\b/.test(raw)) return 'gzip';
+    return null;
+}
+
+function getOrBuildCompressedAssetPath(realTargetPath, stat, encoding) {
+    try {
+        fs.mkdirSync(COMPRESSED_CACHE_DIR, { recursive: true });
+        const cacheKey = crypto
+            .createHash('sha1')
+            .update(`${realTargetPath}|${stat.size}|${Math.trunc(stat.mtimeMs)}|${encoding}`)
+            .digest('hex');
+        const ext = encoding === 'br' ? '.br' : '.gz';
+        const cachedPath = path.join(COMPRESSED_CACHE_DIR, cacheKey + ext);
+        if (fs.existsSync(cachedPath)) {
+            const cStat = fs.statSync(cachedPath);
+            if (cStat.isFile() && cStat.size > 0) {
+                return { path: cachedPath, size: cStat.size };
+            }
+        }
+        const rawBuf = fs.readFileSync(realTargetPath);
+        const compressedBuf =
+            encoding === 'br'
+                ? zlib.brotliCompressSync(rawBuf, {
+                      params: {
+                          [zlib.constants.BROTLI_PARAM_QUALITY]: 2,
+                      },
+                  })
+                : zlib.gzipSync(rawBuf, { level: 5 });
+        const tmpWritePath = `${cachedPath}.${process.pid}.${Date.now()}.tmp`;
+        fs.writeFileSync(tmpWritePath, compressedBuf);
+        fs.renameSync(tmpWritePath, cachedPath);
+        return { path: cachedPath, size: compressedBuf.length };
+    } catch {
+        return null;
+    }
+}
 
 const MISSING_OCRO_DIR_MESSAGE =
     '접수상담 정리기 파일이 준비되지 않았습니다. 로컬 개발 환경에서는 OCRO_DIR 환경변수에 OCRO 런타임 폴더 경로를 지정해 서버를 실행해 주세요.';
@@ -150,7 +205,7 @@ export function createOcroMiddleware({
         return true;
     }
 
-    function serveWhitelistedOcroFile(req, res, rawSubPath) {
+    function serveWhitelistedOcroFile(req, res, rawSubPath, options = {}) {
         const parsed = parseSafeOcroSubPath(rawSubPath);
         if (!parsed.ok) {
             return res.status(403).json({
@@ -209,9 +264,57 @@ export function createOcroMiddleware({
         const isIndexHtml = relPath === 'index.html';
         if (isIndexHtml) {
             res.setHeader('Cache-Control', 'no-cache');
+            if (options.scopedAssetTicketId && FRAME_TICKET_ID_RE.test(options.scopedAssetTicketId)) {
+                try {
+                    let html = fs.readFileSync(realTargetPath, 'utf8');
+                    if (!/<base\b/i.test(html) && /<head>/i.test(html)) {
+                        html = html.replace(/<head>/i, `<head>\n  <base href="/ocro/_assets/${options.scopedAssetTicketId}/">`);
+                    }
+                    return res.status(200).type('text/html; charset=utf-8').send(html);
+                } catch {}
+            }
+            return res.sendFile(realTargetPath, { cacheControl: false }, (err) => {
+                if (err && !res.headersSent) {
+                    res.status(err.statusCode || 404).type('text/plain; charset=utf-8').send('파일 전송 중 오류가 발생했습니다.');
+                }
+            });
         }
 
-        return res.sendFile(realTargetPath, { cacheControl: !isIndexHtml }, (err) => {
+        // [Wave 4.2] 버전 쿼리(?v=wave42 등) 기반 정적 모델·엔진 자산: private immutable 세션 캐시 + >10KB Brotli/Gzip 사전 압축 스트리밍
+        const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+        res.setHeader('Cache-Control', IMMUTABLE_ASSET_CACHE_CONTROL);
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('ETag', etag);
+
+        const inm = req.headers['if-none-match'];
+        if (inm && String(inm).split(',').map((x) => x.trim()).includes(etag)) {
+            return res.status(304).end();
+        }
+
+        const encoding = stat.size > COMPRESS_MIN_BYTES ? selectAcceptedEncoding(req.headers['accept-encoding']) : null;
+        if (encoding) {
+            const compressed = getOrBuildCompressedAssetPath(realTargetPath, stat, encoding);
+            if (compressed) {
+                res.status(200);
+                res.setHeader('Content-Type', resolveMimeType(relPath));
+                res.setHeader('Content-Encoding', encoding);
+                res.setHeader('Content-Length', String(compressed.size));
+                if (req.method === 'HEAD') {
+                    return res.end();
+                }
+                const stream = fs.createReadStream(compressed.path);
+                stream.on('error', () => {
+                    if (!res.headersSent) {
+                        res.status(500).type('text/plain; charset=utf-8').send('압축 자산 전송 중 오류가 발생했습니다.');
+                    } else {
+                        res.destroy();
+                    }
+                });
+                return stream.pipe(res);
+            }
+        }
+
+        return res.sendFile(realTargetPath, { cacheControl: false }, (err) => {
             if (err && !res.headersSent) {
                 res.status(err.statusCode || 404).type('text/plain; charset=utf-8').send('파일 전송 중 오류가 발생했습니다.');
             }
@@ -227,6 +330,54 @@ export function createOcroMiddleware({
         const qIdx = rawUrl.indexOf('?');
         const rawPathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
         const rawQuery = qIdx >= 0 ? rawUrl.slice(qIdx) : '';
+
+        // [Wave 4.2] 세션 고정 정적 자산 캐시 경로 (/ocro/_assets/<ticketId>/<relPath> 또는 쿠키 인증 /ocro/_assets/<relPath>)
+        if (rawPathname.startsWith('/ocro/_assets/')) {
+            const afterAssets = rawPathname.slice('/ocro/_assets/'.length);
+            const slashIdx = afterAssets.indexOf('/');
+            const firstSeg = slashIdx >= 0 ? afterAssets.slice(0, slashIdx) : afterAssets;
+            if (FRAME_TICKET_ID_RE.test(firstSeg)) {
+                const ok = await verifyScopedFrameTicket(firstSeg, req);
+                if (!ok) {
+                    return res.status(401).json({
+                        error: {
+                            code: 'UNAUTHENTICATED',
+                            message: '세션이 만료되었거나 유효하지 않습니다. 다시 로그인해 주세요.',
+                        },
+                    });
+                }
+                if (req.method !== 'GET' && req.method !== 'HEAD') {
+                    res.setHeader('Allow', 'GET, HEAD');
+                    return res.status(405).json({
+                        error: {
+                            code: 'METHOD_NOT_ALLOWED',
+                            message: '허용되지 않는 요청 메서드입니다.',
+                        },
+                    });
+                }
+                const assetSubPath = slashIdx >= 0 ? afterAssets.slice(slashIdx + 1) : '';
+                if (!assetSubPath || assetSubPath === 'index.html') {
+                    return res.status(404).type('text/plain; charset=utf-8').send('요청한 OCRO 정적 자산을 찾을 수 없습니다.');
+                }
+                return serveWhitelistedOcroFile(req, res, assetSubPath);
+            }
+
+            return requireAuth(req, res, () => {
+                if (req.method !== 'GET' && req.method !== 'HEAD') {
+                    res.setHeader('Allow', 'GET, HEAD');
+                    return res.status(405).json({
+                        error: {
+                            code: 'METHOD_NOT_ALLOWED',
+                            message: '허용되지 않는 요청 메서드입니다.',
+                        },
+                    });
+                }
+                if (!afterAssets || afterAssets === 'index.html') {
+                    return res.status(404).type('text/plain; charset=utf-8').send('요청한 OCRO 정적 자산을 찾을 수 없습니다.');
+                }
+                return serveWhitelistedOcroFile(req, res, afterAssets);
+            });
+        }
 
         // Opaque null-origin sandboxed iframe subresource path (/ocro/_s/<ticketId>/...)
         if (rawPathname.startsWith('/ocro/_s/')) {
@@ -255,7 +406,7 @@ export function createOcroMiddleware({
                 return res.redirect(302, `/ocro/_s/${ticketId}/${rawQuery}`);
             }
             const scopedSubPath = afterPrefix.slice(slashIdx + 1);
-            return serveWhitelistedOcroFile(req, res, scopedSubPath);
+            return serveWhitelistedOcroFile(req, res, scopedSubPath, { scopedAssetTicketId: ticketId });
         }
 
         requireAuth(req, res, () => {

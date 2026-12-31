@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.18';
+export const APP_VERSION = '3.4.19';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,15 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-31',
+        changes: [
+            '접수상담 정리기에 전산 입력 한도 초과 시 위기·척도·약물 용량·법조항·안전 조치를 100% 보존하면서 반복·부연 진술만 접는 [4,000B 맞춤 핵심 압축]과 개별 문장 1클릭 복원 기능을 추가했습니다(원문 변형·요약 생성 없음).',
+            '경계 문장 옆에서 1클릭으로 차순위 항목으로 즉시 옮기고 되돌릴 수 있는 이동 배지와, 문장 추적표에서 개인정보(실명·연락처·기관·수치)를 자동 마스킹해 안전하게 공유할 수 있는 [비식별 오류 패턴 복사] 및 표준 판정 근거 표시를 추가했습니다.',
+            '접수상담 정리기 정적 모델 자산에 서버 압축 전송 및 세션 브라우저 캐싱과 로그인 중 즉시 화면 전환(Keep-Alive)을 적용해 메뉴 재진입 대기 시간을 0초대로 단축하고, 로그아웃 시 캐시 경로 차단과 메모리 즉시 파기를 유지했습니다.',
+        ],
+    },
+    {
+        version: '3.4.18',
         date: '2026-12-31',
         changes: [
             '접수상담 정리기에서 상담 문장 끝에 공백 없이 붙은 한영 키보드 오타·자음모음 연타와 일상 메신저 안부 오입력을 자동으로 분리해 정리 본문·복사본에서 제외하고 문장 추적표에서만 확인하도록 정화했습니다(비식별 성씨 표기·영문 임상 약어·약물 용량은 그대로 보호하며, 아동 예시 상담결과 문장도 보완했습니다).',

@@ -727,6 +727,15 @@ function App() {
         }
     }, [activePage, currentUser]);
 
+    // [Wave 4.2 Keep-Alive & 유휴 백그라운드 워밍업] 로그인 세션 활성 중 유휴 시간에 샌드박스 정리기 iframe을 미리 준비해 첫 진입과 재진입 모두 0초대 전환을 제공하고, 로그아웃 시 즉시 언마운트 파기
+    useEffect(() => {
+        if (!currentUser || visitedTools.ocroOrganizer || isLoadingData) return;
+        const timer = setTimeout(() => {
+            setVisitedTools((prev) => (prev.ocroOrganizer ? prev : { ...prev, ocroOrganizer: true }));
+        }, 1400);
+        return () => clearTimeout(timer);
+    }, [currentUser, visitedTools.ocroOrganizer, isLoadingData]);
+
     const handleSubmitOcroFeedback = useCallback(async (message: string) => {
         await apiClient.submitOcroFeedback({
             message,
