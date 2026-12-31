@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.16';
+export const APP_VERSION = '3.4.17';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,14 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-31',
+        changes: [
+            '접수상담 정리기 분류 모델을 고도화했습니다. 침습 강박과 실제 타해 위기 구분, 성인 주의력결핍의 어린 시절 회상, 정신건강복지법 입원·외래치료지원 조항, 학교밖청소년·도박·약물 교체 시제 및 다자 대화 전사 정리 정확도를 높였습니다.',
+            '의뢰대장 연동 기본 정보와 실제 상담 본문 내용이 다를 때 본문에 적힌 사실을 최우선으로 반영하고, 과거 일반 외래 약물 복용력이 있을 때도 고위험 수단 확인 안내가 누락되지 않도록 보완했습니다.',
+        ],
+    },
+    {
+        version: '3.4.16',
         date: '2026-12-30',
         changes: [
             '접수상담 정리기 디자인을 차분하게 다듬고, 정리 중 경과시간이 보이게 했습니다. 개별상담 양식도 추가됐습니다.',
