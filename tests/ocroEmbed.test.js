@@ -288,7 +288,7 @@ function createAppsScriptRuntime(scriptProperties = {}) {
 describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API 및 Apps Script 수집기 검증', () => {
     it('defines the exact 47 whitelisted runtime files and pinned OCRO repository/commit', () => {
         assert.equal(OCRO_GITHUB_REPO, 'ssams32/offline-counseling-record-organizer');
-        assert.equal(OCRO_COMMIT_SHA, '039f47641a5813751b0409df3590a1434b4fc341');
+        assert.equal(OCRO_COMMIT_SHA, '2f0e52fe26e53b6c1afce7417bdffb5ad3b585fe');
         assert.equal(OCRO_RUNTIME_FILE_LIST.length, 47);
         assert.equal(new Set(OCRO_RUNTIME_FILE_LIST).size, 47);
     });
@@ -332,10 +332,10 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             assert.equal(unauthIndex.headers.get('x-content-type-options'), 'nosniff');
             assert.equal(unauthIndex.headers.get('referrer-policy'), 'no-referrer');
 
-            const unauthAsset = await fetch(`${baseUrl}/ocro/app.js?v=wave42`);
+            const unauthAsset = await fetch(`${baseUrl}/ocro/app.js?v=wave43`);
             assert.equal(unauthAsset.status, 401);
 
-            const unauthFixedAssetsRoute = await fetch(`${baseUrl}/ocro/_assets/app.js?v=wave42`);
+            const unauthFixedAssetsRoute = await fetch(`${baseUrl}/ocro/_assets/app.js?v=wave43`);
             assert.equal(unauthFixedAssetsRoute.status, 401);
 
             const staffCookie = await loginAndGetCookie(baseUrl, 'staff_test', 'StaffPass2026!');
@@ -459,7 +459,7 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             const scopedIndexHtml = await scopedIndexRes.text();
             assert.match(scopedIndexHtml, new RegExp(`<base href="/ocro/_assets/${scopedTicketId}/">`));
 
-            const nullOriginSubresource = await fetch(`${baseUrl}/ocro/_assets/${scopedTicketId}/app.js?v=wave42`, {
+            const nullOriginSubresource = await fetch(`${baseUrl}/ocro/_assets/${scopedTicketId}/app.js?v=wave43`, {
                 headers: { Origin: 'null' },
             });
             assert.equal(nullOriginSubresource.status, 200);
@@ -470,7 +470,7 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             // >10KB model asset Brotli/Gzip compression verification
             const largeJsPayload = Buffer.from(`window.__OCRO_MODEL__ = "${'A1B2C3D4'.repeat(4096)}";\n`, 'utf8');
             fs.writeFileSync(path.join(ocroDir, 'data', 'organizer-model.js'), largeJsPayload);
-            const brRawRes = await rawHttpGet(port, `/ocro/_assets/${scopedTicketId}/data/organizer-model.js?v=wave42`, {
+            const brRawRes = await rawHttpGet(port, `/ocro/_assets/${scopedTicketId}/data/organizer-model.js?v=wave43`, {
                 'Accept-Encoding': 'br, gzip',
                 Origin: 'null',
             });
@@ -490,17 +490,17 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             });
             assert.equal(afterLogoutRes.status, 401);
 
-            const afterLogoutScopedRes = await fetch(`${baseUrl}${scopedBase}app.js?v=wave42`, {
+            const afterLogoutScopedRes = await fetch(`${baseUrl}${scopedBase}app.js?v=wave43`, {
                 headers: { Origin: 'null' },
             });
             assert.equal(afterLogoutScopedRes.status, 401);
 
-            const afterLogoutAssetsRes = await fetch(`${baseUrl}/ocro/_assets/${scopedTicketId}/data/organizer-model.js?v=wave42`, {
+            const afterLogoutAssetsRes = await fetch(`${baseUrl}/ocro/_assets/${scopedTicketId}/data/organizer-model.js?v=wave43`, {
                 headers: { Origin: 'null' },
             });
             assert.equal(afterLogoutAssetsRes.status, 401);
 
-            const afterLogoutCookieAssetsRes = await fetch(`${baseUrl}/ocro/_assets/app.js?v=wave42`, {
+            const afterLogoutCookieAssetsRes = await fetch(`${baseUrl}/ocro/_assets/app.js?v=wave43`, {
                 headers: { Cookie: staffCookie },
             });
             assert.equal(afterLogoutCookieAssetsRes.status, 401);

@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.19';
+export const APP_VERSION = '3.4.20';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,14 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2026-12-31',
+        changes: [
+            '접수상담 정리기에 대화형 전사문과 구어 메모를 원문 사실·수치·부정 표현·직접 인용구 변형 없이 부드러운 서사형 보고체로 다듬고 짧은 인접 문장 연결과 종결 어미 반복 완화를 수행하는 [보고체 정돈] 원클릭 전환 기능을 추가했습니다.',
+            '2시간 이상 초장문 다자 면담 전사에서도 화면 멈춤 없이 순수 맞장구·비언어 기호를 고속 분리하고, [4,000B 맞춤 핵심 압축] 적용 시 전 유형 공통 5대 임상 기둥(접수 경위·주호소 분리, 증상 영역별 대표 쿼터, 초발·입원력 및 최근 복약·병식 시계열 쌍, 위기 확인과 보호자 소진·법률·복지 욕구, 당일 조치 및 차기 일정)과 면담 후반 태도 변화가 한도 안에 빠짐없이 보존되도록 고도화했습니다.',
+        ],
+    },
+    {
+        version: '3.4.19',
         date: '2026-12-31',
         changes: [
             '접수상담 정리기에 전산 입력 한도 초과 시 위기·척도·약물 용량·법조항·안전 조치를 100% 보존하면서 반복·부연 진술만 접는 [4,000B 맞춤 핵심 압축]과 개별 문장 1클릭 복원 기능을 추가했습니다(원문 변형·요약 생성 없음).',
