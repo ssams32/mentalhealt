@@ -477,7 +477,7 @@ describe('#18 budget hierarchy draft isolation, undo/cancel safety, and X-Expect
     it('keeps server BudgetPlans/BudgetHierarchy untouched during rename/move, restores budget amount on Undo & Cancel, and commits atomically on Save', async () => {
         const mockServer = await createMockBudgetServer();
         const env = createInteractiveMiniDom();
-        env.localStore.setItem('budget_selected_year', '2026');
+        env.localStore.setItem('budget_selected_year', `2026@${new Date().getFullYear()}`);
         const loaded = await loadBundledBudgetAndApi(mockServer.apiBaseUrl);
         let root = null;
         try {

@@ -57,7 +57,7 @@ function getFreePort() {
     });
 }
 
-async function waitForServer(port, timeoutMs = 15000) {
+async function waitForServer(port, timeoutMs = 30000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
         try {

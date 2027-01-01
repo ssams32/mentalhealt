@@ -12,13 +12,13 @@
     "build:local": "vite build --config vite.config.local.ts",
     "package": "powershell -ExecutionPolicy Bypass -File scripts/package-nas.ps1",
     "preview": "vite preview",
-    "test": "node --test tests/*.test.js",
+    "test": "node --test --test-concurrency=2 tests/*.test.js",
     "typecheck": "tsc --noEmit",
     "harness:setup": "bash harness/bin/worktree-setup.sh",
     "harness:format": "node harness/bin/format-check.mjs",
     "harness:format:write": "node harness/bin/format-check.mjs --write",
     "harness:check": "node harness/bin/format-check.mjs && npx tsc --noEmit -p tsconfig.json",
-    "harness:verify": "node harness/bin/format-check.mjs && bash .githooks/pre-commit && npx tsc --noEmit -p tsconfig.json && node --test tests/*.test.js"
+    "harness:verify": "node harness/bin/format-check.mjs && bash .githooks/pre-commit && npx tsc --noEmit -p tsconfig.json && node --test --test-concurrency=2 tests/*.test.js"
   },
   "dependencies": {
     "@llamaindex/liteparse": "2.21.5",

@@ -1507,8 +1507,10 @@ function App() {
         let savedRecord: SuicideAttempterReferral = updatedReferral;
         try {
             if (apiClient.isAvailable()) {
+                const currentStored = suicideAttemptersRef.current.find(r => r.uid === updatedReferral.uid);
                 const sanitizedReferral = {
                     ...updatedReferral,
+                    version: updatedReferral.version ?? currentStored?.version ?? 1,
                     attachments: updatedReferral.attachments?.map(att => {
                         const { content, data, ...rest } = att as any;
                         return rest;

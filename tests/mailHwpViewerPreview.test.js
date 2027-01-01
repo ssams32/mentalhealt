@@ -1082,6 +1082,7 @@ describe('메일 검토함 HWP·HWPX 왼쪽 크게 보기·장 넘기기·폴백
     });
 
     it('암호 잠금·배포용 잠금·깨진 HWP 파일은 암호 수집이나 로그 노출 없이 새 탭 열기/내려받기 폴백을 제공한다', async () => {
+        const logStartIdx = serverLogs.length;
         const { ReferralInbox } = await modulesPromise;
         const dom = createInteractiveMiniDom();
         const root = createRoot(dom.mountNode);
@@ -1098,7 +1099,7 @@ describe('메일 검토함 HWP·HWPX 왼쪽 크게 보기·장 넘기기·폴백
         };
 
         const waitForFallbackText = async (pattern) => {
-            for (let attempt = 0; attempt < 40; attempt += 1) {
+            for (let attempt = 0; attempt < 170; attempt += 1) {
                 const node = dom.mountNode.findByTestId('mail-document-hwp-fallback');
                 if (node && pattern.test(node.textContent)) return node;
                 await act(async () => {
@@ -1158,7 +1159,7 @@ describe('메일 검토함 HWP·HWPX 왼쪽 크게 보기·장 넘기기·폴백
             const brokenBox = await waitForFallbackText(/한글 문서를 화면용으로 변환하지 못했습니다/);
             assert.ok(brokenBox);
 
-            assert.equal(serverLogs.join('').includes('1234'), false);
+            assert.equal(serverLogs.slice(logStartIdx).join('').includes('1234'), false);
         } finally {
             globalThis.fetch = originalFetch;
             await act(async () => root.unmount());

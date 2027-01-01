@@ -43,6 +43,16 @@ jobs:
           tags: |
             type=raw,value=latest
 
+      - name: Verify OCRO_GITHUB_TOKEN secret is configured
+        shell: bash
+        env:
+          CHECK_OCRO_TOKEN: ${{ secrets.OCRO_GITHUB_TOKEN }}
+        run: |
+          if [ -z "${CHECK_OCRO_TOKEN// /}" ]; then
+            echo "Error: OCRO_GITHUB_TOKEN secret is missing or empty. Refusing to build image without OCRO runtime." >&2
+            exit 1
+          fi
+
       - name: Build Docker image
         uses: docker/build-push-action@v5
         with:
@@ -51,8 +61,8 @@ jobs:
           push: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            OCRO_GITHUB_TOKEN=${{ secrets.OCRO_GITHUB_TOKEN }}
+          secrets: |
+            ocro_token=${{ secrets.OCRO_GITHUB_TOKEN }}
 
       - name: Smoke test Docker image
         id: smoke
@@ -122,6 +132,19 @@ jobs:
             exit 1
           fi
           echo "Login page (/) check passed (HTTP 200)."
+
+          if ! docker exec "$CONTAINER_NAME" test -s /app/ocro/index.html || ! docker exec "$CONTAINER_NAME" test -s /app/ocro/app.js; then
+            echo "Error: /app/ocro/index.html or /app/ocro/app.js is missing or empty inside container." >&2
+            docker logs "$CONTAINER_NAME" >&2 || true
+            exit 1
+          fi
+          OCRO_UNAUTH_STATUS="$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3001/ocro/ || true)"
+          if [ "$OCRO_UNAUTH_STATUS" != "401" ]; then
+            echo "Protected /ocro/ returned HTTP ${OCRO_UNAUTH_STATUS} for unauthenticated request, expected 401." >&2
+            docker logs "$CONTAINER_NAME" >&2 || true
+            exit 1
+          fi
+          echo "OCRO runtime bundle (/app/ocro/index.html) and auth gate check passed."
 
           CONTAINER_LOGS="$(docker logs "$CONTAINER_NAME" 2>&1)"
           if printf '%s\n' "$CONTAINER_LOGS" | grep -q 'ERR_MODULE_NOT_FOUND'; then

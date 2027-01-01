@@ -56,6 +56,8 @@ export function isEligibleSuicideAssigneeName(
     scope?: SuicideAccessScope | unknown,
 ): boolean;
 
+export const DESTROYED_PII_FIELDS: ReadonlySet<string>;
+
 export function shouldMaskDestroyedSuicideRecord(
     record: { processingStatus?: string | null } | null | undefined,
     anonymizeEnabled?: boolean | unknown,

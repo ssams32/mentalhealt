@@ -20,8 +20,10 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
         getUserOcroPrefs = () => ({}),
         persistUserOcroPrefs = async () => {},
         getUsers = () => (typeof authService?.getUsers === 'function' ? authService.getUsers() : []),
+        now = () => Date.now(),
+        throttleOptions = {},
     } = options;
-    const loginThrottle = createLoginThrottle();
+    const loginThrottle = createLoginThrottle(now, throttleOptions);
     const ocroPinThrottleMap = new Map();
     const PIN_MAX_FAILS = 5;
     const PIN_COOLDOWN_MS = 30 * 1000;
@@ -560,28 +562,6 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
                     error: { code: 'INVALID_PIN_FORMAT', message: '보안 PIN은 4자리 숫자(0000~9999)여야 합니다.' },
                 });
             }
-            if (hadExistingPin) {
-                if (!verifyPinHashTimingSafe(prev.ocroPinSalt, prev.ocroPinHash, body.currentPin)) {
-                    const failInfo = recordPinFailure(userId);
-                    if (failInfo.locked) {
-                        return res.status(429).json({
-                            error: {
-                                code: 'PIN_COOLDOWN',
-                                message: `PIN 5회 연속 불일치로 ${failInfo.retryAfterSec}초간 잠겼습니다.`,
-                            },
-                            retryAfterSec: failInfo.retryAfterSec,
-                        });
-                    }
-                    return res.status(401).json({
-                        error: { code: 'CURRENT_PIN_MISMATCH', message: '기존 4자리 PIN이 일치하지 않습니다.' },
-                        failCount: failInfo.failCount,
-                        remainingAttempts: failInfo.remainingAttempts,
-                    });
-                }
-            }
-            nextSalt = crypto.randomBytes(16).toString('hex');
-            nextHash = hashPinWithSalt(nextSalt, nextPin);
-            clearPinFailures(userId);
         }
 
         let nextAutoLock = VALID_AUTOLOCK_MINUTES.has(prev.ocroAutoLockMinutes) ? prev.ocroAutoLockMinutes : 5;
@@ -597,6 +577,40 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
         const nextLockEntire = body.lockEntireSticky !== undefined
             ? Boolean(body.lockEntireSticky)
             : Boolean(prev.ocroLockEntireSticky);
+
+        if (hadExistingPin) {
+            if (!verifyPinHashTimingSafe(prev.ocroPinSalt, prev.ocroPinHash, body.currentPin)) {
+                const failInfo = recordPinFailure(userId);
+                await recordAccess(
+                    userId,
+                    '상담 메모 PIN 설정 변경 실패',
+                    failInfo.locked
+                        ? `기존 PIN 5회 불일치로 ${failInfo.retryAfterSec}초 잠금`
+                        : `기존 PIN 불일치 (${failInfo.failCount}/${PIN_MAX_FAILS})`,
+                );
+                if (failInfo.locked) {
+                    return res.status(429).json({
+                        error: {
+                            code: 'PIN_COOLDOWN',
+                            message: `PIN 5회 연속 불일치로 ${failInfo.retryAfterSec}초간 잠겼습니다.`,
+                        },
+                        retryAfterSec: failInfo.retryAfterSec,
+                    });
+                }
+                return res.status(401).json({
+                    error: { code: 'CURRENT_PIN_MISMATCH', message: '기존 4자리 PIN이 일치하지 않습니다.' },
+                    failCount: failInfo.failCount,
+                    remainingAttempts: failInfo.remainingAttempts,
+                });
+            }
+            clearPinFailures(userId);
+        }
+
+        if (body.pin !== undefined) {
+            nextSalt = crypto.randomBytes(16).toString('hex');
+            nextHash = hashPinWithSalt(nextSalt, String(body.pin));
+            clearPinFailures(userId);
+        }
 
         allPrefs[userId] = {
             ...prev,
@@ -718,12 +732,43 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
         const userId = String(req.auth.id);
         const users = getUsers() || [];
         const user = users.find((u) => u && String(u.id) === userId);
-        if (!user || !verifyPassword(user.password, password)) {
-            return res.status(401).json({
-                error: { code: 'INVALID_PASSWORD', message: '로그인 비밀번호가 일치하지 않습니다.' },
+        const account = normalizeLoginThrottleKey(user?.username || req.auth?.username || userId);
+        const clientIp = req.ip || req.socket?.remoteAddress || '';
+        const lockedForMs = loginThrottle.lockedForMs(account, clientIp);
+        if (lockedForMs > 0) {
+            return res.status(429).json({
+                error: {
+                    code: 'LOGIN_LOCKED',
+                    message: `비밀번호 확인에 여러 번 실패해 잠시 잠겼습니다. ${Math.ceil(lockedForMs / 60000)}분 뒤 다시 시도해 주세요.`,
+                },
+                retryAfterSec: Math.ceil(lockedForMs / 1000),
             });
         }
 
+        if (!user || !verifyPassword(user.password, password)) {
+            const { locked, remaining } = loginThrottle.recordFailure(account, clientIp);
+            await recordAccess(
+                userId,
+                '상담 메모 PIN 복구 실패',
+                locked ? '5회 실패로 5분 잠금' : `비밀번호 불일치 (남은 시도 ${remaining}회)`,
+            );
+            if (locked) {
+                const retryMs = loginThrottle.lockedForMs(account, clientIp);
+                return res.status(429).json({
+                    error: {
+                        code: 'LOGIN_LOCKED',
+                        message: '비밀번호 확인에 5회 실패해 5분간 잠겼습니다. 잠시 뒤 다시 시도해 주세요.',
+                    },
+                    retryAfterSec: Math.max(1, Math.ceil(retryMs / 1000)),
+                });
+            }
+            return res.status(401).json({
+                error: { code: 'INVALID_PASSWORD', message: '로그인 비밀번호가 일치하지 않습니다.' },
+                remainingAttempts: remaining,
+            });
+        }
+
+        loginThrottle.recordSuccess(account);
         clearPinFailures(userId);
         const allPrefs = getUserOcroPrefs() || {};
         const prev = allPrefs[userId] || {};
@@ -742,6 +787,11 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
             ocroPinUpdatedAt: new Date().toISOString(),
         };
         await persistUserOcroPrefs(allPrefs);
+        await recordAccess(
+            userId,
+            '상담 메모 PIN 복구',
+            nextHash ? '비밀번호 재인증 후 새 PIN 설정' : '비밀번호 재인증 후 PIN 초기화',
+        );
 
         return res.json({
             success: true,

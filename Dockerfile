@@ -13,8 +13,7 @@ COPY . .
 # .agents 와 skills 폴더 및 로컬 데이터 폴더 삭제 (데이터 오염 방지)
 RUN rm -rf .agents skills app/data
 RUN npm run build:local
-ARG OCRO_GITHUB_TOKEN=""
-RUN node server/ocro/fetchOcroRuntime.js /app/ocro-dist
+RUN --mount=type=secret,id=ocro_token OCRO_GITHUB_TOKEN_FILE=/run/secrets/ocro_token node server/ocro/fetchOcroRuntime.js --require-token /app/ocro-dist
 
 FROM node:20-alpine AS runner
 WORKDIR /app

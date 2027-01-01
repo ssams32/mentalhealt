@@ -1,5 +1,6 @@
 export function toKstDateString(value?: Date | string | number | null): string;
 export function todayKst(now?: Date | string | number): string;
+export function resolveReferralRefNoYearYY(rawRequestDate: unknown, now?: Date): string;
 export function toKstMinuteString(value?: Date | string | number | null): string;
 
 export const REFERRAL_PATH_OPTIONS: string[];

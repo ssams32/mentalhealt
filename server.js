@@ -8,6 +8,7 @@ import compression from 'compression';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { AsyncLocalStorage } from 'async_hooks';
 import { fileURLToPath } from 'url';
 
 // --- Track A1 & A2: Authentication & Authorization Modules ---
@@ -78,6 +79,7 @@ import { getNextKstPurgeTime, canAccessReferralAttachment } from './server/surve
 import { wrapAsyncTarget, safeDecodeURIComponent } from './server/http/asyncRouter.js';
 import {
     todayKst,
+    resolveReferralRefNoYearYY,
     toKstDateString,
     classifyReferralPath,
     isWebsiteReferralItem,
@@ -105,13 +107,17 @@ import { TEAM_NAME_FIELDS, renameTeamsIn, teamRenamesOf, renameSettingsFields, r
 import { withReportGroups, reportGroupsError } from './server/settings/reportGroups.js';
 import { validateNotificationEmail } from './shared/notificationEmail.js';
 import {
+    DESTROYED_PII_FIELDS,
     INVALID_SUICIDE_ASSIGNEE_MESSAGE,
     applyAutomaticSuicideClosedDate,
     canReverseDestroyedSuicideStatus,
     canViewSuicideOverview,
     isEligibleSuicideAssigneeName,
     isLegacyPicNameRecord,
+    maskDestroyedSuicideRecordForExport,
     migrateLegacySuicidePicFields,
+    normalizeAnonymizeDestroyedSuicide,
+    shouldMaskDestroyedSuicideRecord,
 } from './shared/suicideAccess.js';
 import { createSuicideShareRouter } from './server/suicide-share/suicideShareRouter.js';
 import { syncWatchtowerNotifyEnvFile } from './server/settings/watchtowerNotify.js';
@@ -608,6 +614,119 @@ const REFERRAL_ALLOWLIST = new Set([
     // MHIS Transfer Immutable Time & Cross-Ledger Link Fields
     'counselingTime', 'counselingDurationMinutes', 'sourceSaUid'
 ]);
+
+const SUICIDE_ATTEMPTER_ALLOWLIST = new Set([
+    'sn',
+    'requestAgency',
+    'requesterInfo',
+    'remarks',
+    'pic',
+    'name',
+    'receiptDate',
+    'gender',
+    'birthDate',
+    'age',
+    'notes',
+    'infoTarget',
+    'processingStatus',
+    'disposalReason',
+    'interventionStatus',
+    'registrationStatus',
+    'region',
+    'team',
+    'assignee',
+    'attachments',
+    'phoneNumber',
+    'address',
+    'privacyAcquisitionDate',
+    'nextContactDate',
+    'closedDate',
+    'absenceStartDate',
+    'absenceTargetCount',
+    'absenceCompletedCount',
+    'absencePeriodDays',
+    'disposalProofMethods',
+    'disposalProofOther',
+    'suicideRiskLevel',
+    'suicideLinkagePath',
+    'counselingTime',
+    'counselingDurationMinutes',
+    'sourcePendingId',
+    'externalIdx',
+    'createdAt',
+]);
+
+const SUICIDE_TRANSIENT_SUMMARY_KEYS = new Set([
+    '_isSummary',
+    'noteCount',
+    'attachmentCount',
+    'latestNote',
+    'latestNoteAuthor',
+    'latestNoteDate',
+    'allowEmptyNotes',
+]);
+
+function sanitizeSuicideAttempterFields(raw, { keepTransientSummaryKeys = false, keepUid = false } = {}) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    for (const [key, val] of Object.entries(raw)) {
+        if (val === undefined) continue;
+        if (keepUid && key === 'uid') {
+            out[key] = val;
+            continue;
+        }
+        if (SUICIDE_ATTEMPTER_ALLOWLIST.has(key)) {
+            out[key] = val;
+            continue;
+        }
+        if (keepTransientSummaryKeys && SUICIDE_TRANSIENT_SUMMARY_KEYS.has(key)) {
+            out[key] = val;
+        }
+    }
+    return out;
+}
+
+let suicideRegistrationQueue = Promise.resolve();
+const suicideLockStorage = new AsyncLocalStorage();
+
+const runWithSuicideLock = async (task) => {
+    if (suicideLockStorage.getStore() === true) {
+        return task();
+    }
+    const previous = suicideRegistrationQueue;
+    let release;
+    suicideRegistrationQueue = new Promise((resolve) => {
+        release = resolve;
+    });
+    await previous;
+    try {
+        return await suicideLockStorage.run(true, task);
+    } finally {
+        release();
+    }
+};
+
+const suicideRegistrationLock = (req, res, next) => {
+    if (suicideLockStorage.getStore() === true) {
+        return next();
+    }
+    const previous = suicideRegistrationQueue;
+    let release;
+    suicideRegistrationQueue = new Promise((resolve) => {
+        release = resolve;
+    });
+    let released = false;
+    const releaseOnce = () => {
+        if (released) return;
+        released = true;
+        release();
+    };
+    previous.then(() => {
+        res.once('finish', releaseOnce);
+        res.once('close', releaseOnce);
+        suicideLockStorage.run(true, () => next());
+    });
+};
 
 // Immutable identifier contract for PUT /api/referrals/:id (MAJOR-3).
 // These four identifiers can never be changed via PUT. Any payload value that is
@@ -1184,6 +1303,7 @@ const mhisTransferSystem = createMhisTransferSystem({
     getData,
     persistData,
     mutateReferrals,
+    runWithSuicideLock,
     requireAuth,
     requireAdmin,
 });
@@ -1552,7 +1672,7 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
 
                 const otherTables = Object.fromEntries(
                     Object.keys(TEAM_NAME_FIELDS)
-                        .filter(table => table !== 'Referrals' && table !== 'PendingReferrals')
+                        .filter(table => table !== 'Referrals' && table !== 'PendingReferrals' && table !== 'SuicideAttempters')
                         .map(table => [table, getData(table, [])])
                 );
                 const { changed: otherChanged, counts: otherCounts } = renameTeamsIn(otherTables, renames, merged.subTeamParent);
@@ -1560,6 +1680,18 @@ app.put('/api/settings', requireAdmin, async (req, res) => {
                 for (const [table, rows] of Object.entries(otherChanged)) {
                     await persistData(table, rows);
                 }
+
+                await runWithSuicideLock(async () => {
+                    const saResult = renameTeamsIn(
+                        { SuicideAttempters: getData('SuicideAttempters', []) },
+                        renames,
+                        merged.subTeamParent,
+                    );
+                    if (saResult.changed.SuicideAttempters) {
+                        counts.SuicideAttempters = saResult.counts.SuicideAttempters;
+                        await persistData('SuicideAttempters', saResult.changed.SuicideAttempters);
+                    }
+                });
 
                 await mutatePendingReferrals({ getData, persistData }, (pendingList) => {
                     const pendingRenamed = renameTeamsIn({ PendingReferrals: pendingList }, renames, merged.subTeamParent);
@@ -2218,6 +2350,20 @@ function summarizeReferralRecord(r) {
     };
 }
 
+function maskSuicideRecordForActor(rawRecord, req) {
+    if (!rawRecord || typeof rawRecord !== 'object') return rawRecord;
+    const migrated = migrateLegacySuicidePicFields(rawRecord);
+    const withVersion = {
+        ...migrated,
+        version: Number(migrated.version) || 1,
+    };
+    if (req?.auth?.role === 'admin') {
+        return withVersion;
+    }
+    const anonymizeDestroyed = normalizeAnonymizeDestroyedSuicide(getOrgSettings()?.anonymizeDestroyedSuicide);
+    return maskDestroyedSuicideRecordForExport(withVersion, anonymizeDestroyed);
+}
+
 function summarizeSuicideAttempterRecord(rawSa) {
     const sa = migrateLegacySuicidePicFields(rawSa);
     const { notes, attachments, ...rest } = sa;
@@ -2240,6 +2386,7 @@ function summarizeSuicideAttempterRecord(rawSa) {
         : '';
     return {
         ...rest,
+        version: Number(sa.version) || 1,
         _isSummary: true,
         noteCount: safeNotes.length,
         latestNote: lastNote?.content || '',
@@ -3184,11 +3331,9 @@ app.post('/api/referrals', requireAuth, async (req, res) => {
                     }
                 }
 
-                // Server-Side Atomic Numbering (inside the critical section)
-                // 팀 코드: 기관 설정 → 레거시 TEAM_CODES 맵 → 'ET' (기존 동작과 동일)
                 const teamCode = getTeamCodeForRefNo(req.body.team);
                 const now = new Date();
-                const yearYY = now.getFullYear().toString().slice(-2);
+                const yearYY = resolveReferralRefNoYearYY(req.body.requestDate, now);
                 const prefix = `${teamCode}-${yearYY}-`;
 
                 const trashedReferrals = (getData('Trash', []) || []).filter(t => t && t._trashSource === 'Referrals');
@@ -3822,9 +3967,9 @@ app.get('/api/suicideattempters', requireAuth, (req, res) => {
     }
     const records = getData('SuicideAttempters', []);
     if (req.query.view === 'summary') {
-        return res.json(records.map(summarizeSuicideAttempterRecord));
+        return res.json(records.map(r => summarizeSuicideAttempterRecord(maskSuicideRecordForActor(r, req))));
     }
-    res.json(records.map(migrateLegacySuicidePicFields));
+    res.json(records.map(r => maskSuicideRecordForActor(r, req)));
 });
 
 app.get('/api/suicideattempters/my-open-work-queue', requireAuth, (req, res) => {
@@ -3834,18 +3979,21 @@ app.get('/api/suicideattempters/my-open-work-queue', requireAuth, (req, res) => 
     }
     const items = getData('SuicideAttempters', [])
         .filter(sa => sa && sa.processingStatus === '처리중' && isLegacyAssignedToSuicideRecord(sa, actor))
-        .map(sa => ({
-            uid: sa.uid,
-            sn: sa.sn || '',
-            name: sa.name || '',
-            assignee: sa.assignee || '',
-            team: sa.team || '',
-            receiptDate: sa.receiptDate || '',
-            processingStatus: sa.processingStatus,
-            nextContactDate: sa.nextContactDate || '',
-            notes: Array.isArray(sa.notes) ? sa.notes.map(n => ({ createdAt: n?.createdAt || '' })) : [],
-            attachments: [],
-        }));
+        .map(rawSa => {
+            const sa = maskSuicideRecordForActor(rawSa, req);
+            return {
+                uid: sa.uid,
+                sn: sa.sn || '',
+                name: sa.name || '',
+                assignee: sa.assignee || '',
+                team: sa.team || '',
+                receiptDate: sa.receiptDate || '',
+                processingStatus: sa.processingStatus,
+                nextContactDate: sa.nextContactDate || '',
+                notes: Array.isArray(sa.notes) ? sa.notes.map(n => ({ createdAt: n?.createdAt || '' })) : [],
+                attachments: [],
+            };
+        });
     res.json(items);
 });
 
@@ -3865,7 +4013,7 @@ app.get('/api/suicideattempters/:uid', requireAuth, (req, res) => {
     if (!target) {
         return res.status(404).json({ success: false, error: 'Record not found' });
     }
-    res.json(migrateLegacySuicidePicFields(target));
+    res.json(maskSuicideRecordForActor(target, req));
 });
 
 const isAllowedSuicideAssigneeInput = (assigneeValue, users, preservedAssignee = '') => {
@@ -3886,18 +4034,6 @@ const isAllowedSuicideAssigneeInput = (assigneeValue, users, preservedAssignee =
     return isEligibleSuicideAssigneeName(trimmed, users, getOrgSettings().suicideAccessScope);
 };
 
-let suicideRegistrationQueue = Promise.resolve();
-const suicideRegistrationLock = (req, res, next) => {
-    const previous = suicideRegistrationQueue;
-    let release;
-    suicideRegistrationQueue = new Promise((resolve) => { release = resolve; });
-    previous.then(() => {
-        res.once('finish', release);
-        res.once('close', release);
-        next();
-    });
-};
-
 app.post('/api/suicideattempters', requireAuth, suicideRegistrationLock, async (req, res) => {
     if (!canAccessSuicideScope(req)) {
         return res.status(403).json({
@@ -3907,7 +4043,7 @@ app.post('/api/suicideattempters', requireAuth, suicideRegistrationLock, async (
         });
     }
     const { pendingReferralId, ...rawBody } = req.body || {};
-    const sa = { ...rawBody };
+    const sa = sanitizeSuicideAttempterFields(rawBody, { keepUid: true });
     if (
         Object.prototype.hasOwnProperty.call(sa, 'assignee') &&
         !isAllowedSuicideAssigneeInput(sa.assignee, getData('Users', []))
@@ -3984,7 +4120,10 @@ app.post('/api/suicideattempters', requireAuth, suicideRegistrationLock, async (
     const trashed = getData('Trash', []).filter(t => t && t._trashSource === 'SuicideAttempters');
     const takenUids = new Set([...records, ...trashed].map(r => r && r.uid).filter(Boolean));
     if (!sa.uid || takenUids.has(sa.uid)) {
-        const year = (/^(\d{4})-/.exec(String(sa.uid || '')) || [])[1] || String(new Date().getFullYear());
+        const year =
+            (/^(\d{4})-/.exec(String(sa.uid || '')) || [])[1] ||
+            (/^(\d{4})/.exec(String(sa.receiptDate || '')) || [])[1] ||
+            todayKst().slice(0, 4);
         const maxSeq = [...takenUids]
             .filter(uid => String(uid).startsWith(`${year}-`))
             .reduce((max, uid) => Math.max(max, parseInt(String(uid).split('-')[1], 10) || 0), 0);
@@ -4019,7 +4158,7 @@ app.post('/api/suicideattempters', requireAuth, suicideRegistrationLock, async (
             return { persist: touched, nextList, result: touched };
         });
     }
-    res.json({ success: true, record: preparedSa });
+    res.json({ success: true, record: maskSuicideRecordForActor(preparedSa, req) });
 });
 
 app.use(
@@ -5460,179 +5599,251 @@ app.post('/api/referrals/bulk-delete', requireAuth, requireAdmin, trashLock, asy
 
 const applySuicideAttempterMutation = async (req, res, next, targetUid, changes) => {
     try {
-        if (!targetUid || !changes || typeof changes !== 'object' || Array.isArray(changes)) {
+        return await runWithSuicideLock(async () => {
+            if (!targetUid || !changes || typeof changes !== 'object' || Array.isArray(changes)) {
+                if (!canAccessSuicideScope(req)) {
+                    return res.status(403).json({
+                        success: false,
+                        code: 'SUICIDE_ACCESS_DENIED',
+                        error: '자살시도자 대장을 수정할 권한이 없습니다.',
+                    });
+                }
+                return res.status(400).json({ success: false, error: "uid가 있는 자살시도자 기록이 필요합니다." });
+            }
+            const records = [...getData('SuicideAttempters', [])];
+            const index = records.findIndex(r => r && r.uid === targetUid);
+            const current = index !== -1 ? migrateLegacySuicidePicFields(records[index]) : null;
             if (!canAccessSuicideScope(req)) {
-                return res.status(403).json({
+                if (!current || !isLegacyAssignedToSuicideRecord(current, resolveActorUser(req))) {
+                    return res.status(403).json({
+                        success: false,
+                        code: 'SUICIDE_ACCESS_DENIED',
+                        error: '자살시도자 대장을 수정할 권한이 없습니다.',
+                    });
+                }
+            }
+            if (
+                Object.prototype.hasOwnProperty.call(changes, 'assignee') &&
+                !isAllowedSuicideAssigneeInput(changes.assignee, getData('Users', []), current?.assignee)
+            ) {
+                return res.status(400).json({
                     success: false,
-                    code: 'SUICIDE_ACCESS_DENIED',
-                    error: '자살시도자 대장을 수정할 권한이 없습니다.',
+                    code: 'INVALID_SUICIDE_ASSIGNEE',
+                    error: INVALID_SUICIDE_ASSIGNEE_MESSAGE,
                 });
             }
-            return res.status(400).json({ success: false, error: "uid가 있는 자살시도자 기록이 필요합니다." });
-        }
-        const records = [...getData('SuicideAttempters', [])];
-        const index = records.findIndex(r => r && r.uid === targetUid);
-        const current = index !== -1 ? migrateLegacySuicidePicFields(records[index]) : null;
-        if (!canAccessSuicideScope(req)) {
-            if (!current || !isLegacyAssignedToSuicideRecord(current, resolveActorUser(req))) {
+            if (index === -1) {
+                return res.status(404).json({ success: false, error: "Record not found" });
+            }
+            const isAdminActor = req.auth?.role === 'admin';
+            if (
+                Object.prototype.hasOwnProperty.call(changes, 'processingStatus') &&
+                !canReverseDestroyedSuicideStatus(current, changes.processingStatus, { isAdmin: isAdminActor })
+            ) {
                 return res.status(403).json({
                     success: false,
-                    code: 'SUICIDE_ACCESS_DENIED',
-                    error: '자살시도자 대장을 수정할 권한이 없습니다.',
+                    code: 'DESTROYED_STATUS_REVERSAL_FORBIDDEN',
+                    error: '개인정보파기 상태 해제는 관리자만 수행할 수 있습니다.',
                 });
             }
-        }
-        if (
-            Object.prototype.hasOwnProperty.call(changes, 'assignee') &&
-            !isAllowedSuicideAssigneeInput(changes.assignee, getData('Users', []), current?.assignee)
-        ) {
-            return res.status(400).json({
-                success: false,
-                code: 'INVALID_SUICIDE_ASSIGNEE',
-                error: INVALID_SUICIDE_ASSIGNEE_MESSAGE,
-            });
-        }
-        if (index === -1) {
-            return res.status(404).json({ success: false, error: "Record not found" });
-        }
-        const isAdminActor = req.auth?.role === 'admin';
-        if (
-            Object.prototype.hasOwnProperty.call(changes, 'processingStatus') &&
-            !canReverseDestroyedSuicideStatus(current, changes.processingStatus, { isAdmin: isAdminActor })
-        ) {
-            return res.status(403).json({
-                success: false,
-                code: 'DESTROYED_STATUS_REVERSAL_FORBIDDEN',
-                error: '개인정보파기 상태 해제는 관리자만 수행할 수 있습니다.',
-            });
-        }
-        const expectedVersion = changes.version ?? req.headers['x-expected-version'];
-        if (expectedVersion !== undefined && current.version !== undefined && Number(expectedVersion) !== Number(current.version)) {
-            return res.status(409).json({
-                success: false,
-                code: 'VERSION_CONFLICT',
-                error: '다른 직원이 먼저 자살시도자 기록을 수정했습니다. 최신 정보를 확인한 뒤 다시 시도해 주세요.',
-                currentVersion: current.version,
-                latestRecord: current,
-            });
-        }
-        const nextVersion = (Number(current.version) || 1) + 1;
-        const mergedFields = mergePreservingSummaryProtectedFields(current, changes, { stripLatestNoteFields: true });
-        const preservedMhisStatus = {
-            ...(current.mhisTransferStatus !== undefined
-                ? { mhisTransferStatus: current.mhisTransferStatus }
-                : {}),
-            ...(current.mhisLastFailureReason !== undefined
-                ? { mhisLastFailureReason: current.mhisLastFailureReason }
-                : {}),
-            ...(current.mhisDedupeHash !== undefined
-                ? { mhisDedupeHash: current.mhisDedupeHash }
-                : {}),
-            ...(current.mhisActiveQueueId !== undefined
-                ? { mhisActiveQueueId: current.mhisActiveQueueId }
-                : {}),
-        };
-        delete mergedFields.mhisTransferStatus;
-        delete mergedFields.mhisLastFailureReason;
-        delete mergedFields.mhisDedupeHash;
-        delete mergedFields.mhisActiveQueueId;
-        const updated = applyAutomaticSuicideClosedDate(
-            current,
-            {
-                ...mergedFields,
-                ...preservedMhisStatus,
-                uid: current.uid,
-                version: nextVersion,
-                updatedAt: new Date().toISOString(),
-                lastModifiedBy: req.auth?.id || req.auth?.userId || current.lastModifiedBy || null,
-            },
-            todayKst(),
-        );
-        records[index] = updated;
-        await persistData('SuicideAttempters', records);
-        return res.json({ success: true, record: updated });
+            const anonymizeDestroyed = normalizeAnonymizeDestroyedSuicide(getOrgSettings()?.anonymizeDestroyedSuicide);
+            if (
+                !isAdminActor &&
+                shouldMaskDestroyedSuicideRecord(current, anonymizeDestroyed) &&
+                Object.keys(changes).some((k) => DESTROYED_PII_FIELDS.has(k) && changes[k] !== undefined)
+            ) {
+                return res.status(403).json({
+                    success: false,
+                    code: 'DESTROYED_PII_UPDATE_FORBIDDEN',
+                    error: '개인정보파기 처리된 기록의 개인정보 항목은 수정할 수 없습니다.',
+                });
+            }
+            const rawExpectedVersion = changes.version ?? req.headers['x-expected-version'];
+            if (
+                rawExpectedVersion === undefined ||
+                rawExpectedVersion === null ||
+                String(rawExpectedVersion).trim() === ''
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'VERSION_REQUIRED',
+                    error: '동시 수정 충돌 방지를 위해 version 정보가 필요합니다.',
+                });
+            }
+            const parsedExpectedVersion = Number(rawExpectedVersion);
+            if (!Number.isInteger(parsedExpectedVersion) || parsedExpectedVersion < 1) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'INVALID_VERSION',
+                    error: '유효하지 않은 version 값입니다.',
+                });
+            }
+            const currentVersion = Number(current.version) || 1;
+            if (parsedExpectedVersion !== currentVersion) {
+                return res.status(409).json({
+                    success: false,
+                    code: 'VERSION_CONFLICT',
+                    error: '다른 직원이 먼저 자살시도자 기록을 수정했습니다. 최신 정보를 확인한 뒤 다시 시도해 주세요.',
+                    currentVersion,
+                    latestRecord: maskSuicideRecordForActor(current, req),
+                });
+            }
+            const nextVersion = currentVersion + 1;
+            const allowedChanges = sanitizeSuicideAttempterFields(changes, { keepTransientSummaryKeys: true });
+            const mergedFields = mergePreservingSummaryProtectedFields(current, allowedChanges, { stripLatestNoteFields: true });
+            const preservedMhisStatus = {
+                ...(current.mhisTransferStatus !== undefined
+                    ? { mhisTransferStatus: current.mhisTransferStatus }
+                    : {}),
+                ...(current.mhisLastFailureReason !== undefined
+                    ? { mhisLastFailureReason: current.mhisLastFailureReason }
+                    : {}),
+                ...(current.mhisDedupeHash !== undefined
+                    ? { mhisDedupeHash: current.mhisDedupeHash }
+                    : {}),
+                ...(current.mhisActiveQueueId !== undefined
+                    ? { mhisActiveQueueId: current.mhisActiveQueueId }
+                    : {}),
+            };
+            delete mergedFields.mhisTransferStatus;
+            delete mergedFields.mhisLastFailureReason;
+            delete mergedFields.mhisDedupeHash;
+            delete mergedFields.mhisActiveQueueId;
+            const updated = applyAutomaticSuicideClosedDate(
+                current,
+                {
+                    ...mergedFields,
+                    ...preservedMhisStatus,
+                    uid: current.uid,
+                    version: nextVersion,
+                    updatedAt: new Date().toISOString(),
+                    lastModifiedBy: req.auth?.id || req.auth?.userId || current.lastModifiedBy || null,
+                },
+                todayKst(),
+            );
+            records[index] = updated;
+            await persistData('SuicideAttempters', records);
+            return res.json({ success: true, record: maskSuicideRecordForActor(updated, req) });
+        });
     } catch (err) {
         return next(err);
     }
 };
 
-app.put('/api/suicideattempters', requireAuth, (req, res, next) => {
+app.put('/api/suicideattempters', requireAuth, suicideRegistrationLock, (req, res, next) => {
     const updatedSA = req.body;
     return applySuicideAttempterMutation(req, res, next, updatedSA?.uid, updatedSA);
 });
 
-app.patch('/api/suicideattempters/:uid', requireAuth, (req, res, next) => {
+app.patch('/api/suicideattempters/:uid', requireAuth, suicideRegistrationLock, (req, res, next) => {
     return applySuicideAttempterMutation(req, res, next, req.params.uid, req.body || {});
 });
 
 app.delete('/api/suicideattempters/:uid', requireAdmin, trashLock, async (req, res) => {
-    const { uid } = req.params;
-    console.log(`[DELETE] Request for SuicideAttempter: ${uid}`);
+    try {
+        return await runWithSuicideLock(async () => {
+            const { uid } = req.params;
+            console.log(`[DELETE] Request for SuicideAttempter: ${uid}`);
 
-    let records = getData('SuicideAttempters', []);
-    const index = records.findIndex(r => r.uid === uid);
+            const liveRecords = getData('SuicideAttempters', []);
+            const index = liveRecords.findIndex(r => r && r.uid === uid);
+            if (index === -1) {
+                console.warn(`[DELETE] Item already missing or deleted: ${uid}. Returning success.`);
+                return res.json({ success: true, message: "Item already deleted" });
+            }
 
-    if (index !== -1) {
-        // Soft Delete: Move to Trash (복구 가능)
-        const deletedItem = records[index];
-        const trash = getData('Trash', []);
-        trash.push({
-            ...deletedItem,
-            _trashSource: 'SuicideAttempters',
-            deletedAt: new Date().toISOString()
+            const deletedItem = liveRecords[index];
+            const trash = getData('Trash', []);
+            const trashSnapshot = JSON.parse(JSON.stringify(trash));
+            trash.push({
+                ...deletedItem,
+                _trashSource: 'SuicideAttempters',
+                deletedAt: new Date().toISOString(),
+            });
+            try {
+                await persistData('Trash', trash);
+            } catch (trashErr) {
+                restoreCacheInPlace(trash, trashSnapshot);
+                return res.status(500).json({ success: false, error: `휴지통 보관 실패: ${trashErr.message}` });
+            }
+
+            const nextRecords = liveRecords.filter((_, idx) => idx !== index);
+            try {
+                await persistData('SuicideAttempters', nextRecords);
+            } catch (saErr) {
+                restoreCacheInPlace(trash, trashSnapshot);
+                await persistData('Trash', trash).catch(() => {});
+                return res.status(500).json({ success: false, error: `대장 삭제 실패: ${saErr.message}` });
+            }
+
+            console.log(`[DELETE] Successfully removed: ${uid}`);
+            return res.json({ success: true, movedToTrash: true });
         });
-        await persistData('Trash', trash);
-        records.splice(index, 1);
-        await persistData('SuicideAttempters', records);
-
-        console.log(`[DELETE] Successfully removed: ${uid}`);
-        res.json({ success: true, movedToTrash: true });
-    } else {
-        // 이미 없는 경우도 성공으로 처리 (멱등성 확보 - 고스트 400 에러 방지)
-        console.warn(`[DELETE] Item already missing or deleted: ${uid}. Returning success.`);
-        res.json({ success: true, message: "Item already deleted" });
+    } catch (err) {
+        return res.status(500).json({ success: false, error: `삭제 실패: ${err.message}` });
     }
 });
 
 app.post('/api/suicideattempters/bulk-delete', requireAdmin, trashLock, async (req, res) => {
-    const { uids } = req.body;
-    console.log(`[BULK-DELETE] Request for UIDs: ${JSON.stringify(uids)}`);
+    try {
+        return await runWithSuicideLock(async () => {
+            const { uids } = req.body || {};
+            console.log(`[BULK-DELETE] Request for UIDs: ${JSON.stringify(uids)}`);
 
-    if (!Array.isArray(uids) || uids.length === 0) {
-        // [NAS FIX] Even if empty, return success to avoid 400 error in UI
-        return res.json({ success: true, message: "No UIDs provided", deletedCount: 0 });
-    }
+            if (!Array.isArray(uids) || uids.length === 0) {
+                return res.json({ success: true, message: "No UIDs provided", deletedCount: 0 });
+            }
 
-    let records = getData('SuicideAttempters', []);
-    const trash = getData('Trash', []);
-    const initialCount = records.length;
+            const uidSet = new Set(uids);
+            const liveRecords = getData('SuicideAttempters', []);
+            const itemsToDelete = liveRecords.filter(r => r && uidSet.has(r.uid));
 
-    const itemsToDelete = records.filter(r => uids.includes(r.uid));
+            if (itemsToDelete.length === 0) {
+                console.warn(`[BULK-DELETE] None of the requested items found. Returning success.`);
+                return res.json({
+                    success: true,
+                    deletedCount: 0,
+                    movedToTrash: true,
+                });
+            }
 
-    if (itemsToDelete.length > 0) {
-        // Add to trash
-        itemsToDelete.forEach(item => {
-            trash.push({
-                ...item,
-                _trashSource: 'SuicideAttempters',
-                deletedAt: new Date().toISOString()
+            const trash = getData('Trash', []);
+            const trashSnapshot = JSON.parse(JSON.stringify(trash));
+            const deletedAt = new Date().toISOString();
+            itemsToDelete.forEach(item => {
+                trash.push({
+                    ...item,
+                    _trashSource: 'SuicideAttempters',
+                    deletedAt,
+                });
+            });
+
+            try {
+                await persistData('Trash', trash);
+            } catch (trashErr) {
+                restoreCacheInPlace(trash, trashSnapshot);
+                return res.status(500).json({ success: false, error: `휴지통 보관 실패: ${trashErr.message}` });
+            }
+
+            const nextRecords = liveRecords.filter(r => !r || !uidSet.has(r.uid));
+            try {
+                await persistData('SuicideAttempters', nextRecords);
+            } catch (saErr) {
+                restoreCacheInPlace(trash, trashSnapshot);
+                await persistData('Trash', trash).catch(() => {});
+                return res.status(500).json({ success: false, error: `일괄 삭제 실패: ${saErr.message}` });
+            }
+
+            console.log(`[BULK-DELETE] Removed ${itemsToDelete.length} items.`);
+            return res.json({
+                success: true,
+                deletedCount: itemsToDelete.length,
+                movedToTrash: true,
             });
         });
-
-        await persistData('Trash', trash);
-
-        records = records.filter(r => !uids.includes(r.uid));
-        await persistData('SuicideAttempters', records);
-        console.log(`[BULK-DELETE] Removed ${itemsToDelete.length} items.`);
-    } else {
-        console.warn(`[BULK-DELETE] None of the requested items found. Returning success.`);
+    } catch (err) {
+        return res.status(500).json({ success: false, error: `일괄 삭제 실패: ${err.message}` });
     }
-
-    res.json({
-        success: true,
-        deletedCount: initialCount - records.length,
-        movedToTrash: true
-    });
 });
 
 app.get('/api/unregistered', requireAuth, (req, res) => {
@@ -5802,36 +6013,40 @@ app.post('/api/trash/restore', requireAuth, requireAdmin, trashLock, async (req,
 
             return res.json({ success: true, restored: restoredItem });
         } else {
-            // Other collection fallback
-            const data = getData(collection, []);
-            const dataSnapshot = JSON.parse(JSON.stringify(data));
-            const trashSnapshot = JSON.parse(JSON.stringify(trash));
+            const runCollectionRestore = async () => {
+                const liveData = getData(collection, []);
+                const nextData = [...liveData];
+                const trashSnapshot = JSON.parse(JSON.stringify(trash));
 
-            const restoredItem = { ...item };
-            delete restoredItem._trashSource;
-            delete restoredItem.deletedAt;
-            data.push(restoredItem);
+                const restoredItem = { ...item };
+                delete restoredItem._trashSource;
+                delete restoredItem.deletedAt;
+                nextData.push(restoredItem);
 
-            try {
-                await persistData(collection, data);
-            } catch (dataErr) {
-                restoreCacheInPlace(data, dataSnapshot);
-                return res.status(500).json({ success: false, error: dataErr.message });
+                try {
+                    await persistData(collection, nextData);
+                } catch (dataErr) {
+                    return res.status(500).json({ success: false, error: dataErr.message });
+                }
+
+                const trashIndex = trash.indexOf(item);
+                if (trashIndex !== -1) trash.splice(trashIndex, 1);
+
+                try {
+                    await persistData('Trash', trash);
+                } catch (trashErr) {
+                    restoreCacheInPlace(trash, trashSnapshot);
+                    await persistData(collection, liveData).catch(() => {});
+                    return res.status(500).json({ success: false, error: trashErr.message });
+                }
+
+                return res.json({ success: true, restored: restoredItem });
+            };
+
+            if (collection === 'SuicideAttempters') {
+                return await runWithSuicideLock(runCollectionRestore);
             }
-
-            const trashIndex = trash.indexOf(item);
-            if (trashIndex !== -1) trash.splice(trashIndex, 1);
-
-            try {
-                await persistData('Trash', trash);
-            } catch (trashErr) {
-                restoreCacheInPlace(data, dataSnapshot);
-                restoreCacheInPlace(trash, trashSnapshot);
-                await persistData(collection, data).catch(ignore => {});
-                return res.status(500).json({ success: false, error: trashErr.message });
-            }
-
-            return res.json({ success: true, restored: restoredItem });
+            return await runCollectionRestore();
         }
     } catch (err) {
         console.error('❌ /api/trash/restore error:', err);

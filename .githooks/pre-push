@@ -16,10 +16,10 @@ if ! "${TSC_CMD[@]}"; then
   exit 1
 fi
 
-echo "[pre-push 2/2] 전체 단위·회귀 테스트 실행 (node --test tests/*.test.js)"
-if ! env -u NODE_TEST_CONTEXT node --test tests/*.test.js; then
+echo "[pre-push 2/2] 전체 단위·회귀 테스트 실행 (node --test --test-concurrency=2 tests/*.test.js)"
+if ! env -u NODE_TEST_CONTEXT node --test --test-concurrency=2 tests/*.test.js; then
   echo "[pre-push] 차단(2/2): 테스트가 실패하여 푸시를 중단합니다 (main 푸시 시 NAS 실서버 자동 배포)." >&2
-  echo "  해결 방법: 실패한 테스트를 수정하고 'node --test tests/*.test.js' 종료 코드가 0인지 확인한 뒤 다시 시도하세요 (승인권자 긴급 우회 규정은 harness/README.md 참조)." >&2
+  echo "  해결 방법: 실패한 테스트를 수정하고 'node --test --test-concurrency=2 tests/*.test.js' 종료 코드가 0인지 확인한 뒤 다시 시도하세요 (승인권자 긴급 우회 규정은 harness/README.md 참조)." >&2
   exit 1
 fi
 

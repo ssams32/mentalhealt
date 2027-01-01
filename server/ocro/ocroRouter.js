@@ -3,7 +3,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { OCRO_DEFAULT_DIR, OCRO_RUNTIME_FILES } from './ocroFiles.js';
+import {
+    OCRO_COMMIT_SHA,
+    OCRO_DEFAULT_DIR,
+    OCRO_RUNTIME_FILE_LIST,
+    OCRO_RUNTIME_FILES,
+} from './ocroFiles.js';
+
+export const OCRO_AUTH_CHANNEL_NAME = 'imhc_ocro_auth_channel';
+export const OCRO_AUTH_DESTROY_STORAGE_KEY = 'ocro_auth_destroy_ts';
+export const REQUIRED_OCRO_BRIDGE_MARKERS = Object.freeze([
+    'OCRO_PREFILL_CONTEXT',
+    'OCRO_COPY_REQUEST',
+    'OCRO_STICKY_ORGANIZE_REQ',
+    'OCRO_PIN_LOCK_CMD',
+]);
 
 const FRAME_TICKET_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_FRAME_TICKETS = 1000;
@@ -98,6 +112,20 @@ function injectScopedBaseAndCspIntoHtml(rawHtml, ticketId, cspValue) {
     return html;
 }
 
+export function injectStandaloneLogoutGuardIntoHtml(rawHtml) {
+    const html = String(rawHtml || '');
+    const guardScript =
+        `<script>(function(){` +
+        `function wipe(){try{window.onbeforeunload=null;}catch(e){}try{window.postMessage({type:'OCRO_AUTH_DESTROY'},'*');}catch(e){}try{if(document.documentElement)document.documentElement.innerHTML='';}catch(e){}try{window.location.replace('about:blank');}catch(e){}}` +
+        `try{if(typeof BroadcastChannel==='function'){var bc=new BroadcastChannel('${OCRO_AUTH_CHANNEL_NAME}');bc.onmessage=function(ev){if(ev&&ev.data&&ev.data.type==='OCRO_AUTH_DESTROY')wipe();};}}catch(e){}` +
+        `try{window.addEventListener('storage',function(ev){if(ev&&ev.key==='${OCRO_AUTH_DESTROY_STORAGE_KEY}')wipe();});}catch(e){}` +
+        `})();</script>`;
+    if (/<\/head>/i.test(html)) {
+        return html.replace(/<\/head>/i, `${guardScript}\n</head>`);
+    }
+    return `${guardScript}\n${html}`;
+}
+
 function getOrBuildCompressedAssetPath(realTargetPath, stat, encoding) {
     try {
         fs.mkdirSync(COMPRESSED_CACHE_DIR, { recursive: true });
@@ -190,13 +218,65 @@ function isOcroBundleReady(ocroDir) {
     }
 }
 
+export function inspectOcroBundleCompatibility(ocroDir) {
+    const resolvedDir = path.resolve(String(ocroDir || OCRO_DEFAULT_DIR));
+    if (!isOcroBundleReady(resolvedDir)) {
+        return {
+            ready: false,
+            compatible: false,
+            pinnedCommitSha: OCRO_COMMIT_SHA,
+            missingFiles: [...OCRO_RUNTIME_FILE_LIST],
+            missingBridgeMarkers: [...REQUIRED_OCRO_BRIDGE_MARKERS],
+        };
+    }
+    const missingFiles = [];
+    for (const relPath of OCRO_RUNTIME_FILE_LIST) {
+        const fullPath = path.join(resolvedDir, ...relPath.split('/'));
+        try {
+            if (!fs.statSync(fullPath).isFile()) {
+                missingFiles.push(relPath);
+            }
+        } catch {
+            missingFiles.push(relPath);
+        }
+    }
+    let appJsSource = '';
+    try {
+        appJsSource = fs.readFileSync(path.join(resolvedDir, 'app.js'), 'utf8');
+    } catch {}
+    const missingBridgeMarkers = REQUIRED_OCRO_BRIDGE_MARKERS.filter(
+        (marker) => !appJsSource.includes(marker),
+    );
+    return {
+        ready: true,
+        compatible: missingFiles.length === 0 && missingBridgeMarkers.length === 0,
+        pinnedCommitSha: OCRO_COMMIT_SHA,
+        missingFiles,
+        missingBridgeMarkers,
+    };
+}
+
 export function createOcroMiddleware({
     requireAuth,
     authService = null,
     getOcroDir = () => process.env.OCRO_DIR || OCRO_DEFAULT_DIR,
+    logger = console,
 } = {}) {
     if (typeof requireAuth !== 'function') {
         throw new Error('createOcroMiddleware requires requireAuth middleware');
+    }
+
+    let checkedBundleDir = null;
+    function checkBundleCompatibilityOnce(resolvedDir) {
+        if (checkedBundleDir === resolvedDir) return;
+        checkedBundleDir = resolvedDir;
+        const report = inspectOcroBundleCompatibility(resolvedDir);
+        if (report.ready && !report.compatible && logger && typeof logger.warn === 'function') {
+            logger.warn(
+                `[OCRO] Runtime compatibility warning for ${resolvedDir} (expected ${OCRO_COMMIT_SHA.slice(0, 8)}): ` +
+                    `missingFiles=${report.missingFiles.length}, missingBridgeMarkers=${report.missingBridgeMarkers.join(',') || 'none'}`,
+            );
+        }
     }
 
     const frameTickets = new Map();
@@ -323,6 +403,7 @@ export function createOcroMiddleware({
             res.setHeader('Cache-Control', 'no-store');
             return res.status(404).type('text/plain; charset=utf-8').send(MISSING_OCRO_DIR_MESSAGE);
         }
+        checkBundleCompatibilityOnce(resolvedOcroDir);
 
         const { relPath } = parsed;
         if (!OCRO_RUNTIME_FILES.has(relPath)) {
@@ -375,6 +456,13 @@ export function createOcroMiddleware({
                     const scopedCsp = buildScopedOpaqueOriginCsp(req);
                     const html = injectScopedBaseAndCspIntoHtml(rawHtml, options.scopedAssetTicketId, scopedCsp);
                     res.setHeader('Content-Security-Policy', scopedCsp);
+                    return res.status(200).type('text/html; charset=utf-8').send(html);
+                } catch {}
+            }
+            if (options.standaloneLogoutGuard) {
+                try {
+                    const rawHtml = fs.readFileSync(realTargetPath, 'utf8');
+                    const html = injectStandaloneLogoutGuardIntoHtml(rawHtml);
                     return res.status(200).type('text/html; charset=utf-8').send(html);
                 } catch {}
             }
@@ -543,7 +631,12 @@ export function createOcroMiddleware({
                 return res.redirect(302, `/ocro/_s/${ticketId}/${rawQuery}`);
             }
 
-            return serveWhitelistedOcroFile(req, res, rawSubPath);
+            const isStandaloneEntry =
+                (rawSubPath === '' || rawSubPath === 'index.html') &&
+                /(?:^|[?&])standalone=1(?:&|$)/.test(rawQuery);
+            return serveWhitelistedOcroFile(req, res, rawSubPath, {
+                standaloneLogoutGuard: isStandaloneEntry,
+            });
         });
     };
 }

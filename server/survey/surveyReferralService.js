@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { SurveyReportGenerator } from './surveyReportGenerator.js';
+import { resolveReferralRefNoYearYY, todayKst } from '../../shared/referralDomain.js';
 
 export class SurveyReferralService {
     /**
@@ -193,10 +194,9 @@ export class SurveyReferralService {
             }
         }
 
-        // 3. Server-side Atomic Referral Number Generation
         const teamCode = this.teamCodeOf(targetTeam);
         const now = new Date();
-        const yearYY = now.getFullYear().toString().slice(-2);
+        const yearYY = resolveReferralRefNoYearYY(payload?.receivedAt || todayKst(now), now);
         const prefix = `${teamCode}-${yearYY}-`;
 
         const existingSeqs = referrals

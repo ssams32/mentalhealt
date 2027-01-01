@@ -16,7 +16,64 @@ const MSE_LOCAL_KEYS = [
     'mse.productivity.v1',
     'mse.workspace.v1',
 ];
-const SESSION_KEYS = ['currentUser', 'pending_sa_registration', 'seenPendingReferralIds', 'imhc_pw_change_recommended'];
+export const OCRO_AUTH_CHANNEL_NAME = 'imhc_ocro_auth_channel';
+export const OCRO_AUTH_DESTROY_STORAGE_KEY = 'ocro_auth_destroy_ts';
+
+const SESSION_KEYS = [
+    'currentUser',
+    'pending_sa_registration',
+    'seenPendingReferralIds',
+    'seenSuicideMailCandidateIds',
+    'pwChangeRecommended',
+    'imhc_pw_change_recommended',
+];
+
+const standaloneOcroTabs = new Set<Window>();
+
+export function registerStandaloneOcroTab(win: Window | null | undefined): void {
+    if (win) {
+        standaloneOcroTabs.add(win);
+    }
+}
+
+export function broadcastOcroLogoutDestroy(): void {
+    try {
+        if (typeof BroadcastChannel === 'function') {
+            const bc = new BroadcastChannel(OCRO_AUTH_CHANNEL_NAME);
+            bc.postMessage({ type: 'OCRO_AUTH_DESTROY', ts: Date.now() });
+            bc.close();
+        }
+    } catch {}
+
+    if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+            window.localStorage.setItem(OCRO_AUTH_DESTROY_STORAGE_KEY, String(Date.now()));
+            window.localStorage.removeItem(OCRO_AUTH_DESTROY_STORAGE_KEY);
+        } catch {}
+    }
+
+    for (const tabWin of Array.from(standaloneOcroTabs)) {
+        try {
+            if (!tabWin.closed) {
+                try {
+                    tabWin.postMessage({ type: 'OCRO_AUTH_DESTROY' }, '*');
+                } catch {}
+                try {
+                    if (tabWin.document?.documentElement) {
+                        tabWin.document.documentElement.innerHTML = '';
+                    }
+                } catch {}
+                try {
+                    tabWin.location?.replace('about:blank');
+                } catch {}
+                try {
+                    tabWin.close?.();
+                } catch {}
+            }
+        } catch {}
+    }
+    standaloneOcroTabs.clear();
+}
 
 function removeKeysByPrefix(storage: Storage | undefined, prefixes: string[]): void {
     try {
@@ -38,6 +95,7 @@ export function removeLedgerCacheLeftByOlderVersions(): void {
 }
 
 export function clearOcroBrowserStorage(): void {
+    broadcastOcroLogoutDestroy();
     if (typeof window !== 'undefined') {
         removeKeysByPrefix(window.localStorage, ['ocro.', 'ocro_', 'ocro-']);
         removeKeysByPrefix(window.sessionStorage, ['ocro.', 'ocro_', 'ocro-']);

@@ -286,11 +286,13 @@ function createAppsScriptRuntime(scriptProperties = {}) {
 }
 
 describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API 및 Apps Script 수집기 검증', () => {
-    it('defines the exact 47 whitelisted runtime files and pinned OCRO repository/commit', () => {
+    it('defines the exact 45 whitelisted runtime files and pinned OCRO repository/commit', () => {
         assert.equal(OCRO_GITHUB_REPO, 'ssams32/offline-counseling-record-organizer');
         assert.equal(OCRO_COMMIT_SHA, 'fc44f3848fdccfe24f756d68b7ee87d63006ef5d');
-        assert.equal(OCRO_RUNTIME_FILE_LIST.length, 47);
-        assert.equal(new Set(OCRO_RUNTIME_FILE_LIST).size, 47);
+        assert.equal(OCRO_RUNTIME_FILE_LIST.length, 45);
+        assert.equal(new Set(OCRO_RUNTIME_FILE_LIST).size, 45);
+        assert.equal(OCRO_RUNTIME_FILE_LIST.includes('data/feedback-vocab.js'), false);
+        assert.equal(OCRO_RUNTIME_FILE_LIST.includes('engine/feedback.js'), false);
     });
 
     it('blocks unauthenticated and logged-out requests, allows all logged-in staff roles on /ocro/, removes /api/ocro/error-patterns, and blocks traversal/symlink escapes', async () => {
@@ -614,14 +616,38 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
         }
     });
 
-    it('skips cleanly without OCRO_GITHUB_TOKEN, extracts only the 47 whitelisted files with token, and keeps token out of Dockerfile runner stage', async () => {
+    it('fails closed without OCRO_GITHUB_TOKEN by default, supports BuildKit secret file, extracts only the 45 whitelisted files, and keeps token out of Dockerfile layers', async () => {
         const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ocro-build-fetch-'));
         try {
+            const failOutDir = path.join(tmpRoot, 'fail-out');
+            await assert.rejects(
+                () =>
+                    fetchOcroRuntime({
+                        targetDir: failOutDir,
+                        token: '',
+                        tokenFile: '',
+                    }),
+                /Missing OCRO_GITHUB_TOKEN/,
+            );
+
+            const cliMissingRun = spawnSync(
+                process.execPath,
+                [path.join(repoRoot, 'server/ocro/fetchOcroRuntime.js'), '--require-token', failOutDir],
+                {
+                    env: { ...process.env, OCRO_GITHUB_TOKEN: '', OCRO_GITHUB_TOKEN_FILE: '' },
+                    encoding: 'utf8',
+                },
+            );
+            assert.notEqual(cliMissingRun.status, 0);
+            assert.match(cliMissingRun.stderr, /Missing OCRO_GITHUB_TOKEN/);
+
             const warnings = [];
             const emptyOutDir = path.join(tmpRoot, 'empty-out');
             const skippedResult = await fetchOcroRuntime({
                 targetDir: emptyOutDir,
                 token: '',
+                tokenFile: '',
+                allowMissingToken: true,
                 logger: { warn: (m) => warnings.push(m), log: () => {} },
             });
             assert.equal(skippedResult.skipped, true);
@@ -650,15 +676,18 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             const tarPort = tarServer.address().port;
 
             try {
+                const secretFilePath = path.join(tmpRoot, 'ocro_token_secret');
+                fs.writeFileSync(secretFilePath, '  fake-build-only-token\n', 'utf8');
                 const populatedOutDir = path.join(tmpRoot, 'populated-out');
                 const fetchedResult = await fetchOcroRuntime({
                     targetDir: populatedOutDir,
-                    token: 'fake-build-only-token',
+                    token: '',
+                    tokenFile: secretFilePath,
                     tarballUrl: `http://127.0.0.1:${tarPort}/tarball`,
                     logger: { warn: () => {}, log: () => {} },
                 });
                 assert.equal(fetchedResult.skipped, false);
-                assert.equal(fetchedResult.copiedCount, 47);
+                assert.equal(fetchedResult.copiedCount, 45);
                 assert.equal(receivedAuthHeader, 'Bearer fake-build-only-token');
                 assert.equal(fs.existsSync(path.join(populatedOutDir, 'README.md')), false);
                 assert.equal(fs.existsSync(path.join(populatedOutDir, 'analyze_tables.py')), false);
@@ -676,9 +705,16 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             const runnerSplit = dockerfile.split(/FROM\s+node:20-alpine\s+AS\s+runner/i);
             assert.equal(runnerSplit.length, 2);
             const [builderStage, runnerStage] = runnerSplit;
-            assert.match(builderStage, /ARG\s+OCRO_GITHUB_TOKEN/);
+            assert.doesNotMatch(builderStage, /ARG\s+OCRO_GITHUB_TOKEN/);
+            assert.match(builderStage, /--mount=type=secret,id=ocro_token/);
+            assert.match(builderStage, /--require-token/);
             assert.doesNotMatch(runnerStage, /OCRO_GITHUB_TOKEN/);
             assert.match(runnerStage, /COPY\s+--from=builder\s+\/app\/ocro-dist\s+\.\/ocro/);
+
+            const ciWorkflow = fs.readFileSync(path.join(repoRoot, '.github/workflows/docker-publish.yml'), 'utf8');
+            assert.doesNotMatch(ciWorkflow, /build-args:[\s\S]*OCRO_GITHUB_TOKEN/);
+            assert.match(ciWorkflow, /secrets:\s*\|\s*\n\s*ocro_token=/);
+            assert.match(ciWorkflow, /\/app\/ocro\/index\.html/);
         } finally {
             fs.rmSync(tmpRoot, { recursive: true, force: true });
         }

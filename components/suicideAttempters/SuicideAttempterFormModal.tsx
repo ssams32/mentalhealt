@@ -16,6 +16,7 @@ import * as orgConfig from '../../services/orgConfig';
 import DocumentAttachmentModal from '../common/document-modal/DocumentAttachmentModal';
 import { todayKST } from '../../utils/date';
 import {
+    DESTROYED_PII_FIELDS,
     SUICIDE_DEFAULT_ABSENCE_PERIOD_DAYS,
     SUICIDE_DEFAULT_ABSENCE_TARGET_COUNT,
     SUICIDE_DISPOSAL_PROOF_OPTIONS,
@@ -418,9 +419,10 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                 ? String(formData.disposalProofOther ?? '').trim()
                 : '';
 
-        const finalFormData = {
+        const finalFormData: Record<string, any> = {
             ...formData,
             uid: resolvedUid,
+            ...(isEditing ? { version: formData.version ?? referralData?.version ?? 1 } : {}),
             ...(!isMaskedNow ? { birthDate: normalizedBirthDate, age: normalizedAge } : {}),
             ...(isDestroyedStatus ||
             (Array.isArray(formData.disposalProofMethods) && formData.disposalProofMethods.length > 0) ||
@@ -439,6 +441,11 @@ const SuicideAttempterFormModal: React.FC<SuicideAttempterFormModalProps> = ({
                 author: currentUser.name,
             };
             finalFormData.notes = [...(finalFormData.notes || []), newNote];
+        }
+        if (isMaskedNow && isEditing && currentUser.role !== 'admin') {
+            for (const piiField of DESTROYED_PII_FIELDS) {
+                delete finalFormData[piiField];
+            }
         }
 
         setIsSubmitting(true);

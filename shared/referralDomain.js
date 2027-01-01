@@ -35,6 +35,40 @@ export function todayKst(now = new Date()) {
     return toKstDateString(now);
 }
 
+export function resolveReferralRefNoYearYY(rawRequestDate, now = new Date()) {
+    const text = String(rawRequestDate ?? '').trim();
+    if (text) {
+        let y = 0;
+        let m = 0;
+        let d = 0;
+        const sepMatch = /^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$/.exec(text);
+        if (sepMatch) {
+            y = Number(sepMatch[1]);
+            m = Number(sepMatch[2]);
+            d = Number(sepMatch[3]);
+        } else if (/^\d{8}$/.test(text)) {
+            y = Number(text.slice(0, 4));
+            m = Number(text.slice(4, 6));
+            d = Number(text.slice(6, 8));
+        } else {
+            const kstStr = toKstDateString(text);
+            const kstMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(kstStr);
+            if (kstMatch) {
+                y = Number(kstMatch[1]);
+                m = Number(kstMatch[2]);
+                d = Number(kstMatch[3]);
+            }
+        }
+        if (y >= 1900 && y <= 2100 && m >= 1 && m <= 12 && d >= 1) {
+            const maxDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+            if (d <= maxDay) {
+                return String(y).slice(-2);
+            }
+        }
+    }
+    return todayKst(now).slice(2, 4);
+}
+
 export function toKstMinuteString(value = new Date()) {
     if (value === null || value === undefined || value === '') return '';
     const d = value instanceof Date ? value : new Date(value);

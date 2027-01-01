@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.23';
+export const APP_VERSION = '3.4.24';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2027-01-02',
+        changes: [
+            '전체 검수 우선순위 5건을 수정했습니다: 개인정보파기 기록 마스킹 전 경로 적용, 접수상담 정리기 빌드 누락 차단, 자살시도자 동시 저장 보호, 상담 메모 암호 복구 제한과 새 탭 로그아웃 파기, 2027년 채번·예산 연도 처리 복구.',
+        ],
+    },
+    {
+        version: '3.4.23',
         date: '2027-01-01',
         changes: [
             '사설망(HTTP) 및 역방향 프록시 환경에서 접수상담 정리기 화면의 스타일시트와 스크립트가 차단되어 기본 HTML로 깨져 보이던 장애를 해결했습니다(불투명 샌드박스 프레임 티켓 자동 발급, 동일 서버 리소스 보안 정책 및 교차 출처 헤더 정밀 보정, 다중 동시 티켓 허용).',

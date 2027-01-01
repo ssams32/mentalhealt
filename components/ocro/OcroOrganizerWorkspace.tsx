@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Referral, User } from '../../types';
-import { clearOcroBrowserStorage } from '../../utils/sessionCleanup';
+import { clearOcroBrowserStorage, registerStandaloneOcroTab } from '../../utils/sessionCleanup';
 
 export const OCRO_FEEDBACK_PRIVACY_NOTICE = '상담기록 내용은 적지 마세요';
 
@@ -89,6 +89,10 @@ export function buildOcroIframeSrc(sessionKey: string): string {
     return `/ocro/?session=${encodeURIComponent(sessionKey)}&frame=1`;
 }
 
+export function buildOcroStandaloneHref(sessionKey: string): string {
+    return `/ocro/?standalone=1&session=${encodeURIComponent(sessionKey)}`;
+}
+
 export function teardownOcroIframe(iframeEl: HTMLIFrameElement | null): void {
     clearOcroBrowserStorage();
     if (!iframeEl) return;
@@ -167,6 +171,7 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
     const userIdentity = String(currentUser.id || currentUser.username || '');
     const sessionKey = useMemo(() => buildOcroSessionKey(userIdentity, sessionEpoch), [userIdentity, sessionEpoch]);
     const iframeSrc = useMemo(() => buildOcroIframeSrc(sessionKey), [sessionKey]);
+    const standaloneHref = useMemo(() => buildOcroStandaloneHref(sessionKey), [sessionKey]);
 
     const postPrefillToIframe = useCallback((ctx: OcroPrefillContext | null | undefined) => {
         if (!ctx) return;
@@ -270,7 +275,7 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
             data-testid="ocro-organizer-workspace"
             data-active={active ? 'true' : 'false'}
             aria-hidden={!active}
-            className={active ? 'w-full h-full flex flex-col flex-1 min-h-0' : 'block'}
+            className={active ? 'w-full h-full flex flex-col flex-1 min-h-0' : 'block no-print'}
             style={
                 active
                     ? undefined
@@ -290,8 +295,8 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
             <div
                 className={
                     active
-                        ? 'flex-none px-4 py-1.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs'
-                        : 'hidden'
+                        ? 'no-print flex-none px-4 py-1.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs'
+                        : 'hidden no-print'
                 }
             >
                 <span className="font-bold text-slate-700">접수상담 정리기 (브라우저 내 오프라인 처리)</span>
@@ -322,9 +327,16 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
                         </button>
                     )}
                     <a
-                        href="/ocro/"
+                        href={standaloneHref}
                         target="_blank"
-                        rel="noopener noreferrer"
+                        data-testid="ocro-open-standalone-tab"
+                        onClick={(e) => {
+                            if (typeof window !== 'undefined' && typeof window.open === 'function') {
+                                e.preventDefault();
+                                const opened = window.open(standaloneHref, '_blank');
+                                registerStandaloneOcroTab(opened);
+                            }
+                        }}
                         className="font-bold text-indigo-600 hover:text-indigo-800 underline underline-offset-2"
                     >
                         새 탭에서 열기 ↗
@@ -337,8 +349,8 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
                 data-testid="ocro-feedback-form"
                 className={
                     active
-                        ? 'flex-none px-4 py-2 bg-white border-b border-slate-200 flex flex-col gap-1.5'
-                        : 'hidden'
+                        ? 'no-print flex-none px-4 py-2 bg-white border-b border-slate-200 flex flex-col gap-1.5'
+                        : 'hidden no-print'
                 }
             >
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2">

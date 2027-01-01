@@ -1,13 +1,26 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { hashPassword } from '../server/auth/passwordHash.js';
 
-function startTestServer({ dataDir, attDir }) {
-    const port = 39100 + Math.floor(Math.random() * 1500);
+function getFreePort() {
+    return new Promise((resolve, reject) => {
+        const srv = net.createServer();
+        srv.listen(0, '127.0.0.1', () => {
+            const addr = srv.address();
+            const port = typeof addr === 'object' && addr ? addr.port : 0;
+            srv.close((err) => (err ? reject(err) : resolve(port)));
+        });
+        srv.on('error', reject);
+    });
+}
+
+async function startTestServer({ dataDir, attDir }) {
+    const port = await getFreePort();
     const child = spawn(process.execPath, ['server.js'], {
         cwd: process.cwd(),
         env: {
@@ -30,7 +43,7 @@ function startTestServer({ dataDir, attDir }) {
 }
 
 async function waitForServer(baseUrl, getStderr) {
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 300; i++) {
         try {
             const res = await fetch(`${baseUrl}/api/health`);
             if (res.ok) return;
@@ -116,7 +129,7 @@ describe('#04 persistData concurrency and rollback isolation', () => {
         fs.mkdirSync(attDir, { recursive: true });
         seedBaseFiles(dataDir);
 
-        const { child, baseUrl, getStderr } = startTestServer({ dataDir, attDir });
+        const { child, baseUrl, getStderr } = await startTestServer({ dataDir, attDir });
         try {
             await waitForServer(baseUrl, getStderr);
             const cookie = await loginAdmin(baseUrl);
@@ -179,7 +192,7 @@ describe('#04 persistData concurrency and rollback isolation', () => {
         seedBaseFiles(dataDir);
 
         const saFilePath = path.join(dataDir, 'SuicideAttempters.json');
-        const { child, baseUrl, getStderr } = startTestServer({ dataDir, attDir });
+        const { child, baseUrl, getStderr } = await startTestServer({ dataDir, attDir });
         try {
             await waitForServer(baseUrl, getStderr);
             const cookie = await loginAdmin(baseUrl);

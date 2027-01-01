@@ -21,9 +21,21 @@ function resolveExtractedRoot(extractDir) {
     return extractDir;
 }
 
+function readTokenFromSecretFile(secretFilePath) {
+    const cleanPath = typeof secretFilePath === 'string' ? secretFilePath.trim() : '';
+    if (!cleanPath || !fs.existsSync(cleanPath)) return '';
+    try {
+        return fs.readFileSync(cleanPath, 'utf8').trim();
+    } catch {
+        return '';
+    }
+}
+
 export async function fetchOcroRuntime({
     targetDir = OCRO_DEFAULT_DIR,
     token = process.env.OCRO_GITHUB_TOKEN,
+    tokenFile = process.env.OCRO_GITHUB_TOKEN_FILE,
+    allowMissingToken = false,
     tarballUrl = `https://api.github.com/repos/${OCRO_GITHUB_REPO}/tarball/${OCRO_COMMIT_SHA}`,
     fetchImpl = globalThis.fetch,
     logger = console,
@@ -32,8 +44,14 @@ export async function fetchOcroRuntime({
     fs.rmSync(resolvedTarget, { recursive: true, force: true });
     fs.mkdirSync(resolvedTarget, { recursive: true });
 
-    const cleanToken = typeof token === 'string' ? token.trim() : '';
+    const directToken = typeof token === 'string' ? token.trim() : '';
+    const cleanToken = directToken || readTokenFromSecretFile(tokenFile);
     if (!cleanToken) {
+        if (!allowMissingToken) {
+            throw new Error(
+                '[OCRO] Missing OCRO_GITHUB_TOKEN (or OCRO_GITHUB_TOKEN_FILE): refusing to build with an empty OCRO runtime directory.',
+            );
+        }
         logger.warn('[OCRO] Warning: OCRO_GITHUB_TOKEN is not set; skipping OCRO runtime download.');
         return {
             skipped: true,
@@ -97,8 +115,24 @@ export async function fetchOcroRuntime({
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    const cliTargetDir = process.argv[2] || OCRO_DEFAULT_DIR;
-    fetchOcroRuntime({ targetDir: cliTargetDir }).catch((err) => {
+    const rawArgs = process.argv.slice(2);
+    let cliTargetDir = OCRO_DEFAULT_DIR;
+    let allowMissingToken = false;
+    let tokenFile = process.env.OCRO_GITHUB_TOKEN_FILE;
+    for (let i = 0; i < rawArgs.length; i += 1) {
+        const arg = rawArgs[i];
+        if (arg === '--allow-missing-token') {
+            allowMissingToken = true;
+        } else if (arg === '--require-token') {
+            allowMissingToken = false;
+        } else if (arg === '--secret-file' && rawArgs[i + 1]) {
+            tokenFile = rawArgs[i + 1];
+            i += 1;
+        } else if (!arg.startsWith('--')) {
+            cliTargetDir = arg;
+        }
+    }
+    fetchOcroRuntime({ targetDir: cliTargetDir, tokenFile, allowMissingToken }).catch((err) => {
         console.error(err?.message || '[OCRO] Unexpected error during runtime fetch.');
         process.exit(1);
     });

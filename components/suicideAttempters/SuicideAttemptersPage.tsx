@@ -557,8 +557,8 @@ const SuicideAttemptersPage: React.FC<SuicideAttemptersPageProps> = ({
                         return rest;
                     });
                 }
-                if (current?.version !== undefined && sanitizedChange.version === undefined) {
-                    sanitizedChange.version = current.version;
+                if (sanitizedChange.version === undefined) {
+                    sanitizedChange.version = current?.version ?? 1;
                 }
                 const res = await apiClient.patchSuicideAttempter(uid, sanitizedChange);
                 const savedRecord = res?.record

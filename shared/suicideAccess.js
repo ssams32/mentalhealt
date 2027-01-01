@@ -155,6 +155,19 @@ export function isEligibleSuicideAssigneeName(assigneeName, users, scope = 'suic
     );
 }
 
+export const DESTROYED_PII_FIELDS = new Set([
+    'name',
+    'gender',
+    'birthDate',
+    'age',
+    'phoneNumber',
+    'address',
+    'requesterInfo',
+    'remarks',
+    'notes',
+    'attachments',
+]);
+
 export function shouldMaskDestroyedSuicideRecord(record, anonymizeEnabled = false) {
     if (!normalizeAnonymizeDestroyedSuicide(anonymizeEnabled)) {
         return false;
@@ -182,6 +195,7 @@ export function maskDestroyedSuicideRecordForExport(record, anonymizeEnabled = f
         requesterInfo: '',
         remarks: '',
         notes: [],
+        ...(Array.isArray(record.attachments) ? { attachments: [] } : {}),
     };
 }
 

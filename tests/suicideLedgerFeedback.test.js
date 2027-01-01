@@ -725,6 +725,7 @@ describe('자살시도자 관리 직원 요청 5건 회귀 검증', () => {
                     disposalReason: '부재',
                     disposalProofMethods: ['전화 확인', '우편', '기타'],
                     disposalProofOther: '등기 반송 확인',
+                    version: 1,
                 }),
             });
             assert.equal(patchAbsence.status, 200);

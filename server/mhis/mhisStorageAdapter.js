@@ -14,7 +14,12 @@ const MIRRORED_STATUS_FIELDS = [
     'mhisActiveQueueId',
 ];
 
-export function createMhisStorageAdapter({ getData, persistData, mutateReferrals }) {
+export function createMhisStorageAdapter({
+    getData,
+    persistData,
+    mutateReferrals,
+    runWithSuicideLock,
+}) {
     if (!getData) throw new Error('createMhisStorageAdapter requires getData');
     if (!persistData) throw new Error('createMhisStorageAdapter requires persistData');
 
@@ -124,13 +129,24 @@ export function createMhisStorageAdapter({ getData, persistData, mutateReferrals
     };
 
     const updateSingleSa = async (uid, mutatorFn) => {
-        const records = getData('SuicideAttempters', []);
-        const idx = records.findIndex((r) => r && r.uid === uid);
-        if (idx === -1) return null;
-        const updated = mutatorFn(records[idx]);
-        records[idx] = updated;
-        await persistData('SuicideAttempters', records);
-        return updated;
+        const applySaUpdate = async () => {
+            const liveRecords = getData('SuicideAttempters', []);
+            const idx = liveRecords.findIndex((r) => r && r.uid === uid);
+            if (idx === -1) return null;
+            const current = liveRecords[idx];
+            const updated = mutatorFn(current);
+            if (updated.version !== undefined || current.version !== undefined) {
+                updated.version = (Number(current.version) || 1) + 1;
+            }
+            const nextRecords = [...liveRecords];
+            nextRecords[idx] = updated;
+            await persistData('SuicideAttempters', nextRecords);
+            return updated;
+        };
+        if (typeof runWithSuicideLock === 'function') {
+            return runWithSuicideLock(applySaUpdate);
+        }
+        return applySaUpdate();
     };
 
     return {

@@ -4,6 +4,7 @@ import { wrapAsyncTarget } from '../http/asyncRouter.js';
 import { hashPassword, isPasswordHash, verifyPassword } from '../auth/passwordHash.js';
 import { createLoginThrottle } from '../auth/loginThrottle.js';
 import {
+    DESTROYED_PII_FIELDS,
     INVALID_SUICIDE_ASSIGNEE_MESSAGE,
     applyAutomaticSuicideClosedDate,
     canReverseDestroyedSuicideStatus,
@@ -55,16 +56,6 @@ const ALLOWED_LEDGER_FIELDS = new Set([
     'absencePeriodDays',
     'disposalProofMethods',
     'disposalProofOther',
-    'remarks',
-    'notes',
-]);
-
-const DESTROYED_PII_FIELDS = new Set([
-    'name',
-    'gender',
-    'birthDate',
-    'age',
-    'requesterInfo',
     'remarks',
     'notes',
 ]);

@@ -1154,9 +1154,26 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                 });
 
                 const cleanPin = newPinRaw.trim();
+                const cleanCurrentPin = currentPinRaw.trim();
+                const normalizedAutoLock = [0, 3, 5, 10].includes(nextAutoLock) ? nextAutoLock : 5;
+                if (hasPinRef.current && !cleanPin && normalizedAutoLock === autoLockMinutesRef.current && !cleanCurrentPin) {
+                    pinPopoverOpenRef.current = false;
+                    pinPopoverMsgRef.current = '';
+                    renderStickyDom();
+                    focusActiveTextareaEnd(true);
+                    return;
+                }
                 const bodyPayload: Record<string, any> = {
-                    autoLockMinutes: [0, 3, 5, 10].includes(nextAutoLock) ? nextAutoLock : 5,
+                    autoLockMinutes: normalizedAutoLock,
                 };
+                if (hasPinRef.current) {
+                    if (!/^\d{4}$/.test(cleanCurrentPin)) {
+                        pinPopoverMsgRef.current = '현재 4자리 PIN을 입력해 주세요.';
+                        renderStickyDom();
+                        return;
+                    }
+                    bodyPayload.currentPin = cleanCurrentPin;
+                }
                 if (cleanPin || (!hasPinRef.current && lockAfterPinSaveRef.current)) {
                     if (!/^\d{4}$/.test(cleanPin)) {
                         pinPopoverMsgRef.current = '4자리 숫자를 입력해 주세요.';
@@ -1164,9 +1181,6 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                         return;
                     }
                     bodyPayload.pin = cleanPin;
-                    if (hasPinRef.current) {
-                        bodyPayload.currentPin = currentPinRaw.trim();
-                    }
                 }
                 try {
                     const res = await fetch('/api/auth/ocro-pin/set', {
@@ -2781,6 +2795,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                 {inAppFloatingOpen && (
                     <div
                         data-testid="ocro-inapp-floating-sticky"
+                        className="no-print"
                         style={{
                             position: 'fixed',
                             left: `${floatingBox.left}px`,
@@ -2870,7 +2885,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                         data-testid="ocro-parent-pin-recovery-modal"
                         role="dialog"
                         aria-modal="true"
-                        className="fixed inset-0 z-[9999] bg-slate-900/70 flex items-center justify-center p-4"
+                        className="no-print fixed inset-0 z-[9999] bg-slate-900/70 flex items-center justify-center p-4"
                     >
                         <form
                             onSubmit={handleParentRecoverySubmit}

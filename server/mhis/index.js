@@ -35,6 +35,7 @@ export function createMhisTransferSystem({
     getData,
     persistData,
     mutateReferrals,
+    runWithSuicideLock,
     requireAuth,
     requireAdmin,
     maxBytes = 4000,
@@ -44,7 +45,12 @@ export function createMhisTransferSystem({
     collectorSourceDir,
     env = process.env,
 }) {
-    const storage = createMhisStorageAdapter({ getData, persistData, mutateReferrals });
+    const storage = createMhisStorageAdapter({
+        getData,
+        persistData,
+        mutateReferrals,
+        runWithSuicideLock,
+    });
     const service = new MhisQueueService(storage, maxBytes, byteEncoding, { statsTempDir });
     const tokenProvider = createMhisAgentTokenProvider({
         getData,
