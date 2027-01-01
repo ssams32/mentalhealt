@@ -26,6 +26,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
 const ocroSrcRoot = path.resolve(repoRoot, '../ocro-src');
+const hasOcroSrc = fs.existsSync(path.join(ocroSrcRoot, 'index.html'));
 const require = createRequire(import.meta.url);
 
 function getFreePort() {
@@ -513,23 +514,25 @@ describe('2027-01-02 전체 검수 우선순위 5개 회귀 테스트 (F-04, F-1
     });
 
     it('[F-11 & F-12] 로컬 ocro-src(fc44f384) 런타임 45개 화이트리스트·브리지 정합성과 CI 토큰 누락 실패(fail-closed)를 검증한다', async () => {
-        const gitHead = spawnSync('git', ['-C', ocroSrcRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
-        assert.equal(gitHead.status, 0);
-        assert.equal(gitHead.stdout.trim(), OCRO_COMMIT_SHA);
+        if (hasOcroSrc) {
+            const gitHead = spawnSync('git', ['-C', ocroSrcRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
+            assert.equal(gitHead.status, 0);
+            assert.equal(gitHead.stdout.trim(), OCRO_COMMIT_SHA);
 
-        const compat = inspectOcroBundleCompatibility(ocroSrcRoot);
-        assert.equal(compat.ready, true);
-        assert.equal(compat.compatible, true);
-        assert.deepEqual(compat.missingFiles, []);
-        assert.deepEqual(compat.missingBridgeMarkers, []);
+            const compat = inspectOcroBundleCompatibility(ocroSrcRoot);
+            assert.equal(compat.ready, true);
+            assert.equal(compat.compatible, true);
+            assert.deepEqual(compat.missingFiles, []);
+            assert.deepEqual(compat.missingBridgeMarkers, []);
 
-        const indexHtml = fs.readFileSync(path.join(ocroSrcRoot, 'index.html'), 'utf8');
-        const referencedAssets = [
-            'index.html',
-            ...[...indexHtml.matchAll(/href="([^"?]+\.css)/g)].map((m) => m[1]),
-            ...[...indexHtml.matchAll(/src="([^"?]+\.js)/g)].map((m) => m[1]),
-        ];
-        assert.deepEqual([...referencedAssets].sort(), [...OCRO_RUNTIME_FILE_LIST].sort());
+            const indexHtml = fs.readFileSync(path.join(ocroSrcRoot, 'index.html'), 'utf8');
+            const referencedAssets = [
+                'index.html',
+                ...[...indexHtml.matchAll(/href="([^"?]+\.css)/g)].map((m) => m[1]),
+                ...[...indexHtml.matchAll(/src="([^"?]+\.js)/g)].map((m) => m[1]),
+            ];
+            assert.deepEqual([...referencedAssets].sort(), [...OCRO_RUNTIME_FILE_LIST].sort());
+        }
 
         const staleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'f11-stale-ocro-'));
         try {
@@ -583,6 +586,16 @@ describe('2027-01-02 전체 검수 우선순위 5개 회귀 테스트 (F-04, F-1
         fs.mkdirSync(attDir, { recursive: true });
         seedStandardTestDir(dataDir);
 
+        let ocroDir = ocroSrcRoot;
+        if (!hasOcroSrc) {
+            ocroDir = path.join(tmpRoot, 'ocro-fixture');
+            fs.mkdirSync(ocroDir, { recursive: true });
+            fs.writeFileSync(
+                path.join(ocroDir, 'index.html'),
+                '<!doctype html><html><head><title>OCRO Fixture</title></head><body></body></html>',
+            );
+        }
+
         const baseUrl = `http://127.0.0.1:${port}`;
         const child = spawn(process.execPath, [path.join(repoRoot, 'server.js')], {
             env: {
@@ -591,7 +604,7 @@ describe('2027-01-02 전체 검수 우선순위 5개 회귀 테스트 (F-04, F-1
                 NODE_ENV: 'test',
                 DATA_DIR: dataDir,
                 ATTACHMENTS_DIR: attDir,
-                OCRO_DIR: ocroSrcRoot,
+                OCRO_DIR: ocroDir,
                 SURVEY_TRACK_A_MODE: 'mock',
                 VOICE_SYSTEM_ENABLED: 'false',
             },
@@ -900,14 +913,16 @@ describe('2027-01-02 전체 검수 우선순위 5개 회귀 테스트 (F-04, F-1
         const prePushSrc = fs.readFileSync(path.join(repoRoot, '.githooks/pre-push'), 'utf8');
         assert.match(prePushSrc, /--test-concurrency=2/);
 
-        const ocroPolicyRun = spawnSync(process.execPath, [path.join(ocroSrcRoot, 'tests/test-data-policy.js')], {
-            encoding: 'utf8',
-        });
-        assert.equal(ocroPolicyRun.status, 0, ocroPolicyRun.stdout + ocroPolicyRun.stderr);
+        if (hasOcroSrc) {
+            const ocroPolicyRun = spawnSync(process.execPath, [path.join(ocroSrcRoot, 'tests/test-data-policy.js')], {
+                encoding: 'utf8',
+            });
+            assert.equal(ocroPolicyRun.status, 0, ocroPolicyRun.stdout + ocroPolicyRun.stderr);
 
-        const ocroFeedbackRun = spawnSync(process.execPath, [path.join(ocroSrcRoot, 'tests/test-feedback.js')], {
-            encoding: 'utf8',
-        });
-        assert.equal(ocroFeedbackRun.status, 0, ocroFeedbackRun.stdout + ocroFeedbackRun.stderr);
+            const ocroFeedbackRun = spawnSync(process.execPath, [path.join(ocroSrcRoot, 'tests/test-feedback.js')], {
+                encoding: 'utf8',
+            });
+            assert.equal(ocroFeedbackRun.status, 0, ocroFeedbackRun.stdout + ocroFeedbackRun.stderr);
+        }
     });
 });
