@@ -26,7 +26,58 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
     const PIN_MAX_FAILS = 5;
     const PIN_COOLDOWN_MS = 30 * 1000;
     const MAX_GENERAL_MEMO_CHARS = 20000;
+    const MAX_GENERAL_NOTES = 5;
+    const MAX_NOTE_TITLE_CHARS = 24;
     const VALID_AUTOLOCK_MINUTES = new Set([0, 3, 5, 10]);
+    const VALID_PAPER_THEMES = new Set(['yellow', 'cream', 'mint']);
+    const VALID_DEFAULT_TABS = new Set(['general', 'counseling']);
+
+    function normalizeUserGeneralMemoState(userPref = {}) {
+        const legacyText = typeof userPref.generalMemoText === 'string' ? userPref.generalMemoText : '';
+        let notes = [];
+        if (Array.isArray(userPref.generalMemoNotes) && userPref.generalMemoNotes.length > 0) {
+            notes = userPref.generalMemoNotes.slice(0, MAX_GENERAL_NOTES).map((n, idx) => ({
+                id: typeof n?.id === 'string' && n.id.trim() ? n.id.trim().slice(0, 32) : `note-${idx + 1}`,
+                title:
+                    typeof n?.title === 'string' && n.title.trim()
+                        ? n.title.trim().slice(0, MAX_NOTE_TITLE_CHARS)
+                        : String(idx + 1),
+                content: typeof n?.content === 'string' ? n.content.slice(0, MAX_GENERAL_MEMO_CHARS) : '',
+                pinned: Boolean(n?.pinned),
+            }));
+        } else {
+            notes = [
+                {
+                    id: 'note-1',
+                    title: '1',
+                    content: legacyText,
+                    pinned: false,
+                },
+            ];
+        }
+        const rawActiveId = typeof userPref.generalMemoActiveId === 'string' ? userPref.generalMemoActiveId : '';
+        const activeNote = notes.find((n) => n.id === rawActiveId) || notes[0];
+        const paperTheme = VALID_PAPER_THEMES.has(userPref.stickyPaperTheme) ? userPref.stickyPaperTheme : 'yellow';
+        const rawFont = Number(userPref.stickyFontSize);
+        const fontSize = Number.isFinite(rawFont) ? Math.min(22, Math.max(11, Math.round(rawFont * 2) / 2)) : 13.5;
+        const rawW = Number(userPref.stickyWidth);
+        const stickyWidth = Number.isFinite(rawW) ? Math.min(1200, Math.max(240, Math.round(rawW))) : 330;
+        const rawH = Number(userPref.stickyHeight);
+        const stickyHeight = Number.isFinite(rawH) ? Math.min(1100, Math.max(260, Math.round(rawH))) : 440;
+        const stickyDefaultTab = VALID_DEFAULT_TABS.has(userPref.stickyDefaultTab) ? userPref.stickyDefaultTab : null;
+
+        return {
+            text: activeNote ? activeNote.content : '',
+            notes,
+            activeNoteId: activeNote ? activeNote.id : notes[0].id,
+            paperTheme,
+            fontSize,
+            stickyWidth,
+            stickyHeight,
+            stickyDefaultTab,
+            updatedAt: userPref.generalMemoUpdatedAt || null,
+        };
+    }
 
     function hashPinWithSalt(salt, pin) {
         return crypto.createHash('sha256').update(`${salt}:${pin}`).digest('hex');
@@ -225,17 +276,16 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
 
     /**
      * GET /api/auth/general-memo
-     * Per-user isolated administrative sticky memo (never shared across accounts, never sent to OCRO).
+     * Per-user isolated administrative sticky memo & Post-it preferences (never shared across accounts, never sent to OCRO).
      */
     router.get('/general-memo', requireAuthMiddleware, (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         const userId = String(req.auth.id);
         const allPrefs = getUserOcroPrefs() || {};
-        const userPref = allPrefs[userId] || {};
+        const state = normalizeUserGeneralMemoState(allPrefs[userId] || {});
         return res.json({
             success: true,
-            text: typeof userPref.generalMemoText === 'string' ? userPref.generalMemoText : '',
-            updatedAt: userPref.generalMemoUpdatedAt || null,
+            ...state,
         });
     });
 
@@ -250,7 +300,16 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
                 error: { code: 'INVALID_PAYLOAD', message: '유효하지 않은 메모 요청입니다.' },
             });
         }
-        const allowedKeys = new Set(['text']);
+        const allowedKeys = new Set([
+            'text',
+            'notes',
+            'activeNoteId',
+            'paperTheme',
+            'fontSize',
+            'stickyWidth',
+            'stickyHeight',
+            'stickyDefaultTab',
+        ]);
         for (const k of Object.keys(body)) {
             if (!allowedKeys.has(k)) {
                 return res.status(400).json({
@@ -258,31 +317,176 @@ export function createAuthRouter(authService, requireAuthMiddleware, options = {
                 });
             }
         }
-        if (typeof body.text !== 'string') {
-            return res.status(400).json({
-                error: { code: 'INVALID_MEMO_TEXT', message: '메모 내용은 문자열이어야 합니다.' },
-            });
-        }
-        if (body.text.length > MAX_GENERAL_MEMO_CHARS) {
-            return res.status(400).json({
-                error: { code: 'MEMO_TOO_LONG', message: `일반 업무 메모는 최대 ${MAX_GENERAL_MEMO_CHARS.toLocaleString()}자까지 저장할 수 있습니다.` },
-            });
-        }
 
         const userId = String(req.auth.id);
         const allPrefs = getUserOcroPrefs() || {};
         const prev = allPrefs[userId] || {};
+        const curState = normalizeUserGeneralMemoState(prev);
+
+        let nextNotes = curState.notes.map((n) => ({ ...n }));
+        let nextActiveId = curState.activeNoteId;
+
+        if (body.notes !== undefined) {
+            if (!Array.isArray(body.notes) || body.notes.length === 0) {
+                return res.status(400).json({
+                    error: { code: 'INVALID_NOTES', message: '메모 목록은 1장 이상이어야 합니다.' },
+                });
+            }
+            if (body.notes.length > MAX_GENERAL_NOTES) {
+                return res.status(400).json({
+                    error: { code: 'TOO_MANY_NOTES', message: `일반 메모는 최대 ${MAX_GENERAL_NOTES}장까지 생성할 수 있습니다.` },
+                });
+            }
+            const parsedNotes = [];
+            const seenIds = new Set();
+            for (let i = 0; i < body.notes.length; i++) {
+                const rawNote = body.notes[i];
+                if (!rawNote || typeof rawNote !== 'object' || Array.isArray(rawNote)) {
+                    return res.status(400).json({
+                        error: { code: 'INVALID_NOTE_ITEM', message: '유효하지 않은 메모 항목입니다.' },
+                    });
+                }
+                for (const nk of Object.keys(rawNote)) {
+                    if (!['id', 'title', 'content', 'pinned'].includes(nk)) {
+                        return res.status(400).json({
+                            error: { code: 'UNEXPECTED_NOTE_FIELD', message: '허용되지 않은 메모 속성입니다.' },
+                        });
+                    }
+                }
+                if (typeof rawNote.content !== 'string') {
+                    return res.status(400).json({
+                        error: { code: 'INVALID_MEMO_TEXT', message: '메모 내용은 문자열이어야 합니다.' },
+                    });
+                }
+                if (rawNote.content.length > MAX_GENERAL_MEMO_CHARS) {
+                    return res.status(400).json({
+                        error: {
+                            code: 'MEMO_TOO_LONG',
+                            message: `일반 업무 메모는 장당 최대 ${MAX_GENERAL_MEMO_CHARS.toLocaleString()}자까지 저장할 수 있습니다.`,
+                        },
+                    });
+                }
+                const rawId = typeof rawNote.id === 'string' && rawNote.id.trim() ? rawNote.id.trim().slice(0, 32) : `note-${i + 1}`;
+                const safeId = seenIds.has(rawId) ? `${rawId}-${i + 1}` : rawId;
+                seenIds.add(safeId);
+                const safeTitle =
+                    typeof rawNote.title === 'string' && rawNote.title.trim()
+                        ? rawNote.title.trim().slice(0, MAX_NOTE_TITLE_CHARS)
+                        : String(i + 1);
+                parsedNotes.push({
+                    id: safeId,
+                    title: safeTitle,
+                    content: rawNote.content,
+                    pinned: Boolean(rawNote.pinned),
+                });
+            }
+            nextNotes = parsedNotes;
+        }
+
+        if (body.activeNoteId !== undefined) {
+            if (typeof body.activeNoteId !== 'string' || !body.activeNoteId.trim()) {
+                return res.status(400).json({
+                    error: { code: 'INVALID_ACTIVE_NOTE', message: '유효하지 않은 활성 메모 ID입니다.' },
+                });
+            }
+            nextActiveId = body.activeNoteId.trim().slice(0, 32);
+        }
+        if (!nextNotes.some((n) => n.id === nextActiveId)) {
+            nextActiveId = nextNotes[0].id;
+        }
+
+        if (body.text !== undefined) {
+            if (typeof body.text !== 'string') {
+                return res.status(400).json({
+                    error: { code: 'INVALID_MEMO_TEXT', message: '메모 내용은 문자열이어야 합니다.' },
+                });
+            }
+            if (body.text.length > MAX_GENERAL_MEMO_CHARS) {
+                return res.status(400).json({
+                    error: {
+                        code: 'MEMO_TOO_LONG',
+                        message: `일반 업무 메모는 최대 ${MAX_GENERAL_MEMO_CHARS.toLocaleString()}자까지 저장할 수 있습니다.`,
+                    },
+                });
+            }
+            if (body.notes === undefined) {
+                const target = nextNotes.find((n) => n.id === nextActiveId) || nextNotes[0];
+                if (target) target.content = body.text;
+            }
+        }
+
+        let nextPaperTheme = curState.paperTheme;
+        if (body.paperTheme !== undefined) {
+            if (!VALID_PAPER_THEMES.has(body.paperTheme)) {
+                return res.status(400).json({
+                    error: { code: 'INVALID_THEME', message: '허용되지 않은 메모지 색상 테마입니다.' },
+                });
+            }
+            nextPaperTheme = body.paperTheme;
+        }
+
+        let nextFontSize = curState.fontSize;
+        if (body.fontSize !== undefined) {
+            const f = Number(body.fontSize);
+            if (!Number.isFinite(f)) {
+                return res.status(400).json({
+                    error: { code: 'INVALID_FONT_SIZE', message: '유효하지 않은 글자 크기입니다.' },
+                });
+            }
+            nextFontSize = Math.min(22, Math.max(11, Math.round(f * 2) / 2));
+        }
+
+        let nextWidth = curState.stickyWidth;
+        if (body.stickyWidth !== undefined) {
+            const w = Number(body.stickyWidth);
+            if (!Number.isFinite(w)) {
+                return res.status(400).json({
+                    error: { code: 'INVALID_STICKY_WIDTH', message: '유효하지 않은 창 너비입니다.' },
+                });
+            }
+            nextWidth = Math.min(1200, Math.max(240, Math.round(w)));
+        }
+
+        let nextHeight = curState.stickyHeight;
+        if (body.stickyHeight !== undefined) {
+            const h = Number(body.stickyHeight);
+            if (!Number.isFinite(h)) {
+                return res.status(400).json({
+                    error: { code: 'INVALID_STICKY_HEIGHT', message: '유효하지 않은 창 높이입니다.' },
+                });
+            }
+            nextHeight = Math.min(1100, Math.max(260, Math.round(h)));
+        }
+
+        let nextDefaultTab = curState.stickyDefaultTab;
+        if (body.stickyDefaultTab !== undefined) {
+            if (body.stickyDefaultTab !== null && !VALID_DEFAULT_TABS.has(body.stickyDefaultTab)) {
+                return res.status(400).json({
+                    error: { code: 'INVALID_DEFAULT_TAB', message: '유효하지 않은 기본 시작 탭입니다.' },
+                });
+            }
+            nextDefaultTab = body.stickyDefaultTab;
+        }
+
+        const activeObj = nextNotes.find((n) => n.id === nextActiveId) || nextNotes[0];
         const updatedAt = new Date().toISOString();
         allPrefs[userId] = {
             ...prev,
-            generalMemoText: body.text,
+            generalMemoText: activeObj ? activeObj.content : '',
+            generalMemoNotes: nextNotes,
+            generalMemoActiveId: nextActiveId,
+            stickyPaperTheme: nextPaperTheme,
+            stickyFontSize: nextFontSize,
+            stickyWidth: nextWidth,
+            stickyHeight: nextHeight,
+            stickyDefaultTab: nextDefaultTab,
             generalMemoUpdatedAt: updatedAt,
         };
         await persistUserOcroPrefs(allPrefs);
+        const savedState = normalizeUserGeneralMemoState(allPrefs[userId]);
         return res.json({
             success: true,
-            text: body.text,
-            updatedAt,
+            ...savedState,
         });
     });
 

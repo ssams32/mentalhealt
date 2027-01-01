@@ -1618,6 +1618,47 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
                 await fetch(`${baseUrl}/api/auth/general-memo`, { headers: { Cookie: staffCookie2 } })
             ).json();
             assert.equal(reloginMemoJson.text, '내선 402호 · □ 오후 2시 주간 회의 자료 출력');
+            assert.equal(reloginMemoJson.stickyDefaultTab, null);
+            assert.equal(reloginMemoJson.stickyWidth, 330);
+            assert.equal(reloginMemoJson.stickyHeight, 440);
+
+            // 다중 메모(최대 5장), 창 크기(최소 240x260 클램핑), 테마·폰트·시작 탭 저장 검증
+            const putMultiRes = await fetch(`${baseUrl}/api/auth/general-memo`, {
+                method: 'PUT',
+                headers: { Cookie: staffCookie2, Origin: baseUrl, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    notes: [
+                        { id: 'n1', title: '할일', content: '☐ 주간 회의', pinned: true },
+                        { id: 'n2', title: '내선', content: '405호 회복팀', pinned: false },
+                    ],
+                    activeNoteId: 'n2',
+                    paperTheme: 'mint',
+                    fontSize: 15,
+                    stickyWidth: 460,
+                    stickyHeight: 540,
+                    stickyDefaultTab: 'general',
+                }),
+            });
+            assert.equal(putMultiRes.status, 200);
+            const multiJson = await putMultiRes.json();
+            assert.equal(multiJson.notes.length, 2);
+            assert.equal(multiJson.activeNoteId, 'n2');
+            assert.equal(multiJson.text, '405호 회복팀');
+            assert.equal(multiJson.paperTheme, 'mint');
+            assert.equal(multiJson.fontSize, 15);
+            assert.equal(multiJson.stickyWidth, 460);
+            assert.equal(multiJson.stickyHeight, 540);
+            assert.equal(multiJson.stickyDefaultTab, 'general');
+
+            // 6장 초과 거부(400)
+            const tooManyNotesRes = await fetch(`${baseUrl}/api/auth/general-memo`, {
+                method: 'PUT',
+                headers: { Cookie: staffCookie2, Origin: baseUrl, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    notes: [1, 2, 3, 4, 5, 6].map((k) => ({ id: `n${k}`, title: `${k}`, content: '', pinned: false })),
+                }),
+            });
+            assert.equal(tooManyNotesRes.status, 400);
 
             // 2) 4자리 PIN 솔트 SHA-256 해시 저장(평문 0자 · 상담 텍스트 필드 거부)
             const rejectExtraField = await fetch(`${baseUrl}/api/auth/ocro-pin/set`, {
