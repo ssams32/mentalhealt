@@ -53,6 +53,7 @@ import {
 } from './utils/clientIdentity';
 import { loadReferralsWithGuard } from './utils/referralLoadGuard';
 import OcroOrganizerWorkspace, { buildOcroPrefillFromReferral, type OcroPrefillContext } from './components/ocro/OcroOrganizerWorkspace';
+import OcroStickyNoteHost, { type OcroStickyNoteHostHandle } from './components/ocro/OcroStickyNoteHost';
 import { APP_VERSION } from './utils/releaseNotes';
 
 const CaseAnalysisSystem = lazyPage(() => import('./components/caseAnalysis/CaseAnalysisSystem'));
@@ -698,8 +699,44 @@ function App() {
         seq: 0,
         context: null,
     });
+    const ocroIframeWinRef = useRef<Window | null>(null);
+    const ocroStickyHostRef = useRef<OcroStickyNoteHostHandle | null>(null);
+    const [ocroHasUncopiedDraft, setOcroHasUncopiedDraft] = useState(false);
+    const [isOcroPinLocked, setIsOcroPinLocked] = useState(false);
     const currentUserIdentity = currentUser ? String(currentUser.id || currentUser.username || '') : '';
     const prevOcroUserIdentityRef = useRef(currentUserIdentity);
+
+    const ensureOcroMounted = useCallback(() => {
+        if (!currentUserRef.current) return;
+        setVisitedTools((prev) => (prev.ocroOrganizer ? prev : { ...prev, ocroOrganizer: true }));
+    }, []);
+
+    const handleOpenOcroSticky = useCallback(() => {
+        ensureOcroMounted();
+        void ocroStickyHostRef.current?.openStickyNote();
+    }, [ensureOcroMounted]);
+
+    const handleToggleOcroPinLock = useCallback(() => {
+        ocroStickyHostRef.current?.toggleCounselingPinLock();
+    }, []);
+
+    const handleOcroIframeWindowChange = useCallback((win: Window | null) => {
+        ocroIframeWinRef.current = win;
+    }, []);
+
+    const handleOcroInboundMessage = useCallback((data: any) => {
+        ocroStickyHostRef.current?.handleOcroInboundMessage(data);
+    }, []);
+
+    useEffect(() => {
+        if (!ocroHasUncopiedDraft) return;
+        const onBeforeUnload = (ev: BeforeUnloadEvent) => {
+            ev.preventDefault();
+            ev.returnValue = '';
+        };
+        window.addEventListener('beforeunload', onBeforeUnload);
+        return () => window.removeEventListener('beforeunload', onBeforeUnload);
+    }, [ocroHasUncopiedDraft]);
 
     useEffect(() => {
         if (prevOcroUserIdentityRef.current === currentUserIdentity) {
@@ -751,6 +788,10 @@ function App() {
     }, []);
 
     const clearClientSessionData = useCallback(() => {
+        ocroStickyHostRef.current?.closeAndDestroyAll(false);
+        ocroIframeWinRef.current = null;
+        setOcroHasUncopiedDraft(false);
+        setIsOcroPinLocked(false);
         clearBrowserStoredClientData();
         autoRefreshedUserRef.current = null;
         protectedLoadInFlightRef.current = null;
@@ -1832,6 +1873,7 @@ function App() {
                             setPendingTransfer({ targetReferralId } as any);
                             setActivePage('referrals');
                         }}
+                        onOpenOcroSticky={handleOpenOcroSticky}
                         onLogout={handleLogout}
                         pendingCount={visibleWebsiteReferralItems.length}
                         voicePendingCount={voicePendingCount}
@@ -1890,7 +1932,17 @@ function App() {
                         </div>
                     )}
                     {!hideChromeForSuicideFullscreen && (
-                        <div className="flex-none px-4 py-1.5 bg-white/85 backdrop-blur-sm border-b border-slate-200/80 flex items-center justify-end z-30 no-print">
+                        <div className="flex-none px-4 py-1.5 bg-white/85 backdrop-blur-sm border-b border-slate-200/80 flex items-center justify-end gap-2 z-30 no-print">
+                            <button
+                                type="button"
+                                data-testid="topbar-ocro-sticky-btn"
+                                onClick={handleOpenOcroSticky}
+                                className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-xs font-extrabold flex items-center gap-1.5 shadow-sm transition"
+                                title="바탕화면 항상 위 스티커 메모장 (일반 업무 메모 / 보안 상담 메모 분리)"
+                            >
+                                <span aria-hidden="true">📌</span>
+                                <span>스티커 메모</span>
+                            </button>
                             <MhisSyncStatusWidget
                                 refreshTrigger={mhisSyncTick}
                                 onStatusMutated={() => {
@@ -1931,9 +1983,24 @@ function App() {
                             showToast={showToast}
                             prefillContext={ocroPrefillState.context}
                             prefillSeq={ocroPrefillState.seq}
+                            onOpenStickyNote={handleOpenOcroSticky}
+                            onTogglePinLock={handleToggleOcroPinLock}
+                            isPinLocked={isOcroPinLocked}
+                            onIframeWindowChange={handleOcroIframeWindowChange}
+                            onOcroInboundMessage={handleOcroInboundMessage}
                         />
                     </div>
                 </main>
+                <OcroStickyNoteHost
+                    ref={ocroStickyHostRef}
+                    currentUser={currentUser}
+                    getOcroIframeWindow={() => ocroIframeWinRef.current}
+                    ensureOcroMounted={ensureOcroMounted}
+                    onFocusFullOrganizer={() => setActivePage('ocroOrganizer')}
+                    showToast={showToast}
+                    onUncopiedDraftChange={setOcroHasUncopiedDraft}
+                    onPinLockedChange={setIsOcroPinLocked}
+                />
                 {mhisModalTarget && activeMhisRow && (
                     <MhisTransferModal
                         isOpen={true}

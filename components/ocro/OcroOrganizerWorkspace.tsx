@@ -110,6 +110,11 @@ export interface OcroOrganizerWorkspaceProps {
     showToast?: (message: string) => void;
     prefillContext?: OcroPrefillContext | null;
     prefillSeq?: number;
+    onOpenStickyNote?: () => void;
+    onTogglePinLock?: () => void;
+    isPinLocked?: boolean;
+    onIframeWindowChange?: (win: Window | null) => void;
+    onOcroInboundMessage?: (data: any) => void;
 }
 
 async function writeTextToParentClipboard(text: string): Promise<boolean> {
@@ -147,6 +152,11 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
     showToast,
     prefillContext = null,
     prefillSeq = 0,
+    onOpenStickyNote,
+    onTogglePinLock,
+    isPinLocked = false,
+    onIframeWindowChange,
+    onOcroInboundMessage,
 }) => {
     const iframeRef = useRef<HTMLIFrameElement | null>(null);
     const [iframeReady, setIframeReady] = useState(false);
@@ -178,11 +188,13 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
         setFeedbackResult(null);
         setIsSending(false);
         setIframeReady(false);
+        onIframeWindowChange?.(null);
         const mountedIframe = iframeRef.current;
         return () => {
+            onIframeWindowChange?.(null);
             teardownOcroIframe(mountedIframe);
         };
-    }, [sessionKey]);
+    }, [sessionKey, onIframeWindowChange]);
 
     useEffect(() => {
         if (!iframeReady || !prefillContext) return;
@@ -195,23 +207,29 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
             const frameWin = iframeRef.current?.contentWindow;
             if (!frameWin || ev.source !== frameWin) return;
             const data = ev.data;
-            if (!data || typeof data !== 'object' || data.type !== 'OCRO_COPY_REQUEST') return;
-            const text = String(data.payload?.text ?? '');
-            const requestId = data.requestId;
-            void writeTextToParentClipboard(text).then((ok) => {
-                try {
-                    frameWin.postMessage({ type: 'OCRO_COPY_ACK', requestId, ok }, '*');
-                } catch {}
-                if (ok) {
-                    showToast?.('클립보드에 복사되었습니다.');
-                }
-            });
+            if (!data || typeof data !== 'object') return;
+            if (data.type === 'OCRO_COPY_REQUEST') {
+                const text = String(data.payload?.text ?? '');
+                const requestId = data.requestId;
+                void writeTextToParentClipboard(text).then((ok) => {
+                    try {
+                        frameWin.postMessage({ type: 'OCRO_COPY_ACK', requestId, ok }, '*');
+                    } catch {}
+                    if (ok) {
+                        showToast?.('클립보드에 복사되었습니다.');
+                    }
+                });
+                return;
+            }
+            if (typeof data.type === 'string' && data.type.startsWith('OCRO_')) {
+                onOcroInboundMessage?.(data);
+            }
         };
         window.addEventListener('message', handleMessage);
         return () => {
             window.removeEventListener('message', handleMessage);
         };
-    }, [showToast]);
+    }, [showToast, onOcroInboundMessage]);
 
     if (!visited) {
         return null;
@@ -249,26 +267,79 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
 
     return (
         <div
-            hidden={!active}
             data-testid="ocro-organizer-workspace"
-            className={active ? 'w-full h-full flex flex-col flex-1 min-h-0' : 'hidden'}
+            data-active={active ? 'true' : 'false'}
+            aria-hidden={!active}
+            className={active ? 'w-full h-full flex flex-col flex-1 min-h-0' : 'block'}
+            style={
+                active
+                    ? undefined
+                    : {
+                          position: 'fixed',
+                          bottom: 0,
+                          right: 0,
+                          width: '4px',
+                          height: '4px',
+                          opacity: 0.02,
+                          pointerEvents: 'none',
+                          overflow: 'hidden',
+                          zIndex: 10,
+                      }
+            }
         >
-            <div className="flex-none px-4 py-1.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 text-xs">
+            <div
+                className={
+                    active
+                        ? 'flex-none px-4 py-1.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs'
+                        : 'hidden'
+                }
+            >
                 <span className="font-bold text-slate-700">접수상담 정리기 (브라우저 내 오프라인 처리)</span>
-                <a
-                    href="/ocro/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-bold text-indigo-600 hover:text-indigo-800 underline underline-offset-2 shrink-0"
-                >
-                    새 탭에서 열기 ↗
-                </a>
+                <div className="flex items-center gap-2 shrink-0">
+                    {onOpenStickyNote && (
+                        <button
+                            type="button"
+                            data-testid="workspace-ocro-sticky-btn"
+                            onClick={onOpenStickyNote}
+                            className="px-2.5 py-1 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 font-extrabold transition"
+                        >
+                            📌 스티커 메모
+                        </button>
+                    )}
+                    {onTogglePinLock && (
+                        <button
+                            type="button"
+                            data-testid="workspace-ocro-lock-btn"
+                            onClick={onTogglePinLock}
+                            className={`px-2.5 py-1 rounded-md border font-extrabold transition ${
+                                isPinLocked
+                                    ? 'border-teal-700 bg-teal-700 text-white'
+                                    : 'border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-900'
+                            }`}
+                            title="상담 메모 보안 잠금 (단축키: Alt+L)"
+                        >
+                            {isPinLocked ? '🔒 잠김' : '🔒 잠금 (Alt+L)'}
+                        </button>
+                    )}
+                    <a
+                        href="/ocro/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bold text-indigo-600 hover:text-indigo-800 underline underline-offset-2"
+                    >
+                        새 탭에서 열기 ↗
+                    </a>
+                </div>
             </div>
 
             <form
                 onSubmit={handleSubmit}
                 data-testid="ocro-feedback-form"
-                className="flex-none px-4 py-2 bg-white border-b border-slate-200 flex flex-col gap-1.5"
+                className={
+                    active
+                        ? 'flex-none px-4 py-2 bg-white border-b border-slate-200 flex flex-col gap-1.5'
+                        : 'hidden'
+                }
             >
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                     <label
@@ -332,11 +403,13 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
                 src={iframeSrc}
                 title="접수상담 정리기"
                 data-testid="ocro-organizer-iframe"
-                className="w-full h-full border-0 flex-1"
+                className={active ? 'w-full h-full border-0 flex-1' : 'border-0 block'}
+                style={active ? undefined : { width: '4px', height: '4px' }}
                 allow="clipboard-write"
                 sandbox="allow-scripts"
                 onLoad={() => {
                     setIframeReady(true);
+                    onIframeWindowChange?.(iframeRef.current?.contentWindow ?? null);
                     if (prefillContext) {
                         postPrefillToIframe(prefillContext);
                     }

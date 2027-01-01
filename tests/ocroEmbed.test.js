@@ -288,7 +288,7 @@ function createAppsScriptRuntime(scriptProperties = {}) {
 describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API 및 Apps Script 수집기 검증', () => {
     it('defines the exact 47 whitelisted runtime files and pinned OCRO repository/commit', () => {
         assert.equal(OCRO_GITHUB_REPO, 'ssams32/offline-counseling-record-organizer');
-        assert.equal(OCRO_COMMIT_SHA, '2f0e52fe26e53b6c1afce7417bdffb5ad3b585fe');
+        assert.equal(OCRO_COMMIT_SHA, 'fc44f3848fdccfe24f756d68b7ee87d63006ef5d');
         assert.equal(OCRO_RUNTIME_FILE_LIST.length, 47);
         assert.equal(new Set(OCRO_RUNTIME_FILE_LIST).size, 47);
     });
@@ -332,10 +332,10 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             assert.equal(unauthIndex.headers.get('x-content-type-options'), 'nosniff');
             assert.equal(unauthIndex.headers.get('referrer-policy'), 'no-referrer');
 
-            const unauthAsset = await fetch(`${baseUrl}/ocro/app.js?v=wave43`);
+            const unauthAsset = await fetch(`${baseUrl}/ocro/app.js?v=wave44`);
             assert.equal(unauthAsset.status, 401);
 
-            const unauthFixedAssetsRoute = await fetch(`${baseUrl}/ocro/_assets/app.js?v=wave43`);
+            const unauthFixedAssetsRoute = await fetch(`${baseUrl}/ocro/_assets/app.js?v=wave44`);
             assert.equal(unauthFixedAssetsRoute.status, 401);
 
             const staffCookie = await loginAndGetCookie(baseUrl, 'staff_test', 'StaffPass2026!');
@@ -459,7 +459,7 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             const scopedIndexHtml = await scopedIndexRes.text();
             assert.match(scopedIndexHtml, new RegExp(`<base href="/ocro/_assets/${scopedTicketId}/">`));
 
-            const nullOriginSubresource = await fetch(`${baseUrl}/ocro/_assets/${scopedTicketId}/app.js?v=wave43`, {
+            const nullOriginSubresource = await fetch(`${baseUrl}/ocro/_assets/${scopedTicketId}/app.js?v=wave44`, {
                 headers: { Origin: 'null' },
             });
             assert.equal(nullOriginSubresource.status, 200);
@@ -470,7 +470,7 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             // >10KB model asset Brotli/Gzip compression verification
             const largeJsPayload = Buffer.from(`window.__OCRO_MODEL__ = "${'A1B2C3D4'.repeat(4096)}";\n`, 'utf8');
             fs.writeFileSync(path.join(ocroDir, 'data', 'organizer-model.js'), largeJsPayload);
-            const brRawRes = await rawHttpGet(port, `/ocro/_assets/${scopedTicketId}/data/organizer-model.js?v=wave43`, {
+            const brRawRes = await rawHttpGet(port, `/ocro/_assets/${scopedTicketId}/data/organizer-model.js?v=wave44`, {
                 'Accept-Encoding': 'br, gzip',
                 Origin: 'null',
             });
@@ -490,17 +490,17 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             });
             assert.equal(afterLogoutRes.status, 401);
 
-            const afterLogoutScopedRes = await fetch(`${baseUrl}${scopedBase}app.js?v=wave43`, {
+            const afterLogoutScopedRes = await fetch(`${baseUrl}${scopedBase}app.js?v=wave44`, {
                 headers: { Origin: 'null' },
             });
             assert.equal(afterLogoutScopedRes.status, 401);
 
-            const afterLogoutAssetsRes = await fetch(`${baseUrl}/ocro/_assets/${scopedTicketId}/data/organizer-model.js?v=wave43`, {
+            const afterLogoutAssetsRes = await fetch(`${baseUrl}/ocro/_assets/${scopedTicketId}/data/organizer-model.js?v=wave44`, {
                 headers: { Origin: 'null' },
             });
             assert.equal(afterLogoutAssetsRes.status, 401);
 
-            const afterLogoutCookieAssetsRes = await fetch(`${baseUrl}/ocro/_assets/app.js?v=wave43`, {
+            const afterLogoutCookieAssetsRes = await fetch(`${baseUrl}/ocro/_assets/app.js?v=wave44`, {
                 headers: { Cookie: staffCookie },
             });
             assert.equal(afterLogoutCookieAssetsRes.status, 401);
@@ -1547,6 +1547,157 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
         } finally {
             await stopChild(child);
             await new Promise((resolve) => gasServer.close(resolve));
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it('isolates per-user general sticky memos across accounts/re-logins, stores salted SHA-256 4-digit PIN hashes without plaintext, enforces 5-fail 30s cooldown, and supports login-password PIN recovery', async () => {
+        const port = await getFreePort();
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ocro-sticky-pin-api-'));
+        const dataDir = path.join(tmpRoot, 'data');
+        const attDir = path.join(tmpRoot, 'attachments');
+        fs.mkdirSync(attDir, { recursive: true });
+        seedTestDataDir(dataDir);
+
+        const baseUrl = `http://127.0.0.1:${port}`;
+        const child = spawn(process.execPath, [path.join(repoRoot, 'server.js')], {
+            env: {
+                ...process.env,
+                PORT: String(port),
+                NODE_ENV: 'test',
+                DATA_DIR: dataDir,
+                ATTACHMENTS_DIR: attDir,
+                SURVEY_TRACK_A_MODE: 'mock',
+                VOICE_SYSTEM_ENABLED: 'false',
+            },
+            stdio: 'ignore',
+        });
+
+        try {
+            await waitForServer(baseUrl);
+
+            // 비로그인 401 차단 검증
+            assert.equal((await fetch(`${baseUrl}/api/auth/general-memo`)).status, 401);
+            assert.equal(
+                (
+                    await fetch(`${baseUrl}/api/auth/general-memo`, {
+                        method: 'PUT',
+                        headers: { Origin: baseUrl, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ text: '비로그인 메모' }),
+                    })
+                ).status,
+                401,
+            );
+            assert.equal((await fetch(`${baseUrl}/api/auth/ocro-pin/status`)).status, 401);
+
+            const staffCookie1 = await loginAndGetCookie(baseUrl, 'staff_test', 'StaffPass2026!');
+            const managerCookie = await loginAndGetCookie(baseUrl, 'manager_test', 'ManagerPass2026!');
+
+            // 1) 일반 업무 메모 계정 격리 및 로그아웃 후 재로그인 유지
+            const putStaffMemo = await fetch(`${baseUrl}/api/auth/general-memo`, {
+                method: 'PUT',
+                headers: { Cookie: staffCookie1, Origin: baseUrl, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: '내선 402호 · □ 오후 2시 주간 회의 자료 출력' }),
+            });
+            assert.equal(putStaffMemo.status, 200);
+
+            const managerMemoJson = await (
+                await fetch(`${baseUrl}/api/auth/general-memo`, { headers: { Cookie: managerCookie } })
+            ).json();
+            assert.equal(managerMemoJson.text, '');
+
+            // staff 로그아웃 후 재로그인해도 일반 업무 메모 유지
+            await fetch(`${baseUrl}/api/auth/logout`, {
+                method: 'POST',
+                headers: { Cookie: staffCookie1, Origin: baseUrl },
+            });
+            assert.equal((await fetch(`${baseUrl}/api/auth/general-memo`, { headers: { Cookie: staffCookie1 } })).status, 401);
+
+            const staffCookie2 = await loginAndGetCookie(baseUrl, 'staff_test', 'StaffPass2026!');
+            const reloginMemoJson = await (
+                await fetch(`${baseUrl}/api/auth/general-memo`, { headers: { Cookie: staffCookie2 } })
+            ).json();
+            assert.equal(reloginMemoJson.text, '내선 402호 · □ 오후 2시 주간 회의 자료 출력');
+
+            // 2) 4자리 PIN 솔트 SHA-256 해시 저장(평문 0자 · 상담 텍스트 필드 거부)
+            const rejectExtraField = await fetch(`${baseUrl}/api/auth/ocro-pin/set`, {
+                method: 'POST',
+                headers: { Cookie: staffCookie2, Origin: baseUrl, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pin: '2580', counselingRawText: '절대 전송 금지' }),
+            });
+            assert.equal(rejectExtraField.status, 400);
+
+            const setPinRes = await fetch(`${baseUrl}/api/auth/ocro-pin/set`, {
+                method: 'POST',
+                headers: { Cookie: staffCookie2, Origin: baseUrl, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pin: '2580', autoLockMinutes: 3 }),
+            });
+            assert.equal(setPinRes.status, 200);
+            const setPinJson = await setPinRes.json();
+            assert.equal(setPinJson.hasPin, true);
+            assert.equal(setPinJson.autoLockMinutes, 3);
+
+            const rawPrefsDisk = fs.readFileSync(path.join(dataDir, 'UserOcroPrefs.json'), 'utf8');
+            assert.equal(rawPrefsDisk.includes('2580'), false, 'Plaintext PIN must NEVER be stored on disk');
+            const parsedPrefs = JSON.parse(rawPrefsDisk);
+            assert.match(parsedPrefs['u-staff'].ocroPinHash, /^[0-9a-f]{64}$/);
+            assert.match(parsedPrefs['u-staff'].ocroPinSalt, /^[0-9a-f]{32}$/);
+
+            // 정답 검증
+            const okVerify = await fetch(`${baseUrl}/api/auth/ocro-pin/verify`, {
+                method: 'POST',
+                headers: { Cookie: staffCookie2, Origin: baseUrl, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pin: '2580' }),
+            });
+            assert.equal(okVerify.status, 200);
+
+            // 5회 연속 오입력 -> 429 30초 쿨다운
+            for (let i = 1; i <= 4; i++) {
+                const bad = await fetch(`${baseUrl}/api/auth/ocro-pin/verify`, {
+                    method: 'POST',
+                    headers: { Cookie: staffCookie2, Origin: baseUrl, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ pin: '0000' }),
+                });
+                assert.equal(bad.status, 401);
+            }
+            const fifthBad = await fetch(`${baseUrl}/api/auth/ocro-pin/verify`, {
+                method: 'POST',
+                headers: { Cookie: staffCookie2, Origin: baseUrl, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pin: '0000' }),
+            });
+            assert.equal(fifthBad.status, 429);
+
+            // 쿨다운 중에는 정답 PIN(2580)도 429로 차단됨
+            const blockedDuringCooldown = await fetch(`${baseUrl}/api/auth/ocro-pin/verify`, {
+                method: 'POST',
+                headers: { Cookie: staffCookie2, Origin: baseUrl, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pin: '2580' }),
+            });
+            assert.equal(blockedDuringCooldown.status, 429);
+
+            // 3) 로그인 비밀번호 재인증으로 쿨다운 해제 및 새 PIN(4826) 재설정
+            const badPwReset = await fetch(`${baseUrl}/api/auth/ocro-pin/reset-with-password`, {
+                method: 'POST',
+                headers: { Cookie: staffCookie2, Origin: baseUrl, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: 'WrongPassword!', newPin: '4826' }),
+            });
+            assert.equal(badPwReset.status, 401);
+
+            const okPwReset = await fetch(`${baseUrl}/api/auth/ocro-pin/reset-with-password`, {
+                method: 'POST',
+                headers: { Cookie: staffCookie2, Origin: baseUrl, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: 'StaffPass2026!', newPin: '4826' }),
+            });
+            assert.equal(okPwReset.status, 200);
+
+            const verifyNewPin = await fetch(`${baseUrl}/api/auth/ocro-pin/verify`, {
+                method: 'POST',
+                headers: { Cookie: staffCookie2, Origin: baseUrl, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pin: '4826' }),
+            });
+            assert.equal(verifyNewPin.status, 200);
+        } finally {
+            await stopChild(child);
             fs.rmSync(tmpRoot, { recursive: true, force: true });
         }
     });

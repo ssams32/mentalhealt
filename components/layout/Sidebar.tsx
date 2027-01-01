@@ -33,6 +33,7 @@ interface SidebarProps {
     activePage: Page;
     setActivePage: (page: Page) => void;
     onNavigateToReferral?: (referralId: string) => void;
+    onOpenOcroSticky?: () => void;
     onLogout: () => void;
     sessionTime?: number;
     pendingCount?: number;
@@ -60,7 +61,7 @@ const PAGE_ICONS: Record<Page, React.ElementType> = {
 
 const AdminIcon = PAGE_ICONS.accounts;
 
-const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePage, onNavigateToReferral, onLogout, sessionTime, pendingCount, voicePendingCount, surveyPendingCount = 0 }) => {
+const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePage, onNavigateToReferral, onOpenOcroSticky, onLogout, sessionTime, pendingCount, voicePendingCount, surveyPendingCount = 0 }) => {
     const isCollapsed = false; // 항상 확장된 상태 유지
 
     // Helper to format time
@@ -185,6 +186,26 @@ const Sidebar: React.FC<SidebarProps> = ({ currentUser, activePage, setActivePag
                             })}
                         </div>
                     </nav>
+
+                    {onOpenOcroSticky && (
+                        <div className="px-4 pt-2">
+                            <button
+                                type="button"
+                                data-testid="sidebar-ocro-sticky-btn"
+                                onClick={onOpenOcroSticky}
+                                className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50/90 hover:bg-amber-100 text-amber-950 transition-colors shadow-sm"
+                                title="바탕화면 항상 위 스티커 메모장 열기 (일반 업무 메모 / 보안 상담 메모 분리)"
+                            >
+                                <span className="flex items-center gap-2 text-xs font-extrabold">
+                                    <span aria-hidden="true">📌</span>
+                                    <span>스티커 메모</span>
+                                </span>
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-700 text-white">
+                                    일반 · 상담 분리
+                                </span>
+                            </button>
+                        </div>
+                    )}
 
                     {currentUser.role === 'admin' && (
                         <div className="px-4 pt-3">

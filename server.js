@@ -669,6 +669,9 @@ const authService = new AuthService(sessionRepository, () => getData('Users', []
 const { requireAuth, optionalAuth, requireAdmin } = createAuthMiddleware(authService);
 const authRouter = createAuthRouter(authService, requireAuth, {
     recordAccess: (userId, action, details) => activityLog.record(userId, [{ kind: 'access', action, details }]),
+    getUserOcroPrefs: () => getData('UserOcroPrefs', {}),
+    persistUserOcroPrefs: (prefs) => persistData('UserOcroPrefs', prefs),
+    getUsers: () => getData('Users', []),
     // [P0-D2] 최초 관리자 bootstrap — Users.json이 비어있을 때만 login 경유로 생성.
     // 초기 비밀번호는 ADMIN_INIT_PASSWORD 환경변수만 사용 ('1234' 하드코딩 fallback 금지).
     // 미설정 시 fail-closed: 503 반환, 서버는 정상 기동.
