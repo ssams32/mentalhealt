@@ -6,8 +6,10 @@ import zlib from 'node:zlib';
 import { OCRO_DEFAULT_DIR, OCRO_RUNTIME_FILES } from './ocroFiles.js';
 
 const FRAME_TICKET_TTL_MS = 12 * 60 * 60 * 1000;
-const MAX_FRAME_TICKETS = 500;
+const MAX_FRAME_TICKETS = 1000;
+const MAX_TICKETS_PER_SESSION = 24;
 const FRAME_TICKET_ID_RE = /^[0-9a-f]{48}$/;
+const SAFE_HOST_HEADER_RE = /^[a-zA-Z0-9.\-:[\]]+$/;
 const COMPRESS_MIN_BYTES = 10 * 1024;
 const IMMUTABLE_ASSET_CACHE_CONTROL = 'private, max-age=604800, immutable';
 const COMPRESSED_CACHE_DIR = path.join(os.tmpdir(), 'ocro-http-compressed-cache-v1');
@@ -21,12 +23,79 @@ function resolveMimeType(relPath) {
     return 'application/octet-stream';
 }
 
+function isEncodingTokenAccepted(rawLower, token) {
+    const clauses = rawLower.split(',');
+    for (const clause of clauses) {
+        const trimmed = clause.trim();
+        if (!trimmed) continue;
+        const parts = trimmed.split(';').map((s) => s.trim());
+        if (parts[0] !== token) continue;
+        const qPart = parts.slice(1).find((p) => /^q\s*=/.test(p));
+        if (qPart) {
+            const qVal = Number(qPart.replace(/^q\s*=\s*/, ''));
+            if (Number.isFinite(qVal) && qVal <= 0) return false;
+        }
+        return true;
+    }
+    return false;
+}
+
 function selectAcceptedEncoding(acceptEncodingHeader) {
     const raw = String(acceptEncodingHeader || '').toLowerCase();
     if (!raw) return null;
-    if (/\bbr\b/.test(raw) && !/\bbr\s*;\s*q\s*=\s*0(?:\.0+)?\b/.test(raw)) return 'br';
-    if (/\bgzip\b/.test(raw) && !/\bgzip\s*;\s*q\s*=\s*0(?:\.0+)?\b/.test(raw)) return 'gzip';
+    if (/\bbr\b/.test(raw) && isEncodingTokenAccepted(raw, 'br')) return 'br';
+    if (/\bgzip\b/.test(raw) && isEncodingTokenAccepted(raw, 'gzip')) return 'gzip';
     return null;
+}
+
+function buildScopedOpaqueOriginCsp(req) {
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+        .split(',')[0]
+        .trim();
+    const safeHost = SAFE_HOST_HEADER_RE.test(rawHost) ? rawHost : '';
+    const hostSources = safeHost ? ` http://${safeHost}/ocro/ https://${safeHost}/ocro/` : '';
+    return [
+        `default-src 'self'${hostSources}`,
+        `style-src 'self'${hostSources} 'unsafe-inline'`,
+        `script-src 'self'${hostSources} 'unsafe-inline' 'wasm-unsafe-eval'`,
+        `worker-src 'self'${hostSources} blob:`,
+        `connect-src 'none'`,
+        `img-src 'self'${hostSources} data: blob:`,
+        `font-src 'self'${hostSources} data:`,
+        `frame-src 'none'`,
+        `object-src 'none'`,
+        `base-uri 'self'${hostSources}`,
+    ].join('; ') + ';';
+}
+
+function injectScopedBaseAndCspIntoHtml(rawHtml, ticketId, cspValue) {
+    let html = String(rawHtml || '');
+    const escapedCsp = cspValue.replace(/"/g, '&quot;');
+
+    // Replace existing <meta http-equiv="Content-Security-Policy" ...> so opaque null-origin sandboxed frames
+    // match same-server /ocro/ subresources while keeping connect-src 'none' strictly enforced.
+    if (/<meta\s+http-equiv=["']Content-Security-Policy["'][^>]*>/i.test(html)) {
+        html = html.replace(
+            /<meta\s+http-equiv=["']Content-Security-Policy["'][^>]*>/i,
+            `<meta http-equiv="Content-Security-Policy" content="${escapedCsp}">`,
+        );
+    }
+
+    // Ensure <link rel="stylesheet"> uses CORS mode (crossorigin="anonymous") against Access-Control-Allow-Origin: *
+    // so CSSOM marks the stylesheet origin-clean inside sandbox="allow-scripts" (Origin: null) and exposes cssRules!
+    html = html.replace(/<link\b([^>]*\brel=["']stylesheet["'][^>]*)>/gi, (full, attrs) =>
+        /\bcrossorigin\b/i.test(attrs) ? full : `<link crossorigin="anonymous"${attrs}>`,
+    );
+
+    // Remove any pre-existing <base> tag and inject <base href="/ocro/_assets/<ticketId>/"> as the VERY FIRST line after <head>
+    html = html.replace(/<base\b[^>]*>\s*/gi, '');
+    if (/<head(\s[^>]*)?>/i.test(html)) {
+        html = html.replace(
+            /<head(\s[^>]*)?>/i,
+            (openHead) => `${openHead}\n  <base href="/ocro/_assets/${ticketId}/">`,
+        );
+    }
+    return html;
 }
 
 function getOrBuildCompressedAssetPath(realTargetPath, stat, encoding) {
@@ -131,45 +200,83 @@ export function createOcroMiddleware({
     }
 
     const frameTickets = new Map();
-    const ticketBySession = new Map();
+    const ticketsBySession = new Map();
+
+    function removeSingleTicket(ticketId) {
+        const entry = frameTickets.get(ticketId);
+        frameTickets.delete(ticketId);
+        if (entry && entry.sessionToken) {
+            const set = ticketsBySession.get(entry.sessionToken);
+            if (set) {
+                set.delete(ticketId);
+                if (set.size === 0) {
+                    ticketsBySession.delete(entry.sessionToken);
+                }
+            }
+        }
+    }
+
+    function revokeAllTicketsForSession(sessionToken) {
+        const set = ticketsBySession.get(sessionToken);
+        if (set) {
+            for (const tid of set) {
+                frameTickets.delete(tid);
+            }
+            ticketsBySession.delete(sessionToken);
+        }
+    }
 
     function pruneExpiredTickets(now = Date.now()) {
         for (const [tid, entry] of frameTickets.entries()) {
             if (!entry || entry.expiresAt <= now) {
-                frameTickets.delete(tid);
-                if (entry && ticketBySession.get(entry.sessionToken) === tid) {
-                    ticketBySession.delete(entry.sessionToken);
-                }
+                removeSingleTicket(tid);
             }
         }
         while (frameTickets.size > MAX_FRAME_TICKETS) {
             const oldestKey = frameTickets.keys().next().value;
             if (!oldestKey) break;
-            const oldest = frameTickets.get(oldestKey);
-            frameTickets.delete(oldestKey);
-            if (oldest && ticketBySession.get(oldest.sessionToken) === oldestKey) {
-                ticketBySession.delete(oldest.sessionToken);
-            }
+            removeSingleTicket(oldestKey);
         }
     }
 
-    function issueScopedFrameTicket(sessionToken) {
+    function issueScopedFrameTicket(sessionToken, reuseLatest = true) {
         const now = Date.now();
         pruneExpiredTickets(now);
-        const existingId = ticketBySession.get(sessionToken);
-        if (existingId) {
-            const entry = frameTickets.get(existingId);
-            if (entry && entry.expiresAt > now) {
+        let sessionSet = ticketsBySession.get(sessionToken);
+        if (!sessionSet) {
+            sessionSet = new Set();
+            ticketsBySession.set(sessionToken, sessionSet);
+        }
+
+        // Reuse latest active ticket by default for deterministic caching, while keeping all previously issued
+        // tickets in the same session alive concurrently so Keep-Alive / Sticky / Workspace mounts never race!
+        if (reuseLatest && sessionSet.size > 0) {
+            let latestId = null;
+            for (const tid of sessionSet) {
+                const entry = frameTickets.get(tid);
+                if (entry && entry.expiresAt > now) {
+                    latestId = tid;
+                }
+            }
+            if (latestId) {
+                const entry = frameTickets.get(latestId);
                 entry.expiresAt = now + FRAME_TICKET_TTL_MS;
-                return existingId;
+                return latestId;
             }
         }
+
+        while (sessionSet.size >= MAX_TICKETS_PER_SESSION) {
+            const oldestInSession = sessionSet.values().next().value;
+            if (!oldestInSession) break;
+            removeSingleTicket(oldestInSession);
+        }
+
         const ticketId = crypto.randomBytes(24).toString('hex');
         frameTickets.set(ticketId, {
             sessionToken,
             expiresAt: now + FRAME_TICKET_TTL_MS,
         });
-        ticketBySession.set(sessionToken, ticketId);
+        sessionSet.add(ticketId);
         return ticketId;
     }
 
@@ -178,24 +285,18 @@ export function createOcroMiddleware({
         const now = Date.now();
         const entry = frameTickets.get(ticketId);
         if (!entry || entry.expiresAt <= now) {
-            if (entry) {
-                frameTickets.delete(ticketId);
-                if (ticketBySession.get(entry.sessionToken) === ticketId) {
-                    ticketBySession.delete(entry.sessionToken);
-                }
-            }
+            if (entry) removeSingleTicket(ticketId);
             return false;
         }
         if (authService && typeof authService.authenticateSession === 'function') {
             try {
                 const user = await authService.authenticateSession(entry.sessionToken);
                 if (!user) {
-                    frameTickets.delete(ticketId);
-                    if (ticketBySession.get(entry.sessionToken) === ticketId) {
-                        ticketBySession.delete(entry.sessionToken);
-                    }
+                    // Logout or session expiration immediately revokes EVERY ticket issued to this session
+                    revokeAllTicketsForSession(entry.sessionToken);
                     return false;
                 }
+                entry.expiresAt = now + FRAME_TICKET_TTL_MS;
                 req.auth = user;
                 req.sessionToken = entry.sessionToken;
             } catch {
@@ -261,15 +362,19 @@ export function createOcroMiddleware({
             return res.status(404).type('text/plain; charset=utf-8').send('요청한 OCRO 파일을 찾을 수 없습니다.');
         }
 
+        const mimeType = resolveMimeType(relPath);
+        res.setHeader('Content-Type', mimeType);
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+
         const isIndexHtml = relPath === 'index.html';
         if (isIndexHtml) {
             res.setHeader('Cache-Control', 'no-cache');
             if (options.scopedAssetTicketId && FRAME_TICKET_ID_RE.test(options.scopedAssetTicketId)) {
                 try {
-                    let html = fs.readFileSync(realTargetPath, 'utf8');
-                    if (!/<base\b/i.test(html) && /<head>/i.test(html)) {
-                        html = html.replace(/<head>/i, `<head>\n  <base href="/ocro/_assets/${options.scopedAssetTicketId}/">`);
-                    }
+                    const rawHtml = fs.readFileSync(realTargetPath, 'utf8');
+                    const scopedCsp = buildScopedOpaqueOriginCsp(req);
+                    const html = injectScopedBaseAndCspIntoHtml(rawHtml, options.scopedAssetTicketId, scopedCsp);
+                    res.setHeader('Content-Security-Policy', scopedCsp);
                     return res.status(200).type('text/html; charset=utf-8').send(html);
                 } catch {}
             }
@@ -280,7 +385,10 @@ export function createOcroMiddleware({
             });
         }
 
-        // [Wave 4.2] 버전 쿼리(?v=wave42 등) 기반 정적 모델·엔진 자산: private immutable 세션 캐시 + >10KB Brotli/Gzip 사전 압축 스트리밍
+        if (options.allowOpaqueOriginCors) {
+            res.setHeader('Access-Control-Allow-Origin', '*');
+        }
+
         const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
         res.setHeader('Cache-Control', IMMUTABLE_ASSET_CACHE_CONTROL);
         res.setHeader('Vary', 'Accept-Encoding');
@@ -296,7 +404,7 @@ export function createOcroMiddleware({
             const compressed = getOrBuildCompressedAssetPath(realTargetPath, stat, encoding);
             if (compressed) {
                 res.status(200);
-                res.setHeader('Content-Type', resolveMimeType(relPath));
+                res.setHeader('Content-Type', mimeType);
                 res.setHeader('Content-Encoding', encoding);
                 res.setHeader('Content-Length', String(compressed.size));
                 if (req.method === 'HEAD') {
@@ -314,11 +422,28 @@ export function createOcroMiddleware({
             }
         }
 
+        res.setHeader('Content-Length', String(stat.size));
         return res.sendFile(realTargetPath, { cacheControl: false }, (err) => {
             if (err && !res.headersSent) {
                 res.status(err.statusCode || 404).type('text/plain; charset=utf-8').send('파일 전송 중 오류가 발생했습니다.');
             }
         });
+    }
+
+    function handleTicketAuthenticatedSubresource(req, res, assetSubPath) {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+            res.setHeader('Allow', 'GET, HEAD');
+            return res.status(405).json({
+                error: {
+                    code: 'METHOD_NOT_ALLOWED',
+                    message: '허용되지 않는 요청 메서드입니다.',
+                },
+            });
+        }
+        if (!assetSubPath || assetSubPath === 'index.html') {
+            return res.status(404).type('text/plain; charset=utf-8').send('요청한 OCRO 정적 자산을 찾을 수 없습니다.');
+        }
+        return serveWhitelistedOcroFile(req, res, assetSubPath, { allowOpaqueOriginCors: true });
     }
 
     return async (req, res) => {
@@ -331,7 +456,7 @@ export function createOcroMiddleware({
         const rawPathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
         const rawQuery = qIdx >= 0 ? rawUrl.slice(qIdx) : '';
 
-        // [Wave 4.2] 세션 고정 정적 자산 캐시 경로 (/ocro/_assets/<ticketId>/<relPath> 또는 쿠키 인증 /ocro/_assets/<relPath>)
+        // 1) Scoped asset cache path (/ocro/_assets/<ticketId>/<relPath> or cookie-authenticated /ocro/_assets/<relPath>)
         if (rawPathname.startsWith('/ocro/_assets/')) {
             const afterAssets = rawPathname.slice('/ocro/_assets/'.length);
             const slashIdx = afterAssets.indexOf('/');
@@ -346,40 +471,16 @@ export function createOcroMiddleware({
                         },
                     });
                 }
-                if (req.method !== 'GET' && req.method !== 'HEAD') {
-                    res.setHeader('Allow', 'GET, HEAD');
-                    return res.status(405).json({
-                        error: {
-                            code: 'METHOD_NOT_ALLOWED',
-                            message: '허용되지 않는 요청 메서드입니다.',
-                        },
-                    });
-                }
                 const assetSubPath = slashIdx >= 0 ? afterAssets.slice(slashIdx + 1) : '';
-                if (!assetSubPath || assetSubPath === 'index.html') {
-                    return res.status(404).type('text/plain; charset=utf-8').send('요청한 OCRO 정적 자산을 찾을 수 없습니다.');
-                }
-                return serveWhitelistedOcroFile(req, res, assetSubPath);
+                return handleTicketAuthenticatedSubresource(req, res, assetSubPath);
             }
 
             return requireAuth(req, res, () => {
-                if (req.method !== 'GET' && req.method !== 'HEAD') {
-                    res.setHeader('Allow', 'GET, HEAD');
-                    return res.status(405).json({
-                        error: {
-                            code: 'METHOD_NOT_ALLOWED',
-                            message: '허용되지 않는 요청 메서드입니다.',
-                        },
-                    });
-                }
-                if (!afterAssets || afterAssets === 'index.html') {
-                    return res.status(404).type('text/plain; charset=utf-8').send('요청한 OCRO 정적 자산을 찾을 수 없습니다.');
-                }
-                return serveWhitelistedOcroFile(req, res, afterAssets);
+                return handleTicketAuthenticatedSubresource(req, res, afterAssets);
             });
         }
 
-        // Opaque null-origin sandboxed iframe subresource path (/ocro/_s/<ticketId>/...)
+        // 2) Opaque null-origin sandboxed iframe document & fallback subresource path (/ocro/_s/<ticketId>/...)
         if (rawPathname.startsWith('/ocro/_s/')) {
             const afterPrefix = rawPathname.slice('/ocro/_s/'.length);
             const slashIdx = afterPrefix.indexOf('/');
@@ -406,9 +507,14 @@ export function createOcroMiddleware({
                 return res.redirect(302, `/ocro/_s/${ticketId}/${rawQuery}`);
             }
             const scopedSubPath = afterPrefix.slice(slashIdx + 1);
+            // If relative subresource resolves against /ocro/_s/:ticketId/*, serve it identically to /ocro/_assets/:ticketId/*
+            if (scopedSubPath !== '' && scopedSubPath !== 'index.html') {
+                return handleTicketAuthenticatedSubresource(req, res, scopedSubPath);
+            }
             return serveWhitelistedOcroFile(req, res, scopedSubPath, { scopedAssetTicketId: ticketId });
         }
 
+        // 3) Cookie-authenticated top-level / iframe entry (/ocro/ or /ocro/?session=...&frame=1)
         requireAuth(req, res, () => {
             if (req.method !== 'GET' && req.method !== 'HEAD') {
                 res.setHeader('Allow', 'GET, HEAD');
@@ -429,10 +535,11 @@ export function createOcroMiddleware({
             }
 
             const rawSubPath = rawPathname.slice('/ocro/'.length);
-            if (rawSubPath === '' &&
-                req.sessionToken &&
-                (req.headers['sec-fetch-dest'] === 'iframe' || /(?:^|[?&])frame=1(?:&|$)/.test(rawQuery))) {
-                const ticketId = issueScopedFrameTicket(req.sessionToken);
+            const wantsFreshTicket = /(?:^|[?&])freshTicket=1(?:&|$)/.test(rawQuery);
+            const isFramedEntry =
+                req.headers['sec-fetch-dest'] === 'iframe' || /(?:^|[?&])frame=1(?:&|$)/.test(rawQuery);
+            if ((rawSubPath === '' || rawSubPath === 'index.html') && req.sessionToken && isFramedEntry) {
+                const ticketId = issueScopedFrameTicket(req.sessionToken, !wantsFreshTicket);
                 return res.redirect(302, `/ocro/_s/${ticketId}/${rawQuery}`);
             }
 

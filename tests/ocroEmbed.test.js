@@ -438,6 +438,18 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             assert.equal(symlinkEscape.status, 403);
             assert.equal((await symlinkEscape.text()).includes('OUTSIDE_SECRET_CONTENT'), false);
 
+            // Restore valid styles.css after symlink test so subresource CSS headers & fallback routes can be verified
+            fs.unlinkSync(path.join(ocroDir, 'styles.css'));
+            fs.writeFileSync(path.join(ocroDir, 'styles.css'), 'body { background: #fdfbf7; color: #1e293b; }\n');
+
+            // Plain LAN HTTP (no Sec-Fetch-Dest header!) with &frame=1 MUST still issue scoped ticket redirect
+            const lanHttpNavRes = await fetch(`${baseUrl}/ocro/?session=user-1&frame=1`, {
+                headers: { Cookie: staffCookie },
+                redirect: 'manual',
+            });
+            assert.equal(lanHttpNavRes.status, 302);
+            assert.match(lanHttpNavRes.headers.get('location') || '', /^\/ocro\/_s\/[0-9a-f]{48}\/\?session=user-1&frame=1$/);
+
             // Opaque null-origin sandboxed iframe (Sec-Fetch-Dest: iframe) scoped ticket + instant logout revocation
             const iframeNavRes = await fetch(`${baseUrl}/ocro/?session=user-1`, {
                 headers: { Cookie: staffCookie, 'Sec-Fetch-Dest': 'iframe' },
@@ -447,17 +459,49 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             const scopedLoc = iframeNavRes.headers.get('location') || '';
             assert.match(scopedLoc, /^\/ocro\/_s\/[0-9a-f]{48}\/\?session=user-1$/);
 
+            // Multi-ticket concurrency within same login session (freshTicket=1 issues second ticket without revoking first)
+            const secondTicketNav = await fetch(`${baseUrl}/ocro/?session=user-1&frame=1&freshTicket=1`, {
+                headers: { Cookie: staffCookie },
+                redirect: 'manual',
+            });
+            assert.equal(secondTicketNav.status, 302);
+            const secondTicketId = (secondTicketNav.headers.get('location') || '').match(/^\/ocro\/_s\/([0-9a-f]{48})\//)?.[1];
+            assert.ok(secondTicketId, 'Expected second concurrent ticketId');
+
             const scopedBase = scopedLoc.split('?')[0];
             const ticketMatch = scopedBase.match(/^\/ocro\/_s\/([0-9a-f]{48})\/$/);
             assert.ok(ticketMatch, 'Expected 48-hex scoped ticketId');
             const scopedTicketId = ticketMatch[1];
+            assert.notEqual(secondTicketId, scopedTicketId);
 
             const scopedIndexRes = await fetch(`${baseUrl}${scopedLoc}`, {
                 headers: { Origin: 'null' },
             });
             assert.equal(scopedIndexRes.status, 200);
+            assert.equal(scopedIndexRes.headers.get('cross-origin-resource-policy'), 'cross-origin');
+            const scopedCspHeader = scopedIndexRes.headers.get('content-security-policy') || '';
+            assert.match(scopedCspHeader, /connect-src 'none'/);
+            assert.ok(scopedCspHeader.includes(`http://127.0.0.1:${port}/ocro/`));
+            assert.ok(scopedCspHeader.includes(`https://127.0.0.1:${port}/ocro/`));
             const scopedIndexHtml = await scopedIndexRes.text();
-            assert.match(scopedIndexHtml, new RegExp(`<base href="/ocro/_assets/${scopedTicketId}/">`));
+            assert.match(scopedIndexHtml, new RegExp(`<head>\\s*<base href="/ocro/_assets/${scopedTicketId}/">`));
+
+            // Both Ticket #1 and Ticket #2 serve styles.css via _assets AND _s fallback with exact MIME & CORP
+            for (const tid of [scopedTicketId, secondTicketId]) {
+                for (const cssPath of [`/ocro/_assets/${tid}/styles.css?v=wave44`, `/ocro/_s/${tid}/styles.css?v=wave44`]) {
+                    const cssRes = await fetch(`${baseUrl}${cssPath}`, { headers: { Origin: 'null' } });
+                    assert.equal(cssRes.status, 200);
+                    assert.equal(cssRes.headers.get('cross-origin-resource-policy'), 'cross-origin');
+                    assert.match(cssRes.headers.get('content-type') || '', /^text\/css;\s*charset=utf-8$/i);
+                }
+            }
+
+            // Missing /ocro/* asset must return 404 text/plain, NEVER SPA index.html
+            const missingOcroCss = await fetch(`${baseUrl}/ocro/_assets/${scopedTicketId}/does-not-exist.css`, {
+                headers: { Origin: 'null' },
+            });
+            assert.equal(missingOcroCss.status, 404);
+            assert.doesNotMatch(missingOcroCss.headers.get('content-type') || '', /text\/html/i);
 
             const nullOriginSubresource = await fetch(`${baseUrl}/ocro/_assets/${scopedTicketId}/app.js?v=wave44`, {
                 headers: { Origin: 'null' },
@@ -479,6 +523,22 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             assert.equal(brRawRes.headers['cache-control'], 'private, max-age=604800, immutable');
             assert.ok(brRawRes.body.length < largeJsPayload.length * 0.5, 'Expected >50% Brotli transfer compression on >10KB asset');
 
+            // Plain HTTP LAN Accept-Encoding: gzip (no br token) must serve gzip, never br
+            const gzipOnlyRes = await rawHttpGet(port, `/ocro/_assets/${scopedTicketId}/data/organizer-model.js?v=wave44`, {
+                'Accept-Encoding': 'gzip, deflate',
+                Origin: 'null',
+            });
+            assert.equal(gzipOnlyRes.status, 200);
+            assert.equal(gzipOnlyRes.headers['content-encoding'], 'gzip');
+
+            // Accept-Encoding: identity (or empty) must serve raw uncompressed bytes
+            const plainIdentityRes = await rawHttpGet(port, `/ocro/_assets/${scopedTicketId}/data/organizer-model.js?v=wave44`, {
+                'Accept-Encoding': 'identity',
+                Origin: 'null',
+            });
+            assert.equal(plainIdentityRes.status, 200);
+            assert.equal(plainIdentityRes.headers['content-encoding'], undefined);
+
             const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
                 method: 'POST',
                 headers: { Cookie: staffCookie, Origin: baseUrl },
@@ -499,6 +559,11 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
                 headers: { Origin: 'null' },
             });
             assert.equal(afterLogoutAssetsRes.status, 401);
+
+            const afterLogoutSecondTicketRes = await fetch(`${baseUrl}/ocro/_assets/${secondTicketId}/styles.css?v=wave44`, {
+                headers: { Origin: 'null' },
+            });
+            assert.equal(afterLogoutSecondTicketRes.status, 401);
 
             const afterLogoutCookieAssetsRes = await fetch(`${baseUrl}/ocro/_assets/app.js?v=wave44`, {
                 headers: { Cookie: staffCookie },
@@ -789,7 +854,7 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             assert.match(unconfiguredHtml, /상담기록 내용은 적지 마세요/);
             assert.match(unconfiguredHtml, /data-testid="ocro-feedback-unconfigured-notice"/);
             assert.match(unconfiguredHtml, /data-testid="ocro-feedback-submit"\s+disabled=""/);
-            assert.match(unconfiguredHtml, /src="\/ocro\/\?session=u-staff-a-1"/);
+            assert.match(unconfiguredHtml, /src="\/ocro\/\?session=u-staff-a-1&amp;frame=1"/);
             assert.match(unconfiguredHtml, /sandbox="allow-scripts"/);
             assert.doesNotMatch(unconfiguredHtml, /allow-same-origin/);
 
@@ -804,11 +869,11 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
                 }),
             );
             assert.doesNotMatch(switchedUserHtml, /data-testid="ocro-feedback-unconfigured-notice"/);
-            assert.match(switchedUserHtml, /src="\/ocro\/\?session=u-staff-b-2"/);
+            assert.match(switchedUserHtml, /src="\/ocro\/\?session=u-staff-b-2&amp;frame=1"/);
 
             const reloginSameUserSrc = buildOcroIframeSrc(buildOcroSessionKey('u-staff-a', 3));
-            assert.notEqual(reloginSameUserSrc, '/ocro/?session=u-staff-a-1');
-            assert.equal(reloginSameUserSrc, '/ocro/?session=u-staff-a-3');
+            assert.notEqual(reloginSameUserSrc, '/ocro/?session=u-staff-a-1&frame=1');
+            assert.equal(reloginSameUserSrc, '/ocro/?session=u-staff-a-3&frame=1');
 
             const makeStorage = (seed) => {
                 const map = new Map(Object.entries(seed));
@@ -1193,7 +1258,7 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
 
             const firstIframe = wsHost.findAll((n) => n.tagName === 'IFRAME')[0];
             assert.ok(firstIframe);
-            assert.equal(firstIframe.getAttribute('src'), '/ocro/?session=staff-a-1');
+            assert.equal(firstIframe.getAttribute('src'), '/ocro/?session=staff-a-1&frame=1');
             let firstIframeReplacedTo = '';
             firstIframe.contentWindow = {
                 location: {
@@ -1245,7 +1310,7 @@ describe('접수상담 정리기 전체 공개, 세션 격리, 의견 전송 API
             const secondIframe = wsHost.findAll((n) => n.tagName === 'IFRAME')[0];
             assert.ok(secondIframe);
             assert.notEqual(secondIframe, firstIframe);
-            assert.equal(secondIframe.getAttribute('src'), '/ocro/?session=staff-b-2');
+            assert.equal(secondIframe.getAttribute('src'), '/ocro/?session=staff-b-2&frame=1');
 
             const switchedInput = wsHost.findAll((n) => n.getAttribute('data-testid') === 'ocro-feedback-input')[0];
             assert.equal(findReactProps(switchedInput).value, '');

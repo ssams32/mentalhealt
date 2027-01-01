@@ -11,7 +11,7 @@ export interface ReleaseNote {
     readonly changes: readonly string[];
 }
 
-export const APP_VERSION = '3.4.22';
+export const APP_VERSION = '3.4.23';
 
 export const RELEASE_NOTES_PREVIEW_LIMIT = 5;
 
@@ -20,6 +20,13 @@ export const RELEASE_NOTES_START_NOTICE = 'v3.2.0부터 기록합니다';
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
     {
         version: APP_VERSION,
+        date: '2027-01-01',
+        changes: [
+            '사설망(HTTP) 및 역방향 프록시 환경에서 접수상담 정리기 화면의 스타일시트와 스크립트가 차단되어 기본 HTML로 깨져 보이던 장애를 해결했습니다(불투명 샌드박스 프레임 티켓 자동 발급, 동일 서버 리소스 보안 정책 및 교차 출처 헤더 정밀 보정, 다중 동시 티켓 허용).',
+        ],
+    },
+    {
+        version: '3.4.22',
         date: '2027-01-01',
         changes: [
             '바탕화면 [스티커 메모]를 마우스로 네 변과 모서리를 자유롭게 늘리고 줄일 수 있는 연노란·크림·연민트 포스트잇 1장 뒤집기 디자인(최소 240x260 ~ 대형 창, 마지막 창 크기 및 Ctrl+마우스 휠 글자 크기 계정 자동 기억, 팝업 차단 시 인앱 플로팅 포스트잇 폴백)으로 고도화했습니다.',

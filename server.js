@@ -165,7 +165,8 @@ app.get('/api/health', (req, res) => {
 // [무결성 하드닝] A7: Range 스트리밍 및 바이너리 오디오는 압축(Content-Encoding 변조) 제외
 app.use(compression({
     filter: (req, res) => {
-        if (req.path && req.path.includes('/audio')) {
+        const reqUrl = req.originalUrl || req.url || req.path || '';
+        if ((req.path && req.path.includes('/audio')) || /^\/ocro(?:\/|\?|$)/.test(reqUrl)) {
             return false;
         }
         const cacheControl = res.getHeader('Cache-Control');
@@ -8062,7 +8063,7 @@ httpServer.requestTimeout = 300_000;
 httpServer.headersTimeout = 120_000;
 httpServer.keepAliveTimeout = 65_000;
 
-// API Catch-all 404 handler (prevents SPA HTML fallback for missing API endpoints)
+// API & OCRO Catch-all 404 handlers (prevents SPA text/html fallback from ever intercepting /api/* or /ocro/*)
 app.all('/api/*', (req, res) => {
     res.status(404).json({
         error: {
@@ -8070,6 +8071,11 @@ app.all('/api/*', (req, res) => {
             message: '요청한 API 엔드포인트를 찾을 수 없습니다.'
         }
     });
+});
+
+app.all('/ocro/*', (req, res) => {
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.status(404).type('text/plain; charset=utf-8').send('요청한 OCRO 경로를 찾을 수 없습니다.');
 });
 
 // Catch-all for Frontend

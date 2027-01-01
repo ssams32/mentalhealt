@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Referral, User } from '../../types';
 import { clearOcroBrowserStorage } from '../../utils/sessionCleanup';
 
@@ -86,7 +86,7 @@ export function buildOcroSessionKey(userIdentity: string, sessionEpoch: number):
 }
 
 export function buildOcroIframeSrc(sessionKey: string): string {
-    return `/ocro/?session=${encodeURIComponent(sessionKey)}`;
+    return `/ocro/?session=${encodeURIComponent(sessionKey)}&frame=1`;
 }
 
 export function teardownOcroIframe(iframeEl: HTMLIFrameElement | null): void {
@@ -165,8 +165,8 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
     const [feedbackResult, setFeedbackResult] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
     const userIdentity = String(currentUser.id || currentUser.username || '');
-    const sessionKey = buildOcroSessionKey(userIdentity, sessionEpoch);
-    const iframeSrc = buildOcroIframeSrc(sessionKey);
+    const sessionKey = useMemo(() => buildOcroSessionKey(userIdentity, sessionEpoch), [userIdentity, sessionEpoch]);
+    const iframeSrc = useMemo(() => buildOcroIframeSrc(sessionKey), [sessionKey]);
 
     const postPrefillToIframe = useCallback((ctx: OcroPrefillContext | null | undefined) => {
         if (!ctx) return;
