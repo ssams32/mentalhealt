@@ -138,11 +138,11 @@ const SoftwarePcPanel: React.FC<Props> = ({ pcs, licenses, installs, today, canW
     return (
         <div className="space-y-3">
             <div className="flex flex-wrap gap-2">
-                {canWrite && !form && <button onClick={() => setForm({ id: null, values: valuesOf(PC_FIELDS) })} className="px-4 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold flex items-center gap-1"><Plus size={14} />PC 등록</button>}
-                {!report && <button onClick={startReport} className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold flex items-center gap-1"><ScanSearch size={14} />내 PC 사양 자동 입력</button>}
+                {canWrite && !form && <button onClick={() => setForm({ id: null, values: valuesOf(PC_FIELDS) })} className="px-4 py-2 rounded bg-teal-700 text-white text-sm font-semibold flex items-center gap-1"><Plus size={14} />PC 등록</button>}
+                {!report && <button onClick={startReport} className="px-4 py-2 rounded bg-teal-700 text-white text-sm font-semibold flex items-center gap-1"><ScanSearch size={14} />내 PC 사양 자동 입력</button>}
             </div>
             {report && (
-                <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-4 space-y-3" aria-label="내 PC 사양 자동 입력">
+                <div className="rounded-lg border border-teal-200 bg-teal-50 p-4 space-y-3" aria-label="내 PC 사양 자동 입력">
                     <h3 className="font-bold text-slate-900">지금 쓰고 있는 이 컴퓨터에서 읽은 사양</h3>
                     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
                         <dt className="font-semibold text-slate-600">운영체제</dt><dd className="text-slate-900">{report.specs.os || '알 수 없음'}</dd>
@@ -154,25 +154,25 @@ const SoftwarePcPanel: React.FC<Props> = ({ pcs, licenses, installs, today, canW
                         <p className="text-sm font-bold text-rose-700" role="alert">지금은 휴대폰이나 태블릿으로 접속하셨습니다. 등록할 PC에서 이 단추를 눌러 주세요.</p>
                     ) : (<>
                         <label className="block text-xs font-bold text-slate-700">메모리(램)
-                            <select aria-label="메모리(램)" value={report.memory} onChange={(e) => setReport({ ...report, memory: e.target.value })} className="mt-1 block px-3 py-2 border border-slate-300 rounded-xl text-sm font-normal bg-white">
+                            <select aria-label="메모리(램)" value={report.memory} onChange={(e) => setReport({ ...report, memory: e.target.value })} className="mt-1 block px-3 py-2 border border-slate-300 rounded text-sm font-normal bg-white">
                                 <option value="">모르겠음 (나중에 입력)</option>
                                 {MEMORY_SIZES.map(size => <option key={size} value={size}>{size}</option>)}
                             </select>
                             <span className="block mt-1 font-normal text-slate-500">확인 방법: 키보드에서 Ctrl + Shift + Esc를 눌러 작업 관리자를 열고 "성능 → 메모리"를 보면 오른쪽 위에 크기가 나옵니다.</span>
                         </label>
-                        <fieldset className="rounded-xl bg-white border border-indigo-100 p-3 space-y-2" aria-label="이 PC에 깔려 있는 소프트웨어">
+                        <fieldset className="rounded bg-white border border-teal-200 p-3 space-y-2" aria-label="이 PC에 깔려 있는 소프트웨어">
                             <legend className="text-xs font-bold text-slate-700 px-1">이 PC에 깔려 있는 소프트웨어를 체크해 주세요</legend>
                             <p className="text-xs text-slate-500">
                                 백신·한글·MS 오피스·기타는 브라우저가 감지할 수 없어 직접 체크해야 합니다. 체크하지 않은 종류는 위 표에 표시되지 않습니다(백신은 "없음", 나머지는 "-").
                             </p>
-                            <div className="space-y-1.5">
+                            <div className="space-y-2">
                                 {SOFTWARE_KINDS.map(kind => {
                                     const ofKind = licenses.filter(license => license.kind === kind);
                                     return (
                                         <div key={kind} className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
                                             <span className="text-xs font-bold text-slate-600 w-16 shrink-0">{KIND_LABEL[kind]}</span>
                                             {ofKind.length > 0 ? ofKind.map(license => (
-                                                <label key={license.id} className="flex items-center gap-1.5 text-sm text-slate-800">
+                                                <label key={license.id} className="flex items-center gap-2 text-sm text-slate-800">
                                                     <input type="checkbox" checked={Boolean(report.software[license.id])} onChange={(e) => setReport({ ...report, software: { ...report.software, [license.id]: e.target.checked } })} />
                                                     {softwareName(license)}
                                                 </label>
@@ -190,7 +190,7 @@ const SoftwarePcPanel: React.FC<Props> = ({ pcs, licenses, installs, today, canW
                         </fieldset>
                         <div className="flex flex-wrap items-end gap-2">
                             <label className="text-xs font-semibold text-slate-700">어느 PC인가요?
-                                <select aria-label="어느 PC인가요" value={report.pcId} onChange={(e) => setReport({ ...report, pcId: e.target.value, memory: memoryOf(e.target.value), software: softwareOn(e.target.value, report.specs), baselineDetectedAt: detectedAtOf(e.target.value) })} className="mt-1 block px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white">
+                                <select aria-label="어느 PC인가요" value={report.pcId} onChange={(e) => setReport({ ...report, pcId: e.target.value, memory: memoryOf(e.target.value), software: softwareOn(e.target.value, report.specs), baselineDetectedAt: detectedAtOf(e.target.value) })} className="mt-1 block px-3 py-2 border border-slate-300 rounded text-sm bg-white">
                                     <option value={NEW_PC}>새 PC로 등록</option>
                                     {rows
                                         .filter(row => canWrite || Boolean(myName && row.pc.userName && row.pc.userName.trim().toLowerCase() === myName.trim().toLowerCase()))
@@ -199,23 +199,23 @@ const SoftwarePcPanel: React.FC<Props> = ({ pcs, licenses, installs, today, canW
                             </label>
                             {report.pcId === NEW_PC && (
                                 <label className="text-xs font-semibold text-slate-700">새 PC 이름
-                                    <input aria-label="새 PC 이름" value={report.name} onChange={(e) => setReport({ ...report, name: e.target.value })} className="mt-1 block px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white" />
+                                    <input aria-label="새 PC 이름" value={report.name} onChange={(e) => setReport({ ...report, name: e.target.value })} className="mt-1 block px-3 py-2 border border-slate-300 rounded text-sm bg-white" />
                                 </label>
                             )}
-                            <button onClick={sendReport} disabled={report.pcId === NEW_PC && !report.name.trim()} className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold disabled:opacity-40">PC 대장에 넣기</button>
+                            <button onClick={sendReport} disabled={report.pcId === NEW_PC && !report.name.trim()} className="px-4 py-2 rounded bg-teal-700 text-white text-sm font-semibold disabled:opacity-40">PC 대장에 넣기</button>
                         </div>
                         {report.specs.os.startsWith('Windows') && (
-                            <div className="rounded-xl bg-white border border-indigo-100 p-3 space-y-2" aria-label="도우미 파일로 자세히 읽기">
+                            <div className="rounded bg-white border border-teal-200 p-3 space-y-2" aria-label="도우미 파일로 자세히 읽기">
                                 <p className="text-sm font-bold text-slate-800">더 자세히: CPU 이름·램·디스크·깔린 프로그램까지 한 번에 읽기</p>
-                                <ol className="text-xs text-slate-600 list-decimal pl-5 space-y-0.5">
+                                <ol className="text-xs text-slate-600 list-decimal pl-5 space-y-1">
                                     <li>아래 단추로 도우미 파일을 내려받아 더블클릭합니다.</li>
                                     <li>"Windows의 PC 보호" 창이 뜨면 "추가 정보"를 누른 뒤 "실행"을 누릅니다.</li>
                                     <li>검은 창에 "완료"가 나오면 이 화면에서 "새로 고침"을 누릅니다.</li>
                                 </ol>
                                 <p className="text-xs text-slate-500">도우미 파일이 읽은 백신·한글·MS 오피스 등은 "소프트웨어 대장"에 등록된 라이선스와 이름이 맞을 때 위 표에 자동 연결됩니다. 파일은 30분 동안 한 번만 쓸 수 있으며, 문서나 개인 파일은 읽지 않습니다.</p>
                                 <div className="flex flex-wrap gap-2">
-                                    <a href={helperLink} download="pc-spec-helper.bat" className="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold flex items-center gap-1"><Download size={14} />도우미 파일 내려받기</a>
-                                    <button onClick={refreshHelperReport} className="px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-sm font-semibold flex items-center gap-1"><RefreshCw size={14} />새로 고침</button>
+                                    <a href={helperLink} download="pc-spec-helper.bat" className="px-4 py-2 rounded bg-slate-900 text-white text-sm font-semibold flex items-center gap-1"><Download size={14} />도우미 파일 내려받기</a>
+                                    <button onClick={refreshHelperReport} className="px-4 py-2 rounded bg-white border border-slate-300 text-slate-700 text-sm font-semibold flex items-center gap-1"><RefreshCw size={14} />새로 고침</button>
                                 </div>
                             </div>
                         )}
@@ -225,12 +225,12 @@ const SoftwarePcPanel: React.FC<Props> = ({ pcs, licenses, installs, today, canW
             )}
             {form && <FieldsForm title={form.id ? 'PC 고치기' : 'PC 등록'} fields={PC_FIELDS} values={form.values} submitLabel={form.id ? '저장' : '등록'} onChange={(values) => setForm({ ...form, values })} onSubmit={save} onCancel={() => setForm(null)} />}
 
-            <div className="bg-white rounded-2xl border border-slate-200 max-h-[55vh] overflow-y-auto" aria-label="PC 목록">
+            <div className="bg-white rounded-lg border border-slate-200 max-h-[55vh] overflow-y-auto" aria-label="PC 목록">
                 {rows.length === 0 && <p className="p-5 text-sm text-slate-500">등록된 PC가 없습니다. "PC 등록"으로 시작하세요.</p>}
                 <ul className="md:hidden divide-y divide-slate-100">
                     {rows.map(row => (
                         <li key={row.pc.id}>
-                            <button type="button" onClick={() => setSelectedId(row.pc.id)} className={`w-full text-left p-3 ${row.pc.id === selectedId ? 'bg-orange-50' : ''}`}>
+                            <button type="button" onClick={() => setSelectedId(row.pc.id)} className={`w-full text-left p-3 ${row.pc.id === selectedId ? 'bg-teal-50' : ''}`}>
                                 <span className="block font-semibold text-slate-900">{row.pc.name}{row.pc.userName ? <span className="font-normal text-slate-500"> · {row.pc.userName}</span> : null}</span>
                                 <span className="block text-xs text-slate-600">{[row.pc.place, specOf(row.pc)].filter(Boolean).join(' · ') || '사양 미입력'}</span>
                                 <span className="block text-xs text-slate-500">{[row.byKind.OS.length === 0 ? row.pc.os?.trim() : '', ...SOFTWARE_KINDS.flatMap(kind => row.byKind[kind].map(item => softwareName(item.license)))].filter(Boolean).join(', ') || '설치 기록 없음'}</span>
@@ -243,18 +243,18 @@ const SoftwarePcPanel: React.FC<Props> = ({ pcs, licenses, installs, today, canW
                     <table className="hidden md:table w-full text-sm">
                         <thead className="bg-slate-50 text-slate-500 sticky top-0">
                             <tr>
-                                {['PC 이름', '사용자', '설치 장소', '사양', ...SOFTWARE_KINDS.map(kind => KIND_LABEL[kind])].map(title => <th key={title} className="text-left px-3 py-2.5 font-medium whitespace-nowrap">{title}</th>)}
+                                {['PC 이름', '사용자', '설치 장소', '사양', ...SOFTWARE_KINDS.map(kind => KIND_LABEL[kind])].map(title => <th key={title} className="text-left px-3 py-2 font-medium whitespace-nowrap">{title}</th>)}
                             </tr>
                         </thead>
                         <tbody>
                             {rows.map(row => (
-                                <tr key={row.pc.id} onClick={() => setSelectedId(row.pc.id)} className={`border-t border-slate-100 hover:bg-orange-50 cursor-pointer ${row.pc.id === selectedId ? 'bg-orange-50' : ''}`}>
-                                    <td className="px-3 py-2.5 font-semibold text-slate-900 whitespace-nowrap">{row.pc.name}</td>
-                                    <td className="px-3 py-2.5 text-slate-600">{row.pc.userName || '-'}</td>
-                                    <td className="px-3 py-2.5 text-slate-600">{row.pc.place || '-'}</td>
-                                    <td className="px-3 py-2.5 text-slate-600">{specOf(row.pc) || '-'}</td>
+                                <tr key={row.pc.id} onClick={() => setSelectedId(row.pc.id)} className={`border-t border-slate-100 hover:bg-teal-50 cursor-pointer ${row.pc.id === selectedId ? 'bg-teal-50' : ''}`}>
+                                    <td className="px-3 py-2 font-semibold text-slate-900 whitespace-nowrap">{row.pc.name}</td>
+                                    <td className="px-3 py-2 text-slate-600">{row.pc.userName || '-'}</td>
+                                    <td className="px-3 py-2 text-slate-600">{row.pc.place || '-'}</td>
+                                    <td className="px-3 py-2 text-slate-600">{specOf(row.pc) || '-'}</td>
                                     {SOFTWARE_KINDS.map(kind => (
-                                        <td key={kind} className="px-3 py-2.5 text-slate-600">
+                                        <td key={kind} className="px-3 py-2 text-slate-600">
                                             {kind === 'ANTIVIRUS' && row.lacksAntivirus ? <span className="font-bold text-rose-700 whitespace-nowrap">{row.cells[kind]}</span> : row.cells[kind]}
                                         </td>
                                     ))}
@@ -266,10 +266,10 @@ const SoftwarePcPanel: React.FC<Props> = ({ pcs, licenses, installs, today, canW
             </div>
 
             {selected && (
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3" aria-label="PC 상세">
+                <div className="bg-white rounded-lg border border-slate-200 p-4 space-y-3" aria-label="PC 상세">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0">
-                            <h3 className="font-bold text-slate-900 flex items-center gap-1.5"><Monitor size={16} className="text-slate-500" />{selected.pc.name}</h3>
+                            <h3 className="font-bold text-slate-900 flex items-center gap-2"><Monitor size={16} />{selected.pc.name}</h3>
                             <p className="text-sm text-slate-600 mt-1">
                                 {[selected.pc.userName && `사용자: ${selected.pc.userName}`, selected.pc.place && `장소: ${selected.pc.place}`, selected.pc.model && `모델: ${selected.pc.model}`,
                                     selected.pc.os && `운영체제: ${selected.pc.os}`, selected.pc.cpu && `CPU: ${selected.pc.cpu}`, selected.pc.memory && `메모리: ${selected.pc.memory}`,
@@ -280,13 +280,13 @@ const SoftwarePcPanel: React.FC<Props> = ({ pcs, licenses, installs, today, canW
                             {selected.pc.notes && <p className="text-sm text-slate-600">비고: {selected.pc.notes}</p>}
                         </div>
                         <div className="flex flex-wrap gap-2">
-                            {canWrite && <button onClick={() => setForm({ id: selected.pc.id, values: valuesOf(PC_FIELDS, selected.pc) })} className="px-3 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold">고치기</button>}
-                            {canWrite && <button onClick={() => remove(selected.pc)} className="px-3 py-2 rounded-xl bg-red-50 text-red-700 text-sm font-semibold">대장에서 빼기</button>}
-                            <button onClick={() => setSelectedId(null)} className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm">닫기</button>
+                            {canWrite && <button onClick={() => setForm({ id: selected.pc.id, values: valuesOf(PC_FIELDS, selected.pc) })} className="px-3 py-2 rounded bg-teal-700 text-white text-sm font-semibold">고치기</button>}
+                            {canWrite && <button onClick={() => remove(selected.pc)} className="px-3 py-2 rounded bg-red-50 text-red-700 text-sm font-semibold">대장에서 빼기</button>}
+                            <button onClick={() => setSelectedId(null)} className="px-3 py-2 rounded bg-slate-100 text-slate-700 text-sm">닫기</button>
                         </div>
                     </div>
-                    {selected.lacksAntivirus && <p className="flex items-center gap-1.5 text-sm font-bold text-rose-700"><ShieldAlert size={16} />이 PC에는 백신 설치 기록이 없습니다.</p>}
-                    <ul className="divide-y divide-slate-100 border border-slate-200 rounded-xl" aria-label="이 PC에 깔린 소프트웨어">
+                    {selected.lacksAntivirus && <p className="flex items-center gap-2 text-sm font-bold text-rose-700"><ShieldAlert size={16} />이 PC에는 백신 설치 기록이 없습니다.</p>}
+                    <ul className="divide-y divide-slate-100 border border-slate-200 rounded" aria-label="이 PC에 깔린 소프트웨어">
                         {SOFTWARE_KINDS.flatMap(kind => selected.byKind[kind]).map(item => {
                             const state = licenseState(item.license, countOf(item.license.id), today);
                             return (
@@ -304,7 +304,7 @@ const SoftwarePcPanel: React.FC<Props> = ({ pcs, licenses, installs, today, canW
                     {canWrite && (
                         <div className="flex flex-wrap items-end gap-2">
                             <label className="text-xs font-semibold text-slate-700 flex-1 min-w-[12rem]">깔려 있는 소프트웨어 추가
-                                <select aria-label="추가할 소프트웨어" value={toInstall.licenseId} onChange={(e) => setToInstall({ ...toInstall, licenseId: e.target.value })} className="mt-1 w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white">
+                                <select aria-label="추가할 소프트웨어" value={toInstall.licenseId} onChange={(e) => setToInstall({ ...toInstall, licenseId: e.target.value })} className="mt-1 w-full px-3 py-2 border border-slate-300 rounded text-sm bg-white">
                                     <option value="">소프트웨어 고르기</option>
                                     {licenses.filter(license => !installedIds.has(license.id)).map(license => {
                                         const state = licenseState(license, countOf(license.id), today);
@@ -313,9 +313,9 @@ const SoftwarePcPanel: React.FC<Props> = ({ pcs, licenses, installs, today, canW
                                 </select>
                             </label>
                             <label className="text-xs font-semibold text-slate-700">설치일
-                                <input type="date" aria-label="설치일" value={toInstall.installedOn} onChange={(e) => setToInstall({ ...toInstall, installedOn: e.target.value })} className="mt-1 block px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white" />
+                                <input type="date" aria-label="설치일" value={toInstall.installedOn} onChange={(e) => setToInstall({ ...toInstall, installedOn: e.target.value })} className="mt-1 block px-3 py-2 border border-slate-300 rounded text-sm bg-white" />
                             </label>
-                            <button disabled={!toInstall.licenseId} onClick={() => addInstall(selected.pc)} className="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold disabled:opacity-40">추가</button>
+                            <button disabled={!toInstall.licenseId} onClick={() => addInstall(selected.pc)} className="px-4 py-2 rounded bg-slate-900 text-white text-sm font-semibold disabled:opacity-40">추가</button>
                             {licenses.length === 0 && <span className="text-xs text-amber-700 basis-full">먼저 "소프트웨어 대장"에서 소프트웨어를 등록해 주세요.</span>}
                         </div>
                     )}

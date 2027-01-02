@@ -288,7 +288,7 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
     const setPhoto = (index: number, photo: Photo) => setPhotos(prev => prev.map((p, i) => (i === index ? photo : p)));
     const close = () => { if (!dirty || window.confirm('저장하지 않은 입력이 있습니다. 닫을까요?')) onClose(); };
 
-    const buttonClass = 'px-4 py-2 rounded-xl text-sm font-black flex items-center gap-1 disabled:opacity-40';
+    const buttonClass = 'px-3 py-2 rounded text-xs font-bold flex items-center gap-1 disabled:opacity-40 transition-colors';
     const documentProps = input && {
         centerName,
         computed,
@@ -309,28 +309,28 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
 
     return (
         <>
-            <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 overflow-y-auto p-4 md:p-8 no-print" role="dialog" aria-label="사례회의 결과보고">
-                <div className="bg-white rounded-3xl shadow-2xl max-w-5xl mx-auto p-6">
+            <div className="fixed inset-0 bg-slate-900/50 z-50 overflow-y-auto p-4 md:p-8 no-print" role="dialog" aria-label="사례회의 결과보고">
+                <div className="bg-white rounded-lg border border-slate-200 shadow-md max-w-5xl mx-auto p-6">
                     <div className="flex flex-wrap items-center gap-2 mb-3">
-                        <h2 className="text-lg font-black text-slate-900 mr-2">사례회의 결과보고</h2>
-                        <input type="month" aria-label="보고 월" value={month} onChange={(e) => e.target.value && (!dirty || window.confirm('저장하지 않은 입력이 있습니다. 다른 달로 바꿀까요?')) && setMonth(e.target.value)} className="px-3 py-2 bg-slate-50 rounded-xl text-sm font-bold text-slate-700" />
+                        <h2 className="text-lg font-bold text-slate-900 mr-2">사례회의 결과보고</h2>
+                        <input type="month" aria-label="보고 월" value={month} onChange={(e) => e.target.value && (!dirty || window.confirm('저장하지 않은 입력이 있습니다. 다른 달로 바꿀까요?')) && setMonth(e.target.value)} className="px-3 py-2 bg-white border border-slate-300 rounded text-xs font-bold text-slate-800 tabular-nums" />
                         {message && <span className="text-xs font-bold text-slate-500">{message}</span>}
                         <div className="ml-auto flex gap-2">
-                            <button onClick={save} disabled={!dirty || saving} className={`${buttonClass} bg-indigo-600 text-white`}><Save size={16} />{saving ? '저장 중...' : '저장'}</button>
-                            <button onClick={() => window.print()} disabled={!input} className={`${buttonClass} bg-white border border-slate-200 text-slate-700`}><Printer size={16} />인쇄</button>
-                            <button onClick={close} aria-label="닫기" className={`${buttonClass} bg-slate-100 text-slate-500`}><X size={16} /></button>
+                            <button onClick={save} disabled={!dirty || saving} className={`${buttonClass} bg-teal-700 text-white hover:bg-teal-800`}><Save size={15} />{saving ? '저장 중...' : '저장'}</button>
+                            <button onClick={() => window.print()} disabled={!input} className={`${buttonClass} bg-white border border-slate-300 text-slate-700 hover:bg-slate-50`}><Printer size={15} />인쇄</button>
+                            <button onClick={close} aria-label="닫기" className={`${buttonClass} bg-slate-100 text-slate-600 hover:bg-slate-200`}><X size={15} /></button>
                         </div>
                     </div>
-                    <ul className="text-[11px] font-bold text-slate-500 bg-slate-50 rounded-xl p-3 mb-3 space-y-0.5" aria-label="자료 안내">
+                    <ul className="text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded p-3 mb-3 space-y-1" aria-label="자료 안내">
                         <li>· 노란 칸은 고칠 수 있습니다. "저장"을 누르면 이 달 보고서로 저장되고, 저장한 뒤에는 저장한 값이 그대로 열립니다.</li>
-                        <li>· 1번은 등퇴록대장, 2번은 의뢰대장(의뢰일), 3번은 자살시도자 대장(접수일)에서 자동 집계됩니다. {computed.unclassifiedReferrals > 0 && <span className="text-amber-600">구분을 정할 수 없는 의뢰 {computed.unclassifiedReferrals}건은 2번 표에서 빠졌습니다(보고서 구분이 정해지지 않은 팀이거나 세부팀이 비어 있는 의뢰). 팀별 구분은 관리자 페이지 → 기관 설정에서 정합니다.</span>}</li>
+                        <li>· 1번은 등퇴록대장, 2번은 의뢰대장(의뢰일), 3번은 자살시도자 대장(접수일)에서 자동 집계됩니다. {computed.unclassifiedReferrals > 0 && <span className="text-amber-700">구분을 정할 수 없는 의뢰 {computed.unclassifiedReferrals}건은 2번 표에서 빠졌습니다(보고서 구분이 정해지지 않은 팀이거나 세부팀이 비어 있는 의뢰). 팀별 구분은 관리자 페이지 → 기관 설정에서 정합니다.</span>}</li>
                         {analysisLoadError && (
-                            <li className="text-rose-600 flex flex-wrap items-center gap-2">
+                            <li className="text-rose-700 flex flex-wrap items-center gap-2">
                                 <span>· 사례분석 데이터를 불러오지 못했습니다 ({analysisLoadError}).</span>
                                 <button
                                     type="button"
                                     onClick={() => setReloadTick(t => t + 1)}
-                                    className="px-2 py-0.5 rounded-lg bg-rose-100 text-rose-700 hover:bg-rose-200 font-black"
+                                    className="px-2 py-1 rounded bg-rose-100 text-rose-800 hover:bg-rose-200 font-bold"
                                 >
                                     다시 시도
                                 </button>
@@ -338,47 +338,47 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
                         )}
                         {source
                             ? <li>· 부서별 등퇴록(당월·당해연도 누적)·당반기말 현원 및 당해연도 누적 상담 실적(개별상담+자원조정)은 사례분석시스템에 올린 엑셀에서 자동 집계되며, 4번 치료비 지원 항목은 직접 입력합니다.</li>
-                            : (!analysisLoadError && analysis && <li className="text-amber-600">· 부서별 실적을 채울 엑셀 자료가 없습니다. 사례분석시스템에서 엑셀을 다시 분석하면 자동으로 채워집니다.</li>)}
-                        {missingSources && missingSources.length > 0 && <li className="text-amber-600">· 등퇴록대장에서 읽지 못한 시트: {missingSources.join(', ')}. 사례분석시스템에서 해당 시트가 포함된 엑셀을 다시 분석하면 반영됩니다.</li>}
-                        {staffLoadFailed && <li className="text-amber-600">· 직원 목록이나 기관 설정을 불러오지 못해 부서별 실적이 팀 미지정으로 표시될 수 있습니다. 네트워크를 확인한 뒤 다시 열어 주세요.</li>}
+                            : (!analysisLoadError && analysis && <li className="text-amber-700">· 부서별 실적을 채울 엑셀 자료가 없습니다. 사례분석시스템에서 엑셀을 다시 분석하면 자동으로 채워집니다.</li>)}
+                        {missingSources && missingSources.length > 0 && <li className="text-amber-700">· 등퇴록대장에서 읽지 못한 시트: {missingSources.join(', ')}. 사례분석시스템에서 해당 시트가 포함된 엑셀을 다시 분석하면 반영됩니다.</li>}
+                        {staffLoadFailed && <li className="text-amber-700">· 직원 목록이나 기관 설정을 불러오지 못해 부서별 실적이 팀 미지정으로 표시될 수 있습니다. 네트워크를 확인한 뒤 다시 열어 주세요.</li>}
                         <li>· 사진은 저장되지 않고 지금 인쇄할 때만 들어갑니다.</li>
                     </ul>
 
                     {analysis && classificationDiagnostics.totals.unassignedRecords > 0 && (
                         <details
-                            className="border border-amber-200 bg-amber-50/60 rounded-2xl p-3 mb-3 text-xs no-print"
+                            className="border border-amber-200 bg-amber-50/60 rounded-lg p-3 mb-3 text-xs no-print"
                             data-testid="case-meeting-classification-diagnostics"
                         >
-                            <summary className="cursor-pointer font-black text-amber-900 select-none">
-                                팀 미지정 원인 진단 — 팀 미지정 {classificationDiagnostics.totals.unassignedRecords.toLocaleString('ko-KR')}건({classificationDiagnostics.unassignedAssignees.length}종) (클릭하여 펼치기 · 인쇄 제외 · 캡처 시 직원 이름 주의)
+                            <summary className="cursor-pointer font-bold text-amber-900 select-none">
+                                팀 미지정 원인 진단 (팀 미지정 {classificationDiagnostics.totals.unassignedRecords.toLocaleString('ko-KR')}건 · {classificationDiagnostics.unassignedAssignees.length}종 · 인쇄 제외)
                             </summary>
                             <div className="mt-3 space-y-3 text-slate-700">
                                 {classificationDiagnostics.unassignedAssignees.length > 0 && (
                                     <div>
-                                        <div className="font-black text-slate-800 mb-1">
+                                        <div className="font-bold text-slate-800 mb-1">
                                             팀 미지정 담당자 값별 건수 (대상자 개인정보 없음 · 사례분석시스템 → 직원 설정 또는 계정 관리에 등록 시 해결)
                                         </div>
-                                        <div className="overflow-x-auto bg-white rounded-xl border border-amber-200">
-                                            <table className="w-full text-[11px]" aria-label="팀 미지정 담당자 진단">
-                                                <thead className="bg-amber-50/80 border-b border-amber-100">
+                                        <div className="overflow-x-auto bg-white rounded border border-amber-200">
+                                            <table className="w-full text-[11px] tabular-nums" aria-label="팀 미지정 담당자 진단">
+                                                <thead className="bg-amber-50 border-b border-amber-200">
                                                     <tr>
-                                                        <th className="px-2.5 py-1.5 text-left font-black">담당자 값</th>
-                                                        <th className="px-2.5 py-1.5 text-right font-black">누적 등록</th>
-                                                        <th className="px-2.5 py-1.5 text-right font-black">누적 퇴록</th>
-                                                        <th className="px-2.5 py-1.5 text-right font-black">당반기말 현원</th>
-                                                        <th className="px-2.5 py-1.5 text-right font-black">누적 상담</th>
-                                                        <th className="px-2.5 py-1.5 text-right font-black">합계</th>
+                                                        <th className="px-3 py-2 text-left font-bold">담당자 값</th>
+                                                        <th className="px-3 py-2 text-right font-bold">누적 등록</th>
+                                                        <th className="px-3 py-2 text-right font-bold">누적 퇴록</th>
+                                                        <th className="px-3 py-2 text-right font-bold">당반기말 현원</th>
+                                                        <th className="px-3 py-2 text-right font-bold">누적 상담</th>
+                                                        <th className="px-3 py-2 text-right font-bold">합계</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody className="divide-y divide-slate-100">
                                                     {classificationDiagnostics.unassignedAssignees.map(item => (
                                                         <tr key={item.assignee}>
-                                                            <td className="px-2.5 py-1.5 font-bold text-slate-800">{item.assignee}</td>
-                                                            <td className="px-2.5 py-1.5 text-right">{item.registered.toLocaleString('ko-KR')}</td>
-                                                            <td className="px-2.5 py-1.5 text-right">{item.discharged.toLocaleString('ko-KR')}</td>
-                                                            <td className="px-2.5 py-1.5 text-right">{item.activeHeadcount.toLocaleString('ko-KR')}</td>
-                                                            <td className="px-2.5 py-1.5 text-right">{item.counseling.toLocaleString('ko-KR')}</td>
-                                                            <td className="px-2.5 py-1.5 text-right font-black text-amber-800">{item.total.toLocaleString('ko-KR')}</td>
+                                                            <td className="px-3 py-2 font-bold text-slate-800">{item.assignee}</td>
+                                                            <td className="px-3 py-2 text-right">{item.registered.toLocaleString('ko-KR')}</td>
+                                                            <td className="px-3 py-2 text-right">{item.discharged.toLocaleString('ko-KR')}</td>
+                                                            <td className="px-3 py-2 text-right">{item.activeHeadcount.toLocaleString('ko-KR')}</td>
+                                                            <td className="px-3 py-2 text-right">{item.counseling.toLocaleString('ko-KR')}</td>
+                                                            <td className="px-3 py-2 text-right font-bold text-amber-800">{item.total.toLocaleString('ko-KR')}</td>
                                                         </tr>
                                                     ))}
                                                 </tbody>
@@ -391,29 +391,29 @@ const CaseMeetingReportView: React.FC<CaseMeetingReportViewProps> = ({
                     )}
 
                     {input && (
-                        <section className="border border-slate-200 rounded-2xl p-3 mb-3" aria-label="응급개입 선택">
-                            <h3 className="text-sm font-black text-slate-800">
-                                5번 응급개입 현황에 넣을 건 <span className="text-slate-400 font-bold">({selectedKeys.length}건 선택 · 엑셀에 응급으로 표시된 건은 기본으로 들어갑니다)</span>
+                        <section className="border border-slate-200 rounded-lg p-3 mb-3" aria-label="응급개입 선택">
+                            <h3 className="text-sm font-bold text-slate-800">
+                                5번 응급개입 현황에 넣을 건 <span className="text-slate-500 font-semibold">({selectedKeys.length}건 선택 · 엑셀에 응급으로 표시된 건은 기본으로 들어갑니다)</span>
                             </h3>
-                            <ul className="mt-2 max-h-44 overflow-y-auto divide-y divide-slate-50">
+                            <ul className="mt-2 max-h-44 overflow-y-auto divide-y divide-slate-100">
                                 {computed.emergencyCandidates.map(candidate => (
                                     <li key={candidate.key}>
-                                        <label className="flex items-center gap-2 py-1 text-xs font-bold text-slate-700 cursor-pointer">
-                                            <input type="checkbox" checked={selectedKeys.includes(candidate.key)} onChange={() => toggleEmergency(candidate)} />
-                                            <span className={`w-16 shrink-0 text-center rounded-full px-1.5 py-0.5 text-[10px] font-black ${candidate.suggested ? 'bg-rose-50 text-rose-600' : 'bg-slate-100 text-slate-500'}`}>{candidate.origin}</span>
-                                            <span className="w-24 shrink-0">{candidate.date}</span>
+                                        <label className="flex items-center gap-2 py-1 text-xs font-semibold text-slate-700 cursor-pointer">
+                                            <input type="checkbox" checked={selectedKeys.includes(candidate.key)} onChange={() => toggleEmergency(candidate)} className="accent-teal-700" />
+                                            <span className={`w-16 shrink-0 text-center rounded px-2 py-1 text-[10px] font-bold ${candidate.suggested ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-slate-100 text-slate-600 border border-slate-200'}`}>{candidate.origin}</span>
+                                            <span className="w-24 shrink-0 tabular-nums">{candidate.date}</span>
                                             <span className="w-16 shrink-0">{candidate.name}</span>
                                             <span className="truncate text-slate-500">{[candidate.agency, candidate.intervention, candidate.assignee].filter(Boolean).join(' · ')}</span>
                                         </label>
                                     </li>
                                 ))}
-                                {computed.emergencyCandidates.length === 0 && <li className="text-xs font-bold text-slate-300 py-2">이 달에 해당하는 건이 없습니다.</li>}
+                                {computed.emergencyCandidates.length === 0 && <li className="text-xs font-medium text-slate-400 py-2">이 달에 해당하는 건이 없습니다.</li>}
                             </ul>
                         </section>
                     )}
 
                     {documentProps
-                        ? <div className="border border-slate-200 rounded-2xl p-6"><CaseMeetingDocument {...documentProps} editable /></div>
+                        ? <div className="border border-slate-200 rounded-lg p-6"><CaseMeetingDocument {...documentProps} editable /></div>
                         : <p className="text-sm font-bold text-slate-400 p-4">{message || '불러오는 중...'}</p>}
                 </div>
             </div>

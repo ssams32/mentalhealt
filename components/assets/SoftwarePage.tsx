@@ -62,17 +62,17 @@ const SoftwarePage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
             {message && <p className="text-sm text-green-700" role="status">{message}</p>}
 
             {loaded && (pcs.length > 0 || licenses.length > 0) && (
-                <div className={`rounded-2xl border p-3 ${warnings.length ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`} aria-label="확인이 필요한 것">
+                <div className={`rounded-lg border p-3 ${warnings.length ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`} aria-label="확인이 필요한 것">
                     {warnings.length === 0 && <p className="flex items-center gap-2 text-sm font-bold text-emerald-800"><CheckCircle2 size={16} />지금 확인이 필요한 것이 없습니다.</p>}
                     <ul className="space-y-1">
-                        {warnings.map(warning => <li key={warning} className="flex items-start gap-2 text-sm font-semibold text-amber-900"><AlertTriangle size={16} className="shrink-0 mt-0.5 text-amber-600" />{warning}</li>)}
+                        {warnings.map(warning => <li key={warning} className="flex items-start gap-2 text-sm font-semibold text-amber-900"><AlertTriangle size={16} className="shrink-0 mt-1" />{warning}</li>)}
                     </ul>
                 </div>
             )}
 
-            <div className="flex bg-slate-100 rounded-xl p-0.5 w-fit" role="group" aria-label="보기">
+            <div className="flex bg-slate-100 rounded p-1 w-fit" role="group" aria-label="보기">
                 {VIEWS.map(([key, label]) => (
-                    <button key={key} onClick={() => setView(key)} aria-pressed={view === key} className={`px-4 py-2 rounded-lg text-sm font-bold ${view === key ? 'bg-white text-orange-600 shadow-sm' : 'text-slate-500'}`}>
+                    <button key={key} onClick={() => setView(key)} aria-pressed={view === key} className={`px-4 py-2 rounded-lg text-sm font-bold ${view === key ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-500'}`}>
                         {label} <span className="font-semibold text-slate-400">{key === 'pcs' ? pcs.length : licenses.length}</span>
                     </button>
                 ))}

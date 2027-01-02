@@ -1,4 +1,3 @@
-
 import React from 'react';
 
 interface ToggleSwitchProps {
@@ -13,10 +12,10 @@ const ToggleSwitch: React.FC<ToggleSwitchProps> = ({ checked, onChange }) => {
             role="switch"
             aria-checked={checked}
             onClick={() => onChange(!checked)}
-            className={`relative inline-flex items-center h-6 w-11 rounded-full transition-all duration-200 ease-in-out focus:outline-none ${checked ? 'bg-emerald-500' : 'bg-slate-200'}`}
+            className={`relative inline-flex items-center h-6 w-10 p-1 rounded transition-colors focus:outline-none ${checked ? 'bg-teal-700' : 'bg-slate-300'}`}
         >
             <span
-                className={`inline-block w-5 h-5 transform bg-white rounded-full transition-all duration-200 ease-in-out shadow-md ${checked ? 'translate-x-5.5' : 'translate-x-0.5'}`}
+                className={`inline-block w-4 h-4 transform bg-white rounded transition-transform ${checked ? 'translate-x-4' : 'translate-x-0'}`}
             />
         </button>
     );

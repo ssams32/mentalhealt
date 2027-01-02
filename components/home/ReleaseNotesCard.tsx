@@ -28,38 +28,34 @@ const ReleaseNotesCard: React.FC = () => {
         <>
             <section
                 aria-label="업데이트 내역"
-                className="bg-white rounded-[var(--card-radius-lg)] border border-slate-200/80 shadow-sm p-5 sm:p-6 mb-[var(--space-5)]"
+                className="bg-white rounded-lg border border-slate-200 p-5"
             >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-                    <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-                            <History size={18} />
-                        </div>
-                        <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                                <h3 className="text-base font-black text-slate-900">업데이트 내역</h3>
-                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700">
-                                    v{APP_VERSION}
-                                </span>
-                                <span className="text-xs font-medium text-slate-400">{latest.date}</span>
-                            </div>
-                        </div>
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="inline-flex items-center gap-2 text-slate-900">
+                            <History size={16} className="shrink-0" />
+                            <h3 className="text-sm font-semibold">업데이트 내역</h3>
+                        </span>
+                        <span className="inline-flex items-center px-2 py-1 rounded text-xs font-semibold bg-slate-100 text-slate-700 tabular-nums">
+                            v{APP_VERSION}
+                        </span>
+                        <span className="text-xs font-normal text-slate-500 tabular-nums">{latest.date}</span>
                     </div>
 
                     <button
                         type="button"
                         onClick={() => setIsModalOpen(true)}
-                        className="inline-flex items-center justify-center gap-1 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 hover:text-indigo-700 text-xs font-bold text-slate-700 transition-colors shrink-0 self-start sm:self-auto"
+                        className="inline-flex items-center justify-center gap-1 px-3 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors shrink-0 self-start sm:self-auto"
                     >
-                        전체 내역 보기
-                        <ChevronRight size={14} />
+                        <span>전체 내역 보기</span>
+                        <ChevronRight size={14} className="shrink-0" />
                     </button>
                 </div>
 
-                <ul className="space-y-2 text-sm text-slate-700">
+                <ul className="space-y-2 text-xs text-slate-600">
                     {previewChanges.map((item, idx) => (
-                        <li key={idx} className="flex items-start gap-2.5 leading-relaxed">
-                            <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 mt-2 shrink-0" />
+                        <li key={idx} className="flex items-start gap-2 leading-relaxed">
+                            <span className="w-1 h-1 rounded bg-slate-400 mt-2 shrink-0" />
                             <span className="break-words">{item}</span>
                         </li>
                     ))}
@@ -70,9 +66,9 @@ const ReleaseNotesCard: React.FC = () => {
                         <button
                             type="button"
                             onClick={() => setIsModalOpen(true)}
-                            className="text-xs font-bold text-indigo-600 hover:text-indigo-800 transition-colors"
+                            className="text-xs font-semibold text-teal-700 hover:text-teal-900 transition-colors"
                         >
-                            외 {remainingCount}건의 변경 내역 더 보기
+                            외 {remainingCount}건 더 보기
                         </button>
                     </div>
                 )}
@@ -87,44 +83,42 @@ const ReleaseNotesCard: React.FC = () => {
                     onClick={() => setIsModalOpen(false)}
                 >
                     <div
-                        className="w-full max-w-xl max-h-[85vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+                        className="w-full max-w-xl max-h-[85vh] bg-white rounded-lg shadow-md border border-slate-200 flex flex-col overflow-hidden"
                         onClick={(event) => event.stopPropagation()}
                     >
-                        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-100">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                                <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-                                    <History size={16} />
-                                </div>
-                                <div className="min-w-0">
-                                    <h2 id="release-notes-modal-title" className="text-base font-black text-slate-900 truncate">
+                        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-200">
+                            <div className="min-w-0">
+                                <div className="flex items-center gap-2 text-slate-900">
+                                    <History size={16} className="shrink-0" />
+                                    <h2 id="release-notes-modal-title" className="text-base font-semibold truncate">
                                         전체 업데이트 내역
                                     </h2>
-                                    <p className="text-xs font-medium text-slate-400">현재 버전 v{APP_VERSION}</p>
                                 </div>
+                                <p className="text-xs font-normal text-slate-500 mt-1 tabular-nums">현재 버전 v{APP_VERSION}</p>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => setIsModalOpen(false)}
                                 aria-label="닫기"
-                                className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
+                                className="p-2 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors shrink-0"
                             >
-                                <X size={18} />
+                                <X size={16} />
                             </button>
                         </div>
 
-                        <div className="overflow-y-auto custom-scrollbar px-5 py-5 space-y-6">
+                        <div className="overflow-y-auto custom-scrollbar p-5 space-y-6">
                             {RELEASE_NOTES.map((note) => (
                                 <article key={note.version} className="space-y-3">
                                     <div className="flex flex-wrap items-center gap-2">
-                                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700">
+                                        <span className="inline-flex items-center px-2 py-1 rounded text-xs font-semibold bg-slate-100 text-slate-700 tabular-nums">
                                             v{note.version}
                                         </span>
-                                        <span className="text-xs font-medium text-slate-400">{note.date}</span>
+                                        <span className="text-xs font-normal text-slate-500 tabular-nums">{note.date}</span>
                                     </div>
-                                    <ul className="space-y-2 text-sm text-slate-700">
+                                    <ul className="space-y-2 text-xs text-slate-600">
                                         {note.changes.map((item, idx) => (
-                                            <li key={idx} className="flex items-start gap-2.5 leading-relaxed">
-                                                <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 mt-2 shrink-0" />
+                                            <li key={idx} className="flex items-start gap-2 leading-relaxed">
+                                                <span className="w-1 h-1 rounded bg-slate-400 mt-2 shrink-0" />
                                                 <span className="break-words">{item}</span>
                                             </li>
                                         ))}
@@ -132,23 +126,23 @@ const ReleaseNotesCard: React.FC = () => {
                                 </article>
                             ))}
 
-                            <p className="text-xs font-medium text-slate-400 text-center pt-4 border-t border-slate-100">
+                            <p className="text-xs font-normal text-slate-500 text-center pt-4 border-t border-slate-100">
                                 {RELEASE_NOTES_START_NOTICE}
                             </p>
                         </div>
 
-                        <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/70 flex justify-end">
+                        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end">
                             <button
                                 type="button"
                                 onClick={() => setIsModalOpen(false)}
-                                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors"
+                                className="px-4 py-2 rounded bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors"
                             >
                                 닫기
                             </button>
                         </div>
                     </div>
                 </div>,
-                document.body
+                document.body,
             )}
         </>
     );

@@ -1,14 +1,9 @@
-
 import React, { useMemo, useState, useEffect } from 'react';
 import { IntakeAssignmentInfo, Referral, SuicideAttempterReferral, User, Team } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import DismissedWebsiteReferrals from './DismissedWebsiteReferrals';
 import { getOrgConfig, getOrgShortName } from '../../services/orgConfig';
-import {
-    FileText, Users, AlertTriangle, Trash2, Monitor, Bell,
-    ArrowRight, TrendingUp, Clock, CheckCircle2, AlertCircle, BarChart3
-} from 'lucide-react';
-import { ChevronDown } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import ReferralInbox from './ReferralInbox';
 import SuicideMailReviewInbox from './SuicideMailReviewInbox';
 import WorkQueuePanel from './WorkQueuePanel';
@@ -44,14 +39,6 @@ interface HomePageProps {
     showToast?: (msg: string) => void;
 }
 
-const STAT_CARD_TONES = {
-    blue: { ring: 'hover:ring-blue-500/20', soft: 'bg-blue-50', icon: 'text-blue-600' },
-    indigo: { ring: 'hover:ring-indigo-500/20', soft: 'bg-indigo-50', icon: 'text-indigo-600' },
-    rose: { ring: 'hover:ring-rose-500/20', soft: 'bg-rose-50', icon: 'text-rose-600' },
-    emerald: { ring: 'hover:ring-emerald-500/20', soft: 'bg-emerald-50', icon: 'text-emerald-600' },
-} as const;
-type StatCardColor = keyof typeof STAT_CARD_TONES;
-
 const HomePage: React.FC<HomePageProps> = ({
     referrals,
     suicideAttempters,
@@ -72,8 +59,7 @@ const HomePage: React.FC<HomePageProps> = ({
     pendingReferrals,
     setPendingReferrals,
     selectedTeam,
-    setSelectedTeam,
-    showToast
+    showToast,
 }) => {
     const activeWebsiteItems = websiteReferralItems || pendingReferrals || [];
     const updateWebsiteItems = setWebsiteReferralItems || setPendingReferrals || (() => {});
@@ -120,11 +106,14 @@ const HomePage: React.FC<HomePageProps> = ({
         onImportReferral(pending);
     };
 
+    const today = todayKST();
+    const [todayYear, todayMonth, todayDay] = today.split('-');
+    const todayLabel = `${todayYear}년 ${Number(todayMonth)}월 ${Number(todayDay)}일`;
+
     const stats = useMemo(() => {
         const uniqueReferrals = collapseSuspectedDuplicates(deduplicateReferrals(referrals));
         const uniqueUnregistered = deduplicateReferrals(unregistered);
 
-        // 자살시도자 중복 제거 (uid 기준)
         const seenSuicide = new Set();
         const uniqueSuicide = suicideAttempters.filter(r => {
             if (!r.uid) return true;
@@ -139,7 +128,7 @@ const HomePage: React.FC<HomePageProps> = ({
 
         const ongoing = filteredByTeam.filter(r => r.closureStatus === '미종결').length;
         const closed = filteredByTeam.filter(r => r.closureStatus !== '미종결').length;
-        const currentMonthKey = todayKST().slice(0, 7);
+        const currentMonthKey = today.slice(0, 7);
         const thisMonth = filteredByTeam.filter(r => normalizeDate(r.requestDate).slice(0, 7) === currentMonthKey).length;
 
         return {
@@ -153,58 +142,76 @@ const HomePage: React.FC<HomePageProps> = ({
             uniqueReferrals,
             uniqueSuicide,
         };
-    }, [referrals, suicideAttempters, unregistered, trashCount, selectedTeam]);
+    }, [referrals, suicideAttempters, unregistered, trashCount, selectedTeam, today]);
 
-    const StatCard = ({
-        title, value, subValue, icon: Icon, color, onClick
+    const SummaryMetric = ({
+        title,
+        value,
+        subValue,
+        onClick,
     }: {
-        title: string; value: number; subValue?: string; icon: any; color: StatCardColor; onClick: () => void
+        title: string;
+        value: number;
+        subValue?: string;
+        onClick: () => void;
     }) => (
         <button
+            type="button"
             onClick={onClick}
-            className={`bento-card group relative p-[var(--card-padding-md)] rounded-[var(--card-radius-lg)] text-left w-full overflow-hidden hover:ring-2 ${STAT_CARD_TONES[color].ring}`}
+            className="px-5 py-3 text-left w-full transition-colors hover:bg-slate-50 focus:outline-none focus:bg-slate-50"
         >
-            <div className={`absolute -right-4 -top-4 w-32 h-32 ${STAT_CARD_TONES[color].soft} rounded-full opacity-0 group-hover:opacity-100 transition-all duration-500 blur-2xl`} />
-            <div className="relative z-10">
-                <div className={`w-[44px] h-[44px] rounded-xl ${STAT_CARD_TONES[color].soft} flex items-center justify-center mb-4 group-hover:scale-110 transition-transform duration-300`}>
-                    <Icon className={STAT_CARD_TONES[color].icon} size={24} />
-                </div>
-                <div className="text-[length:var(--font-3xl)] font-black text-slate-800 mb-1 tracking-tight">{value.toLocaleString()}</div>
-                <div className="text-[length:var(--font-base)] font-bold text-slate-500">{title}</div>
-                {subValue && <div className="text-[length:var(--font-base)] text-slate-400 mt-1 font-medium">{subValue}</div>}
-            </div>
-            <div className={`absolute bottom-4 right-4 w-8 h-8 rounded-full ${STAT_CARD_TONES[color].soft} flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-300 translate-y-2 group-hover:translate-y-0`}>
-                <ArrowRight className={STAT_CARD_TONES[color].icon} size={14} />
-            </div>
+            <div className="text-2xl font-bold text-slate-900 tabular-nums tracking-tight">{value.toLocaleString()}</div>
+            <div className="text-xs font-semibold text-slate-700 mt-1">{title}</div>
+            {subValue && <div className="text-xs text-slate-500 mt-1 tabular-nums">{subValue}</div>}
         </button>
     );
 
-    return (
-        <div className="h-full overflow-y-auto bg-transparent p-[var(--content-padding-desktop)] pb-24 md:pb-[var(--content-padding-desktop)] animate-entrance">
-            {/* Header */}
-            <div className="mb-[var(--space-7)] pl-1">
-                <div className="flex items-center gap-3 mb-6">
-                    <div className="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center shadow-lg text-white font-black text-xl">
-                        {(getOrgShortName().trim() || '센터').slice(0, 2)}
-                    </div>
-                    <div>
-                        {getOrgShortName().trim() ? (
-                            <h2 className="text-sm font-bold text-indigo-600 uppercase tracking-widest">{getOrgShortName().trim()}</h2>
-                        ) : null}
-                        <h1 className="text-[length:var(--font-3xl)] font-black text-slate-900 tracking-tight">의뢰관리 시스템 대시보드</h1>
-                    </div>
-                </div>
-                <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-                    <div>
-                        <h2 className="text-2xl font-black text-slate-800 mb-2 tracking-tight">
-                            안녕하세요, {currentUser?.name || '사용자'}님 👋
-                        </h2>
-                        <p className="text-[length:var(--font-lg)] text-slate-500 font-medium">오늘도 안전한 하루 되세요.</p>
-                    </div>
-                </div>
-            </div>
+    const orgShort = getOrgShortName().trim();
 
-            <div className="mb-[var(--space-7)] space-y-3">
+    return (
+        <div className="h-full overflow-y-auto bg-slate-50 px-4 py-4 md:px-6 pb-24 md:pb-6 space-y-5">
+            <header className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 pb-3 border-b border-slate-200">
+                <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+                    {orgShort ? `${orgShort} 업무 현황` : '업무 현황'}
+                </h1>
+                <p className="text-xs font-medium text-slate-500 tabular-nums">
+                    {todayLabel} 기준, {currentUser?.team ? `${currentUser.team} ` : ''}{currentUser?.name || '사용자'}
+                </p>
+            </header>
+
+            <section
+                aria-label="전체 원장 요약"
+                className={`bg-white rounded-lg border border-slate-200 overflow-hidden grid grid-cols-1 md:grid-cols-2 ${showSuicideOverview ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} divide-y md:divide-y-0 md:divide-x divide-slate-200`}
+            >
+                <SummaryMetric
+                    title="전체 의뢰"
+                    value={stats.total}
+                    subValue={`진행중 ${stats.ongoing} / 종결 ${stats.closed}`}
+                    onClick={() => onNavigate('referrals')}
+                />
+                <SummaryMetric
+                    title="이번 달 신규"
+                    value={stats.thisMonth}
+                    subValue="이번 달 접수 건수"
+                    onClick={() => onNavigate('referrals')}
+                />
+                {showSuicideOverview && (
+                    <SummaryMetric
+                        title="자살시도자"
+                        value={stats.suicideTotal}
+                        subValue="집중 사례관리 대상"
+                        onClick={() => onNavigate('suicideAttempters')}
+                    />
+                )}
+                <SummaryMetric
+                    title="미등록 모니터링"
+                    value={stats.unregisteredCount}
+                    subValue="등록 보류 관리"
+                    onClick={() => onNavigate('referrals')}
+                />
+            </section>
+
+            <div className="space-y-3">
                 <ReferralInbox
                     pendingReferrals={visibleWebsiteItems}
                     mailIntakeEnabled={mailIntakeEnabled}
@@ -291,58 +298,19 @@ const HomePage: React.FC<HomePageProps> = ({
                 />
             )}
 
-            <div className={`grid grid-cols-1 md:grid-cols-2 ${showSuicideOverview ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-[var(--space-5)] mb-[var(--space-7)]`}>
-                <StatCard
-                    title="전체 의뢰"
-                    value={stats.total}
-                    subValue={`진행중 ${stats.ongoing} / 종결 ${stats.closed}`}
-                    icon={FileText}
-                    color="blue"
-                    onClick={() => onNavigate('referrals')}
-                />
-                <StatCard
-                    title="이번 달 신규"
-                    value={stats.thisMonth}
-                    subValue={getOrgShortName().trim() ? `${getOrgShortName().trim()} 당월 접수` : '당월 접수'}
-                    icon={TrendingUp}
-                    color="indigo"
-                    onClick={() => onNavigate('referrals')}
-                />
-                {showSuicideOverview && (
-                    <StatCard
-                        title="자살시도자"
-                        value={stats.suicideTotal}
-                        subValue="집중 사례관리 대상"
-                        icon={AlertTriangle}
-                        color="rose"
-                        onClick={() => onNavigate('suicideAttempters')}
-                    />
-                )}
-                <StatCard
-                    title="미등록 모니터링"
-                    value={stats.unregisteredCount}
-                    subValue="추후 관리 대상"
-                    icon={Monitor}
-                    color="emerald"
-                    onClick={() => onNavigate('referrals')}
-                />
-            </div>
-
             <ReleaseNotesCard />
 
-            {/* Trash (Subtle) */}
             {stats.trashCount > 0 && (
                 <div className="flex justify-end">
                     <button
                         onClick={() => onNavigate('referrals')}
-                        className="flex items-center gap-2 text-xs font-bold text-slate-400 hover:text-rose-500 transition-colors bg-slate-50 px-3 py-2 rounded-lg"
+                        className="flex items-center gap-2 text-xs font-semibold text-slate-600 hover:text-rose-600 transition-colors bg-white border border-slate-200 px-3 py-2 rounded"
                     >
-                        <Trash2 size={14} />
+                        <Trash2 size={14} className="shrink-0" />
                         휴지통 ({stats.trashCount})
                     </button>
                 </div>
             )}
-
         </div>
     );
 };

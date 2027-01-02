@@ -27,7 +27,7 @@ import {
 import html2canvas from 'html2canvas';
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
-import { Printer, FileDown, LayoutDashboard, Calendar, Users, TrendingUp, AlertCircle, X, ClipboardList } from 'lucide-react';
+import { Printer, FileDown, Calendar, AlertCircle, X, ClipboardList } from 'lucide-react';
 import { sanitizeExcelRows, sanitizeWorksheetStrings } from '../../utils/excelSanitize';
 import { apiClient, ReferralNoteMetaEntry } from '../../services/apiClient';
 import PerformanceReportView from './PerformanceReportView';
@@ -318,14 +318,14 @@ const SuicideReportDashboard = React.memo(({ stats, downloadImage, downloadExcel
     const { monthly, q1, q2, q3, q4, total, processingDistribution, registrationDistribution } = stats;
     const quarters = [
         { label: '1분기 요약', data: q1, color: 'bg-blue-50 text-blue-700' },
-        { label: '2분기 요약', data: q2, color: 'bg-indigo-50 text-indigo-700' },
-        { label: '3분기 요약', data: q3, color: 'bg-purple-50 text-purple-700' },
+        { label: '2분기 요약', data: q2, color: 'bg-teal-50 text-teal-700' },
+        { label: '3분기 요약', data: q3, color: 'bg-amber-50 text-amber-700' },
         { label: '4분기 요약', data: q4, color: 'bg-green-50 text-green-700' },
     ];
 
     return (
-        <div className="space-y-[34px]">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-[13px] items-stretch">
+        <div className="space-y-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
                 <ReportPieChart
                     id="suicide-chart-processing"
                     title="처리구분별 분포"
@@ -346,7 +346,7 @@ const SuicideReportDashboard = React.memo(({ stats, downloadImage, downloadExcel
                 />
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-[13px]">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                 {quarters.map((q, idx) => (
                     <div key={idx} className="bg-white rounded-[24px] p-[21px] shadow-sm border border-slate-100 flex flex-col justify-between transition-all hover:shadow-md">
                         <div>
@@ -393,8 +393,8 @@ const SuicideReportDashboard = React.memo(({ stats, downloadImage, downloadExcel
                                 <th rowSpan={2} className="py-2 px-3 border-r font-medium text-center">구분</th>
                                 <th colSpan={4} className="py-2 border-r font-medium text-blue-600 bg-blue-50/30 text-center">정보제공</th>
                                 <th colSpan={4} className="py-2 border-r font-medium text-pink-600 bg-pink-50/30 text-center">성별</th>
-                                <th colSpan={5} className="py-2 border-r font-medium text-indigo-600 bg-indigo-50/30 text-center">대상</th>
-                                <th colSpan={10} className="py-2 border-r font-medium text-purple-600 bg-purple-50/30 text-center">연령대</th>
+                                <th colSpan={5} className="py-2 border-r font-medium text-teal-700 bg-teal-50/30 text-center">대상</th>
+                                <th colSpan={10} className="py-2 border-r font-medium text-cyan-700 bg-cyan-50/30 text-center">연령대</th>
                                 <th colSpan={4} className="py-2 border-r font-medium text-orange-600 bg-orange-50/30 text-center">처리</th>
                                 <th colSpan={6} className="py-2 border-r font-medium text-green-600 bg-green-50/30 text-center">개입</th>
                                 <th colSpan={6} className="py-2 border-r font-medium text-red-600 bg-red-50/30 text-center">파기사유</th>
@@ -449,7 +449,7 @@ const SegmentSummaryPanel = React.memo(({
   branch: string;
 }) => {
   return (
-    <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm mb-[34px] animate-load no-print" style={{ animationDelay: '0.35s' }}>
+    <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm no-print">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
         <div>
           <h3 className="text-xl font-black text-slate-800 tracking-tight">{branch} 의뢰 대상자 세부분류 통계</h3>
@@ -499,7 +499,7 @@ const SegmentSummaryPanel = React.memo(({
       </p>
     </div>
   );
-});;
+});
 
 interface ReportsPageProps {
     referrals: Referral[];
@@ -1230,428 +1230,484 @@ export default function ReportsPage({
     );
 
     return (
-        <div className="h-full w-full overflow-y-auto bg-[#f1f5f9]/50 p-6 md:p-10 custom-scrollbar lg:max-w-7xl lg:mx-auto">
+        <div className="flex-1 flex flex-col h-full w-full overflow-y-auto bg-slate-50 custom-scrollbar">
             {/* Header Section */}
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-8 mb-16 no-print">
-                <div className="animate-load">
-                    <div className="flex items-center gap-4 mb-4">
-                        <div className="p-3 bg-indigo-600 rounded-2xl shadow-lg shadow-indigo-200">
-                            <LayoutDashboard className="text-white" size={28} />
-                        </div>
-                        <div>
-                            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-indigo-500 bg-indigo-50 px-3 py-1 rounded-full">Executive Intelligence</span>
-                            <h1 className="text-4xl font-black text-slate-900 tracking-tighter mt-1">통계 및 보고서</h1>
+            <header className="bg-white border-b border-slate-200 px-4 py-4 md:px-6 no-print shrink-0">
+                <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                        <div className="flex flex-wrap items-baseline gap-3">
+                            <h1 className="text-xl font-bold text-slate-900 tracking-tight">통계 및 보고서</h1>
+                            <p className="text-xs font-medium text-slate-500">
+                                의뢰 및 자살예방 집계 현황과 월간 보고서를 조회합니다.
+                            </p>
                         </div>
                     </div>
-                    <p className="text-slate-400 font-bold ml-1">의사결정을 위한 데이터 시각화 및 전문 분석 리포트</p>
-                </div>
 
-                <div className="flex flex-col md:flex-row items-center gap-4 animate-load" style={{ animationDelay: '0.1s' }}>
-                    {activeTab !== 'suicideStats' && (
-                        <div className="flex items-center gap-4 bg-white/80 backdrop-blur-xl p-3 px-5 rounded-[2rem] border-2 border-slate-50 shadow-xl shadow-slate-200/50 group transition-all hover:border-indigo-100">
-                            <Calendar size={18} className="text-slate-300 group-hover:text-indigo-500 transition-colors" />
-                            <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                        {activeTab !== 'suicideStats' && (
+                            <div className="flex items-center gap-2 bg-white px-3 py-1 rounded border border-slate-300 text-slate-700">
+                                <Calendar size={14} />
                                 <input
                                     type="date"
                                     value={startDate}
                                     onChange={(e) => setStartDate(e.target.value)}
-                                    className="bg-transparent border-none text-sm font-black text-slate-700 outline-none focus:ring-0 cursor-pointer"
+                                    className="bg-transparent border-none text-xs font-semibold text-slate-800 outline-none focus:ring-0 cursor-pointer tabular-nums"
                                 />
-                                <span className="text-slate-200 font-black">/</span>
+                                <span className="text-slate-300 font-bold">~</span>
                                 <input
                                     type="date"
                                     value={endDate}
                                     onChange={(e) => setEndDate(e.target.value)}
-                                    className="bg-transparent border-none text-sm font-black text-slate-700 outline-none focus:ring-0 cursor-pointer"
+                                    className="bg-transparent border-none text-xs font-semibold text-slate-800 outline-none focus:ring-0 cursor-pointer tabular-nums"
                                 />
                             </div>
-                        </div>
-                    )}
+                        )}
 
-                    <div className="flex items-center gap-2">
                         <button
+                            type="button"
                             onClick={() => setShowCaseMeetingReport(true)}
-                            className="flex items-center gap-3 px-6 py-4 bg-blue-900 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-blue-100 hover:bg-blue-800 transition-all hover:-translate-y-1 active:scale-95"
+                            className="flex items-center gap-2 px-3 py-2 bg-teal-700 text-white rounded font-semibold text-xs hover:bg-teal-800 transition-colors"
                         >
-                            <ClipboardList size={20} />
+                            <ClipboardList size={15} />
                             <span>사례회의 결과보고</span>
                         </button>
                         <button
+                            type="button"
                             onClick={() => setShowPerformanceReport(true)}
-                            className="flex items-center gap-3 px-6 py-4 bg-emerald-600 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-emerald-100 hover:bg-emerald-700 transition-all hover:-translate-y-1 active:scale-95"
+                            className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-300 text-slate-800 rounded font-semibold text-xs hover:bg-slate-50 transition-colors"
                         >
-                            <ClipboardList size={20} />
+                            <ClipboardList size={15} />
                             <span>실적 보고서</span>
                         </button>
                         <button
+                            type="button"
                             onClick={() => window.print()}
-                            className="flex items-center gap-3 px-6 py-4 bg-white text-slate-600 rounded-[1.5rem] font-black text-sm border-2 border-slate-50 shadow-lg shadow-slate-100 hover:bg-slate-50 transition-all hover:-translate-y-1 active:scale-95"
+                            className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-300 text-slate-700 rounded font-semibold text-xs hover:bg-slate-50 transition-colors"
                         >
-                            <Printer size={20} />
+                            <Printer size={15} />
                             <span>인쇄</span>
                         </button>
                         {isAdmin && activeTab !== 'suicideStats' && (
                             <button
+                                type="button"
                                 onClick={handleBulkExport}
-                                className="flex items-center gap-3 px-6 py-4 bg-indigo-600 text-white rounded-[1.5rem] font-black text-sm shadow-xl shadow-indigo-100 hover:bg-indigo-700 transition-all hover:-translate-y-1 active:scale-95"
+                                className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-300 text-slate-700 rounded font-semibold text-xs hover:bg-slate-50 transition-colors"
                             >
-                                <FileDown size={20} />
+                                <FileDown size={15} />
                                 <span>엑셀 다운로드</span>
                             </button>
                         )}
                     </div>
                 </div>
-            </div>
+            </header>
 
-            {exportNotice && (
-                <div
-                    role="alert"
-                    className="mb-8 px-5 py-3.5 bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl flex items-center justify-between gap-3 text-sm font-bold no-print"
-                >
-                    <div className="flex items-center gap-2">
-                        <AlertCircle size={18} className="text-amber-600 shrink-0" />
-                        <span>{exportNotice}</span>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={() => setExportNotice('')}
-                        aria-label="안내 닫기"
-                        className="p-1 rounded-lg text-amber-600 hover:bg-amber-100 transition-colors"
+            <div className="px-4 py-5 md:px-6 space-y-5">
+                {exportNotice && (
+                    <div
+                        role="alert"
+                        className="px-4 py-3 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg flex items-center justify-between gap-3 text-xs font-bold no-print"
                     >
-                        <X size={16} />
-                    </button>
-                </div>
-            )}
-
-            {showCaseMeetingReport && (
-                <CaseMeetingReportView
-                    referrals={collapsedReferrals}
-                    suicideAttempters={suicideAttempterReferrals}
-                    users={users}
-                    onClose={() => setShowCaseMeetingReport(false)}
-                />
-            )}
-            {showPerformanceReport && (
-                <PerformanceReportView
-                    referrals={hydratedPerformanceReferrals}
-                    suicideAttempters={suicideAttempterReferrals}
-                    isLoadingDetails={isLoadingPerformanceDetails}
-                    onClose={() => setShowPerformanceReport(false)}
-                />
-            )}
-            {!showCaseMeetingReport && !showPerformanceReport && typeof document !== 'undefined' && createPortal(
-                <div className="print-only">
-                    <ReportsPrintSummary summary={printSummary} />
-                </div>,
-                document.body
-            )}
-
-            {activeTab !== 'suicideStats' && (
-                <>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-[13px] mb-[34px] animate-load no-print" style={{ animationDelay: '0.2s' }}>
-                        <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-indigo-100 transition-all duration-500">
-                            <div>
-                                <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">전체 의뢰</p>
-                                <h4 className="text-3xl font-black text-slate-900 tracking-tighter">{filteredReferrals.length}</h4>
-                            </div>
-                            <div className="p-4 bg-indigo-50 rounded-2xl text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white transition-all duration-500">
-                                <Users size={24} />
-                            </div>
+                        <div className="flex items-center gap-2">
+                            <AlertCircle size={16} className="shrink-0" />
+                            <span>{exportNotice}</span>
                         </div>
-                        <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-rose-100 transition-all duration-500">
-                            <div>
-                                <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">자살 시도자</p>
-                                <h4 className="text-3xl font-black text-slate-900 tracking-tighter">{filteredSaReferrals.length}</h4>
-                            </div>
-                            <div className="p-4 bg-rose-50 rounded-2xl text-rose-600 group-hover:bg-rose-600 group-hover:text-white transition-all duration-500">
-                                <TrendingUp size={24} />
-                            </div>
-                        </div>
-                        <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm flex items-center justify-between group hover:border-emerald-100 transition-all duration-500">
-                            <div>
-                                <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1">종결율</p>
-                                <h4 className="text-3xl font-black text-slate-900 tracking-tighter">
-                                    {filteredReferrals.length > 0 ? Math.round((filteredReferrals.filter(r => r.closureStatus === '종결').length / filteredReferrals.length) * 100) : 0}%
-                                </h4>
-                            </div>
-                            <div className="p-4 bg-emerald-50 rounded-2xl text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white transition-all duration-500">
-                                <div className="font-black">OK</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    {branchTeam && (
-                        <SegmentSummaryPanel
-                            referralSummary={referralSegmentSummary}
-                            suicideSummary={suicideSegmentSummary}
-                            hasUsersMap={!!users && users.length > 0}
-                            branch={branchWordOf(branchTeam)}
-                        />
-                    )}
-                </>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2 bg-slate-200/50 backdrop-blur-md p-1.5 rounded-[2rem] border-2 border-white/50 w-fit mb-[34px] animate-load no-print" style={{ animationDelay: '0.3s' }}>
-                {[
-                    { id: 'all', label: '일반 의뢰', icon: '📊' },
-                    { id: 'suicide', label: '자살시도자', icon: '🚨' },
-                    { id: 'suicideStats', label: '자살 통계', icon: '📈' },
-                    ...(getSubTeamParent() ? [{ id: 'nambu', label: getSubTeamParent(), icon: '📍' }] : []),
-                    { id: 'team', label: '팀별 분석', icon: '👥' }
-                ].map((tab) => (
-                    <button
-                        key={tab.id}
-                        data-testid={`reports-tab-${tab.id}`}
-                        onClick={() => setActiveTab(tab.id as TabType)}
-                        className={`flex items-center gap-3 px-8 py-3 rounded-2xl text-sm font-black transition-all duration-300 ${activeTab === tab.id
-                            ? 'bg-white text-indigo-700 shadow-xl shadow-indigo-100/50'
-                            : 'text-slate-500 hover:text-slate-800'
-                            }`}
-                    >
-                        <span>{tab.icon}</span>
-                        {tab.label}
-                    </button>
-                ))}
-
-                {activeTab === 'team' && (
-                    <div className="border-l-2 border-slate-300 ml-2 pl-4 pr-2">
-                        <select
-                            value={selectedTeam}
-                            onChange={(e) => setSelectedTeam(e.target.value)}
-                            className="bg-transparent border-none text-sm font-black text-indigo-700 outline-none focus:ring-0 cursor-pointer"
+                        <button
+                            type="button"
+                            onClick={() => setExportNotice('')}
+                            aria-label="안내 닫기"
+                            className="p-1 rounded text-amber-700 hover:bg-amber-100 transition-colors"
                         >
-                            <option value="전체">전체 팀</option>
-                            {sortedTeamTabs.map(team => (
-                                <option key={team} value={team}>{team}</option>
-                            ))}
-                        </select>
+                            <X size={15} />
+                        </button>
                     </div>
                 )}
-            </div>
 
-            {/* Content Area */}
-            <div className="animate-load" style={{ animationDelay: '0.4s' }}>
-                {activeTab === 'suicide' && saYearOptions.length > 0 && (
-                    <div className="flex items-center gap-3 mb-4 print:hidden">
-                        <label htmlFor="sa-stats-year" className="text-xs font-black text-slate-500">통계 기준 연도</label>
-                        <select
-                            id="sa-stats-year"
-                            value={effectiveSaYear}
-                            onChange={(e) => setSelectedSaStatsYear(e.target.value)}
-                            className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:border-indigo-500"
-                        >
-                            {saYearOptions.map(y => <option key={y} value={y}>{y}년</option>)}
-                        </select>
-                        {saYearOptions.length > 1 && (
-                            <span className="text-[11px] font-bold text-slate-400">월별·분기 통계는 선택한 한 해만 집계합니다.</span>
-                        )}
-                    </div>
-                )}
-                {activeTab === 'suicideStats' ? (
-                    <SuicideStatsView
+                {showCaseMeetingReport && (
+                    <CaseMeetingReportView
                         referrals={collapsedReferrals}
-                        suicideAttempterReferrals={suicideAttempterReferrals}
+                        suicideAttempters={suicideAttempterReferrals}
                         users={users}
-                        anonymizeDestroyed={getOrgConfig()?.anonymizeDestroyedSuicide === true}
+                        onClose={() => setShowCaseMeetingReport(false)}
                     />
-                ) : activeTab === 'suicide' ? (
-                    <SuicideReportDashboard 
-                        stats={suicideStats} 
-                        filteredSaReferrals={filteredSaReferrals}
-                        downloadImage={downloadImage}
-                        downloadExcel={downloadExcel}
-                        downloadTableAsExcel={downloadTableAsExcel}
+                )}
+                {showPerformanceReport && (
+                    <PerformanceReportView
+                        referrals={hydratedPerformanceReferrals}
+                        suicideAttempters={suicideAttempterReferrals}
+                        isLoadingDetails={isLoadingPerformanceDetails}
+                        onClose={() => setShowPerformanceReport(false)}
                     />
-                ) : (
-                    <div className="space-y-[34px] pb-20">
-                        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-6 gap-[13px] items-stretch">
-                            {activeTab === 'nambu' && (
+                )}
+                {!showCaseMeetingReport && !showPerformanceReport && typeof document !== 'undefined' && createPortal(
+                    <div className="print-only">
+                        <ReportsPrintSummary summary={printSummary} />
+                    </div>,
+                    document.body
+                )}
+
+                {activeTab !== 'suicideStats' && (
+                    <>
+                        <section className="bg-white rounded-lg border border-slate-200 overflow-hidden no-print">
+                            <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200">
+                                <div className="p-5 flex items-start gap-3">
+                                    <span className="w-1 h-5 rounded bg-teal-700 mt-1 shrink-0" />
+                                    <div>
+                                        <p className="text-xs font-semibold text-slate-500 mb-1">전체 의뢰</p>
+                                        <h4 className="text-2xl font-bold text-slate-900 tabular-nums">{filteredReferrals.length}</h4>
+                                    </div>
+                                </div>
+                                <div className="p-5 flex items-start gap-3">
+                                    <span className="w-1 h-5 rounded bg-slate-300 mt-1 shrink-0" />
+                                    <div>
+                                        <p className="text-xs font-semibold text-slate-500 mb-1">자살 시도자</p>
+                                        <h4 className="text-2xl font-bold text-slate-900 tabular-nums">{filteredSaReferrals.length}</h4>
+                                    </div>
+                                </div>
+                                <div className="p-5 flex items-start gap-3">
+                                    <span className="w-1 h-5 rounded bg-slate-300 mt-1 shrink-0" />
+                                    <div>
+                                        <p className="text-xs font-semibold text-slate-500 mb-1">종결율</p>
+                                        <h4 className="text-2xl font-bold text-slate-900 tabular-nums">
+                                            {filteredReferrals.length > 0 ? Math.round((filteredReferrals.filter(r => r.closureStatus === '종결').length / filteredReferrals.length) * 100) : 0}%
+                                        </h4>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+
+                        {branchTeam && (
+                            <SegmentSummaryPanel
+                                referralSummary={referralSegmentSummary}
+                                suicideSummary={suicideSegmentSummary}
+                                hasUsersMap={!!users && users.length > 0}
+                                branch={branchWordOf(branchTeam)}
+                            />
+                        )}
+                    </>
+                )}
+
+                <div className="flex flex-wrap items-center gap-1 bg-white p-1 rounded-lg border border-slate-200 w-fit no-print">
+                    {[
+                        { id: 'all', label: '일반 의뢰' },
+                        { id: 'suicide', label: '자살시도자' },
+                        { id: 'suicideStats', label: '자살 통계' },
+                        ...(getSubTeamParent() ? [{ id: 'nambu', label: getSubTeamParent() }] : []),
+                        { id: 'team', label: '팀별 분석' }
+                    ].map((tab) => (
+                        <button
+                            key={tab.id}
+                            type="button"
+                            data-testid={`reports-tab-${tab.id}`}
+                            onClick={() => setActiveTab(tab.id as TabType)}
+                            className={`px-4 py-2 rounded text-xs font-bold transition-colors ${activeTab === tab.id
+                                ? 'bg-teal-700 text-white'
+                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                                }`}
+                        >
+                            {tab.label}
+                        </button>
+                    ))}
+
+                    {activeTab === 'team' && (
+                        <div className="border-l border-slate-200 ml-1 pl-3 pr-2">
+                            <select
+                                value={selectedTeam}
+                                onChange={(e) => setSelectedTeam(e.target.value)}
+                                className="bg-transparent border-none text-xs font-bold text-teal-800 outline-none focus:ring-0 cursor-pointer"
+                            >
+                                <option value="전체">전체 팀</option>
+                                {sortedTeamTabs.map(team => (
+                                    <option key={team} value={team}>{team}</option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
+                </div>
+
+                {/* Content Area */}
+                <div>
+                    {activeTab === 'suicide' && saYearOptions.length > 0 && (
+                        <div className="flex items-center gap-3 mb-4 print:hidden">
+                            <label htmlFor="sa-stats-year" className="text-xs font-bold text-slate-600">통계 기준 연도</label>
+                            <select
+                                id="sa-stats-year"
+                                value={effectiveSaYear}
+                                onChange={(e) => setSelectedSaStatsYear(e.target.value)}
+                                className="px-3 py-2 bg-white border border-slate-300 rounded text-xs font-bold text-slate-800 outline-none focus:border-teal-700 tabular-nums"
+                            >
+                                {saYearOptions.map(y => <option key={y} value={y}>{y}년</option>)}
+                            </select>
+                            {saYearOptions.length > 1 && (
+                                <span className="text-xs font-medium text-slate-500">월별·분기 통계는 선택한 한 해만 집계합니다.</span>
+                            )}
+                        </div>
+                    )}
+                    {activeTab === 'suicideStats' ? (
+                        <SuicideStatsView
+                            referrals={collapsedReferrals}
+                            suicideAttempterReferrals={suicideAttempterReferrals}
+                            users={users}
+                            anonymizeDestroyed={getOrgConfig()?.anonymizeDestroyedSuicide === true}
+                        />
+                    ) : activeTab === 'suicide' ? (
+                        <SuicideReportDashboard
+                            stats={suicideStats}
+                            filteredSaReferrals={filteredSaReferrals}
+                            downloadImage={downloadImage}
+                            downloadExcel={downloadExcel}
+                            downloadTableAsExcel={downloadTableAsExcel}
+                        />
+                    ) : (
+                        <div className="space-y-5 pb-12">
+                            <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-6 gap-4 items-stretch">
+                                {activeTab === 'nambu' && (
+                                    <ReportPieChart
+                                        title={`${getSubTeamParent()} 세부 분류 현황`}
+                                        subtitle="분소 세부팀별 배정 건수 및 비중"
+                                        data={subTeamData}
+                                        downloadImage={downloadImage}
+                                        downloadExcel={downloadExcel}
+                                        className="xl:col-span-2"
+                                    />
+                                )}
                                 <ReportPieChart
-                                    title={`${getSubTeamParent()} 세부 분류 현황`}
-                                    subtitle="분소 세부팀별 배정 건수 및 비중"
-                                    data={subTeamData}
+                                    title="의뢰 사유/경로 분석"
+                                    subtitle="유입 경로별 의뢰 건수 및 비중"
+                                    data={pathData}
+                                    colorIndexOffset={0}
                                     downloadImage={downloadImage}
                                     downloadExcel={downloadExcel}
                                     className="xl:col-span-2"
                                 />
-                            )}
-                            <ReportPieChart
-                                title="의뢰 사유/경로 분석"
-                                subtitle="유입 경로별 의뢰 건수 및 비중"
-                                data={pathData}
-                                colorIndexOffset={0}
-                                downloadImage={downloadImage}
-                                downloadExcel={downloadExcel}
-                                className="xl:col-span-2"
-                            />
-                            <ReportPieChart
-                                title="진단명 분포 (전문가용)"
-                                subtitle="표준 진단 분류별 분포 현황"
-                                data={diagnosisData}
-                                downloadImage={downloadImage}
-                                downloadExcel={downloadExcel}
-                                className="xl:col-span-2"
-                            />
-                            <ReportPieChart
-                                title="팀별 의뢰 점유율"
-                                subtitle="담당 팀별 의뢰 배정 현황"
-                                data={teamData}
-                                colorIndexOffset={4}
-                                downloadImage={downloadImage}
-                                downloadExcel={downloadExcel}
-                                className="xl:col-span-2"
-                            />
-                            {activeTab === 'nambu' ? (
-                                <>
-                                    <ReportPieChart
-                                        title="위기 등급 현황"
-                                        subtitle="위험도(CRI) 등급별 의뢰 분포"
-                                        data={criData}
-                                        colorIndexOffset={2}
-                                        downloadImage={downloadImage}
-                                        downloadExcel={downloadExcel}
-                                        className="xl:col-span-2"
-                                    />
-                                    <ReportPieChart
-                                        title="성별 분포"
-                                        subtitle="성별 의뢰 건수 및 비율"
-                                        data={genderData}
-                                        colorIndexOffset={8}
-                                        downloadImage={downloadImage}
-                                        downloadExcel={downloadExcel}
-                                        className="xl:col-span-2"
-                                    />
-                                    <ReportBarChart
-                                        title="연령대별 분포"
-                                        subtitle="연령 구간별 의뢰 건수 및 비중"
-                                        data={ageData}
-                                        color={AGE_BAR_CHART_COLOR}
-                                        downloadImage={downloadImage}
-                                        downloadExcel={downloadExcel}
-                                        className="xl:col-span-3"
-                                    />
-                                    <ReportBarChart
-                                        title="조치결과 분석"
-                                        subtitle="초기·지속 개입 조치결과 분포"
-                                        data={actionResultData}
-                                        color="#f59e0b"
-                                        downloadImage={downloadImage}
-                                        downloadExcel={downloadExcel}
-                                        className="xl:col-span-3"
-                                    />
-                                </>
-                            ) : (
-                                <>
-                                    <ReportBarChart
-                                        title="연령대별 분포"
-                                        subtitle="연령 구간별 의뢰 건수 및 비중"
-                                        data={ageData}
-                                        color={AGE_BAR_CHART_COLOR}
-                                        downloadImage={downloadImage}
-                                        downloadExcel={downloadExcel}
-                                        className="xl:col-span-3"
-                                    />
-                                    <ReportPieChart
-                                        title="성별 분포"
-                                        subtitle="성별 의뢰 건수 및 비율"
-                                        data={genderData}
-                                        colorIndexOffset={8}
-                                        downloadImage={downloadImage}
-                                        downloadExcel={downloadExcel}
-                                        className="xl:col-span-3"
-                                    />
-                                    <ReportPieChart
-                                        title="위기 등급 현황"
-                                        subtitle="위험도(CRI) 등급별 의뢰 분포"
-                                        data={criData}
-                                        colorIndexOffset={2}
-                                        downloadImage={downloadImage}
-                                        downloadExcel={downloadExcel}
-                                        className="xl:col-span-3"
-                                    />
-                                    <ReportBarChart
-                                        title="조치결과 분석"
-                                        subtitle="초기·지속 개입 조치결과 분포"
-                                        data={actionResultData}
-                                        color="#f59e0b"
-                                        downloadImage={downloadImage}
-                                        downloadExcel={downloadExcel}
-                                        className="lg:col-span-2 xl:col-span-3"
-                                    />
-                                </>
-                            )}
-                        </div>
+                                <ReportPieChart
+                                    title="진단명 분포 (전문가용)"
+                                    subtitle="표준 진단 분류별 분포 현황"
+                                    data={diagnosisData}
+                                    downloadImage={downloadImage}
+                                    downloadExcel={downloadExcel}
+                                    className="xl:col-span-2"
+                                />
+                                <ReportPieChart
+                                    title="팀별 의뢰 점유율"
+                                    subtitle="담당 팀별 의뢰 배정 현황"
+                                    data={teamData}
+                                    colorIndexOffset={4}
+                                    downloadImage={downloadImage}
+                                    downloadExcel={downloadExcel}
+                                    className="xl:col-span-2"
+                                />
+                                {activeTab === 'nambu' ? (
+                                    <>
+                                        <ReportPieChart
+                                            title="위기 등급 현황"
+                                            subtitle="위험도(CRI) 등급별 의뢰 분포"
+                                            data={criData}
+                                            colorIndexOffset={2}
+                                            downloadImage={downloadImage}
+                                            downloadExcel={downloadExcel}
+                                            className="xl:col-span-2"
+                                        />
+                                        <ReportPieChart
+                                            title="성별 분포"
+                                            subtitle="성별 의뢰 건수 및 비율"
+                                            data={genderData}
+                                            colorIndexOffset={8}
+                                            downloadImage={downloadImage}
+                                            downloadExcel={downloadExcel}
+                                            className="xl:col-span-2"
+                                        />
+                                        <ReportBarChart
+                                            title="연령대별 분포"
+                                            subtitle="연령 구간별 의뢰 건수 및 비중"
+                                            data={ageData}
+                                            color={AGE_BAR_CHART_COLOR}
+                                            downloadImage={downloadImage}
+                                            downloadExcel={downloadExcel}
+                                            className="xl:col-span-3"
+                                        />
+                                        <ReportBarChart
+                                            title="조치결과 분석"
+                                            subtitle="초기·지속 개입 조치결과 분포"
+                                            data={actionResultData}
+                                            color="#f59e0b"
+                                            downloadImage={downloadImage}
+                                            downloadExcel={downloadExcel}
+                                            className="xl:col-span-3"
+                                        />
+                                    </>
+                                ) : (
+                                    <>
+                                        <ReportBarChart
+                                            title="연령대별 분포"
+                                            subtitle="연령 구간별 의뢰 건수 및 비중"
+                                            data={ageData}
+                                            color={AGE_BAR_CHART_COLOR}
+                                            downloadImage={downloadImage}
+                                            downloadExcel={downloadExcel}
+                                            className="xl:col-span-3"
+                                        />
+                                        <ReportPieChart
+                                            title="성별 분포"
+                                            subtitle="성별 의뢰 건수 및 비율"
+                                            data={genderData}
+                                            colorIndexOffset={8}
+                                            downloadImage={downloadImage}
+                                            downloadExcel={downloadExcel}
+                                            className="xl:col-span-3"
+                                        />
+                                        <ReportPieChart
+                                            title="위기 등급 현황"
+                                            subtitle="위험도(CRI) 등급별 의뢰 분포"
+                                            data={criData}
+                                            colorIndexOffset={2}
+                                            downloadImage={downloadImage}
+                                            downloadExcel={downloadExcel}
+                                            className="xl:col-span-3"
+                                        />
+                                        <ReportBarChart
+                                            title="조치결과 분석"
+                                            subtitle="초기·지속 개입 조치결과 분포"
+                                            data={actionResultData}
+                                            color="#f59e0b"
+                                            downloadImage={downloadImage}
+                                            downloadExcel={downloadExcel}
+                                            className="lg:col-span-2 xl:col-span-3"
+                                        />
+                                    </>
+                                )}
+                            </div>
 
-
-                        {/* Data Tables (Summary) */}
-                        <div className="space-y-[34px]">
-                            <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm overflow-hidden">
-                                <div className="flex justify-between items-center mb-10">
-                                    <h3 className="text-2xl font-black text-slate-900 tracking-tight">담당자별 의뢰 개입현황</h3>
-                                    <span className="text-xs font-black text-slate-400 uppercase bg-slate-50 px-3 py-1 rounded-full">Report Ready</span>
-                                </div>
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-sm text-left">
-                                        <thead>
-                                            <tr className="border-b-2 border-slate-50 text-[11px] font-black text-slate-400 uppercase tracking-widest bg-slate-50/50">
-                                                <th className="px-6 py-5 rounded-tl-2xl">담당 매니저</th>
-                                                <th className="px-6 py-5 text-center">총 의뢰</th>
-                                                <th className="px-6 py-5 text-center">미종결 건수</th>
-                                                <th className="px-6 py-5 text-center rounded-tr-2xl">종결율 (%)</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-50">
-                                            {counselorData.map((c, i) => (
-                                                <tr key={i} className="hover:bg-slate-50 transition-colors group">
-                                                    <td className="px-6 py-6 font-bold text-slate-800">{c.name}</td>
-                                                    <td className="px-6 py-6 text-center text-slate-500 font-bold">{c.total}건</td>
-                                                    <td className="px-6 py-6 text-center">
-                                                        <span className="px-3 py-1 bg-rose-50 text-rose-600 rounded-full font-black text-[10px]">
-                                                            {c.ongoing} 건
-                                                        </span>
-                                                    </td>
-                                                    <td className="px-6 py-6 text-center">
-                                                        <div className="flex items-center justify-center gap-3">
-                                                            <div className="w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
-                                                                <div
-                                                                    className="h-full bg-indigo-500 rounded-full transition-all duration-1000"
-                                                                    style={{ width: `${Math.round(((c.total - c.ongoing) / c.total) * 100 || 0)}%` }}
-                                                                />
-                                                            </div>
-                                                            <span className="font-black text-indigo-700">{Math.round(((c.total - c.ongoing) / c.total) * 100 || 0)}%</span>
-                                                        </div>
-                                                    </td>
+                            {/* Data Tables (Summary) */}
+                            <div className="space-y-5">
+                                <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm overflow-hidden">
+                                    <div className="flex justify-between items-center mb-10">
+                                        <h3 className="text-2xl font-black text-slate-900 tracking-tight">담당자별 의뢰 개입현황</h3>
+                                        <span className="text-xs font-black text-slate-400 uppercase bg-slate-50 px-3 py-1 rounded-full">Report Ready</span>
+                                    </div>
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full text-sm text-left">
+                                            <thead>
+                                                <tr className="border-b-2 border-slate-50 text-[11px] font-black text-slate-400 uppercase tracking-widest bg-slate-50/50">
+                                                    <th className="px-6 py-5 rounded-tl-2xl">담당 매니저</th>
+                                                    <th className="px-6 py-5 text-center">총 의뢰</th>
+                                                    <th className="px-6 py-5 text-center">미종결 건수</th>
+                                                    <th className="px-6 py-5 text-center rounded-tr-2xl">종결율 (%)</th>
                                                 </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-50">
+                                                {counselorData.map((c, i) => (
+                                                    <tr key={i} className="hover:bg-slate-50 transition-colors group">
+                                                        <td className="px-6 py-6 font-bold text-slate-800">{c.name}</td>
+                                                        <td className="px-6 py-6 text-center text-slate-500 font-bold">{c.total}건</td>
+                                                        <td className="px-6 py-6 text-center">
+                                                            <span className="px-3 py-1 bg-rose-50 text-rose-600 rounded-full font-black text-[10px]">
+                                                                {c.ongoing} 건
+                                                            </span>
+                                                        </td>
+                                                        <td className="px-6 py-6 text-center">
+                                                            <div className="flex items-center justify-center gap-3">
+                                                                <div className="w-20 h-2 bg-slate-100 rounded-full overflow-hidden">
+                                                                    <div
+                                                                        className="h-full bg-teal-600 rounded-full transition-all duration-1000"
+                                                                        style={{ width: `${Math.round(((c.total - c.ongoing) / c.total) * 100 || 0)}%` }}
+                                                                    />
+                                                                </div>
+                                                                <span className="font-black text-teal-700">{Math.round(((c.total - c.ongoing) / c.total) * 100 || 0)}%</span>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+
+                                <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm overflow-hidden">
+                                    <div className="flex items-center justify-between gap-4 mb-10">
+                                        <h3 className="text-2xl font-black text-slate-900 tracking-tight">지역 / 월별 추이 분석</h3>
+                                        <div className="flex items-center gap-2">
+                                            {regionMonthYears.length > 0 && (
+                                                <select
+                                                    value={effectiveRegionMonthYear}
+                                                    onChange={(e) => setSelectedRegionMonthYear(e.target.value)}
+                                                    className="px-3 py-2 text-sm font-bold border border-slate-200 rounded-xl bg-white"
+                                                    aria-label="지역/월별 표 기준 연도"
+                                                >
+                                                    {regionMonthYears.map(y => <option key={y} value={y}>{y}년</option>)}
+                                                </select>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    downloadTableAsExcel(
+                                                        'region-month-table',
+                                                        buildRegionMonthExcelFileName(effectiveRegionMonthYear, todayKST().slice(0, 4)),
+                                                        regionMonthData.data.length > 0 && regionMonthData.totalRow.total > 0,
+                                                    )
+                                                }
+                                                aria-label="지역 / 월별 추이 분석 엑셀 다운로드"
+                                                title="엑셀 다운로드"
+                                                className="text-xs text-slate-400 hover:text-slate-600"
+                                            >
+                                                📥
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div className="overflow-x-auto">
+                                        <table id="region-month-table" className="w-full text-[11px] border-collapse">
+                                            <thead>
+                                                <tr className="bg-slate-800 text-white font-black tracking-tighter">
+                                                    <th className="px-4 py-5 text-left first:rounded-tl-2xl">지역 구분</th>
+                                                    {regionMonthData.months.map(m => <th key={m} className="px-2 py-5 text-center font-bold">{m}월</th>)}
+                                                    <th className="px-4 py-5 text-center last:rounded-tr-2xl bg-slate-900">총계</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-100">
+                                                {regionMonthData.data.map((row) => (
+                                                    <tr key={row.region} className="hover:bg-teal-50/30 transition-colors">
+                                                        <td className="px-4 py-5 font-black text-slate-700">{row.region}</td>
+                                                        {regionMonthData.months.map(m => (
+                                                            <td key={m} className={`px-2 py-5 text-center ${row[m] > 5 ? 'font-black text-teal-700' : 'text-slate-400'}`}>
+                                                                {row[m] || 0}
+                                                            </td>
+                                                        ))}
+                                                        <td className="px-4 py-5 text-center bg-slate-50 font-black text-slate-900">{row.total}</td>
+                                                    </tr>
+                                                ))}
+                                                <tr className="bg-slate-900 text-white font-black">
+                                                    <td className="px-4 py-5 rounded-bl-2xl">Total</td>
+                                                    {regionMonthData.months.map(m => (
+                                                        <td key={m} className="px-4 py-5 text-center font-bold">
+                                                            {regionMonthData.totalRow[m]}
+                                                        </td>
+                                                    ))}
+                                                    <td className="px-4 py-5 text-center bg-teal-700 rounded-br-2xl">{regionMonthData.totalRow.total}</td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                    </div>
                                 </div>
                             </div>
 
-                            <div className="bg-white p-[21px] rounded-[24px] border-2 border-slate-50 shadow-sm overflow-hidden">
-                                <div className="flex items-center justify-between gap-4 mb-10">
-                                    <h3 className="text-2xl font-black text-slate-900 tracking-tight">지역 / 월별 추이 분석</h3>
-                                    <div className="flex items-center gap-2">
-                                        {regionMonthYears.length > 0 && (
-                                            <select
-                                                value={effectiveRegionMonthYear}
-                                                onChange={(e) => setSelectedRegionMonthYear(e.target.value)}
-                                                className="px-3 py-2 text-sm font-bold border border-slate-200 rounded-xl bg-white"
-                                                aria-label="지역/월별 표 기준 연도"
-                                            >
-                                                {regionMonthYears.map(y => <option key={y} value={y}>{y}년</option>)}
-                                            </select>
-                                        )}
+                            <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-200">
+                                <div className="flex justify-between items-center mb-4">
+                                    <h3 className="text-lg font-bold text-slate-700">지역 / 연령별 현황</h3>
+                                    <div className="flex gap-2">
                                         <button
                                             type="button"
                                             onClick={() =>
                                                 downloadTableAsExcel(
-                                                    'region-month-table',
-                                                    buildRegionMonthExcelFileName(effectiveRegionMonthYear, todayKST().slice(0, 4)),
-                                                    regionMonthData.data.length > 0 && regionMonthData.totalRow.total > 0,
+                                                    'region-age-table',
+                                                    buildRegionAgeExcelFileName({
+                                                        startDate,
+                                                        endDate,
+                                                        referrals: filteredReferrals,
+                                                        fallbackYear: todayKST().slice(0, 4),
+                                                    }),
+                                                    regionAgeData.data.length > 0 && regionAgeData.totalRow.total > 0,
                                                 )
                                             }
-                                            aria-label="지역 / 월별 추이 분석 엑셀 다운로드"
+                                            aria-label="지역 / 연령별 현황 엑셀 다운로드"
                                             title="엑셀 다운로드"
                                             className="text-xs text-slate-400 hover:text-slate-600"
                                         >
@@ -1659,107 +1715,46 @@ export default function ReportsPage({
                                         </button>
                                     </div>
                                 </div>
-                                <div className="overflow-x-auto">
-                                    <table id="region-month-table" className="w-full text-[11px] border-collapse">
-                                        <thead>
-                                            <tr className="bg-indigo-900 text-white font-black tracking-tighter">
-                                                <th className="px-4 py-5 text-left first:rounded-tl-2xl">지역 구분</th>
-                                                {regionMonthData.months.map(m => <th key={m} className="px-2 py-5 text-center font-bold">{m}월</th>)}
-                                                <th className="px-4 py-5 text-center last:rounded-tr-2xl bg-indigo-950">총계</th>
+                                <div className="overflow-x-auto pb-2 -mx-4 px-4 md:mx-0 md:px-0">
+                                    <div className="md:hidden text-right text-xs text-slate-400 mb-1 flex items-center justify-end gap-1">
+                                        <span>👉 옆으로 스크롤하여 확인</span>
+                                    </div>
+                                    <table id="region-age-table" className="w-full text-xs text-center text-slate-500 border-collapse">
+                                        <thead className="text-xs text-slate-700 uppercase bg-slate-100">
+                                            <tr>
+                                                <th className="px-3 py-2 border border-slate-200 text-center">지역 / 구분</th>
+                                                {regionAgeData.ageGroups.map(age => (
+                                                    <th key={age} className="px-3 py-2 border border-slate-200 text-center">{age}</th>
+                                                ))}
+                                                <th className="px-3 py-2 border border-slate-200 bg-slate-200 text-center">지역별 총합</th>
                                             </tr>
                                         </thead>
-                                        <tbody className="divide-y divide-slate-100">
-                                            {regionMonthData.data.map((row) => (
-                                                <tr key={row.region} className="hover:bg-indigo-50/30 transition-colors">
-                                                    <td className="px-4 py-5 font-black text-slate-700">{row.region}</td>
-                                                    {regionMonthData.months.map(m => (
-                                                        <td key={m} className={`px-2 py-5 text-center ${row[m] > 5 ? 'font-black text-indigo-600' : 'text-slate-400'}`}>
-                                                            {row[m] || 0}
+                                        <tbody>
+                                            {regionAgeData.data.map((row) => (
+                                                <tr key={row.region} className="bg-white hover:bg-slate-50">
+                                                    <td className="px-3 py-2 border border-slate-200 font-medium text-slate-900 text-center">{row.region}</td>
+                                                    {regionAgeData.ageGroups.map(age => (
+                                                        <td key={age} className={`px-3 py-2 border border-slate-200 text-center ${row[age] > 0 ? 'bg-teal-50 text-teal-700 font-bold' : ''}`}>
+                                                            {row[age]}
                                                         </td>
                                                     ))}
-                                                    <td className="px-4 py-5 text-center bg-slate-50 font-black text-slate-900">{row.total}</td>
+                                                    <td className="px-3 py-2 border border-slate-200 font-bold bg-slate-50 text-center">{row.total}</td>
                                                 </tr>
                                             ))}
-                                            <tr className="bg-slate-900 text-white font-black">
-                                                <td className="px-4 py-5 rounded-bl-2xl">Total</td>
-                                                {regionMonthData.months.map(m => (
-                                                    <td key={m} className="px-2 py-5 text-center font-bold">
-                                                        {regionMonthData.totalRow[m]}
-                                                    </td>
+                                            <tr className="bg-slate-100 font-bold">
+                                                <td className="px-3 py-2 border border-slate-200 text-center">연령별 총합</td>
+                                                {regionAgeData.ageGroups.map(age => (
+                                                    <th key={age} className="px-3 py-2 border border-slate-200 text-center font-bold">{regionAgeData.totalRow[age]}</th>
                                                 ))}
-                                                <td className="px-4 py-5 text-center bg-indigo-600 rounded-br-2xl">{regionMonthData.totalRow.total}</td>
+                                                <td className="px-3 py-2 border border-slate-200 bg-slate-200 text-center">{regionAgeData.totalRow.total}</td>
                                             </tr>
                                         </tbody>
                                     </table>
                                 </div>
                             </div>
                         </div>
-
-                        <div className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-200">
-                            <div className="flex justify-between items-center mb-4">
-                                <h3 className="text-lg font-bold text-slate-700">지역 / 연령별 현황</h3>
-                                <div className="flex gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            downloadTableAsExcel(
-                                                'region-age-table',
-                                                buildRegionAgeExcelFileName({
-                                                    startDate,
-                                                    endDate,
-                                                    referrals: filteredReferrals,
-                                                    fallbackYear: todayKST().slice(0, 4),
-                                                }),
-                                                regionAgeData.data.length > 0 && regionAgeData.totalRow.total > 0,
-                                            )
-                                        }
-                                        aria-label="지역 / 연령별 현황 엑셀 다운로드"
-                                        title="엑셀 다운로드"
-                                        className="text-xs text-slate-400 hover:text-slate-600"
-                                    >
-                                        📥
-                                    </button>
-                                </div>
-                            </div>
-                            <div className="overflow-x-auto pb-2 -mx-4 px-4 md:mx-0 md:px-0">
-                                <div className="md:hidden text-right text-xs text-slate-400 mb-1 flex items-center justify-end gap-1">
-                                    <span>👉 옆으로 스크롤하여 확인</span>
-                                </div>
-                                <table id="region-age-table" className="w-full text-xs text-center text-slate-500 border-collapse">
-                                    <thead className="text-xs text-slate-700 uppercase bg-slate-100">
-                                        <tr>
-                                            <th className="px-3 py-2 border border-slate-200 text-center">지역 / 구분</th>
-                                            {regionAgeData.ageGroups.map(age => (
-                                                <th key={age} className="px-3 py-2 border border-slate-200 text-center">{age}</th>
-                                            ))}
-                                            <th className="px-3 py-2 border border-slate-200 bg-slate-200 text-center">지역별 총합</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {regionAgeData.data.map((row) => (
-                                            <tr key={row.region} className="bg-white hover:bg-slate-50">
-                                                <td className="px-3 py-2 border border-slate-200 font-medium text-slate-900 text-center">{row.region}</td>
-                                                {regionAgeData.ageGroups.map(age => (
-                                                    <td key={age} className={`px-3 py-2 border border-slate-200 text-center ${row[age] > 0 ? 'bg-indigo-50 text-indigo-600 font-bold' : ''}`}>
-                                                        {row[age]}
-                                                    </td>
-                                                ))}
-                                                <td className="px-3 py-2 border border-slate-200 font-bold bg-slate-50 text-center">{row.total}</td>
-                                            </tr>
-                                        ))}
-                                        <tr className="bg-slate-100 font-bold">
-                                            <td className="px-3 py-2 border border-slate-200 text-center">연령별 총합</td>
-                                            {regionAgeData.ageGroups.map(age => (
-                                                <th key={age} className="px-3 py-2 border border-slate-200 text-center font-bold">{regionAgeData.totalRow[age]}</th>
-                                            ))}
-                                            <td className="px-3 py-2 border border-slate-200 bg-slate-200 text-center">{regionAgeData.totalRow.total}</td>
-                                        </tr>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
-                )}
+                    )}
+                </div>
             </div>
         </div>
     );

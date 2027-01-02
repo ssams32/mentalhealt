@@ -105,17 +105,17 @@ export default function ResolutionUnclassifiedPanel({
             {totalCount > 0 && (
                 <div
                     data-testid="resolution-upload-summary"
-                    className={`rounded-2xl px-5 py-3.5 border flex flex-wrap items-center justify-between gap-3 ${
+                    className={`rounded-lg px-5 py-3 border flex flex-wrap items-center justify-between gap-3 ${
                         unclassifiedCount > 0
-                            ? 'bg-amber-50 border-amber-200 text-amber-950'
-                            : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            ? 'bg-amber-50 border-amber-200 text-amber-900'
+                            : 'bg-teal-50 border-teal-200 text-teal-900'
                     }`}
                 >
-                    <div className="flex items-center gap-2.5 text-sm font-bold">
+                    <div className="flex items-center gap-2 text-xs font-bold tabular-nums">
                         {unclassifiedCount > 0 ? (
-                            <AlertTriangle size={18} className="text-amber-600 shrink-0" />
+                            <AlertTriangle size={16} className="shrink-0" />
                         ) : (
-                            <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
+                            <CheckCircle2 size={16} className="shrink-0" />
                         )}
                         <span>
                             {unclassifiedCount > 0
@@ -129,7 +129,7 @@ export default function ResolutionUnclassifiedPanel({
                             <button
                                 type="button"
                                 onClick={() => setShowSavedRules(prev => !prev)}
-                                className="px-3 py-1.5 rounded-lg bg-white/80 border border-gray-200 text-xs font-bold text-gray-700 hover:bg-white transition-colors"
+                                className="px-3 py-1 rounded bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors"
                             >
                                 기억된 연결 ({savedRuleCount})
                             </button>
@@ -139,7 +139,7 @@ export default function ResolutionUnclassifiedPanel({
                                 type="button"
                                 data-testid="resolution-view-unclassified"
                                 onClick={onViewUnclassified}
-                                className="px-3.5 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition-colors"
+                                className="px-3 py-1 rounded bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition-colors"
                             >
                                 목록 보기
                             </button>
@@ -151,13 +151,13 @@ export default function ResolutionUnclassifiedPanel({
             {zeroBudgetHint && (
                 <div
                     data-testid="zero-budget-guidance"
-                    className="rounded-xl px-4 py-3 bg-blue-50 border border-blue-200 text-blue-900 text-xs font-bold flex items-center justify-between gap-3"
+                    className="rounded-lg px-4 py-3 bg-slate-50 border border-slate-200 text-slate-800 text-xs font-bold flex items-center justify-between gap-3"
                 >
                     <span>{zeroBudgetHint}</span>
                     <button
                         type="button"
                         onClick={onDismissZeroBudgetHint}
-                        className="text-blue-600 hover:text-blue-800 shrink-0 px-2 py-0.5 rounded"
+                        className="text-slate-600 hover:text-slate-900 shrink-0 px-2 py-1 rounded"
                     >
                         닫기
                     </button>
@@ -165,23 +165,23 @@ export default function ResolutionUnclassifiedPanel({
             )}
 
             {showSavedRules && savedRuleCount > 0 && canEditBudget && (
-                <div className="rounded-2xl bg-white border border-gray-200 p-4 shadow-sm">
+                <div className="rounded-lg bg-white border border-slate-200 p-4">
                     <div className="flex items-center justify-between mb-2">
-                        <h4 className="text-xs font-black text-gray-800">기억된 과목 연결 규칙 ({savedRuleCount}개)</h4>
+                        <h4 className="text-xs font-bold text-slate-800">기억된 과목 연결 규칙 ({savedRuleCount}개)</h4>
                         <button
                             type="button"
                             onClick={() => setShowSavedRules(false)}
-                            className="text-xs font-bold text-gray-400 hover:text-gray-700"
+                            className="text-xs font-bold text-slate-500 hover:text-slate-800"
                         >
                             닫기
                         </button>
                     </div>
-                    <div className="max-h-40 overflow-y-auto divide-y divide-gray-100 text-xs">
+                    <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 text-xs">
                         {groupRuleEntries.map(([key, rule]) => (
                             <div key={`g-${key}`} className="py-2 flex items-center justify-between gap-2">
-                                <span className="text-gray-700 font-medium">
-                                    <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-bold mr-1.5">묶음</span>
-                                    {rule.sourceLabel || key} → <strong className="text-gray-900">[{rule.department}] {rule.budgetItem}</strong>
+                                <span className="text-slate-700 font-medium">
+                                    <span className="px-2 py-1 rounded bg-slate-100 text-slate-600 font-bold mr-2">묶음</span>
+                                    {rule.sourceLabel || key} → <strong className="text-slate-900">[{rule.department}] {rule.budgetItem}</strong>
                                 </span>
                                 <button
                                     type="button"
@@ -195,9 +195,9 @@ export default function ResolutionUnclassifiedPanel({
                         ))}
                         {rowOverrideEntries.map(([key, rule]) => (
                             <div key={`r-${key}`} className="py-2 flex items-center justify-between gap-2">
-                                <span className="text-gray-700 font-medium">
-                                    <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-bold mr-1.5">개별 행</span>
-                                    {rule.sourceLabel || key} → <strong className="text-gray-900">[{rule.department}] {rule.budgetItem}</strong>
+                                <span className="text-slate-700 font-medium">
+                                    <span className="px-2 py-1 rounded bg-teal-50 text-teal-800 font-bold mr-2">개별 행</span>
+                                    {rule.sourceLabel || key} → <strong className="text-slate-900">[{rule.department}] {rule.budgetItem}</strong>
                                 </span>
                                 <button
                                     type="button"
@@ -216,28 +216,28 @@ export default function ResolutionUnclassifiedPanel({
             {bundles.length > 0 && (
                 <div
                     data-testid="unclassified-bundles-panel"
-                    className="rounded-2xl bg-white border border-amber-200 shadow-sm overflow-hidden"
+                    className="rounded-lg bg-white border border-amber-200 overflow-hidden"
                 >
-                    <div className="px-5 py-3.5 bg-amber-50/60 border-b border-amber-100 flex items-center justify-between gap-3">
+                    <div className="px-5 py-3 bg-amber-50/60 border-b border-amber-200 flex items-center justify-between gap-3">
                         <div>
-                            <h3 className="text-sm font-black text-gray-900">
+                            <h3 className="text-sm font-bold text-slate-900 tabular-nums">
                                 미분류 묶음 지정 ({bundles.length}개 묶음 · {bundles.reduce((s, b) => s + b.count, 0)}건 · {bundles.reduce((s, b) => s + b.totalAmount, 0).toLocaleString()}원)
                             </h3>
-                            <p className="text-xs font-medium text-gray-500 mt-0.5">
+                            <p className="text-xs font-medium text-slate-500 mt-1">
                                 묶음마다 한 번만 과목을 고르면 모든 행이 연결되고, 다음 업로드에서도 같은 과목 이름은 자동으로 잡힙니다.
                             </p>
                         </div>
                         <button
                             type="button"
                             onClick={onToggleOpen}
-                            className="px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50 shrink-0"
+                            className="px-3 py-1 rounded bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 shrink-0"
                         >
                             {isOpen ? '접기' : '펼치기'}
                         </button>
                     </div>
 
                     {isOpen && (
-                        <div className="max-h-[420px] overflow-y-auto divide-y divide-gray-100">
+                        <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-100">
                             {bundles.map(bundle => {
                                 const selected = bundleChoice[bundle.groupKey] ?? '';
                                 const isExpanded = Boolean(expandedBundles[bundle.groupKey]);
@@ -254,19 +254,19 @@ export default function ResolutionUnclassifiedPanel({
                                     <div key={bundle.groupKey} className="p-4 bg-white" data-testid="unclassified-bundle-card">
                                         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                                             <div className="flex flex-wrap items-center gap-2 min-w-0">
-                                                <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-600 text-xs font-bold shrink-0">
+                                                <span className="px-2 py-1 rounded bg-slate-100 text-slate-700 text-xs font-bold shrink-0">
                                                     {bundle.department}
                                                 </span>
-                                                <span className="text-sm font-black text-gray-900 break-all">
+                                                <span className="text-sm font-bold text-slate-900 break-all">
                                                     {bundle.displayTitle}
                                                 </span>
-                                                <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-xs font-bold font-mono shrink-0">
+                                                <span className="px-2 py-1 rounded bg-amber-100 text-amber-800 text-xs font-bold tabular-nums shrink-0">
                                                     {bundle.count}건 · {bundle.totalAmount.toLocaleString()}원
                                                 </span>
                                                 <button
                                                     type="button"
                                                     onClick={() => setExpandedBundles(prev => ({ ...prev, [bundle.groupKey]: !isExpanded }))}
-                                                    className="inline-flex items-center gap-1 text-xs font-bold text-gray-500 hover:text-gray-900 ml-1"
+                                                    className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-slate-900 ml-1"
                                                 >
                                                     {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                                                     행별 내역 ({bundle.count}건)
@@ -279,7 +279,7 @@ export default function ResolutionUnclassifiedPanel({
                                                         aria-label={`${bundle.displayTitle} 연결 과목 선택`}
                                                         value={selected}
                                                         onChange={e => setBundleChoice(prev => ({ ...prev, [bundle.groupKey]: e.target.value }))}
-                                                        className="text-xs font-bold border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800 min-w-[220px]"
+                                                        className="text-xs font-bold border border-slate-300 rounded px-3 py-2 bg-white text-slate-800 min-w-[220px]"
                                                     >
                                                         <option value="">연결할 예산 과목 선택…</option>
                                                         {recommended.length > 0 && (
@@ -318,52 +318,52 @@ export default function ResolutionUnclassifiedPanel({
                                                                     })
                                                                 );
                                                             }}
-                                                            className="px-3.5 py-2 rounded-lg bg-black text-white text-xs font-bold hover:bg-gray-800 disabled:opacity-40 whitespace-nowrap"
+                                                            className="px-3 py-2 rounded bg-teal-700 text-white text-xs font-bold hover:bg-teal-800 disabled:opacity-40 whitespace-nowrap"
                                                         >
                                                             {isBusy ? '연결 중…' : '묶음 지정'}
                                                         </button>
                                                     )}
                                                 </div>
                                             ) : (
-                                                <span className="text-xs font-bold text-gray-400">예산 담당자만 과목을 지정할 수 있습니다.</span>
+                                                <span className="text-xs font-bold text-slate-400">예산 담당자만 과목을 지정할 수 있습니다.</span>
                                             )}
                                         </div>
 
                                         {canEditBudget && selected === CREATE_NEW_OPTION && (
-                                            <div className="mt-3 p-3 rounded-xl bg-gray-50 border border-gray-200 flex flex-col gap-2">
+                                            <div className="mt-3 p-3 rounded-lg bg-slate-50 border border-slate-200 flex flex-col gap-2">
                                                 <div className="flex flex-wrap items-center gap-2">
-                                                    <span className="text-xs font-bold text-gray-600">부서</span>
+                                                    <span className="text-xs font-bold text-slate-600">부서</span>
                                                     <select
                                                         aria-label={`${bundle.displayTitle} 새 과목 부서`}
                                                         value={newDept}
                                                         onChange={e => setBundleNewDept(prev => ({ ...prev, [bundle.groupKey]: e.target.value }))}
-                                                        className="text-xs font-bold border border-gray-200 rounded-lg px-2.5 py-1.5 bg-white"
+                                                        className="text-xs font-bold border border-slate-300 rounded px-3 py-2 bg-white"
                                                     >
                                                         {budgetTeams.map(team => (
                                                             <option key={team} value={team}>{team}</option>
                                                         ))}
                                                     </select>
-                                                    <span className="text-xs font-bold text-gray-600 ml-1">새 과목명</span>
+                                                    <span className="text-xs font-bold text-slate-600 ml-1">새 과목명</span>
                                                     <input
                                                         type="text"
                                                         aria-label={`${bundle.displayTitle} 새 과목 이름`}
                                                         value={newName}
                                                         onChange={e => setBundleNewName(prev => ({ ...prev, [bundle.groupKey]: e.target.value }))}
-                                                        className="text-xs font-bold border border-gray-200 rounded-lg px-3 py-1.5 bg-white min-w-[180px]"
+                                                        className="text-xs font-bold border border-slate-300 rounded px-3 py-2 bg-white min-w-[180px]"
                                                     />
                                                     {bundle.projectName && bundle.budgetItem && bundle.projectName !== bundle.budgetItem && (
                                                         <div className="flex items-center gap-1">
                                                             <button
                                                                 type="button"
                                                                 onClick={() => setBundleNewName(prev => ({ ...prev, [bundle.groupKey]: bundle.budgetItem }))}
-                                                                className="px-2 py-1 rounded bg-white border border-gray-200 text-[11px] font-bold text-gray-600 hover:text-black"
+                                                                className="px-2 py-1 rounded bg-white border border-slate-300 text-[11px] font-bold text-slate-600 hover:text-slate-900"
                                                             >
                                                                 {bundle.budgetItem}
                                                             </button>
                                                             <button
                                                                 type="button"
                                                                 onClick={() => setBundleNewName(prev => ({ ...prev, [bundle.groupKey]: bundle.projectName }))}
-                                                                className="px-2 py-1 rounded bg-white border border-gray-200 text-[11px] font-bold text-gray-600 hover:text-black"
+                                                                className="px-2 py-1 rounded bg-white border border-slate-300 text-[11px] font-bold text-slate-600 hover:text-slate-900"
                                                             >
                                                                 {bundle.projectName}
                                                             </button>
@@ -377,21 +377,21 @@ export default function ResolutionUnclassifiedPanel({
                                                                 onCreateItemForBundle(bundle, newDept, newName.trim())
                                                             )
                                                         }
-                                                        className="px-3.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 disabled:opacity-40 inline-flex items-center gap-1"
+                                                        className="px-3 py-2 rounded bg-teal-700 text-white text-xs font-bold hover:bg-teal-800 disabled:opacity-40 inline-flex items-center gap-1"
                                                     >
                                                         <Plus size={13} /> {isBusy ? '생성 중…' : '새 과목 만들고 연결'}
                                                     </button>
                                                 </div>
-                                                <p className="text-[11px] font-bold text-blue-700">
+                                                <p className="text-[11px] font-bold text-slate-600">
                                                     예산 금액은 0원으로 먼저 들어가며, 금액은 나중에 부서 선택 후 톱니바퀴(예산 과목 설정)나 계층 편집 모드에서 채워 주세요.
                                                 </p>
                                             </div>
                                         )}
 
                                         {isExpanded && (
-                                            <div className="mt-3 rounded-xl border border-gray-100 overflow-x-auto max-h-60 overflow-y-auto">
-                                                <table className="w-full text-xs border-collapse">
-                                                    <thead className="bg-gray-50 text-gray-500 sticky top-0">
+                                            <div className="mt-3 rounded border border-slate-200 overflow-x-auto max-h-60 overflow-y-auto">
+                                                <table className="w-full text-xs border-collapse tabular-nums">
+                                                    <thead className="bg-slate-50 text-slate-600 sticky top-0">
                                                         <tr>
                                                             <th className="px-3 py-2 text-left">결의번호</th>
                                                             <th className="px-3 py-2 text-left">날짜</th>
@@ -401,7 +401,7 @@ export default function ResolutionUnclassifiedPanel({
                                                             {canEditBudget && <th className="px-3 py-2 text-right">행 단위 지정</th>}
                                                         </tr>
                                                     </thead>
-                                                    <tbody className="divide-y divide-gray-100 bg-white">
+                                                    <tbody className="divide-y divide-slate-100 bg-white">
                                                         {bundle.rows.map(({ rowKey, transaction: t }) => {
                                                             const rSelected = rowChoice[rowKey] ?? '';
                                                             const rCell = findCellById(rSelected);
@@ -410,25 +410,25 @@ export default function ResolutionUnclassifiedPanel({
                                                             const rBusy = busyKey === `row-${rowKey}`;
 
                                                             return (
-                                                                <tr key={rowKey} className="hover:bg-gray-50/80">
-                                                                    <td className="px-3 py-2 font-mono text-gray-600 whitespace-nowrap">{t.approvalNo}</td>
-                                                                    <td className="px-3 py-2 font-mono text-gray-500 whitespace-nowrap">{t.date || '-'}</td>
-                                                                    <td className="px-3 py-2 font-bold text-gray-700 whitespace-nowrap">{t.writer || '-'}</td>
-                                                                    <td className="px-3 py-2 text-gray-800">
+                                                                <tr key={rowKey} className="hover:bg-slate-50">
+                                                                    <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{t.approvalNo}</td>
+                                                                    <td className="px-3 py-2 text-slate-500 whitespace-nowrap">{t.date || '-'}</td>
+                                                                    <td className="px-3 py-2 font-bold text-slate-700 whitespace-nowrap">{t.writer || '-'}</td>
+                                                                    <td className="px-3 py-2 text-slate-800">
                                                                         {t.description}
-                                                                        {t.vendor && <span className="ml-1.5 text-gray-400">({t.vendor})</span>}
+                                                                        {t.vendor && <span className="ml-2 text-slate-400">({t.vendor})</span>}
                                                                     </td>
-                                                                    <td className="px-3 py-2 text-right font-mono font-bold text-gray-900 whitespace-nowrap">
+                                                                    <td className="px-3 py-2 text-right font-bold text-slate-900 whitespace-nowrap">
                                                                         {t.amount.toLocaleString()}원
                                                                     </td>
                                                                     {canEditBudget && (
                                                                         <td className="px-3 py-2 text-right whitespace-nowrap">
-                                                                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                                                            <div className="inline-flex flex-wrap items-center justify-end gap-2">
                                                                                 <select
                                                                                     aria-label={`${t.approvalNo} 행 과목 선택`}
                                                                                     value={rSelected}
                                                                                     onChange={e => setRowChoice(prev => ({ ...prev, [rowKey]: e.target.value }))}
-                                                                                    className="text-[11px] font-bold border border-gray-200 rounded-lg px-2 py-1 bg-white"
+                                                                                    className="text-[11px] font-bold border border-slate-300 rounded px-2 py-1 bg-white"
                                                                                 >
                                                                                     <option value="">이 행만 따로 지정…</option>
                                                                                     {cells.map(c => (
@@ -443,7 +443,7 @@ export default function ResolutionUnclassifiedPanel({
                                                                                         <select
                                                                                             value={rDept}
                                                                                             onChange={e => setRowNewDept(prev => ({ ...prev, [rowKey]: e.target.value }))}
-                                                                                            className="text-[11px] font-bold border border-gray-200 rounded-lg px-2 py-1 bg-white"
+                                                                                            className="text-[11px] font-bold border border-slate-300 rounded px-2 py-1 bg-white"
                                                                                         >
                                                                                             {budgetTeams.map(team => (
                                                                                                 <option key={team} value={team}>{team}</option>
@@ -453,7 +453,7 @@ export default function ResolutionUnclassifiedPanel({
                                                                                             type="text"
                                                                                             value={rName}
                                                                                             onChange={e => setRowNewName(prev => ({ ...prev, [rowKey]: e.target.value }))}
-                                                                                            className="text-[11px] font-bold border border-gray-200 rounded-lg px-2 py-1 bg-white w-28"
+                                                                                            className="text-[11px] font-bold border border-slate-300 rounded px-2 py-1 bg-white w-28"
                                                                                         />
                                                                                         <button
                                                                                             type="button"
@@ -463,7 +463,7 @@ export default function ResolutionUnclassifiedPanel({
                                                                                                     onCreateItemForRow(rowKey, t, rDept, rName.trim())
                                                                                                 )
                                                                                             }
-                                                                                            className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-bold hover:bg-blue-700 disabled:opacity-40"
+                                                                                            className="px-3 py-1 rounded bg-teal-700 text-white text-[11px] font-bold hover:bg-teal-800 disabled:opacity-40"
                                                                                         >
                                                                                             생성·지정
                                                                                         </button>
@@ -481,7 +481,7 @@ export default function ResolutionUnclassifiedPanel({
                                                                                                 })
                                                                                             );
                                                                                         }}
-                                                                                        className="px-2.5 py-1 rounded-lg bg-gray-900 text-white text-[11px] font-bold hover:bg-black disabled:opacity-40"
+                                                                                        className="px-3 py-1 rounded bg-slate-800 text-white text-[11px] font-bold hover:bg-slate-900 disabled:opacity-40"
                                                                                     >
                                                                                         행 지정
                                                                                     </button>
@@ -491,7 +491,7 @@ export default function ResolutionUnclassifiedPanel({
                                                                                         type="button"
                                                                                         disabled={rBusy}
                                                                                         onClick={() => onEditTransaction(t)}
-                                                                                        className="p-1 rounded-lg text-gray-500 hover:text-black hover:bg-gray-100 disabled:opacity-40"
+                                                                                        className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40"
                                                                                         title="내역 수정"
                                                                                         aria-label={`${t.approvalNo || t.description || '거래'} 수정`}
                                                                                     >
@@ -503,7 +503,7 @@ export default function ResolutionUnclassifiedPanel({
                                                                                         type="button"
                                                                                         disabled={rBusy}
                                                                                         onClick={() => runBusy(`row-${rowKey}`, () => onDeleteTransaction(t))}
-                                                                                        className="p-1 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
+                                                                                        className="p-1 rounded text-slate-500 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-40"
                                                                                         title="내역 삭제"
                                                                                         aria-label={`${t.approvalNo || t.description || '거래'} 삭제`}
                                                                                     >

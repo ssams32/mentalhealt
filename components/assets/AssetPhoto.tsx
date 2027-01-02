@@ -51,14 +51,14 @@ const AssetPhoto: React.FC<{ asset: AssetItem; canChange: boolean; onChanged: (a
     if (!url && !canChange) return null;
     return (
         <section aria-label="비품 사진" className="space-y-2">
-            {url && <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={`${asset.name} 사진`} className="w-full max-w-xs max-h-56 object-contain rounded-xl border border-slate-200 bg-slate-50" /></a>}
+            {url && <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={`${asset.name} 사진`} className="w-full max-w-xs max-h-56 object-contain rounded border border-slate-200 bg-slate-50" /></a>}
             {canChange && (
                 <div className="flex flex-wrap items-center gap-2">
                     <input ref={picker} type="file" accept="image/*" capture="environment" aria-label="사진 파일" onChange={choose} className="hidden" />
-                    <button type="button" disabled={busy} onClick={() => picker.current?.click()} className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold flex items-center gap-1 disabled:opacity-50">
+                    <button type="button" disabled={busy} onClick={() => picker.current?.click()} className="px-3 py-2 rounded bg-slate-100 text-slate-700 text-sm font-semibold flex items-center gap-1 disabled:opacity-50">
                         <Camera size={14} />{busy ? '처리하는 중…' : url ? '사진 바꾸기' : '사진 넣기'}
                     </button>
-                    {url && <button type="button" disabled={busy} onClick={remove} className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-500 text-sm flex items-center gap-1"><Trash2 size={14} />사진 빼기</button>}
+                    {url && <button type="button" disabled={busy} onClick={remove} className="px-3 py-2 rounded bg-white border border-slate-200 text-slate-500 text-sm flex items-center gap-1"><Trash2 size={14} />사진 빼기</button>}
                 </div>
             )}
             {error && <p className="text-sm text-red-600" role="alert">{error}</p>}

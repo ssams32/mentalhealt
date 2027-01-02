@@ -15,19 +15,10 @@ const STATE_LABEL: Record<AgentReportedState, string> = {
     LOGGED_OUT: '로그인 풀림',
 };
 
-const STATE_STYLE: Record<AgentReportedState, { dot: string; badge: string }> = {
-    CONNECTED: {
-        dot: 'bg-emerald-500',
-        badge: 'border-emerald-200 bg-emerald-50/90 text-emerald-900',
-    },
-    LOGGED_OUT: {
-        dot: 'bg-amber-500',
-        badge: 'border-amber-200 bg-amber-50/90 text-amber-900',
-    },
-    OFFLINE: {
-        dot: 'bg-slate-400',
-        badge: 'border-slate-200 bg-white text-slate-700',
-    },
+const STATE_DOT: Record<AgentReportedState, string> = {
+    CONNECTED: 'bg-teal-700',
+    LOGGED_OUT: 'bg-amber-500',
+    OFFLINE: 'bg-slate-400',
 };
 
 export interface MhisSyncStatusWidgetProps {
@@ -133,7 +124,7 @@ export const MhisSyncStatusWidget: React.FC<MhisSyncStatusWidgetProps> = ({
         }
     };
 
-    const style = STATE_STYLE[summary.effectiveAgentState] ?? STATE_STYLE.OFFLINE;
+    const dotClass = STATE_DOT[summary.effectiveAgentState] ?? STATE_DOT.OFFLINE;
 
     return (
         <div ref={containerRef} className="relative inline-block text-left">
@@ -141,33 +132,33 @@ export const MhisSyncStatusWidget: React.FC<MhisSyncStatusWidgetProps> = ({
                 type="button"
                 onClick={() => setIsOpen((v) => !v)}
                 aria-expanded={isOpen}
-                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-bold shadow-sm transition-colors ${style.badge}`}
+                className="inline-flex items-center gap-2 px-3 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 text-xs font-medium transition-colors"
             >
-                <span className={`w-2 h-2 rounded-full shrink-0 ${style.dot}`} />
+                <span className={`w-2 h-2 rounded shrink-0 ${dotClass}`} />
                 <span>MHIS {STATE_LABEL[summary.effectiveAgentState]}</span>
                 <span className="text-slate-300">|</span>
-                <span className="tabular-nums">대기 {summary.queuedCount}건</span>
+                <span className="tabular-nums text-slate-600">대기 {summary.queuedCount}건</span>
                 {summary.issues.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black tabular-nums">
+                    <span className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-semibold tabular-nums">
                         조치필요 {summary.issues.length}건
                     </span>
                 )}
-                <ChevronDown size={13} className="opacity-70" />
+                <ChevronDown size={12} className="shrink-0" />
             </button>
 
             {isOpen && (
                 <section
                     aria-label="MHIS 실패 및 확인 필요 목록"
-                    className="absolute right-0 mt-2 w-[360px] max-w-[calc(100vw-24px)] bg-white rounded-2xl border border-slate-200 shadow-2xl z-50 overflow-hidden"
+                    className="absolute right-0 mt-2 w-[360px] max-w-[calc(100vw-24px)] bg-white rounded-lg border border-slate-200 shadow-md z-50 overflow-hidden"
                 >
-                    <div className="px-4 py-3 bg-[#F8FAFC] border-b border-slate-200 flex items-center justify-between">
+                    <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                         <div>
-                            <h3 className="text-xs font-black text-slate-900">
-                                MHIS 동기화 상태 · 조치 필요 건
+                            <h3 className="text-xs font-semibold text-slate-900">
+                                MHIS 동기화 상태 및 조치 필요 건
                             </h3>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                                상태: {STATE_LABEL[summary.effectiveAgentState]} · 대기열{' '}
-                                <span className="tabular-nums font-bold">{summary.queuedCount}</span>건
+                            <p className="text-[11px] text-slate-500 mt-1">
+                                상태: {STATE_LABEL[summary.effectiveAgentState]}, 대기열{' '}
+                                <span className="tabular-nums font-semibold">{summary.queuedCount}</span>건
                             </p>
                         </div>
                     </div>
@@ -175,9 +166,9 @@ export const MhisSyncStatusWidget: React.FC<MhisSyncStatusWidgetProps> = ({
                     {actionError && (
                         <div
                             role="alert"
-                            className="mx-3 mt-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center gap-1.5"
+                            className="mx-3 mt-3 p-3 rounded bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold flex items-center gap-2"
                         >
-                            <AlertCircle size={13} className="shrink-0" />
+                            <AlertCircle size={14} className="shrink-0" />
                             <span>{actionError}</span>
                         </div>
                     )}
@@ -188,7 +179,7 @@ export const MhisSyncStatusWidget: React.FC<MhisSyncStatusWidgetProps> = ({
                                 실패하거나 확인이 필요한 건이 없습니다.
                             </p>
                         ) : (
-                            <ul className="space-y-2.5">
+                            <ul className="space-y-2">
                                 {summary.issues.map((item) => {
                                     const key = `${item.ledgerType}:${item.rowId}`;
                                     const disabled = busyKey === key;
@@ -196,18 +187,18 @@ export const MhisSyncStatusWidget: React.FC<MhisSyncStatusWidgetProps> = ({
                                     return (
                                         <li
                                             key={key}
-                                            className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2"
+                                            className="p-3 rounded-lg border border-slate-200 bg-slate-50 space-y-2"
                                         >
                                             <div className="flex items-center justify-between gap-2">
-                                                <strong className="text-xs font-black text-slate-900">
+                                                <strong className="text-xs font-semibold text-slate-900">
                                                     {item.clientName}
                                                 </strong>
-                                                <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                                                <span className="text-[11px] font-medium text-slate-500 tabular-nums">
                                                     {item.counselingDate} {item.counselingTime}
                                                 </span>
                                             </div>
 
-                                            <div className="text-[11px] font-bold">
+                                            <div className="text-[11px] font-semibold">
                                                 {item.status === 'FAILED_BEFORE_SAVE' ? (
                                                     <span className="text-rose-700">
                                                         상태: 저장 전 실패 (수동 재시도 가능)
@@ -224,8 +215,8 @@ export const MhisSyncStatusWidget: React.FC<MhisSyncStatusWidgetProps> = ({
                                             </div>
 
                                             {item.status === 'FAILED_BEFORE_SAVE' && (
-                                                <div className="pt-1 space-y-1.5">
-                                                    <div className="flex items-center gap-1.5">
+                                                <div className="pt-1 space-y-2">
+                                                    <div className="flex items-center gap-2">
                                                         <select
                                                             aria-label={`${item.clientName} 재시도 실행 방식`}
                                                             value={selectedMode}
@@ -236,7 +227,7 @@ export const MhisSyncStatusWidget: React.FC<MhisSyncStatusWidgetProps> = ({
                                                                         .value as MhisScheduleMode,
                                                                 }))
                                                             }
-                                                            className="flex-1 px-2 py-1 bg-white border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-800"
+                                                            className="flex-1 px-2 py-1 bg-white border border-slate-200 rounded text-[11px] font-medium text-slate-800"
                                                         >
                                                             <option value="IMMEDIATE">바로 실행</option>
                                                             <option value="AFTER_10_MIN">
@@ -257,7 +248,7 @@ export const MhisSyncStatusWidget: React.FC<MhisSyncStatusWidgetProps> = ({
                                                                         [key]: e.target.value,
                                                                     }))
                                                                 }
-                                                                className="w-20 px-2 py-1 bg-white border border-slate-200 rounded-lg text-[11px] font-semibold tabular-nums"
+                                                                className="w-20 px-2 py-1 bg-white border border-slate-200 rounded text-[11px] font-medium tabular-nums"
                                                             />
                                                         )}
                                                         <button
@@ -266,9 +257,9 @@ export const MhisSyncStatusWidget: React.FC<MhisSyncStatusWidgetProps> = ({
                                                             onClick={() =>
                                                                 onRetry(item.ledgerType, item.rowId)
                                                             }
-                                                            className="px-2.5 py-1 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+                                                            className="px-3 py-1 rounded bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
                                                         >
-                                                            <RotateCcw size={11} />
+                                                            <RotateCcw size={12} />
                                                             <span>재시도</span>
                                                         </button>
                                                     </div>
@@ -287,9 +278,9 @@ export const MhisSyncStatusWidget: React.FC<MhisSyncStatusWidgetProps> = ({
                                                                 'CONFIRM_SAVED',
                                                             )
                                                         }
-                                                        className="flex-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 disabled:opacity-50"
+                                                        className="flex-1 px-3 py-2 rounded bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-50"
                                                     >
-                                                        <CheckCircle2 size={11} />
+                                                        <CheckCircle2 size={12} />
                                                         <span>저장 완료 확정</span>
                                                     </button>
                                                     <button
@@ -302,9 +293,9 @@ export const MhisSyncStatusWidget: React.FC<MhisSyncStatusWidgetProps> = ({
                                                                 'UNLOCK_UNSAVED',
                                                             )
                                                         }
-                                                        className="flex-1 px-2.5 py-1.5 rounded-lg bg-white border border-amber-400 text-amber-900 hover:bg-amber-50 text-[11px] font-bold inline-flex items-center justify-center gap-1 disabled:opacity-50"
+                                                        className="flex-1 px-3 py-2 rounded bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 text-[11px] font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-50"
                                                     >
-                                                        <Unlock size={11} />
+                                                        <Unlock size={12} />
                                                         <span>미저장 잠금 해제</span>
                                                     </button>
                                                 </div>

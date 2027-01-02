@@ -1,11 +1,5 @@
-/**
- * components/notifications/NotificationBell.tsx
- * In-app notification bell with periodic unread polling, popover drawer,
- * and zero-PII safe navigation.
- */
-
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Bell, CheckCheck, X, AlertCircle, Clock, ExternalLink } from 'lucide-react';
+import { Bell, CheckCheck, X, Clock, ExternalLink } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
 import { Page } from '../../types';
 
@@ -37,7 +31,6 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
     const buttonRef = useRef<HTMLButtonElement>(null);
     const [popoverStyle, setPopoverStyle] = useState<React.CSSProperties>({});
 
-    // Dynamic viewport-safe positioning calculation
     const updatePosition = useCallback(() => {
         if (!buttonRef.current) return;
         const rect = buttonRef.current.getBoundingClientRect();
@@ -50,7 +43,6 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
         if (isMobile) {
             left = Math.max(12, (window.innerWidth - width) / 2);
         } else {
-            // Desktop: if overflowing right edge, align with right boundary
             if (left + width > window.innerWidth - 12) {
                 left = window.innerWidth - width - 12;
             }
@@ -59,7 +51,6 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
             }
         }
 
-        // Avoid overflowing viewport bottom
         const maxH = Math.min(window.innerHeight * 0.7, 500);
         if (top + maxH > window.innerHeight - 12) {
             top = Math.max(12, rect.top - maxH - 8);
@@ -71,20 +62,17 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
             left: `${left}px`,
             width: `${width}px`,
             maxWidth: 'min(calc(100vw - 24px), 380px)',
-            zIndex: 9999
+            zIndex: 9999,
         });
     }, []);
 
-    // Poll unread count every 30s
     const fetchUnreadCount = useCallback(async () => {
         try {
             const res = await apiClient.getUnreadNotificationCount();
             if (res && typeof res.unreadCount === 'number') {
                 setUnreadCount(res.unreadCount);
             }
-        } catch (ignore) {
-            // Silently ignore network failures during background polling
-        }
+        } catch {}
     }, []);
 
     useEffect(() => {
@@ -93,7 +81,6 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
         return () => clearInterval(intervalId);
     }, [fetchUnreadCount]);
 
-    // Fetch full notification list when popover is opened
     const fetchNotifications = useCallback(async () => {
         setIsLoading(true);
         try {
@@ -118,7 +105,6 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
         }
     };
 
-    // Close on click outside, Escape key, or window resize/scroll
     useEffect(() => {
         if (!isOpen) return;
 
@@ -165,7 +151,6 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
             setUnreadCount(prev => Math.max(0, prev - 1));
             setIsOpen(false);
 
-            // P0-2: Survey notifications route strictly to Online Survey Management
             if (item.type?.startsWith('SURVEY_') || item.type?.startsWith('survey_') || item.relatedEntityType === 'survey') {
                 if (onNavigate) {
                     onNavigate('surveyManagement');
@@ -224,11 +209,11 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
     const getPriorityBadge = (priority: string) => {
         switch (priority) {
             case 'IMMEDIATE_REVIEW':
-                return <span className="px-1.5 py-0.5 rounded text-[10px] font-black bg-rose-100 text-rose-700 border border-rose-200">긴급검토</span>;
+                return <span className="px-2 py-1 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">긴급검토</span>;
             case 'PRIORITY_REVIEW':
-                return <span className="px-1.5 py-0.5 rounded text-[10px] font-black bg-amber-100 text-amber-700 border border-amber-200">우선검토</span>;
+                return <span className="px-2 py-1 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">우선검토</span>;
             default:
-                return <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-600">일반검토</span>;
+                return <span className="px-2 py-1 rounded text-[10px] font-medium bg-slate-100 text-slate-600">일반검토</span>;
         }
     };
 
@@ -238,31 +223,29 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
                 ref={buttonRef}
                 type="button"
                 onClick={toggleOpen}
-                className="relative p-2 rounded-xl text-slate-500 hover:text-indigo-600 hover:bg-indigo-50/80 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                className="relative p-2 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors focus:outline-none focus:ring-2 focus:ring-teal-600/30"
                 title="사내 알림함"
                 aria-label="사내 알림"
             >
-                <Bell size={20} className={unreadCount > 0 ? 'text-indigo-600 animate-wiggle' : ''} />
+                <Bell size={16} />
                 {unreadCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-black text-white shadow-md ring-2 ring-white animate-pulse">
+                    <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded bg-teal-700 px-1 text-[10px] font-semibold text-white ring-2 ring-white tabular-nums">
                         {unreadCount > 99 ? '99+' : unreadCount}
                     </span>
                 )}
             </button>
 
-            {/* Popover Dropdown */}
             {isOpen && (
                 <div
                     ref={popoverRef}
                     style={popoverStyle}
-                    className="rounded-2xl bg-white shadow-2xl border border-slate-200/90 py-2 animate-in fade-in slide-in-from-top-2 duration-150"
+                    className="rounded-lg bg-white shadow-md border border-slate-200 py-2"
                 >
-                    {/* Header */}
-                    <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100">
+                    <div className="flex items-center justify-between px-4 py-2 border-b border-slate-100">
                         <div className="flex items-center gap-2">
-                            <span className="font-black text-sm text-slate-800">사내 알림</span>
+                            <span className="font-semibold text-sm text-slate-900">사내 알림</span>
                             {unreadCount > 0 && (
-                                <span className="bg-indigo-100 text-indigo-700 text-xs font-black px-2 py-0.5 rounded-full">
+                                <span className="bg-teal-50 text-teal-800 text-xs font-semibold px-2 py-1 rounded tabular-nums">
                                     {unreadCount}건 미확인
                                 </span>
                             )}
@@ -270,7 +253,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
                         {unreadCount > 0 && (
                             <button
                                 onClick={handleMarkAllAsRead}
-                                className="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 hover:underline transition-colors"
+                                className="text-xs font-semibold text-teal-700 hover:text-teal-900 flex items-center gap-1 hover:underline transition-colors"
                             >
                                 <CheckCheck size={14} />
                                 모두 읽음
@@ -278,16 +261,15 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
                         )}
                     </div>
 
-                    {/* List */}
                     <div className="max-h-[70vh] overflow-y-auto divide-y divide-slate-100">
                         {isLoading ? (
-                            <div className="py-8 text-center text-slate-400 text-xs">
-                                <div className="inline-block animate-spin rounded-full h-5 w-5 border-2 border-indigo-600 border-t-transparent mb-2"></div>
+                            <div className="py-8 text-center text-slate-500 text-xs">
+                                <div className="inline-block animate-spin rounded h-5 w-5 border-2 border-teal-700 border-t-transparent mb-2"></div>
                                 <p>알림을 불러오는 중...</p>
                             </div>
                         ) : notifications.length === 0 ? (
-                            <div className="py-10 text-center text-slate-400 text-xs">
-                                <Bell size={28} className="mx-auto mb-2 text-slate-300" />
+                            <div className="py-8 text-center text-slate-500 text-xs">
+                                <Bell size={20} className="mx-auto mb-2" />
                                 <p>새로운 알림이 없습니다.</p>
                             </div>
                         ) : (
@@ -296,28 +278,28 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
                                     key={item.id}
                                     onClick={() => handleMarkAsRead(item)}
                                     className={`px-4 py-3 cursor-pointer transition-colors relative group flex items-start justify-between gap-3 ${
-                                        item.isRead ? 'bg-white hover:bg-slate-50' : 'bg-indigo-50/40 hover:bg-indigo-50/70'
+                                        item.isRead ? 'bg-white hover:bg-slate-50' : 'bg-teal-50/40 hover:bg-teal-50/70'
                                     }`}
                                 >
                                     <div className="flex-1 min-w-0">
                                         <div className="flex items-center gap-2 mb-1">
                                             {getPriorityBadge(item.priority)}
-                                            <span className={`text-xs font-bold truncate ${item.isRead ? 'text-slate-700' : 'text-slate-900 font-black'}`}>
+                                            <span className={`text-xs truncate ${item.isRead ? 'font-medium text-slate-700' : 'font-semibold text-slate-900'}`}>
                                                 {item.safeTitle}
                                             </span>
                                             {!item.isRead && (
-                                                <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 shrink-0"></span>
+                                                <span className="w-2 h-2 rounded bg-teal-700 shrink-0"></span>
                                             )}
                                         </div>
-                                        <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed mb-1.5">
+                                        <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed mb-2">
                                             {item.safeMessage}
                                         </p>
-                                        <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                                            <Clock size={11} />
+                                        <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                                            <Clock size={12} />
                                             <span>{formatRelativeTime(item.createdAt)}</span>
                                             {item.relatedEntityType === 'survey' && (
-                                                <span className="text-indigo-600 font-bold flex items-center gap-0.5 ml-auto group-hover:underline">
-                                                    확인하기 <ExternalLink size={10} />
+                                                <span className="text-teal-700 font-semibold flex items-center gap-1 ml-auto group-hover:underline">
+                                                    확인하기 <ExternalLink size={12} />
                                                 </span>
                                             )}
                                         </div>
@@ -325,7 +307,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onNavigate, 
                                     <button
                                         type="button"
                                         onClick={(e) => handleDismiss(e, item.id)}
-                                        className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-200 transition-all shrink-0"
+                                        className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-slate-700 rounded hover:bg-slate-200 transition-opacity shrink-0"
                                         title="삭제"
                                     >
                                         <X size={14} />

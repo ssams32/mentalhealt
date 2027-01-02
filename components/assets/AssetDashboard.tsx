@@ -19,13 +19,13 @@ interface Metrics {
 }
 
 const CountList: React.FC<{ title: string; rows: Counted[]; unnamed: string; total: number }> = ({ title, rows, unnamed, total }) => (
-    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4" aria-label={title}>
+    <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4" aria-label={title}>
         <h3 className="font-semibold text-slate-900 text-sm">{title}</h3>
-        <ul className="mt-2 space-y-1.5 max-h-64 overflow-y-auto">
+        <ul className="mt-2 space-y-2 max-h-64 overflow-y-auto">
             {rows.map(row => (
                 <li key={row.name ?? ''} className="text-sm">
                     <span className="flex justify-between text-slate-700"><span>{row.name ?? unnamed}</span><span className="font-semibold">{row.count}개</span></span>
-                    <span className="block h-1.5 rounded-full bg-slate-100 overflow-hidden"><span className="block h-full bg-orange-400" style={{ width: `${Math.round((row.count / total) * 100)}%` }} /></span>
+                    <span className="block h-1.5 rounded bg-slate-100 overflow-hidden"><span className="block h-full bg-teal-700" style={{ width: `${Math.round((row.count / total) * 100)}%` }} /></span>
                 </li>
             ))}
             {rows.length === 0 && <li className="text-sm text-slate-500">등록된 비품이 없습니다.</li>}
@@ -63,7 +63,7 @@ const AssetDashboard: React.FC<{ currentUser: User }> = () => {
         <div className="space-y-4">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {cards.map(([label, value, unit]) => (
-                    <div key={label} className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+                    <div key={label} className="bg-white rounded-lg shadow-sm border border-slate-200 p-4">
                         <p className="text-xs text-slate-500">{label}</p>
                         <p className="text-2xl font-bold text-slate-900 mt-1">{value}<span className="text-sm font-semibold text-slate-500 ml-1">{unit}</span></p>
                     </div>
@@ -72,7 +72,7 @@ const AssetDashboard: React.FC<{ currentUser: User }> = () => {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <CountList title="사무실별 비품" rows={metrics.byRoom} unnamed="사무실 미정" total={metrics.totalAssets} />
                 <CountList title="분류별 비품" rows={metrics.byCategory} unnamed="분류 없음" total={metrics.totalAssets} />
-                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4" aria-label="상태별 비품">
+                <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4" aria-label="상태별 비품">
                     <h3 className="font-semibold text-slate-900 text-sm">상태별 비품</h3>
                     <ul className="mt-2 text-sm text-slate-700 space-y-1">
                         {statuses.map(([status, count]) => <li key={status} className="flex justify-between"><span>{STATUS_LABEL[status] || '기타'}</span><span className="font-semibold">{count}개</span></li>)}
@@ -81,12 +81,12 @@ const AssetDashboard: React.FC<{ currentUser: User }> = () => {
                     <p className="mt-3 text-xs text-slate-500">최근 1년 안에 재물조사에서 확인된 비품 {metrics.byVerificationStatus.VERIFIED}개, 확인되지 않은 비품 {metrics.byVerificationStatus.UNVERIFIED}개</p>
                 </div>
             </div>
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+            <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-4">
                 <h3 className="font-semibold text-slate-900 text-sm">가장 최근 재물조사</h3>
                 {metrics.latestPlan ? (
                     <div className="mt-2 text-sm text-slate-700">
                         <p>{metrics.latestPlan.name} ({PLAN_STATUS_LABEL[metrics.latestPlan.status] || '기타'}) — 확인 {metrics.latestPlan.processedCount} / 전체 {metrics.latestPlan.targetCount} ({Math.round(metrics.latestPlan.progress)}%)</p>
-                        <div className="h-2 bg-slate-100 rounded-full mt-2 overflow-hidden">
+                        <div className="h-2 bg-slate-100 rounded mt-2 overflow-hidden">
                             <div className="h-full bg-emerald-500" style={{ width: `${metrics.latestPlan.progress}%` }} />
                         </div>
                     </div>

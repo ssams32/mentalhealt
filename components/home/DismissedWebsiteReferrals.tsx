@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
 
 interface DismissedWebsiteReferralsProps {
@@ -44,27 +45,32 @@ const DismissedWebsiteReferrals: React.FC<DismissedWebsiteReferralsProps> = ({ o
     };
 
     return (
-        <div className="bg-white border border-slate-200 rounded-2xl px-4 py-2.5">
-            <button type="button" onClick={toggle} className="text-xs font-bold text-slate-500 hover:text-slate-800">
-                {isOpen ? '▾' : '▸'} 제외한 신규 의뢰 보기
+        <div>
+            <button
+                type="button"
+                onClick={toggle}
+                className="inline-flex items-center gap-1 py-1 text-xs font-medium text-slate-500 hover:text-slate-800 transition-colors"
+            >
+                {isOpen ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" />}
+                <span>제외한 신규 의뢰 보기</span>
             </button>
             {isOpen && (
-                <div className="mt-2 max-h-64 overflow-y-auto custom-scrollbar divide-y divide-slate-100">
-                    {(items || []).length === 0 && <p className="py-3 text-xs text-slate-400">제외한 의뢰가 없습니다.</p>}
+                <div className="mt-2 bg-white border border-slate-200 rounded-lg px-5 py-3 max-h-64 overflow-y-auto custom-scrollbar divide-y divide-slate-100">
+                    {(items || []).length === 0 && <p className="py-2 text-xs text-slate-500">제외한 의뢰가 없습니다.</p>}
                     {(items || []).map(item => (
                         <div key={item.id} className="flex items-center gap-3 py-2 text-xs">
                             {isSuicideDismissedItem(item) && (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-700 shrink-0">
+                                <span className="px-2 py-1 rounded text-[11px] font-semibold bg-teal-50 text-teal-800 shrink-0">
                                     자살시도자 검토함
                                 </span>
                             )}
-                            <span className="font-bold text-slate-800 truncate">{item.name || item.mail?.subject || '이름 없음'}</span>
-                            <span className="text-slate-400 shrink-0">접수 {formatDate(item.externalReceivedAt || item.createdAt)}</span>
-                            <span className="text-slate-400 shrink-0">제외 {formatDate(item.dismissedAt)} {item.dismissedBy || ''}</span>
+                            <span className="font-semibold text-slate-800 truncate">{item.name || item.mail?.subject || '이름 없음'}</span>
+                            <span className="text-slate-500 shrink-0 tabular-nums">접수 {formatDate(item.externalReceivedAt || item.createdAt)}</span>
+                            <span className="text-slate-500 shrink-0 tabular-nums">제외 {formatDate(item.dismissedAt)} {item.dismissedBy || ''}</span>
                             <button
                                 type="button"
                                 onClick={() => restore(item)}
-                                className="ml-auto px-2.5 py-1 rounded-lg border border-slate-300 font-bold text-slate-700 hover:bg-slate-50 shrink-0"
+                                className="ml-auto px-3 py-1 rounded border border-slate-200 font-medium text-slate-700 hover:bg-slate-50 shrink-0"
                             >
                                 되살리기
                             </button>

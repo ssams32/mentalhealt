@@ -10,21 +10,19 @@ interface PageContainerProps {
 
 const PageContainer: React.FC<PageContainerProps> = ({ title, subtitle, children, headerContent }) => {
     return (
-        <div className="h-full flex flex-col">
-            <header className="flex-none px-2 py-2 md:px-8 md:py-4 bg-white sticky top-0 z-20 border-b border-slate-200 shadow-sm transition-all">
-                <div className="flex flex-col gap-1 md:gap-2">
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 md:gap-3">
-                            <h1 className="text-[length:var(--font-xl)] md:text-[length:var(--font-2xl)] font-black text-slate-900 tracking-tight">{title}</h1>
-                            <p className="hidden md:block text-slate-400 font-bold text-xs mt-1">{subtitle}</p>
-                        </div>
-                        {headerContent}
+        <div className="h-full flex flex-col bg-slate-50">
+            <header className="flex-none px-4 py-3 md:px-6 bg-white sticky top-0 z-20 border-b border-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-baseline gap-3">
+                        <h1 className="text-xl font-bold text-slate-900 tracking-tight">{title}</h1>
+                        {subtitle && <p className="hidden md:block text-xs font-medium text-slate-500">{subtitle}</p>}
                     </div>
+                    {headerContent}
                 </div>
             </header>
-            <main className="flex-1 overflow-y-auto p-[var(--content-padding-mobile)] md:p-[var(--content-padding-desktop)] space-y-[var(--space-5)] relative pb-20 md:pb-[var(--content-padding-desktop)]">
+            <div className="flex-1 overflow-y-auto px-4 py-4 md:px-6 pb-24 md:pb-6 space-y-5 relative">
                 {children}
-            </main>
+            </div>
         </div>
     );
 };

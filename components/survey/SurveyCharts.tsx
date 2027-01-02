@@ -10,8 +10,33 @@ import { saveAs } from 'file-saver';
 import { SurveyImportItem } from '../../types';
 import { sanitizeExcelRows, sanitizeWorksheetStrings } from '../../utils/excelSanitize';
 
+const ChartImageIcon = () => (
+    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+        <circle cx="9" cy="9" r="2" />
+        <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+    </svg>
+);
+
+const ChartDownloadIcon = () => (
+    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+        <polyline points="7 10 12 15 17 10" />
+        <line x1="12" x2="12" y1="15" y2="3" />
+    </svg>
+);
+
+const ChartEmptyIcon = () => (
+    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M3 3v18h18" />
+        <path d="M18 17V9" />
+        <path d="M13 17V5" />
+        <path d="M8 17v-3" />
+    </svg>
+);
+
 // --- Constants & Palette (ReportsPage.tsx:553 스펙 그대로) ---
-export const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d', '#ffc658', '#8dd1e1', '#a4de6c', '#d0ed57'];
+export const COLORS = ['#0f766e', '#14b8a6', '#0284c7', '#64748b', '#94a3b8', '#d97706', '#e11d48', '#334155', '#475569', '#cbd5e1'];
 
 // --- Helper Functions for Labels ---
 export function truncateLabel(label: string, maxLength = 6): string {
@@ -39,9 +64,9 @@ export const CustomTooltip = React.memo(({ active, payload, label }: any) => {
         }
 
         return (
-            <div className="bg-white p-3 border border-slate-200 shadow-lg rounded-xl">
-                <p className="font-bold text-slate-800 text-sm mb-1">{name}</p>
-                <p className="text-sm font-semibold text-indigo-600">
+            <div className="bg-white p-3 border border-slate-200 shadow-md rounded-lg tabular-nums">
+                <p className="font-bold text-slate-800 text-xs mb-1">{name}</p>
+                <p className="text-xs font-semibold text-teal-700">
                     {`건수 : ${value}건${percentStr}`}
                 </p>
             </div>
@@ -50,26 +75,29 @@ export const CustomTooltip = React.memo(({ active, payload, label }: any) => {
     return null;
 });
 
-// --- ReportPieChart (ReportsPage.tsx:592-653 스펙 그대로) ---
 export const ReportPieChart = React.memo(({ title, data, colorIndexOffset = 0, downloadImage, downloadExcel }: any) => {
     const chartId = `chart-${title.replace(/\s+/g, '-')}`;
     const isEmpty = !data || data.length === 0;
 
     return (
-        <div id={chartId} className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-200 flex flex-col h-[400px] chart-wrapper max-w-[100vw] overflow-hidden">
+        <div id={chartId} className="bg-white p-5 rounded-lg border border-slate-200 flex flex-col h-[380px] chart-wrapper max-w-[100vw] overflow-hidden">
             <div className="flex justify-between items-center mb-4">
-                <h3 className="text-sm md:text-lg font-bold text-slate-700 truncate">{title}</h3>
+                <h3 className="text-sm font-bold text-slate-900 truncate">{title}</h3>
                 {!isEmpty && (
-                    <div className="flex gap-2">
-                        <button onClick={() => downloadImage(chartId, title)} className="text-xs text-slate-400 hover:text-slate-600" title="이미지 다운로드">📷</button>
-                        <button onClick={() => downloadExcel(data, title)} className="text-xs text-slate-400 hover:text-slate-600" title="엑셀 다운로드">📥</button>
+                    <div className="flex gap-1">
+                        <button type="button" onClick={() => downloadImage(chartId, title)} className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100" title="이미지 다운로드" aria-label="이미지 다운로드">
+                            <ChartImageIcon />
+                        </button>
+                        <button type="button" onClick={() => downloadExcel(data, title)} className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100" title="엑셀 다운로드" aria-label="엑셀 다운로드">
+                            <ChartDownloadIcon />
+                        </button>
                     </div>
                 )}
             </div>
             <div className="flex-1 min-h-0 relative flex items-center justify-center">
                 {isEmpty ? (
-                    <div className="flex flex-col items-center justify-center text-slate-400 text-sm gap-2">
-                        <span>📊</span>
+                    <div className="flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
+                        <ChartEmptyIcon />
                         <span>표시할 통계 데이터가 없습니다.</span>
                     </div>
                 ) : (
@@ -114,26 +142,29 @@ export const ReportPieChart = React.memo(({ title, data, colorIndexOffset = 0, d
     );
 });
 
-// --- ReportBarChart (ReportsPage.tsx:655-702 스펙 그대로) ---
-export const ReportBarChart = React.memo(({ title, data, color = "#8884d8", downloadImage, downloadExcel }: any) => {
+export const ReportBarChart = React.memo(({ title, data, color = "#0f766e", downloadImage, downloadExcel }: any) => {
     const chartId = `chart-${title.replace(/\s+/g, '-')}`;
     const isEmpty = !data || data.length === 0;
 
     return (
-        <div id={chartId} className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-200 flex flex-col h-[400px]">
+        <div id={chartId} className="bg-white p-5 rounded-lg border border-slate-200 flex flex-col h-[380px]">
             <div className="flex justify-between items-center mb-4">
-                <h3 className="text-sm md:text-lg font-bold text-slate-700 truncate">{title}</h3>
+                <h3 className="text-sm font-bold text-slate-900 truncate">{title}</h3>
                 {!isEmpty && (
-                    <div className="flex gap-2">
-                        <button onClick={() => downloadImage(chartId, title)} className="text-xs text-slate-400 hover:text-slate-600" title="이미지 다운로드">📷</button>
-                        <button onClick={() => downloadExcel(data, title)} className="text-xs text-slate-400 hover:text-slate-600" title="엑셀 다운로드">📥</button>
+                    <div className="flex gap-1">
+                        <button type="button" onClick={() => downloadImage(chartId, title)} className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100" title="이미지 다운로드" aria-label="이미지 다운로드">
+                            <ChartImageIcon />
+                        </button>
+                        <button type="button" onClick={() => downloadExcel(data, title)} className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100" title="엑셀 다운로드" aria-label="엑셀 다운로드">
+                            <ChartDownloadIcon />
+                        </button>
                     </div>
                 )}
             </div>
             <div className="flex-1 min-h-0 relative flex items-center justify-center">
                 {isEmpty ? (
-                    <div className="flex flex-col items-center justify-center text-slate-400 text-sm gap-2">
-                        <span>📊</span>
+                    <div className="flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
+                        <ChartEmptyIcon />
                         <span>표시할 통계 데이터가 없습니다.</span>
                     </div>
                 ) : (
@@ -173,8 +204,8 @@ export const UnifiedSeverityTooltip = React.memo(({ active, payload }: any) => {
         const first = validPayload[0];
         const row = first.payload;
         return (
-            <div className="bg-white p-3 border border-slate-200 shadow-lg rounded-xl max-w-xs">
-                <p className="font-bold text-slate-800 text-sm mb-2 border-b border-slate-100 pb-1">
+            <div className="bg-white p-3 border border-slate-200 shadow-md rounded-lg max-w-xs tabular-nums">
+                <p className="font-bold text-slate-800 text-xs mb-2 border-b border-slate-200 pb-1">
                     {row.testLabel} (총 {row.total}명)
                 </p>
                 <div className="space-y-1">
@@ -185,9 +216,9 @@ export const UnifiedSeverityTooltip = React.memo(({ active, payload }: any) => {
                         const percent = gradeItem?.percent ?? Math.round(entry.value);
                         return (
                             <div key={i} className="flex items-center justify-between text-xs gap-3">
-                                <span className="flex items-center gap-1.5 font-medium text-slate-600">
-                                    <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: entry.color }} />
-                                    {gradeName}
+                                <span className="flex items-center gap-2 font-medium text-slate-600">
+                                    <span className="w-2 h-2 rounded inline-block" style={{ backgroundColor: entry.color }} />
+                                    <span>{gradeName}</span>
                                 </span>
                                 <span className="font-semibold text-slate-800">
                                     {count}명 ({percent}%)
@@ -289,20 +320,24 @@ export const ReportUnifiedSeverityBarChart = React.memo(({
     };
 
     return (
-        <div id={chartId} className="bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-200 flex flex-col h-[400px] lg:col-span-2 xl:col-span-2">
+        <div id={chartId} className="bg-white p-5 rounded-lg border border-slate-200 flex flex-col h-[380px] lg:col-span-2 xl:col-span-2">
             <div className="flex justify-between items-center mb-4">
-                <h3 className="text-sm md:text-lg font-bold text-slate-700 truncate">{title}</h3>
+                <h3 className="text-sm font-bold text-slate-900 truncate">{title}</h3>
                 {!isEmpty && (
-                    <div className="flex gap-2">
-                        <button onClick={() => dlImage(chartId, title)} className="text-xs text-slate-400 hover:text-slate-600" title="이미지 다운로드">📷</button>
-                        <button onClick={handleDownloadExcel} className="text-xs text-slate-400 hover:text-slate-600" title="엑셀 다운로드">📥</button>
+                    <div className="flex gap-1">
+                        <button type="button" onClick={() => dlImage(chartId, title)} className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100" title="이미지 다운로드" aria-label="이미지 다운로드">
+                            <ChartImageIcon />
+                        </button>
+                        <button type="button" onClick={handleDownloadExcel} className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100" title="엑셀 다운로드" aria-label="엑셀 다운로드">
+                            <ChartDownloadIcon />
+                        </button>
                     </div>
                 )}
             </div>
             <div className="flex-1 min-h-0 relative flex items-center justify-center">
                 {isEmpty ? (
-                    <div className="flex flex-col items-center justify-center text-slate-400 text-sm gap-2">
-                        <span>📊</span>
+                    <div className="flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
+                        <ChartEmptyIcon />
                         <span>표시할 통계 데이터가 없습니다.</span>
                     </div>
                 ) : (
@@ -793,18 +828,18 @@ export default function SurveyCharts({ imports }: SurveyChartsProps) {
     const unifiedSeverityData = useMemo(() => aggregateUnifiedSeverity(validUniqueItems), [validUniqueItems]);
 
     return (
-        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-[13px]">
+        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
             <ReportPieChart
                 title="성별 분포"
                 data={genderData}
-                colorIndexOffset={8}
+                colorIndexOffset={0}
                 downloadImage={downloadImage}
                 downloadExcel={downloadExcel}
             />
             <ReportBarChart
                 title="연령별 분포"
                 data={ageBandData}
-                color="#10b981"
+                color="#0f766e"
                 downloadImage={downloadImage}
                 downloadExcel={downloadExcel}
             />
@@ -817,7 +852,7 @@ export default function SurveyCharts({ imports }: SurveyChartsProps) {
             <ReportBarChart
                 title="처리상태별 분포"
                 data={statusData}
-                color="#8884d8"
+                color="#0f766e"
                 downloadImage={downloadImage}
                 downloadExcel={downloadExcel}
             />

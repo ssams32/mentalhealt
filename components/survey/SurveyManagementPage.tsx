@@ -1433,7 +1433,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
         if (info.type === 'unspecified') {
             return (
                 <span
-                    className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200"
+                    className="px-2 py-1 rounded text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200"
                     title="캠페인 미지정 (일반 접수)"
                 >
                     미지정
@@ -1443,20 +1443,20 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
         if (info.type === 'unregistered') {
             return (
                 <span
-                    className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-300 flex items-center gap-1"
+                    className="px-2 py-1 rounded text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 inline-flex items-center gap-1"
                     title={`미등록 캠페인 코드: ${info.code || ''}`}
                 >
-                    <AlertTriangle className="w-2.5 h-2.5 text-rose-500" />
-                    미등록 캠페인
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>미등록 캠페인</span>
                 </span>
             );
         }
         return (
             <span
-                className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1 max-w-[150px] truncate"
+                className="px-2 py-1 rounded text-[11px] font-semibold bg-teal-50 text-teal-800 border border-teal-200 inline-flex items-center gap-1 max-w-[150px] truncate"
                 title={`캠페인: ${info.label} (${info.code})`}
             >
-                <Building2 className="w-2.5 h-2.5 text-indigo-500 shrink-0" />
+                <Building2 className="w-3 h-3 shrink-0" />
                 <span className="truncate">{info.label}</span>
             </span>
         );
@@ -1978,21 +1978,21 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
         switch (priority) {
             case 'IMMEDIATE_REVIEW':
                 return (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-rose-100 text-rose-700 border border-rose-200">
-                        <AlertCircle className="w-3 h-3 text-rose-600" />
+                    <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
+                        <AlertCircle className="w-3 h-3 " />
                         긴급 검토
                     </span>
                 );
             case 'PRIORITY_REVIEW':
                 return (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-100 text-amber-700 border border-amber-200">
-                        <AlertTriangle className="w-3 h-3 text-amber-600" />
+                    <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold bg-amber-100 text-amber-700 border border-amber-200">
+                        <AlertTriangle className="w-3 h-3 " />
                         우선 검토
                     </span>
                 );
             default:
                 return (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                    <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
                         일반
                     </span>
                 );
@@ -2002,18 +2002,18 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
     // Helper: Consultation Status Chip
     const renderStatusBadge = (status?: string | null, isSbqr?: boolean) => {
         if (isSbqr) {
-            return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-purple-100 text-purple-700 border border-purple-200">격리(SBQ-R)</span>;
+            return <span className="px-2 py-1 rounded text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">격리(SBQ-R)</span>;
         }
         switch (status) {
             case '상담완료':
             case '종결':
-                return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-700 border border-emerald-200">처리완료</span>;
+                return <span className="px-2 py-1 rounded text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">처리완료</span>;
             case '상담진행':
-                return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-blue-100 text-blue-700 border border-blue-200">상담진행</span>;
+                return <span className="px-2 py-1 rounded text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200">상담진행</span>;
             case '상담배정':
-                return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-indigo-100 text-indigo-700 border border-indigo-200">상담배정</span>;
+                return <span className="px-2 py-1 rounded text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200">상담배정</span>;
             default:
-                return <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-50 text-amber-700 border border-amber-200">신규접수대기</span>;
+                return <span className="px-2 py-1 rounded text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">신규접수대기</span>;
         }
     };
 
@@ -2040,7 +2040,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
             const errDesc = errCode ? (SURVEY_ERROR_CODE_LABELS[errCode] || errCode) : null;
             return (
                 <span
-                    className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200"
+                    className="px-2 py-1 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200"
                     title={errCode ? `오류/격리 사유: ${errCode}${errDesc ? ` (${errDesc})` : ''}` : undefined}
                 >
                     {errDesc ? `오류: ${errDesc}` : '처리 오류'}
@@ -2048,24 +2048,24 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
             );
         }
         if (item.internalStatus === 'PENDING' || item.externalStatus === 'PENDING') {
-            return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-50 text-slate-600 border border-slate-200">외부 접수 대기</span>;
+            return <span className="px-2 py-1 rounded text-[10px] font-bold bg-slate-50 text-slate-600 border border-slate-200">외부 접수 대기</span>;
         }
         if (item.internalStatus === 'LEASED' || item.internalStatus === 'IMPORTING') {
-            return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">내부 반입 중</span>;
+            return <span className="px-2 py-1 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">내부 반입 중</span>;
         }
         if (item.assignedUserId) {
-            return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">담당자 배정 완료</span>;
+            return <span className="px-2 py-1 rounded text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200">담당자 배정 완료</span>;
         }
         if (item.hasReport) {
-            return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">검사결과 리포트 준비 완료</span>;
+            return <span className="px-2 py-1 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">검사결과 리포트 준비 완료</span>;
         }
         if (item.refNo) {
-            return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">의뢰대장 생성 완료</span>;
+            return <span className="px-2 py-1 rounded text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">의뢰대장 생성 완료</span>;
         }
         if (item.internalStatus === 'IMPORTED' || item.internalStatus === 'COMPLETED') {
-            return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">내부 반입 완료</span>;
+            return <span className="px-2 py-1 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">내부 반입 완료</span>;
         }
-        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">담당자 미배정</span>;
+        return <span className="px-2 py-1 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">담당자 미배정</span>;
     };
 
     // Helper: Mark synthetic test fixture clearly
@@ -2074,7 +2074,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
         const isMock = item.sourceEnvironment === 'mock' ||
             (item.submissionId && (String(item.submissionId).includes('demo') || String(item.submissionId).includes('synthetic')));
         if (!isMock) return null;
-        return <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">합성 시험자료</span>;
+        return <span className="px-2 py-1 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">합성 시험자료</span>;
     };
 
     // Helper: Request Type Badge
@@ -2083,13 +2083,13 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
         const isConsultation = item.consultationRequested === true || item.requestType === 'CONSULTATION_REQUEST';
         if (isConsultation) {
             return (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-blue-100 text-blue-800 border border-blue-200">
+                <span className="px-2 py-1 rounded text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-300">
                     상담요청
                 </span>
             );
         }
         return (
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-slate-100 text-slate-700 border border-slate-200">
+            <span className="px-2 py-1 rounded text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
                 검사완료
             </span>
         );
@@ -2098,23 +2098,23 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
     const getAssessmentTitle = (scaleId?: string) => {
         switch ((scaleId || '').toLowerCase()) {
             case 'phq-9':
-                return { name: '우울 선별검사 (PHQ-9)', icon: Brain, color: 'text-indigo-600', bg: 'bg-indigo-50 border-indigo-100' };
+                return { name: '우울 선별검사 (PHQ-9)', icon: Brain, color: 'text-slate-700', bg: 'bg-slate-50 border-slate-200' };
             case 'gad-7':
-                return { name: '불안 선별검사 (GAD-7)', icon: HeartPulse, color: 'text-rose-600', bg: 'bg-rose-50 border-rose-100' };
+                return { name: '불안 선별검사 (GAD-7)', icon: HeartPulse, color: 'text-slate-700', bg: 'bg-slate-50 border-slate-200' };
             case 'isi-k':
-                return { name: '수면 위생척도 (ISI-K)', icon: Moon, color: 'text-sky-600', bg: 'bg-sky-50 border-sky-100' };
+                return { name: '수면 위생척도 (ISI-K)', icon: Moon, color: 'text-slate-700', bg: 'bg-slate-50 border-slate-200' };
             case 'bepsi-k':
-                return { name: '스트레스 척도 (BEPSI-K)', icon: Flame, color: 'text-amber-600', bg: 'bg-amber-50 border-amber-100' };
+                return { name: '스트레스 척도 (BEPSI-K)', icon: Flame, color: 'text-slate-700', bg: 'bg-slate-50 border-slate-200' };
             case 'sbq-r':
-                return { name: '자살 위험도 신호 (SBQ-R)', icon: ShieldAlert, color: 'text-purple-600', bg: 'bg-purple-50 border-purple-100' };
+                return { name: '자살 위험도 신호 (SBQ-R)', icon: ShieldAlert, color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200' };
             case 'cape-15':
-                return { name: '정신병리 선별척도 (CAPE-15)', icon: Brain, color: 'text-violet-600', bg: 'bg-violet-50 border-violet-100' };
+                return { name: '정신병리 선별척도 (CAPE-15)', icon: Brain, color: 'text-slate-700', bg: 'bg-slate-50 border-slate-200' };
             case 'ces-d':
-                return { name: '우울 역학 척도 (CES-D)', icon: Activity, color: 'text-cyan-700', bg: 'bg-cyan-50 border-cyan-100' };
+                return { name: '우울 역학 척도 (CES-D)', icon: Activity, color: 'text-slate-700', bg: 'bg-slate-50 border-slate-200' };
             case 'icheon-screening-23':
-                return { name: '종합 선별검진', icon: Layers, color: 'text-indigo-600', bg: 'bg-indigo-50 border-indigo-100' };
+                return { name: '종합 선별검진', icon: Layers, color: 'text-teal-700', bg: 'bg-teal-50 border-teal-100' };
             default:
-                return { name: '접촉 전용 일반 상담 (비공개)', icon: Activity, color: 'text-slate-600', bg: 'bg-slate-50 border-slate-200' };
+                return { name: '접촉 전용 일반 상담 (비공개)', icon: Activity, color: 'text-slate-700', bg: 'bg-slate-50 border-slate-200' };
         }
     };
 
@@ -2127,69 +2127,64 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
     };
 
     return (
-        <div className="flex-1 flex flex-col h-full bg-slate-100 overflow-hidden text-slate-800">
-            {/* 1. Header Bar */}
-            <header className="bg-white border-b border-slate-200 p-[21px] flex flex-wrap items-center justify-between gap-4 shadow-sm z-10 shrink-0">
-                <div className="flex items-center gap-3.5">
-                    <div className="p-2 bg-gradient-to-br from-teal-500 to-emerald-600 text-white rounded-2xl shadow-md shadow-emerald-500/20">
-                        <ClipboardList className="w-6 h-6" />
-                    </div>
-                    <div>
-                        <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-                            온라인 설문 관리
-                            {metrics.totalScreeningCompleted > 0 && (
-                                <span className="text-[11px] font-bold px-2 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-md">
-                                    총 {metrics.totalScreeningCompleted}명 완료
-                                </span>
-                            )}
-                        </h1>
-                        <p className="text-xs text-slate-500 font-medium mt-0.5">
-                            온라인 선별검사 및 상담 신청 내역을 관리합니다.
-                        </p>
-                    </div>
+        <div className="flex-1 flex flex-col h-full bg-slate-50 overflow-hidden text-slate-800">
+            <header className="bg-white border-b border-slate-200 px-4 py-3 md:px-6 flex flex-wrap items-center justify-between gap-3 z-10 shrink-0">
+                <div className="flex flex-wrap items-baseline gap-3">
+                    <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
+                        <span>온라인 설문관리</span>
+                        {metrics.totalScreeningCompleted > 0 && (
+                            <span className="text-xs font-semibold px-2 py-1 bg-slate-100 text-slate-700 border border-slate-200 rounded tabular-nums">
+                                총 {metrics.totalScreeningCompleted}명 완료
+                            </span>
+                        )}
+                    </h1>
+                    <p className="hidden md:block text-xs text-slate-500 font-medium">
+                        온라인 선별검사 및 상담 신청 내역을 관리합니다.
+                    </p>
                 </div>
 
-                {/* Primary Toolbar Actions */}
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                     {currentUser.role === 'admin' && (
                         <button
+                            type="button"
                             onClick={handleOpenPurgeDemoModal}
-                            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl shadow-sm hover:shadow transition"
+                            className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 rounded transition-colors"
                             title="관리자 전용: sub-demo-* 더미 데이터 안전 일괄 정리"
                         >
-                            <Trash2 className="w-4 h-4 text-rose-600" />
-                            더미 데이터 정리
+                            <Trash2 className="w-4 h-4" />
+                            <span>더미 데이터 정리</span>
                         </button>
                     )}
 
                     <button
+                        type="button"
                         onClick={() => {
                             setExportFilters(f => ({ ...f, campaignCode: campaignFilter }));
                             setIsExportModalOpen(true);
                         }}
-                        className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl shadow-sm hover:shadow transition"
+                        className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded transition-colors"
                         title="현재 조회된 설문 데이터를 안전한 엑셀 파일로 다운로드합니다"
                     >
-                        <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                        현재 조회결과 엑셀 다운로드
+                        <FileSpreadsheet className="w-4 h-4" />
+                        <span>현재 조회결과 엑셀 다운로드</span>
                     </button>
 
                     <button
+                        type="button"
                         onClick={() => loadData(selectedSubmissionId)}
                         disabled={loading}
-                        className="p-2 text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl shadow-sm transition"
+                        className="p-2 text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-50 rounded transition-colors"
                         title="새로고침"
                     >
-                        <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-teal-600' : ''}`} />
+                        <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
                     </button>
 
-                    {/* Auto Sync Indicator Badge */}
                     {autoSyncStatus && (
-                        <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-600 shadow-xs">
-                            <span className={`w-2 h-2 rounded-full ${autoSyncStatus.autoSyncEnabled ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
+                        <div className="hidden lg:flex items-center gap-2 px-3 py-2 bg-slate-50 border border-slate-200 rounded text-xs text-slate-600 tabular-nums">
+                            <span className={`w-2 h-2 rounded ${autoSyncStatus.autoSyncEnabled ? 'bg-teal-700' : 'bg-slate-400'}`} />
                             <span>자동 동기화: <strong>{autoSyncStatus.autoSyncEnabled ? `활성 (${autoSyncStatus.intervalMinutes}분 주기)` : '비활성'}</strong></span>
                             {autoSyncStatus.lastSyncAt && (
-                                <span className="text-slate-400">• 최근: {formatKstDateTime(autoSyncStatus.lastSyncAt, 'list')}</span>
+                                <span className="text-slate-400">· 최근 {formatKstDateTime(autoSyncStatus.lastSyncAt, 'list')}</span>
                             )}
                         </div>
                     )}
@@ -2201,101 +2196,103 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 handleStartCreateCampaign();
                                 setIsCampaignModalOpen(true);
                             }}
-                            className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-md hover:shadow-lg transition"
+                            className="flex items-center gap-2 px-3 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold rounded transition-colors"
                             title="설문 캠페인(기관·행사별 링크와 QR) 만들기와 수정"
                         >
                             <Building2 className="w-4 h-4" />
-                            캠페인 관리
-                            <span className="px-1.5 bg-white/25 rounded-full text-[10px] font-black">{campaignsList.length}</span>
+                            <span>캠페인 관리</span>
+                            <span className="px-2 py-1 bg-slate-100 text-slate-700 rounded text-[11px] font-bold tabular-nums">{campaignsList.length}</span>
                         </button>
                     )}
 
                     <button
+                        type="button"
                         onClick={handleImportClick}
                         disabled={importing || (statusSummary?.isImportRunning ?? false) || syncProgress.isSyncing}
-                        className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white text-xs font-bold rounded-xl shadow-md hover:shadow-lg disabled:opacity-50 transition cursor-pointer"
+                        className="flex items-center gap-2 px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded disabled:opacity-50 transition-colors cursor-pointer"
                         title="대기 중인 모든 온라인 설문을 안전하게 순차 동기화합니다"
                     >
                         {importing || syncProgress.isSyncing ? (
                             <>
                                 <RefreshCw className="w-4 h-4 animate-spin" />
-                                동기화 진행 중...
+                                <span>동기화 진행 중...</span>
                             </>
                         ) : (
                             <>
                                 <Download className="w-4 h-4" />
-                                지금 동기화
+                                <span>지금 동기화</span>
                             </>
                         )}
                     </button>
                 </div>
             </header>
 
-            <div className="px-4 pt-3 pb-1.5 shrink-0">
-                <div className="bg-white border border-slate-200/80 rounded-2xl px-3 py-2 shadow-xs">
+            <div className="px-4 md:px-6 pt-3 pb-2 shrink-0">
+                <div className="bg-white border border-slate-200 rounded-lg px-4 py-2">
                     <div className="flex items-center gap-2 flex-wrap">
                         {[
-                            { key: 'consult', label: '상담 요청', value: metrics.consultationRequested, unit: '명', tone: 'text-blue-600', isActive: filterTab === 'consultation_requested' && quickStatusFilter === 'all', onClick: () => { setFilterTab('consultation_requested'); setQuickStatusFilter('all'); } },
-                            { key: 'review', label: '담당자 검토 대기', value: metrics.pendingStaffReview, unit: '건', tone: 'text-amber-600', isActive: filterTab === 'pending_review', onClick: () => { setFilterTab('pending_review'); setQuickStatusFilter('all'); } },
-                            { key: 'mine', label: '내게 배정', value: metrics.myAssigned, unit: '건', tone: 'text-indigo-600', isActive: quickStatusFilter === 'my_assigned', onClick: () => { setFilterTab('all'); setQuickStatusFilter('my_assigned'); } },
-                            { key: 'risk', label: '고위험', value: metrics.highRisk, unit: '명', tone: 'text-rose-600', isActive: quickStatusFilter === 'high_risk', onClick: () => { setFilterTab('all'); setQuickStatusFilter('high_risk'); } },
+                            { key: 'consult', label: '상담 요청', value: metrics.consultationRequested, unit: '명', tone: 'text-slate-900', isActive: filterTab === 'consultation_requested' && quickStatusFilter === 'all', onClick: () => { setFilterTab('consultation_requested'); setQuickStatusFilter('all'); } },
+                            { key: 'review', label: '담당자 검토 대기', value: metrics.pendingStaffReview, unit: '건', tone: 'text-amber-700', isActive: filterTab === 'pending_review', onClick: () => { setFilterTab('pending_review'); setQuickStatusFilter('all'); } },
+                            { key: 'mine', label: '내게 배정', value: metrics.myAssigned, unit: '건', tone: 'text-teal-700', isActive: quickStatusFilter === 'my_assigned', onClick: () => { setFilterTab('all'); setQuickStatusFilter('my_assigned'); } },
+                            { key: 'risk', label: '고위험', value: metrics.highRisk, unit: '명', tone: 'text-rose-700', isActive: quickStatusFilter === 'high_risk', onClick: () => { setFilterTab('all'); setQuickStatusFilter('high_risk'); } },
                         ].map(stat => (
                             <button
                                 key={stat.key}
                                 type="button"
                                 onClick={stat.onClick}
-                                className={`flex items-baseline gap-1.5 px-3 py-1.5 rounded-xl border transition ${stat.isActive ? 'bg-slate-900 border-slate-900 text-white' : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-600'}`}
+                                className={`flex items-baseline gap-2 px-3 py-1 rounded border transition-colors tabular-nums ${stat.isActive ? 'bg-teal-700 border-teal-700 text-white' : 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-700'}`}
                             >
-                                <span className="text-xs font-bold">{stat.label}</span>
-                                <span className={`text-lg font-black ${stat.isActive ? 'text-white' : stat.tone}`}>{stat.value}</span>
-                                <span className="text-[11px] font-medium opacity-70">{stat.unit}</span>
+                                <span className="text-xs font-semibold">{stat.label}</span>
+                                <span className={`text-base font-bold ${stat.isActive ? 'text-white' : stat.tone}`}>{stat.value}</span>
+                                <span className="text-[11px] font-medium opacity-80">{stat.unit}</span>
                             </button>
                         ))}
                         <button
                             type="button"
                             onClick={() => setIsChartsOpen(!isChartsOpen)}
                             aria-expanded={isChartsOpen}
-                            className="ml-auto flex items-center gap-2 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-50"
+                            className="ml-auto flex items-center gap-2 px-2 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 rounded hover:bg-slate-50 tabular-nums"
                             title="통계 차트 펼치기/접기"
                         >
                             <span className="hidden md:inline">전체 {metrics.totalScreeningCompleted}명 · 상담 미요청 {metrics.consultationNotRequested}명 · 전환율 {metrics.conversionRate}% · 리포트 {metrics.reportReady}건</span>
-                            <span className="font-bold text-slate-700">통계</span>
+                            <span className="font-bold text-slate-800">통계</span>
                             {isChartsOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
                         </button>
                     </div>
                     {isChartsOpen && (
-                        <div className="mt-3 pt-3 border-t border-slate-200/70">
+                        <div className="mt-3 pt-3 border-t border-slate-200">
                             <SurveyCharts imports={imports} />
                         </div>
                     )}
                 </div>
             </div>
 
-            {/* 3. Main Navigation Tabs */}
-            <div className="px-4 shrink-0">
+            <div className="px-4 md:px-6 shrink-0">
                 <div className="flex items-center justify-between border-b border-slate-200">
                     <div className="flex items-center gap-2">
                         <button
+                            type="button"
                             onClick={() => setMainTab('applicants')}
-                            className={`pb-3 px-4 text-sm font-black transition-all flex items-center gap-2 border-b-2 ${mainTab === 'applicants' ? 'border-teal-600 text-teal-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+                            className={`pb-2 px-3 text-xs font-bold transition-colors flex items-center gap-2 border-b-2 ${mainTab === 'applicants' ? 'border-teal-700 text-teal-800' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
                         >
                             <ClipboardList className="w-4 h-4" />
-                            상담 신청자 관리 (업무 공간)
+                            <span>상담 신청자 관리</span>
                         </button>
 
                         {canAccessSystemTab && (
                             <button
+                                type="button"
                                 onClick={() => setMainTab('system')}
-                                className={`pb-3 px-4 text-sm font-black transition-all flex items-center gap-2 border-b-2 ${mainTab === 'system' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+                                className={`pb-2 px-3 text-xs font-bold transition-colors flex items-center gap-2 border-b-2 ${mainTab === 'system' ? 'border-teal-700 text-teal-800' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
                             >
-                                <Lock className="w-4 h-4 text-slate-400" />
-                                시스템 연동상태 (관리자 전용)
+                                <Lock className="w-4 h-4" />
+                                <span>시스템 연동상태 (관리자 전용)</span>
                             </button>
                         )}
                     </div>
 
-                    <div className="text-xs text-slate-400 font-medium pb-2">
-                        총 <strong className="text-slate-700">{filteredImports.length}</strong>건 표시 중
+                    <div className="text-xs text-slate-500 font-medium pb-2 tabular-nums">
+                        총 <strong className="text-slate-800">{filteredImports.length}</strong>건 표시 중
                     </div>
                 </div>
             </div>
@@ -2305,11 +2302,10 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                 /* ========================================================================= */
                 /* TAB 1: Master-Detail Applicant Dashboard                                  */
                 /* ========================================================================= */
-                <div className="flex-1 overflow-hidden px-4 py-2 flex flex-col min-h-0">
-                    {/* Filter Tabs, Staff Workload & Date Range Bar */}
-                    <div className="bg-white rounded-2xl border border-slate-200/90 px-3 py-2 mb-2 shadow-xs space-y-2 shrink-0">
+                <div className="flex-1 overflow-hidden px-4 md:px-6 py-3 flex flex-col min-h-0">
+                    <div className="bg-white rounded-lg border border-slate-200 px-3 py-2 mb-3 space-y-2 shrink-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl" role="tablist" aria-label="목록 보기">
+                            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg" role="tablist" aria-label="목록 보기">
                                 {([
                                     { id: 'todo', label: '처리할 일', count: metrics.todo },
                                     { id: 'consultation_requested', label: '상담 요청', count: metrics.consultationRequested },
@@ -2322,10 +2318,10 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         role="tab"
                                         aria-selected={filterTab === tab.id}
                                         onClick={() => setFilterTab(tab.id)}
-                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 ${filterTab === tab.id ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                                        className={`px-3 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition flex items-center gap-2 ${filterTab === tab.id ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
                                     >
                                         {tab.label}
-                                        <span className={`px-1.5 rounded-full text-[10px] font-black ${filterTab === tab.id ? 'bg-teal-100 text-teal-800' : 'bg-slate-200 text-slate-600'}`}>{tab.count}</span>
+                                        <span className={`px-2 rounded text-[10px] font-bold ${filterTab === tab.id ? 'bg-teal-100 text-teal-800' : 'bg-slate-200 text-slate-600'}`}>{tab.count}</span>
                                     </button>
                                 ))}
                             </div>
@@ -2333,7 +2329,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                             <select
                                 value={quickStatusFilter}
                                 onChange={e => setQuickStatusFilter(e.target.value)}
-                                className={`h-8 px-2.5 text-xs font-bold border rounded-xl focus:outline-none cursor-pointer ${quickStatusFilter !== 'all' ? 'border-teal-400 bg-teal-50 text-teal-800' : 'border-slate-200 bg-slate-50'}`}
+                                className={`h-8 px-2 text-xs font-bold border rounded-lg focus:outline-none cursor-pointer ${quickStatusFilter !== 'all' ? 'border-teal-400 bg-teal-50 text-teal-800' : 'border-slate-200 bg-slate-50'}`}
                                 aria-label="처리 상태 필터"
                             >
                                 <option value="all">처리 상태: 전체</option>
@@ -2349,7 +2345,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 <select
                                     value={staffFilter}
                                     onChange={e => setStaffFilter(e.target.value)}
-                                    className={`h-8 px-2.5 text-xs font-bold border rounded-xl focus:outline-none cursor-pointer max-w-[200px] ${staffFilter !== 'all' ? 'border-indigo-400 bg-indigo-50 text-indigo-800' : 'border-slate-200 bg-slate-50'}`}
+                                    className={`h-8 px-2 text-xs font-bold border rounded-lg focus:outline-none cursor-pointer max-w-[200px] ${staffFilter !== 'all' ? 'border-teal-600 bg-teal-50 text-teal-800' : 'border-slate-200 bg-slate-50'}`}
                                     aria-label="담당자 필터"
                                 >
                                     <option value="all">담당자: 전체</option>
@@ -2364,12 +2360,12 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 </select>
                             )}
 
-                            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600 ml-auto shrink-0">
-                                <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+                            <div className="flex items-center gap-2 text-xs font-bold text-slate-600 ml-auto shrink-0">
+                                <ArrowUpDown className="w-3.5 h-3.5 " />
                                 <select
                                     value={sortBy}
                                     onChange={e => setSortBy(e.target.value)}
-                                    className="h-8 px-2.5 text-xs font-bold border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none cursor-pointer"
+                                    className="h-8 px-2 text-xs font-bold border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:outline-none cursor-pointer"
                                     aria-label="목록 정렬 선택"
                                 >
                                     <option value="latest">최신 접수순</option>
@@ -2394,16 +2390,16 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         key={p.id}
                                         type="button"
                                         onClick={() => handleSelectPreset(p.id as any)}
-                                        className={`h-8 px-2.5 text-xs font-bold rounded-xl transition ${activePreset === p.id ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                                        className={`h-8 px-2 text-xs font-bold rounded-lg transition ${activePreset === p.id ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                                     >
                                         {p.label}
                                     </button>
                                 ))}
                             </div>
                             {/* Date Range Inputs & Buttons */}
-                            <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                            <div className="flex items-center gap-2 flex-wrap shrink-0">
                                 <span className="text-xs font-bold text-slate-600 flex items-center gap-1 shrink-0">
-                                    <CalendarRange className="w-3.5 h-3.5 text-teal-600" />
+                                    <CalendarRange className="w-3.5 h-3.5 " />
                                     기간:
                                 </span>
                                 <div className="flex items-center gap-1">
@@ -2411,7 +2407,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         type="date"
                                         value={dateFrom}
                                         onChange={e => setDateFrom(e.target.value)}
-                                        className="h-8 px-2.5 text-xs font-medium border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:border-teal-500 focus:outline-none"
+                                        className="h-8 px-2 text-xs font-medium border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:border-teal-500 focus:outline-none"
                                         aria-label="접수 시작일"
                                     />
                                     <span className="text-slate-400 font-bold">~</span>
@@ -2419,36 +2415,36 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         type="date"
                                         value={dateTo}
                                         onChange={e => setDateTo(e.target.value)}
-                                        className="h-8 px-2.5 text-xs font-medium border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:border-teal-500 focus:outline-none"
+                                        className="h-8 px-2 text-xs font-medium border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:border-teal-500 focus:outline-none"
                                         aria-label="접수 종료일"
                                     />
                                 </div>
                                 <button
                                     type="button"
                                     onClick={handleApplyDateRange}
-                                    className="h-8 px-3 text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white rounded-xl shadow-xs transition flex items-center justify-center shrink-0"
+                                    className="h-8 px-3 text-xs font-bold bg-teal-700 hover:bg-teal-800 text-white rounded shadow-xs transition flex items-center justify-center shrink-0"
                                 >
                                     조회
                                 </button>
                                 <button
                                     type="button"
                                     onClick={handleResetDateRange}
-                                    className="h-8 px-2.5 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition flex items-center justify-center shrink-0"
+                                    className="h-8 px-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded transition flex items-center justify-center shrink-0"
                                 >
                                     기간 초기화
                                 </button>
                             </div>
 
                             {/* Campaign Filter */}
-                            <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200 shrink-0">
-                                <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5 shrink-0">
-                                    <Building2 className="w-3.5 h-3.5 text-indigo-600" />
+                            <div className="flex items-center gap-2 pl-2 border-l border-slate-200 shrink-0">
+                                <span className="text-xs font-bold text-slate-700 flex items-center gap-2 shrink-0">
+                                    <Building2 className="w-3.5 h-3.5 " />
                                     캠페인:
                                 </span>
                                 <select
                                     value={campaignFilter}
                                     onChange={e => setCampaignFilter(e.target.value)}
-                                    className="h-8 px-2.5 text-xs font-semibold border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:border-indigo-500 focus:outline-none cursor-pointer max-w-[190px] sm:max-w-[230px] 2xl:max-w-[260px]"
+                                    className="h-8 px-2 text-xs font-semibold border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:border-teal-700 focus:outline-none cursor-pointer max-w-[190px] sm:max-w-[230px] 2xl:max-w-[260px]"
                                     aria-label="캠페인 필터 선택"
                                 >
                                     <option value="all">전체 (미지정 포함)</option>
@@ -2472,13 +2468,13 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                             {/* Search Input */}
                             <div className="relative min-w-[240px] max-w-[320px] 2xl:max-w-[240px] flex-1 sm:flex-initial ml-auto">
-                                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 " />
                                 <input
                                     type="text"
                                     placeholder="성명, 연락처, 접수번호 검색..."
                                     value={searchQuery}
                                     onChange={e => setSearchQuery(e.target.value)}
-                                    className="h-8 w-full pl-8 pr-7 text-xs font-medium border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:border-teal-500 focus:outline-none"
+                                    className="h-8 w-full pl-8 pr-7 text-xs font-medium border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:border-teal-500 focus:outline-none"
                                 />
                                 {searchQuery && (
                                     <button
@@ -2503,7 +2499,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                     {/* Master-Detail Container */}
                     <div className="flex-1 flex gap-3 overflow-hidden min-h-0">
                         {/* LEFT: Applicant List (Master) */}
-                        <div className={`w-full lg:w-[clamp(520px,48%,820px)] min-w-[340px] flex flex-col bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden shrink-0 ${isMobileDetailOpen ? 'hidden lg:flex' : 'flex'}`}>
+                        <div className={`w-full lg:w-[clamp(520px,48%,820px)] min-w-[340px] flex flex-col bg-white rounded-lg border border-slate-200/90 shadow-sm overflow-hidden shrink-0 ${isMobileDetailOpen ? 'hidden lg:flex' : 'flex'}`}>
                             {/* Selection & Quick Select Header */}
                             <div className="px-3 py-2 border-b border-slate-100 bg-slate-50/70 space-y-2 shrink-0">
                                 <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -2523,16 +2519,16 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                 className="w-4 h-4 rounded text-teal-600 focus:ring-teal-500 cursor-pointer"
                                             />
                                         </div>
-                                        <span className="text-xs font-black text-slate-800">
+                                        <span className="text-xs font-bold text-slate-800">
                                             선택 {selectedSubmissionIds.size}건 / 결과 {filteredImports.length}건
                                         </span>
                                     </div>
 
-                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                    <div className="flex items-center gap-2 flex-wrap">
                                         <button
                                             type="button"
                                             onClick={handleSelectUnassignedOnly}
-                                            className="px-2.5 py-1 text-[11px] font-bold bg-white text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg shadow-xs min-h-[32px]"
+                                            className="px-2 py-1 text-[11px] font-bold bg-white text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg shadow-xs min-h-[32px]"
                                             title="현재 표시 결과 중 미배정 건만 빠른 선택"
                                         >
                                             미배정 선택
@@ -2540,7 +2536,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         <button
                                             type="button"
                                             onClick={handleSelectPendingReferralsOnly}
-                                            className="px-2.5 py-1 text-[11px] font-bold bg-white text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg shadow-xs min-h-[32px]"
+                                            className="px-2 py-1 text-[11px] font-bold bg-white text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg shadow-xs min-h-[32px]"
                                             title="현재 표시 결과 중 의뢰 등록 대기 건만 빠른 선택"
                                         >
                                             대기건 선택
@@ -2549,7 +2545,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             <button
                                                 type="button"
                                                 onClick={handleClearSelection}
-                                                className="px-2.5 py-1 text-[11px] font-bold text-rose-600 bg-white hover:bg-rose-50 border border-rose-200 rounded-lg shadow-xs min-h-[32px]"
+                                                className="px-2 py-1 text-[11px] font-bold text-rose-600 bg-white hover:bg-rose-50 border border-rose-200 rounded-lg shadow-xs min-h-[32px]"
                                             >
                                                 선택 해제
                                             </button>
@@ -2559,7 +2555,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                                 {/* Selection Summary */}
                                 {selectedSubmissionIds.size > 0 && (
-                                    <div className="p-2 bg-indigo-50/80 border border-indigo-100 rounded-xl text-[11px] font-bold text-indigo-950 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                                    <div className="p-2 bg-teal-50/80 border border-teal-100 rounded-lg text-[11px] font-bold text-teal-900 flex flex-wrap items-center gap-x-2 gap-y-1">
                                         <span>총 {selectionSummary.total}건</span>
                                         <span>• 신규 미배정 {selectionSummary.unassignedCount}건</span>
                                         <span>• 기존 배정 {selectionSummary.assignedCount}건</span>
@@ -2577,7 +2573,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     {selectionCleanupMessage}
                                 </div>
                                 {selectionCleanupMessage && (
-                                    <div className="p-1.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] font-bold text-amber-800 flex items-center gap-1.5">
+                                    <div className="p-2 bg-amber-50 border border-amber-200 rounded-lg text-[11px] font-bold text-amber-800 flex items-center gap-2">
                                         <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                                         {selectionCleanupMessage}
                                     </div>
@@ -2585,13 +2581,13 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                                 {/* Admin Bulk Action Toolbar */}
                                 {currentUser.role === 'admin' && selectedSubmissionIds.size > 0 && (
-                                    <div className="p-2.5 bg-white border border-slate-200 rounded-xl space-y-2 shadow-xs shrink-0" role="region" aria-label="일괄 배정 작업 영역">
+                                    <div className="p-2 bg-white border border-slate-200 rounded-lg space-y-2 shadow-xs shrink-0" role="region" aria-label="일괄 배정 작업 영역">
                                         <div className="flex items-center gap-2">
                                             <div className="relative flex-1">
                                                 <select
                                                     value={bulkTargetStaffId}
                                                     onChange={e => setBulkTargetStaffId(e.target.value)}
-                                                    className="w-full min-h-[44px] px-3 pr-8 rounded-xl text-xs font-bold border border-slate-300 bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none appearance-none cursor-pointer truncate"
+                                                    className="w-full min-h-[44px] px-3 pr-8 rounded-lg text-xs font-bold border border-slate-300 bg-white focus:ring-2 focus:ring-teal-700 focus:outline-none appearance-none cursor-pointer truncate"
                                                     aria-label="일괄 배정할 대상 직원 선택"
                                                 >
                                                     <option value="">[ 일괄 배정할 담당자 선택 ▼ ]</option>
@@ -2601,7 +2597,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                         </option>
                                                     ))}
                                                 </select>
-                                                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500">
+                                                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-500">
                                                     <ChevronDown className="w-4 h-4" />
                                                 </div>
                                             </div>
@@ -2613,7 +2609,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             onChange={e => setBulkNote(e.target.value)}
                                             maxLength={200}
                                             placeholder="내부 배정 메모 (선택, 최대 200자 · 개인정보 입력 금지)"
-                                            className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none"
+                                            className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:outline-none"
                                             aria-label="배정 메모 입력"
                                         />
 
@@ -2629,7 +2625,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     setIsBulkConfirmModalOpen(true);
                                                 }}
                                                 disabled={isBulkAssigning || !bulkTargetStaffId}
-                                                className="flex-1 min-h-[44px] px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold rounded-xl text-xs shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+                                                className="flex-1 min-h-[44px] px-3 py-2 bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold rounded-lg text-xs shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
                                             >
                                                 <UserPlus className="w-4 h-4" />
                                                 미배정 건만 일괄 배정
@@ -2646,10 +2642,10 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     setIsBulkConfirmModalOpen(true);
                                                 }}
                                                 disabled={isBulkAssigning || !bulkTargetStaffId}
-                                                className="flex-1 min-h-[44px] px-3 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold rounded-xl text-xs shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+                                                className="flex-1 min-h-[44px] px-3 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold rounded-lg text-xs shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
                                                 title="기존 배정된 건까지 포함하여 새 담당자에게 일괄 재배정합니다"
                                             >
-                                                <AlertTriangle className="w-4 h-4 text-amber-200" />
+                                                <AlertTriangle className="w-4 h-4 " />
                                                 기존 담당자 포함 재배정
                                             </button>
                                         </div>
@@ -2662,7 +2658,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     setBulkCampaignTargetCode('');
                                                     setIsBulkCampaignModalOpen(true);
                                                 }}
-                                                className="flex-1 min-h-[44px] px-3 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-xl text-xs shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+                                                className="flex-1 min-h-[44px] px-3 py-2 bg-teal-700 hover:bg-teal-800 text-white font-bold rounded-lg text-xs shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
                                                 title="선택한 접수 건에 캠페인을 지정하거나 변경합니다"
                                             >
                                                 <Tag className="w-4 h-4" />
@@ -2676,7 +2672,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     setBulkDeleteConfirmText('');
                                                     setIsBulkDeleteModalOpen(true);
                                                 }}
-                                                className="flex-1 min-h-[44px] px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+                                                className="flex-1 min-h-[44px] px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-xs shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
                                                 title="선택한 접수 건을 삭제합니다 (2단계 확인 필수, 의뢰 전환 건은 제외)"
                                             >
                                                 <Trash2 className="w-4 h-4" />
@@ -2687,15 +2683,15 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 )}
                             </div>
 
-                            <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5 custom-scrollbar">
+                            <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-200 custom-scrollbar">
                                 {loading && imports.length === 0 ? (
                                     <div className="flex flex-col items-center justify-center h-64 text-slate-400 gap-2">
-                                        <RefreshCw className="w-6 h-6 animate-spin text-teal-600" />
+                                        <RefreshCw className="w-6 h-6 animate-spin " />
                                         <span className="text-xs font-semibold">설문 데이터를 불러오는 중...</span>
                                     </div>
                                 ) : filteredImports.length === 0 ? (
                                     <div className="flex flex-col items-center justify-center h-64 text-slate-400 gap-2">
-                                        <Search className="w-8 h-8 text-slate-300" />
+                                        <Search className="w-8 h-8 " />
                                         <span className="text-xs font-semibold">일치하는 신청 내역이 없습니다.</span>
                                         <span className="text-[11px] text-slate-400">검색어나 필터를 변경해 보세요.</span>
                                     </div>
@@ -2724,13 +2720,13 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                         setIsLargeDetailModalOpen(true);
                                                     }
                                                 }}
-                                                className={`px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer text-left ${
+                                                className={`px-3 py-2 border-l-4 transition-colors cursor-pointer text-left ${
                                                     isSelected
-                                                        ? 'bg-teal-50/60 border-teal-400 ring-2 ring-teal-500/20'
-                                                        : (isChecked ? 'bg-indigo-50/40 border-indigo-200' : 'bg-white border-slate-200/80 hover:border-slate-300 hover:bg-slate-50/50')
+                                                        ? 'bg-teal-50/50 border-l-teal-700'
+                                                        : (isChecked ? 'bg-teal-50/30 border-l-teal-600' : 'bg-white border-l-transparent hover:bg-slate-50')
                                                 }`}
                                             >
-                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                <div className="flex items-center gap-2 min-w-0">
                                                     <div className="w-6 h-6 flex items-center justify-center -ml-1 shrink-0" onClick={e => e.stopPropagation()}>
                                                         <input
                                                             type="checkbox"
@@ -2740,24 +2736,24 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                             className="w-4 h-4 rounded text-teal-600 focus:ring-teal-500 cursor-pointer"
                                                         />
                                                     </div>
-                                                    <span className="text-sm font-black text-slate-900 shrink-0">{item.maskedClientName || '이름없음'}</span>
+                                                    <span className="text-sm font-bold text-slate-900 shrink-0">{item.maskedClientName || '이름없음'}</span>
                                                     <div className="flex items-center gap-1 min-w-0 flex-wrap">
                                                         {(item.assignmentPriority === 'IMMEDIATE_REVIEW' || item.assignmentPriority === 'PRIORITY_REVIEW') && renderPriorityBadge(item.assignmentPriority)}
                                                         {isConsult && renderRequestTypeBadge(item)}
                                                         {isConsult && renderStatusBadge(item.consultationStatus, item.isSbqrQuarantined)}
                                                         {!isConsult && item.isSbqrQuarantined && renderStatusBadge(item.consultationStatus, true)}
                                                         {isOfficialHighRisk(item) && (
-                                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-200">고위험</span>
+                                                            <span className="px-2 py-1 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">고위험</span>
                                                         )}
                                                         {item.referralId && (
-                                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">의뢰 등록</span>
+                                                            <span className="px-2 py-1 rounded text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">의뢰 등록</span>
                                                         )}
                                                         {isTransferAbnormal && renderTransferStatusBadge(item)}
                                                         {renderFixtureBadge(item)}
                                                         {getCampaignLabelInfo(item).type !== 'unspecified' && renderCampaignBadge(item)}
                                                         {exp && (
                                                             <span
-                                                                className={`px-2 py-0.5 rounded-full text-[10px] font-black border flex items-center gap-1 ${exp.isUrgent ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-amber-50 text-amber-700 border-amber-200'}`}
+                                                                className={`px-2 py-1 rounded text-[10px] font-bold border flex items-center gap-1 ${exp.isUrgent ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-amber-50 text-amber-700 border-amber-200'}`}
                                                                 title={item.referralId ? `원본 설문 ${exp.label} (의뢰대장 및 첨부 PDF는 유지됩니다)` : `원본 및 PDF ${exp.label}`}
                                                             >
                                                                 <AlertTriangle className="w-3 h-3" />
@@ -2770,32 +2766,32 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     </span>
                                                 </div>
 
-                                                <div className="flex items-center gap-2 text-[11px] mt-0.5 pl-6 min-w-0">
+                                                <div className="flex items-center gap-2 text-[11px] mt-1 pl-6 min-w-0">
                                                     <span className="text-slate-500 shrink-0">{item.maskedPhone}</span>
                                                     {item.region && <span className="text-slate-600 font-bold shrink-0 hidden sm:inline">{item.region}</span>}
                                                     <span className="flex items-center gap-1 min-w-0 text-slate-700">
-                                                        <scaleInfo.icon className={`w-3.5 h-3.5 shrink-0 ${scaleInfo.color}`} />
+                                                        <scaleInfo.icon className={`w-3.5 h-3.5 shrink-0 `} />
                                                         <span className="font-bold truncate">{item.contactOnly ? '접촉 전용' : formatAssessmentDisplay(item.assessmentId)}</span>
-                                                        {!item.contactOnly && item.totalScore !== null && <span className="font-extrabold text-slate-900 shrink-0">({item.totalScore}점)</span>}
+                                                        {!item.contactOnly && item.totalScore !== null && <span className="font-bold text-slate-900 shrink-0">({item.totalScore}점)</span>}
                                                     </span>
                                                     {!item.hasReport && <span className="text-slate-400 shrink-0">리포트 대기</span>}
 
-                                                    <div className="ml-auto flex items-center gap-1.5 shrink-0" onClick={e => e.stopPropagation()}>
+                                                    <div className="ml-auto flex items-center gap-2 shrink-0" onClick={e => e.stopPropagation()}>
                                                         {isRowAssigning ? (
-                                                            <span className="flex items-center gap-1 text-indigo-700 font-bold">
+                                                            <span className="flex items-center gap-1 text-teal-800 font-bold">
                                                                 <RefreshCw className="w-3 h-3 animate-spin" /> 배정 중
                                                             </span>
                                                         ) : (
                                                             <>
                                                                 <span className="text-slate-500" title={item.assignedAt ? `${formatKstDateTime(item.assignedAt, 'list')} 배정` : undefined}>
-                                                                    담당 <strong className={item.assignedUserId ? 'text-indigo-700' : 'text-amber-700'}>{getStaffDisplayName(item.assignedUserId)}</strong>
+                                                                    담당 <strong className={item.assignedUserId ? 'text-teal-800' : 'text-amber-700'}>{getStaffDisplayName(item.assignedUserId)}</strong>
                                                                 </span>
                                                                 {canAssign && !isAssignExpanded && (
                                                                     <button
                                                                         type="button"
                                                                         data-assign-toggle={item.submissionId}
                                                                         onClick={() => setExpandedAssignCardId(item.submissionId)}
-                                                                        className={`h-6 px-2 rounded-lg text-[11px] font-bold border transition flex items-center gap-0.5 ${!item.assignedUserId ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100' : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400'}`}
+                                                                        className={`h-6 px-2 rounded-lg text-[11px] font-bold border transition flex items-center gap-1 ${!item.assignedUserId ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100' : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400'}`}
                                                                         aria-label={`담당자 ${item.assignedUserId ? '변경' : '선택'}: ${item.maskedClientName || item.submissionId}`}
                                                                     >
                                                                         {item.assignedUserId ? '변경' : '배정'}
@@ -2810,7 +2806,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                                 setSelectedSubmissionId(item.submissionId);
                                                                 setIsLargeDetailModalOpen(true);
                                                             }}
-                                                            className="w-6 h-6 flex items-center justify-center text-indigo-600 hover:bg-indigo-50 rounded-md"
+                                                            className="w-6 h-6 flex items-center justify-center text-teal-700 hover:bg-teal-50 rounded"
                                                             title="큰 화면으로 상세 보기"
                                                             aria-label="큰 화면으로 상세 보기"
                                                         >
@@ -2820,7 +2816,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                 </div>
 
                                                 {canAssign && isAssignExpanded && !isRowAssigning && (
-                                                    <div className="mt-1.5 pt-1.5 border-t border-slate-100 flex items-center gap-2" onClick={e => e.stopPropagation()}>
+                                                    <div className="mt-2 pt-2 border-t border-slate-100 flex items-center gap-2" onClick={e => e.stopPropagation()}>
                                                         <div className="relative flex-1">
                                                             <select
                                                                 id={`staff-assign-${item.submissionId}`}
@@ -2830,7 +2826,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                                     setExpandedAssignCardId(null);
                                                                 }}
                                                                 disabled={assigningRowId !== null}
-                                                                className="w-full h-9 px-3 pr-8 rounded-xl text-xs font-bold border border-slate-300 bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none appearance-none truncate cursor-pointer"
+                                                                className="w-full h-9 px-3 pr-8 rounded-lg text-xs font-bold border border-slate-300 bg-white focus:ring-2 focus:ring-teal-700 focus:outline-none appearance-none truncate cursor-pointer"
                                                                 aria-label={`담당자 선택: ${item.maskedClientName || item.submissionId}`}
                                                             >
                                                                 <option value="" disabled={Boolean(item.assignedUserId)}>
@@ -2842,7 +2838,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                                     </option>
                                                                 ))}
                                                             </select>
-                                                            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500">
+                                                            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-500">
                                                                 <ChevronDown className="w-4 h-4" />
                                                             </div>
                                                         </div>
@@ -2850,7 +2846,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                             <button
                                                                 type="button"
                                                                 onClick={() => handleUnassign(item)}
-                                                                className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 rounded-xl transition shrink-0"
+                                                                className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 rounded-lg transition shrink-0"
                                                                 title="담당자 배정 취소 (미배정으로 전환)"
                                                                 aria-label="담당자 배정 취소"
                                                             >
@@ -2860,7 +2856,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                         <button
                                                             type="button"
                                                             onClick={() => setExpandedAssignCardId(null)}
-                                                            className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-xl transition shrink-0"
+                                                            className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 border border-slate-200 rounded-lg transition shrink-0"
                                                             title="담당자 선택 접기"
                                                             aria-label="담당자 선택 접기"
                                                         >
@@ -2876,15 +2872,15 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                         </div>
 
                         {/* RIGHT: Selected Applicant Detail (Detail Panel) */}
-                        <div className={`flex-1 min-w-[340px] flex flex-col bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden ${!isMobileDetailOpen ? 'hidden lg:flex' : 'flex'}`}>
+                        <div className={`flex-1 min-w-[340px] flex flex-col bg-white rounded-lg border border-slate-200/90 shadow-sm overflow-hidden ${!isMobileDetailOpen ? 'hidden lg:flex' : 'flex'}`}>
                             {loadingDetail ? (
-                                <div className="flex-1 flex flex-col items-center justify-center text-slate-400 gap-2.5">
-                                    <RefreshCw className="w-8 h-8 animate-spin text-teal-600" />
+                                <div className="flex-1 flex flex-col items-center justify-center text-slate-400 gap-2">
+                                    <RefreshCw className="w-8 h-8 animate-spin " />
                                     <span className="text-sm font-semibold">신청자 상세 정보를 불러오는 중...</span>
                                 </div>
                             ) : !currentSelectedItem ? (
                                 <div className="flex-1 flex flex-col items-center justify-center text-slate-400 gap-3 p-8 text-center">
-                                    <ClipboardList className="w-12 h-12 text-slate-300" />
+                                    <ClipboardList className="w-12 h-12 " />
                                     <div>
                                         <h3 className="text-sm font-bold text-slate-700">선택된 상담 신청자가 없습니다</h3>
                                         <p className="text-xs text-slate-400 mt-1">좌측 목록에서 검토할 신청자를 클릭하세요.</p>
@@ -2893,19 +2889,19 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                             ) : (
                                 <>
                                     {/* Detail Top Action Header */}
-                                    <div className="px-3.5 py-2.5 border-b border-slate-200/80 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                                    <div className="px-3 py-2 border-b border-slate-200/80 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
                                         <div className="flex items-center gap-3">
                                             {/* Mobile Back Button */}
                                             <button
                                                 onClick={() => setIsMobileDetailOpen(false)}
-                                                className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900 bg-white border border-slate-200 rounded-lg"
+                                                className="lg:hidden p-2 text-slate-500 hover:text-slate-900 bg-white border border-slate-200 rounded-lg"
                                             >
                                                 <ArrowLeft className="w-4 h-4" />
                                             </button>
 
                                             <div>
                                                 <div className="flex items-center gap-2">
-                                                    <h2 className="text-base font-black text-slate-900">
+                                                    <h2 className="text-base font-bold text-slate-900">
                                                         {submissionDetail?.submission?.contact?.clientName || currentSelectedItem.maskedClientName} 님 상세 검토
                                                     </h2>
                                                     {renderPriorityBadge(currentSelectedItem.assignmentPriority)}
@@ -2914,21 +2910,21 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     {renderTransferStatusBadge(currentSelectedItem)}
                                                     {renderStatusBadge(currentSelectedItem.consultationStatus, currentSelectedItem.isSbqrQuarantined)}
                                                 </div>
-                                                <div className="text-xs text-slate-500 font-medium mt-0.5 flex items-center gap-2">
-                                                    <span>접수 ID: <span className="font-mono text-slate-600">{currentSelectedItem.submissionId}</span></span>
+                                                <div className="text-xs text-slate-500 font-medium mt-1 flex items-center gap-2">
+                                                    <span>접수 ID: <span className="tabular-nums text-slate-600">{currentSelectedItem.submissionId}</span></span>
                                                     {currentSelectedItem.refNo && (
-                                                        <span>• 의뢰번호: <strong className="text-indigo-600 font-mono">{currentSelectedItem.refNo}</strong></span>
+                                                        <span>• 의뢰번호: <strong className="text-teal-700 tabular-nums">{currentSelectedItem.refNo}</strong></span>
                                                     )}
                                                 </div>
                                             </div>
                                         </div>
 
                                         {/* Action Buttons Bar */}
-                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                        <div className="flex items-center gap-2 flex-wrap">
                                             <button
                                                 type="button"
                                                 onClick={() => setIsLargeDetailModalOpen(true)}
-                                                className="flex items-center gap-1 px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold rounded-lg shadow-sm hover:shadow transition"
+                                                className="flex items-center gap-1 px-2 py-1 bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-bold rounded-lg shadow-sm hover:shadow transition"
                                                 title="대형 모달 창으로 전체 상세 정보와 담당자 배정 인터페이스 열기"
                                             >
                                                 <Maximize2 className="w-3 h-3" />
@@ -2937,7 +2933,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             {hasSurveyAssignmentAccess(currentUser) && Boolean(currentSelectedItem.assignedUserId) && currentSelectedItem.assignmentStatus !== 'unassigned' && (
                                                 <button
                                                     onClick={() => handleOpenAssignModal(currentSelectedItem)}
-                                                    className="flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold rounded-lg border border-indigo-200 shadow-sm transition"
+                                                    className="flex items-center gap-1 px-2 py-1 bg-teal-50 hover:bg-teal-100 text-teal-800 text-[11px] font-bold rounded-lg border border-teal-200 shadow-sm transition"
                                                 >
                                                     <UserPlus className="w-3 h-3" />
                                                     담당자 배정/변경
@@ -2946,9 +2942,9 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                                             <button
                                                 onClick={() => handleOpenStatusModal(currentSelectedItem)}
-                                                className="flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold rounded-lg border border-slate-200 shadow-sm transition"
+                                                className="flex items-center gap-1 px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold rounded-lg border border-slate-200 shadow-sm transition"
                                             >
-                                                <Activity className="w-3 h-3 text-slate-600" />
+                                                <Activity className="w-3 h-3 " />
                                                 진행상태 변경
                                             </button>
 
@@ -2956,7 +2952,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                 onNavigateToReferrals && (
                                                     <button
                                                         onClick={() => onNavigateToReferrals({ targetReferralId: currentSelectedItem.referralId || currentSelectedItem.refNo })}
-                                                        className="flex items-center gap-1 px-2.5 py-1 bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold rounded-lg shadow-sm hover:shadow transition"
+                                                        className="flex items-center gap-1 px-2 py-1 bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-bold rounded-lg shadow-sm hover:shadow transition"
                                                         title="이미 등록된 의뢰대장 상세로 이동합니다"
                                                     >
                                                         <ExternalLink className="w-3 h-3" />
@@ -2967,7 +2963,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                 hasSurveyAssignmentAccess(currentUser) ? (
                                                     <button
                                                         onClick={() => handleOpenAssignModal(currentSelectedItem)}
-                                                        className="flex items-center gap-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold rounded-lg border border-amber-300 shadow-sm transition"
+                                                        className="flex items-center gap-1 px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold rounded-lg border border-amber-300 shadow-sm transition"
                                                         title="의뢰대장 등록 전 담당자 배정이 필요합니다"
                                                     >
                                                         <UserPlus className="w-3 h-3" />
@@ -2983,7 +2979,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     <button
                                                         onClick={() => handleOpenReferralRegister(currentSelectedItem)}
                                                         disabled={loadingDraftId === currentSelectedItem.submissionId}
-                                                        className="flex items-center gap-1 px-2.5 py-1 bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold rounded-lg shadow-sm hover:shadow transition disabled:opacity-50"
+                                                        className="flex items-center gap-1 px-2 py-1 bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-bold rounded-lg shadow-sm hover:shadow transition disabled:opacity-50"
                                                         title={currentUser.role === 'admin' && currentSelectedItem.assignedUserId !== currentUser.id ? '관리자 권한으로 의뢰대장 신규 등록 폼을 엽니다' : '의뢰대장 신규 등록 폼을 엽니다'}
                                                     >
                                                         {loadingDraftId === currentSelectedItem.submissionId ? (
@@ -3009,7 +3005,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                         <MoreHorizontal className="w-4 h-4" />
                                                     </button>
                                                     {isDetailMoreOpen && (
-                                                        <div className="absolute right-0 top-8 z-20 w-56 bg-white border border-slate-200 rounded-xl shadow-lg p-1" onMouseLeave={() => setIsDetailMoreOpen(false)}>
+                                                        <div className="absolute right-0 top-8 z-20 w-56 bg-white border border-slate-200 rounded-lg shadow-md p-1" onMouseLeave={() => setIsDetailMoreOpen(false)}>
                                                             {hasOnlineSurveyAccess(currentUser) && (
                                                                 <button
                                                                     type="button"
@@ -3017,7 +3013,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                                     className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 rounded-lg text-left"
                                                                     title="온라인 설문 결과 삭제 (기본 목록에서 제외, 관리자 복구 가능)"
                                                                 >
-                                                                    <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                                                                    <Trash2 className="w-3.5 h-3.5 " />
                                                                     설문 결과 삭제 (복구 가능)
                                                                 </button>
                                                             )}
@@ -3040,62 +3036,62 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     </div>
 
                                     {/* Detail Scrollable Body */}
-                                    <div className="flex-1 overflow-y-auto p-[21px] space-y-[13px] custom-scrollbar text-left">
+                                    <div className="flex-1 overflow-y-auto divide-y divide-slate-200 custom-scrollbar text-left">
                                         {/* SECTION A: 상담신청 기본 정보 */}
-                                        <div className="bg-white rounded-[24px] border border-slate-200 p-[21px] shadow-sm">
-                                            <div className="flex items-center justify-between mb-2.5 pb-1.5 border-b border-slate-100">
-                                                <h3 className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                                                    <UserCheck className="w-4 h-4 text-teal-600" />
+                                        <div className="p-5">
+                                            <div className="flex items-center justify-between mb-3">
+                                                <h3 className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                                                    <UserCheck className="w-4 h-4" />
                                                     상담 신청자 기본 정보
                                                 </h3>
-                                                <span className="text-[11px] text-slate-400">
+                                                <span className="text-[11px] text-slate-500 tabular-nums">
                                                     접수일시: {formatKstDateTime(currentSelectedItem.screeningCompletedAt || currentSelectedItem.submittedAt || currentSelectedItem.importedAt, 'detail')}
                                                 </span>
                                             </div>
 
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mb-2.5">
-                                                <div className="p-2 bg-slate-50 rounded-xl border border-slate-100">
-                                                    <span className="text-[10px] font-bold text-slate-400 block mb-0.5">성명</span>
-                                                    <span className="text-sm font-black text-slate-900">
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 border border-slate-200 rounded mb-3">
+                                                <div className="p-3">
+                                                    <span className="text-[11px] font-semibold text-slate-500 block mb-1">성명</span>
+                                                    <span className="text-sm font-bold text-slate-900">
                                                         {submissionDetail?.submission?.contact?.clientName || currentSelectedItem.maskedClientName}
                                                     </span>
                                                 </div>
 
-                                                <div className="p-2 bg-slate-50 rounded-xl border border-slate-100">
-                                                    <span className="text-[10px] font-bold text-slate-400 block mb-0.5">연락처</span>
-                                                    <span className="text-sm font-bold text-slate-800 flex items-center gap-1">
-                                                        <Phone className="w-3.5 h-3.5 text-slate-400" />
+                                                <div className="p-3">
+                                                    <span className="text-[11px] font-semibold text-slate-500 block mb-1">연락처</span>
+                                                    <span className="text-sm font-bold text-slate-800 flex items-center gap-1 tabular-nums">
+                                                        <Phone className="w-3.5 h-3.5" />
                                                         {submissionDetail?.submission?.contact?.phone || currentSelectedItem.maskedPhone}
                                                     </span>
                                                 </div>
 
-                                                <div className="p-2 bg-slate-50 rounded-xl border border-slate-100">
-                                                    <span className="text-[10px] font-bold text-slate-400 block mb-0.5">지역 (거주지)</span>
+                                                <div className="p-3">
+                                                    <span className="text-[11px] font-semibold text-slate-500 block mb-1">지역 (거주지)</span>
                                                     <span className="text-sm font-bold text-slate-800 flex items-center gap-1">
-                                                        <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                                                        <MapPin className="w-3.5 h-3.5" />
                                                         {submissionDetail?.submission?.contact?.region || currentSelectedItem.region || getOrgConfig().region || '미입력'}
                                                     </span>
                                                 </div>
 
-                                                <div className="p-2 bg-slate-50 rounded-xl border border-slate-100">
-                                                    <span className="text-[10px] font-bold text-slate-400 block mb-0.5">성별 / 나이</span>
-                                                    <span className="text-sm font-bold text-slate-800">
+                                                <div className="p-3">
+                                                    <span className="text-[11px] font-semibold text-slate-500 block mb-1">성별 / 나이</span>
+                                                    <span className="text-sm font-bold text-slate-800 tabular-nums">
                                                         {resolveDisplayGender(submissionDetail?.submission)} / {resolveDisplayAge(submissionDetail?.submission, currentSelectedItem?.screeningCompletedAt || currentSelectedItem?.submittedAt || currentSelectedItem?.importedAt)}
                                                     </span>
                                                 </div>
                                             </div>
 
-                                            {/* Campaign Info Box */}
-                                            <div className="p-2.5 bg-indigo-50/50 rounded-xl border border-indigo-100 mb-2.5 flex items-center justify-between">
+                                            {/* Campaign Info Row */}
+                                            <div className="py-2 mb-3 border-b border-slate-100 flex items-center justify-between">
                                                 <div className="flex items-center gap-2 min-w-0">
-                                                    <Building2 className="w-4 h-4 text-indigo-600 shrink-0" />
+                                                    <Building2 className="w-4 h-4 shrink-0" />
                                                     <div className="truncate">
-                                                        <span className="text-[10px] font-bold text-slate-500 block">유입 캠페인</span>
+                                                        <span className="text-[11px] font-semibold text-slate-500 mr-2">유입 캠페인</span>
                                                         <span className="text-xs font-bold text-slate-800">
                                                             {currentSelectedItem.campaignName || (currentSelectedItem.campaignCode ? `코드: ${currentSelectedItem.campaignCode}` : '미지정 (일반 접수)')}
                                                         </span>
                                                         {currentSelectedItem.campaignPurpose && (
-                                                            <span className="text-[10px] text-slate-500 ml-1.5 font-normal">({currentSelectedItem.campaignPurpose})</span>
+                                                            <span className="text-[11px] text-slate-500 ml-2 font-normal">({currentSelectedItem.campaignPurpose})</span>
                                                         )}
                                                     </div>
                                                 </div>
@@ -3105,9 +3101,9 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             </div>
 
                                             {/* Counseling Note Text */}
-                                            <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-200/80 mb-2.5">
-                                                <span className="text-xs font-bold text-slate-600 block mb-1 flex items-center gap-1.5">
-                                                    <FileText className="w-3.5 h-3.5 text-slate-400" />
+                                            <div className="border-l-4 border-l-slate-300 pl-3 py-1 mb-3">
+                                                <span className="text-xs font-bold text-slate-700 block mb-1 flex items-center gap-2">
+                                                    <FileText className="w-3.5 h-3.5" />
                                                     상담 신청 사유 및 호소 내용
                                                 </span>
                                                 <p className="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap font-medium max-h-36 overflow-y-auto custom-scrollbar pr-1">
@@ -3118,19 +3114,19 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             </div>
 
                                             {/* Consent Evidence */}
-                                            <div className="flex items-center gap-4 text-xs font-medium text-slate-500 pt-1">
-                                                <span className="flex items-center gap-1 text-emerald-700">
-                                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                            <div className="flex items-center gap-4 text-xs font-medium text-slate-600 pt-1">
+                                                <span className="flex items-center gap-1 text-teal-800">
+                                                    <CheckCircle2 className="w-3.5 h-3.5" />
                                                     개인정보 수집·이용 동의 완료
                                                 </span>
                                                 {currentSelectedItem.contactOnly ? (
                                                     <span className="flex items-center gap-1 text-slate-400">
-                                                        <AlertCircle className="w-3.5 h-3.5 text-slate-400" />
+                                                        <AlertCircle className="w-3.5 h-3.5" />
                                                         민감정보 미동의 (접촉전용)
                                                     </span>
                                                 ) : (
-                                                    <span className="flex items-center gap-1 text-emerald-700">
-                                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                                    <span className="flex items-center gap-1 text-teal-800">
+                                                        <CheckCircle2 className="w-3.5 h-3.5" />
                                                         민감정보(검사결과) 처리 동의 완료
                                                     </span>
                                                 )}
@@ -3138,29 +3134,29 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         </div>
 
                                         {/* SECTION B: 검사결과 요약 카드 (도메인별) */}
-                                        <div className="bg-white rounded-[24px] border border-slate-200 p-[21px] shadow-sm">
-                                            <div className="flex items-center justify-between mb-2.5 pb-1.5 border-b border-slate-100">
-                                                <h3 className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                                                    <Brain className="w-4 h-4 text-indigo-600" />
+                                        <div className="p-5">
+                                            <div className="flex items-center justify-between mb-3">
+                                                <h3 className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                                                    <Brain className="w-4 h-4" />
                                                     선별검사 도메인별 결과 요약
                                                 </h3>
-                                                <span className="text-[11px] text-slate-400">
+                                                <span className="text-[11px] text-slate-500">
                                                     척도: {formatAssessmentDisplay(currentSelectedItem.assessmentId)}
                                                 </span>
                                             </div>
 
                                             {currentSelectedItem.contactOnly ? (
-                                                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-slate-600 text-xs flex items-center gap-3">
-                                                    <AlertCircle className="w-5 h-5 text-slate-400 shrink-0" />
+                                                <div className="p-3 bg-slate-50 rounded border border-slate-200 text-slate-600 text-xs flex items-center gap-3">
+                                                    <AlertCircle className="w-5 h-5 shrink-0" />
                                                     <div>
                                                         <strong>접촉 전용 접수 건:</strong> 내담자가 민감정보 처리에 동의하지 않아 온라인 자가검사 결과가 등록되지 않았습니다. 기본 연락처 기반의 초기면접 접촉을 진행해 주세요.
                                                     </div>
                                                 </div>
                                             ) : currentSelectedItem.isSbqrQuarantined ? (
-                                                <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 text-purple-900 text-xs flex items-center gap-3">
-                                                    <ShieldAlert className="w-6 h-6 text-purple-600 shrink-0" />
+                                                <div className="p-3 bg-amber-50 rounded border border-amber-200 text-amber-900 text-xs flex items-center gap-3">
+                                                    <ShieldAlert className="w-6 h-6 shrink-0" />
                                                     <div>
-                                                        <strong className="text-purple-800 text-sm block mb-1">SBQ-R 임상 안전 게이트 격리 보호 중</strong>
+                                                        <strong className="text-amber-800 text-sm block mb-1">SBQ-R 임상 안전 게이트 격리 보호 중</strong>
                                                         본 건은 자살 관련 척도(SBQ-R)를 포함하고 있어 기관 승인 프로토콜에 따라 자동 의뢰 연계가 보류되고 격리 보관되었습니다. 총점 및 세부 응답은 사전 승인 없이 노출되지 않습니다.
                                                     </div>
                                                 </div>
@@ -3175,23 +3171,23 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         </div>
 
                                         {/* SECTION C & D: 리포트 뷰어 & 의뢰대장 연계 */}
-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-[13px]">
+                                        <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200">
                                             {/* SECTION C: 리포트 바로보기 */}
-                                            <div className="bg-white rounded-[24px] border border-slate-200 p-[21px] shadow-sm flex flex-col justify-between">
+                                            <div className="p-5 flex flex-col justify-between">
                                                 <div>
-                                                    <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-100">
-                                                        <h3 className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-                                                            <FileText className="w-4 h-4 text-emerald-600" />
+                                                    <div className="flex items-center justify-between mb-3">
+                                                        <h3 className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                                                            <FileText className="w-4 h-4" />
                                                             공문 서식 리포트 (A4 PDF)
                                                         </h3>
-                                                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                                                        <span className={`text-[10px] font-bold px-2 py-1 rounded ${
                                                             currentSelectedItem.hasReport
-                                                                ? 'bg-emerald-100 text-emerald-800'
+                                                                ? 'bg-teal-50 text-teal-800 border border-teal-200'
                                                                 : ((currentSelectedItem.internalStatus as any) === 'IMPORT_FAILED' || currentSelectedItem.lastErrorCode)
-                                                                    ? 'bg-rose-100 text-rose-800'
+                                                                    ? 'bg-rose-50 text-rose-800 border border-rose-200'
                                                                     : ((currentSelectedItem.internalStatus as any) === 'IMPORTING' || (currentSelectedItem.internalStatus as any) === 'LEASED')
-                                                                        ? 'bg-amber-100 text-amber-800'
-                                                                        : 'bg-slate-100 text-slate-600'
+                                                                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                                                        : 'bg-slate-100 text-slate-600 border border-slate-200'
                                                         }`}>
                                                             {currentSelectedItem.hasReport
                                                                 ? '리포트 준비 완료'
@@ -3204,8 +3200,8 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                         </span>
                                                     </div>
 
-                                                    <p className="text-xs text-slate-500 mb-2">
-                                                        파일명: <span className="font-mono text-slate-700 font-bold">
+                                                    <p className="text-xs text-slate-500 mb-3">
+                                                        파일명: <span className="tabular-nums text-slate-700 font-bold">
                                                             {currentSelectedItem.reportAttachment?.name || '온라인 마음건강 검진 결과보고서'}
                                                         </span>
                                                     </p>
@@ -3229,7 +3225,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                             uploadedAt: new Date().toISOString()
                                                         });
                                                     }}
-                                                    className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md hover:shadow transition flex items-center justify-center gap-2 active:scale-95"
+                                                    className="w-full py-2 bg-teal-700 hover:bg-teal-800 text-white rounded text-xs font-bold transition-colors flex items-center justify-center gap-2"
                                                 >
                                                     <Eye className="w-4 h-4" />
                                                     검사결과 리포트 바로보기 (PDF 뷰어)
@@ -3237,20 +3233,20 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             </div>
 
                                             {/* SECTION D: 의뢰대장 연계 */}
-                                            <div className="bg-white rounded-[24px] border border-slate-200 p-[21px] shadow-sm flex flex-col justify-between">
+                                            <div className="p-5 flex flex-col justify-between">
                                                 <div>
-                                                    <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-100">
-                                                        <h3 className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-                                                            <ExternalLink className="w-4 h-4 text-teal-600" />
+                                                    <div className="flex items-center justify-between mb-3">
+                                                        <h3 className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                                                            <ExternalLink className="w-4 h-4" />
                                                             사내 의뢰대장 연계
                                                         </h3>
-                                                        <span className="text-[10px] font-bold px-2 py-0.5 bg-teal-100 text-teal-800 rounded-md">
+                                                        <span className="text-[10px] font-bold px-2 py-1 bg-slate-100 text-slate-700 border border-slate-200 rounded">
                                                             {currentSelectedItem.refNo ? '의뢰 등록 완료' : (currentSelectedItem.assignedUserId ? '등록 대기' : '배정 대기')}
                                                         </span>
                                                     </div>
 
-                                                    <div className="space-y-1 text-xs text-slate-600 mb-2">
-                                                        <div>기관 연번: <strong className="font-mono text-slate-900 font-black">{currentSelectedItem.refNo || '생성 대기'}</strong></div>
+                                                    <div className="space-y-1 text-xs text-slate-600 mb-3">
+                                                        <div>기관 연번: <strong className="tabular-nums text-slate-900 font-bold">{currentSelectedItem.refNo || '생성 대기'}</strong></div>
                                                         <div>의뢰 상태: <strong className="text-slate-800">{currentSelectedItem.referralStatus || (currentSelectedItem.refNo ? '등록 완료' : '미등록')}</strong></div>
                                                         <div>종결 상태: <strong className="text-slate-800">{currentSelectedItem.closureStatus || '미종결'}</strong></div>
                                                     </div>
@@ -3259,18 +3255,18 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                 {currentSelectedItem.refNo && onNavigateToReferrals ? (
                                                     <button
                                                         onClick={() => onNavigateToReferrals({ targetReferralId: currentSelectedItem.referralId || currentSelectedItem.refNo })}
-                                                        className="w-full py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-xl text-xs font-bold shadow-sm transition flex items-center justify-center gap-2"
+                                                        className="w-full py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded text-xs font-bold transition-colors flex items-center justify-center gap-2"
                                                     >
-                                                        <ArrowRight className="w-4 h-4 text-teal-600" />
+                                                        <ArrowRight className="w-4 h-4" />
                                                         등록된 의뢰대장 상세 열기
                                                     </button>
                                                 ) : (!currentSelectedItem.assignedUserId || currentSelectedItem.assignmentStatus === 'unassigned') ? (
                                                     hasSurveyAssignmentAccess(currentUser) ? (
                                                         <button
                                                             onClick={() => handleOpenAssignModal(currentSelectedItem)}
-                                                            className="w-full py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-xl text-xs font-bold shadow-sm transition flex items-center justify-center gap-2"
+                                                            className="w-full py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded text-xs font-bold transition-colors flex items-center justify-center gap-2"
                                                         >
-                                                            <UserPlus className="w-4 h-4 text-amber-600" />
+                                                            <UserPlus className="w-4 h-4" />
                                                             담당자 배정 필요 (배정 창 열기)
                                                         </button>
                                                     ) : (
@@ -3282,7 +3278,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     <button
                                                         onClick={() => handleOpenReferralRegister(currentSelectedItem)}
                                                         disabled={loadingDraftId === currentSelectedItem.submissionId}
-                                                        className="w-full py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow-sm transition flex items-center justify-center gap-2 disabled:opacity-50"
+                                                        className="w-full py-2 bg-teal-700 hover:bg-teal-800 text-white rounded text-xs font-bold transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                                                     >
                                                         {loadingDraftId === currentSelectedItem.submissionId ? (
                                                             <RefreshCw className="w-4 h-4 animate-spin" />
@@ -3300,10 +3296,10 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         </div>
 
                                         {/* SECTION E: 담당자 배정 정보 */}
-                                        <div className="bg-white rounded-[24px] border border-slate-200 p-[21px] shadow-sm">
-                                            <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-100">
-                                                <h3 className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-                                                    <UserCheck className="w-4 h-4 text-indigo-600" />
+                                        <div className="p-5">
+                                            <div className="flex items-center justify-between mb-3">
+                                                <h3 className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                                                    <UserCheck className="w-4 h-4" />
                                                     담당 직원 배정 정보
                                                 </h3>
                                                 <div className="flex items-center gap-2">
@@ -3317,7 +3313,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     {hasSurveyAssignmentAccess(currentUser) && (
                                                         <button
                                                             onClick={() => handleOpenAssignModal(currentSelectedItem)}
-                                                            className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-lg border border-indigo-200 transition"
+                                                            className="px-2 py-1 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold rounded border border-teal-200 transition-colors"
                                                         >
                                                             배정 변경
                                                         </button>
@@ -3325,37 +3321,37 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                 </div>
                                             </div>
 
-                                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                                                <div className="p-2.5 bg-slate-50 rounded-xl">
-                                                    <span className="text-[10px] text-slate-400 block mb-0.5">현재 담당자</span>
-                                                    <strong className="text-slate-900 text-sm font-black">
+                                            <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 border border-slate-200 rounded text-xs">
+                                                <div className="p-3">
+                                                    <span className="text-[11px] text-slate-500 block mb-1">현재 담당자</span>
+                                                    <strong className="text-slate-900 text-sm font-bold">
                                                         {getStaffName(currentSelectedItem.assignedUserId)}
                                                     </strong>
                                                 </div>
-                                                <div className="p-2.5 bg-slate-50 rounded-xl">
-                                                    <span className="text-[10px] text-slate-400 block mb-0.5">배정 부서</span>
+                                                <div className="p-3">
+                                                    <span className="text-[11px] text-slate-500 block mb-1">배정 부서</span>
                                                     <strong className="text-slate-800 font-bold">
                                                         {currentSelectedItem.assignedDepartmentId || '미지정'}
                                                     </strong>
                                                 </div>
-                                                <div className="p-2.5 bg-slate-50 rounded-xl">
-                                                    <span className="text-[10px] text-slate-400 block mb-0.5">검토 우선순위</span>
-                                                    <div className="mt-0.5">{renderPriorityBadge(currentSelectedItem.assignmentPriority)}</div>
+                                                <div className="p-3">
+                                                    <span className="text-[11px] text-slate-500 block mb-1">검토 우선순위</span>
+                                                    <div className="mt-1">{renderPriorityBadge(currentSelectedItem.assignmentPriority)}</div>
                                                 </div>
                                             </div>
                                         </div>
 
                                         {/* SECTION F: 업무 처리 이력 (타임라인) */}
-                                        <div className="bg-white rounded-[24px] border border-slate-200 p-[21px] shadow-sm">
-                                            <h3 className="text-xs font-black text-slate-900 uppercase tracking-wider mb-2.5 pb-1.5 border-b border-slate-100 flex items-center gap-1.5">
-                                                <Clock className="w-4 h-4 text-slate-600" />
+                                        <div className="p-5">
+                                            <h3 className="text-xs font-bold text-slate-900 mb-3 flex items-center gap-2">
+                                                <Clock className="w-4 h-4" />
                                                 업무 처리 이력
                                             </h3>
 
                                             <div className="relative pl-6 space-y-3 before:content-[''] before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
                                                 {/* Stage 1 */}
                                                 <div className="relative">
-                                                    <div className="absolute -left-6 top-0.5 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white shadow-sm flex items-center justify-center text-white text-[8px]">✓</div>
+                                                    <div className="absolute -left-6 top-0.5 w-4 h-4 rounded bg-emerald-500 border-2 border-white shadow-sm flex items-center justify-center text-white text-[8px]">✓</div>
                                                     <div className="text-xs font-bold text-slate-800">온라인 상담신청 수신 및 비대칭 복호화 완료</div>
                                                     <div className="text-[11px] text-slate-400">
                                                         {formatKstDateTime(currentSelectedItem.importedAt || currentSelectedItem.submittedAt, 'detail')}
@@ -3364,7 +3360,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                                                 {/* Stage 2 */}
                                                 <div className="relative">
-                                                    <div className="absolute -left-6 top-0.5 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white shadow-sm flex items-center justify-center text-white text-[8px]">✓</div>
+                                                    <div className="absolute -left-6 top-0.5 w-4 h-4 rounded bg-emerald-500 border-2 border-white shadow-sm flex items-center justify-center text-white text-[8px]">✓</div>
                                                     <div className="text-xs font-bold text-slate-800">
                                                         {currentSelectedItem.refNo ? `의뢰대장 등록 완료 (${currentSelectedItem.refNo})` : '의뢰대장 등록 대기 (최종 등록 시 번호 생성)'}
                                                     </div>
@@ -3377,7 +3373,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     const stage3 = resolveSurveyReportStage3(currentSelectedItem as any);
                                                     return (
                                                         <div className="relative">
-                                                            <div className={`absolute -left-6 top-0.5 w-4 h-4 rounded-full border-2 border-white shadow-sm flex items-center justify-center text-white text-[8px] ${stage3.badgeClass}`}>
+                                                            <div className={`absolute -left-6 top-0.5 w-4 h-4 rounded border-2 border-white shadow-sm flex items-center justify-center text-white text-[8px] ${stage3.badgeClass}`}>
                                                                 {stage3.symbol}
                                                             </div>
                                                             <div className="text-xs font-bold text-slate-800">{stage3.title}</div>
@@ -3388,7 +3384,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                                                 {/* Stage 4: Assignment */}
                                                 <div className="relative">
-                                                    <div className={`absolute -left-6 top-0.5 w-4 h-4 rounded-full border-2 border-white shadow-sm flex items-center justify-center text-white text-[8px] ${currentSelectedItem.assignedUserId ? 'bg-indigo-500' : 'bg-slate-300'}`}>
+                                                    <div className={`absolute -left-6 top-0.5 w-4 h-4 rounded border-2 border-white shadow-sm flex items-center justify-center text-white text-[8px] ${currentSelectedItem.assignedUserId ? 'bg-teal-700' : 'bg-slate-300'}`}>
                                                         {currentSelectedItem.assignedUserId ? '✓' : '•'}
                                                     </div>
                                                     <div className="text-xs font-bold text-slate-800">
@@ -3401,7 +3397,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                                                 {/* Stage 5: Progress Status */}
                                                 <div className="relative">
-                                                    <div className={`absolute -left-6 top-0.5 w-4 h-4 rounded-full border-2 border-white shadow-sm flex items-center justify-center text-white text-[8px] ${currentSelectedItem.consultationStatus === '상담완료' || currentSelectedItem.consultationStatus === '종결' ? 'bg-emerald-600' : 'bg-blue-500'}`}>
+                                                    <div className={`absolute -left-6 top-0.5 w-4 h-4 rounded border-2 border-white shadow-sm flex items-center justify-center text-white text-[8px] ${currentSelectedItem.consultationStatus === '상담완료' || currentSelectedItem.consultationStatus === '종결' ? 'bg-emerald-600' : 'bg-blue-500'}`}>
                                                         {currentSelectedItem.consultationStatus === '상담완료' || currentSelectedItem.consultationStatus === '종결' ? '✓' : '•'}
                                                     </div>
                                                     <div className="text-xs font-bold text-slate-800">
@@ -3421,12 +3417,12 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                 /* TAB 2: Restricted System Integration View (Admin/Manager Only)            */
                 /* ========================================================================= */
                 <div className="flex-1 overflow-y-auto px-6 py-4 space-y-6 custom-scrollbar text-left">
-                    <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-center justify-between text-xs text-amber-900">
+                    <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg flex items-center justify-between text-xs text-amber-900">
                         <div className="flex items-center gap-3">
-                            <Lock className="w-5 h-5 text-amber-600 shrink-0" />
+                            <Lock className="w-5 h-5 shrink-0" />
                             <div>
                                 <strong className="font-bold">시스템 연동 및 엔지니어링 관리 화면입니다.</strong>
-                                <p className="text-amber-700 mt-0.5">외부 수신(Track A), 임대(Lease), 암호문 삭제 상태를 점검할 수 있으며 비밀정보는 화면에 노출되지 않습니다.</p>
+                                <p className="text-amber-700 mt-1">외부 수신(Track A), 임대(Lease), 암호문 삭제 상태를 점검할 수 있으며 비밀정보는 화면에 노출되지 않습니다.</p>
                             </div>
                         </div>
 
@@ -3434,7 +3430,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                             <button
                                 onClick={handleRetryDeletions}
                                 disabled={retryingDeletions}
-                                className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold shadow transition flex items-center gap-1.5"
+                                className="px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded font-bold shadow transition flex items-center gap-2"
                             >
                                 <RefreshCw className={`w-3.5 h-3.5 ${retryingDeletions ? 'animate-spin' : ''}`} />
                                 외부 암호문 삭제 재시도 ({statusSummary?.deletePending}건)
@@ -3444,52 +3440,52 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                     {/* Technical Metrics Grid */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                        <div className="bg-white rounded-lg border border-slate-200 p-5">
                             <div className="flex items-center justify-between text-slate-500">
                                 <span className="text-xs font-bold">누적 수신 설문</span>
-                                <ClipboardList className="w-5 h-5 text-teal-600" />
+                                <ClipboardList className="w-5 h-5 " />
                             </div>
-                            <div className="mt-2 text-2xl font-black text-slate-900">
+                            <div className="mt-2 text-2xl font-bold text-slate-900">
                                 {statusSummary?.totalImports || 0}건
                             </div>
                         </div>
 
-                        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                        <div className="bg-white rounded-lg border border-slate-200 p-5">
                             <div className="flex items-center justify-between text-slate-500">
                                 <span className="text-xs font-bold">복호화 및 저장 완료</span>
-                                <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                                <CheckCircle2 className="w-5 h-5 " />
                             </div>
-                            <div className="mt-2 text-2xl font-black text-emerald-600">
+                            <div className="mt-2 text-2xl font-bold text-emerald-600">
                                 {statusSummary?.completed || 0}건
                             </div>
                         </div>
 
-                        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                        <div className="bg-white rounded-lg border border-slate-200 p-5">
                             <div className="flex items-center justify-between text-slate-500">
                                 <span className="text-xs font-bold">SBQ-R 격리 보호</span>
-                                <ShieldAlert className="w-5 h-5 text-purple-600" />
+                                <ShieldAlert className="w-5 h-5 " />
                             </div>
-                            <div className="mt-2 text-2xl font-black text-purple-600">
+                            <div className="mt-2 text-2xl font-bold text-amber-700">
                                 {statusSummary?.quarantined || 0}건
                             </div>
                         </div>
 
-                        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                        <div className="bg-white rounded-lg border border-slate-200 p-5">
                             <div className="flex items-center justify-between text-slate-500">
                                 <span className="text-xs font-bold">외부 암호문 삭제 대기</span>
-                                <Trash2 className="w-5 h-5 text-rose-500" />
+                                <Trash2 className="w-5 h-5 " />
                             </div>
-                            <div className="mt-2 text-2xl font-black text-rose-600">
+                            <div className="mt-2 text-2xl font-bold text-rose-600">
                                 {statusSummary?.deletePending || 0}건
                             </div>
                         </div>
                     </div>
 
                     {/* Technical Ledger Table */}
-                    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
                         <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-                            <h3 className="text-xs font-black text-slate-800 flex items-center gap-2">
-                                <Lock className="w-4 h-4 text-indigo-600" />
+                            <h3 className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                                <Lock className="w-4 h-4 " />
                                 수신 장부 세부 내역 (Ingestion Ledger)
                             </h3>
                             <span className="text-xs text-slate-400">총 {imports.length}건 등록됨</span>
@@ -3511,21 +3507,21 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 <tbody className="divide-y divide-slate-100 font-medium">
                                     {imports.map(item => (
                                         <tr key={item.submissionId} className="hover:bg-slate-50/80">
-                                            <td className="px-4 py-3 font-mono font-bold text-slate-800">{item.submissionId}</td>
+                                            <td className="px-4 py-3 tabular-nums font-bold text-slate-800">{item.submissionId}</td>
                                             <td className="px-4 py-3 text-slate-500">{item.schemaVersion || 'v1.0'} / {item.keyVersion || 'v1'}</td>
                                             <td className="px-4 py-3">
-                                                <div className="flex flex-col gap-0.5 items-start">
-                                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                                <div className="flex flex-col gap-1 items-start">
+                                                    <span className={`px-2 py-1 rounded text-[10px] font-bold ${
                                                         item.internalStatus === 'COMPLETED'
                                                             ? 'bg-emerald-100 text-emerald-800'
                                                             : String(item.internalStatus || '').startsWith('QUARANTINED') || item.internalStatus === 'ERROR'
                                                                 ? 'bg-rose-100 text-rose-800'
-                                                                : 'bg-purple-100 text-purple-800'
+                                                                : 'bg-amber-50 text-amber-800'
                                                     }`}>
                                                         {item.internalStatus}
                                                     </span>
                                                     {item.lastErrorCode && (
-                                                        <span className="text-[10px] text-rose-600 font-mono font-medium">
+                                                        <span className="text-[10px] text-rose-600 tabular-nums font-medium">
                                                             {item.lastErrorCode}
                                                             {SURVEY_ERROR_CODE_LABELS[item.lastErrorCode] ? ` (${SURVEY_ERROR_CODE_LABELS[item.lastErrorCode]})` : ''}
                                                         </span>
@@ -3533,7 +3529,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                 </div>
                                             </td>
                                             <td className="px-4 py-3">
-                                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${item.externalStatus === 'DELETED' ? 'bg-slate-100 text-slate-700' : 'bg-rose-100 text-rose-800'}`}>
+                                                <span className={`px-2 py-1 rounded text-[10px] font-bold ${item.externalStatus === 'DELETED' ? 'bg-slate-100 text-slate-700' : 'bg-rose-100 text-rose-800'}`}>
                                                     {item.externalStatus}
                                                 </span>
                                             </td>
@@ -3559,29 +3555,29 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="large-detail-modal-title"
-                    className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-[21px] overflow-hidden animate-in fade-in duration-150"
+                    className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-5 overflow-hidden duration-150"
                 >
-                    <div className="w-full md:w-[min(96vw,1440px)] h-full max-h-[calc(100vh-89px)] bg-white md:rounded-[24px] shadow-2xl flex flex-col overflow-hidden border border-slate-200 text-left animate-in zoom-in-95 duration-150">
+                    <div className="w-full md:w-[min(96vw,1440px)] h-full max-h-[calc(100vh-89px)] bg-white rounded-lg shadow-md flex flex-col overflow-hidden border border-slate-200 text-left duration-150">
                         {/* Sticky Header */}
-                        <div className="p-[21px] border-b border-slate-200 bg-slate-50/95 backdrop-blur-sm flex items-center justify-between gap-4 shrink-0">
+                        <div className="p-5 border-b border-slate-200 bg-slate-50/95 flex items-center justify-between gap-4 shrink-0">
                             <div className="flex items-center gap-3 min-w-0">
-                                <div className="w-10 h-10 rounded-2xl bg-teal-100/80 text-teal-700 flex items-center justify-center shrink-0 shadow-xs">
+                                <div className="w-10 h-10 rounded-lg bg-teal-100/80 text-teal-700 flex items-center justify-center shrink-0 shadow-xs">
                                     <ClipboardList className="w-5 h-5" />
                                 </div>
                                 <div className="min-w-0">
                                     <div className="flex items-center gap-2 flex-wrap">
-                                        <h2 id="large-detail-modal-title" className="text-base md:text-xl font-black text-slate-900 truncate">
+                                        <h2 id="large-detail-modal-title" className="text-base md:text-xl font-bold text-slate-900 truncate">
                                             {submissionDetail?.submission?.contact?.clientName || currentSelectedItem.maskedClientName} 님 상세·배정 검토
                                         </h2>
                                         {renderPriorityBadge(currentSelectedItem.assignmentPriority)}
                                         {renderStatusBadge(currentSelectedItem.consultationStatus, currentSelectedItem.isSbqrQuarantined)}
                                         {currentSelectedItem.assignedUserId ? (
-                                            <span className="px-2.5 py-0.5 bg-indigo-50 border border-indigo-200 rounded-full text-xs font-bold text-indigo-700 flex items-center gap-1">
+                                            <span className="px-2 py-1 bg-teal-50 border border-teal-200 rounded text-xs font-bold text-teal-800 flex items-center gap-1">
                                                 <UserCheck className="w-3.5 h-3.5" />
                                                 배정: {getStaffDisplayName(currentSelectedItem.assignedUserId)}
                                             </span>
                                         ) : (
-                                            <span className="px-2.5 py-0.5 bg-amber-50 border border-amber-200 rounded-full text-xs font-bold text-amber-700 flex items-center gap-1">
+                                            <span className="px-2 py-1 bg-amber-50 border border-amber-200 rounded text-xs font-bold text-amber-700 flex items-center gap-1">
                                                 <UserX className="w-3.5 h-3.5" />
                                                 미배정
                                             </span>
@@ -3590,7 +3586,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             const exp = getExpiryInfo(currentSelectedItem.retentionUntil);
                                             if (!exp) return null;
                                             return (
-                                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black border flex items-center gap-1 ${
+                                                <span className={`px-2 py-1 rounded text-[10px] font-bold border flex items-center gap-1 ${
                                                     exp.isUrgent ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-amber-50 text-amber-700 border-amber-200'
                                                 }`}>
                                                     <AlertTriangle className="w-3 h-3" />
@@ -3599,11 +3595,11 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             );
                                         })()}
                                     </div>
-                                    <div className="text-xs text-slate-500 font-medium mt-0.5 flex items-center gap-2 flex-wrap">
-                                        <span>접수 ID: <span className="font-mono text-slate-700 font-bold">{currentSelectedItem.submissionId}</span></span>
+                                    <div className="text-xs text-slate-500 font-medium mt-1 flex items-center gap-2 flex-wrap">
+                                        <span>접수 ID: <span className="tabular-nums text-slate-700 font-bold">{currentSelectedItem.submissionId}</span></span>
                                         <span>• 접수일시: <strong>{formatKstDateTime(currentSelectedItem.screeningCompletedAt || currentSelectedItem.submittedAt || currentSelectedItem.importedAt, 'detail')}</strong></span>
                                         {currentSelectedItem.refNo && (
-                                            <span>• 의뢰번호: <strong className="text-indigo-600 font-mono">{currentSelectedItem.refNo}</strong></span>
+                                            <span>• 의뢰번호: <strong className="text-teal-700 tabular-nums">{currentSelectedItem.refNo}</strong></span>
                                         )}
                                     </div>
                                 </div>
@@ -3612,7 +3608,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                             <button
                                 type="button"
                                 onClick={() => setIsLargeDetailModalOpen(false)}
-                                className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-200/80 rounded-xl transition shrink-0"
+                                className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-200/80 rounded-lg transition shrink-0"
                                 aria-label="상세 창 닫기"
                             >
                                 <X className="w-5 h-5" />
@@ -3620,53 +3616,53 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                         </div>
 
                         {/* Navigation Tabs Bar */}
-                        <div className="px-4 md:px-6 pt-2 bg-slate-50/90 border-b border-slate-200 flex gap-1.5 shrink-0 overflow-x-auto custom-scrollbar">
+                        <div className="px-4 md:px-6 pt-2 bg-slate-50/90 border-b border-slate-200 flex gap-2 shrink-0 overflow-x-auto custom-scrollbar">
                             <button
                                 type="button"
                                 onClick={() => setDetailActiveTab('basic')}
-                                className={`px-4 py-2.5 rounded-t-xl text-xs md:text-sm font-bold flex items-center gap-2 transition border-b-2 whitespace-nowrap min-h-[44px] ${
+                                className={`px-4 py-2 rounded text-xs md:text-sm font-bold flex items-center gap-2 transition border-b-2 whitespace-nowrap min-h-[44px] ${
                                     detailActiveTab === 'basic'
                                         ? 'bg-white text-teal-700 border-teal-600 shadow-xs'
                                         : 'text-slate-600 hover:text-slate-900 border-transparent hover:bg-slate-100/60'
                                 }`}
                             >
-                                <UserCheck className="w-4 h-4 text-teal-600" />
+                                <UserCheck className="w-4 h-4 " />
                                 기본정보 및 상담신청
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setDetailActiveTab('scales')}
-                                className={`px-4 py-2.5 rounded-t-xl text-xs md:text-sm font-bold flex items-center gap-2 transition border-b-2 whitespace-nowrap min-h-[44px] ${
+                                className={`px-4 py-2 rounded text-xs md:text-sm font-bold flex items-center gap-2 transition border-b-2 whitespace-nowrap min-h-[44px] ${
                                     detailActiveTab === 'scales'
-                                        ? 'bg-white text-indigo-700 border-indigo-600 shadow-xs'
+                                        ? 'bg-white text-teal-800 border-teal-700 shadow-xs'
                                         : 'text-slate-600 hover:text-slate-900 border-transparent hover:bg-slate-100/60'
                                 }`}
                             >
-                                <Brain className="w-4 h-4 text-indigo-600" />
+                                <Brain className="w-4 h-4 " />
                                 선별 검사결과 ({formatAssessmentDisplay(currentSelectedItem.assessmentId)})
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setDetailActiveTab('pdf')}
-                                className={`px-4 py-2.5 rounded-t-xl text-xs md:text-sm font-bold flex items-center gap-2 transition border-b-2 whitespace-nowrap min-h-[44px] ${
+                                className={`px-4 py-2 rounded text-xs md:text-sm font-bold flex items-center gap-2 transition border-b-2 whitespace-nowrap min-h-[44px] ${
                                     detailActiveTab === 'pdf'
                                         ? 'bg-white text-emerald-700 border-emerald-600 shadow-xs'
                                         : 'text-slate-600 hover:text-slate-900 border-transparent hover:bg-slate-100/60'
                                 }`}
                             >
-                                <FileText className="w-4 h-4 text-emerald-600" />
+                                <FileText className="w-4 h-4 " />
                                 공문 리포트 (A4 PDF)
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setDetailActiveTab('assignment')}
-                                className={`px-4 py-2.5 rounded-t-xl text-xs md:text-sm font-bold flex items-center gap-2 transition border-b-2 whitespace-nowrap min-h-[44px] ${
+                                className={`px-4 py-2 rounded text-xs md:text-sm font-bold flex items-center gap-2 transition border-b-2 whitespace-nowrap min-h-[44px] ${
                                     detailActiveTab === 'assignment'
-                                        ? 'bg-white text-indigo-700 border-indigo-600 shadow-xs'
+                                        ? 'bg-white text-teal-800 border-teal-700 shadow-xs'
                                         : 'text-slate-600 hover:text-slate-900 border-transparent hover:bg-slate-100/60'
                                 }`}
                             >
-                                <UserPlus className="w-4 h-4 text-indigo-600" />
+                                <UserPlus className="w-4 h-4 " />
                                 담당 직원 배정 및 관리
                             </button>
                         </div>
@@ -3675,38 +3671,38 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                         <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6 custom-scrollbar">
                             {/* TAB 1: 기본정보 및 상담신청 */}
                             {detailActiveTab === 'basic' && (
-                                <div className="space-y-5 animate-in fade-in duration-100">
-                                    <div className="bg-slate-50/70 rounded-2xl border border-slate-200 p-5">
-                                        <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider mb-3 flex items-center gap-2">
-                                            <UserCheck className="w-4 h-4 text-teal-600" />
+                                <div className="space-y-5 duration-100">
+                                    <div className="bg-slate-50/70 rounded-lg border border-slate-200 p-5">
+                                        <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-3 flex items-center gap-2">
+                                            <UserCheck className="w-4 h-4 " />
                                             신청자 인적사항
                                         </h3>
                                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                                            <div className="p-3.5 bg-white rounded-xl border border-slate-200 shadow-xs">
+                                            <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-xs">
                                                 <span className="text-[11px] font-bold text-slate-400 block mb-1">성명</span>
-                                                <span className="text-base font-black text-slate-900">
+                                                <span className="text-base font-bold text-slate-900">
                                                     {submissionDetail?.submission?.contact?.clientName || currentSelectedItem.maskedClientName}
                                                 </span>
                                             </div>
-                                            <div className="p-3.5 bg-white rounded-xl border border-slate-200 shadow-xs">
+                                            <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-xs">
                                                 <span className="text-[11px] font-bold text-slate-400 block mb-1">연락처</span>
-                                                <span className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                                                    <Phone className="w-3.5 h-3.5 text-slate-400" />
+                                                <span className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                                                    <Phone className="w-3.5 h-3.5 " />
                                                     {submissionDetail?.submission?.contact?.phone || currentSelectedItem.maskedPhone}
                                                 </span>
                                             </div>
-                                            <div className="p-3.5 bg-white rounded-xl border border-slate-200 shadow-xs">
+                                            <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-xs">
                                                 <span className="text-[11px] font-bold text-slate-400 block mb-1">지역 (거주지)</span>
-                                                <span className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                                                    <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                                                <span className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                                                    <MapPin className="w-3.5 h-3.5 " />
                                                     {submissionDetail?.submission?.contact?.region || currentSelectedItem.region || getOrgConfig().region || '미입력'}
                                                 </span>
                                             </div>
-                                            <div className="p-3.5 bg-white rounded-xl border border-slate-200 shadow-xs">
+                                            <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-xs">
                                                 <span className="text-[11px] font-bold text-slate-400 block mb-1">성별 / 생년월일 / 연령</span>
                                                 <div className="text-sm font-bold text-slate-900">
                                                     <span>{resolveDisplayGender(submissionDetail?.submission)} / {submissionDetail?.submission?.contact?.birthDate || '미입력'}</span>
-                                                    <span className="ml-1 text-xs text-indigo-600 font-black">
+                                                    <span className="ml-1 text-xs text-teal-700 font-bold">
                                                         ({resolveDisplayAge(submissionDetail?.submission, currentSelectedItem.screeningCompletedAt || currentSelectedItem.submittedAt || currentSelectedItem.importedAt)})
                                                     </span>
                                                 </div>
@@ -3715,23 +3711,23 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     </div>
 
                                     {/* Campaign Info Card in Large Modal */}
-                                    <div className="bg-indigo-50/50 rounded-2xl border border-indigo-100 p-4 flex items-center justify-between flex-wrap gap-2">
+                                    <div className="bg-slate-50 rounded border border-slate-200 p-4 flex items-center justify-between flex-wrap gap-2">
                                         <div className="flex items-center gap-3">
-                                            <div className="p-2 bg-indigo-100 text-indigo-700 rounded-xl">
+                                            <div className="p-2 bg-teal-100 text-teal-800 rounded-lg">
                                                 <Building2 className="w-5 h-5" />
                                             </div>
                                             <div>
                                                 <span className="text-[11px] font-bold text-slate-500 block">유입 캠페인 정보</span>
-                                                <div className="text-sm font-black text-slate-900 flex items-center gap-2">
+                                                <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
                                                     <span>{currentSelectedItem.campaignName || (currentSelectedItem.campaignCode ? `코드: ${currentSelectedItem.campaignCode}` : '캠페인 미지정 (일반 접수)')}</span>
                                                     {currentSelectedItem.campaignCode && (
-                                                        <span className="text-xs font-mono font-bold text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded-md">
+                                                        <span className="text-xs tabular-nums font-bold text-teal-800 bg-teal-100 px-2 py-1 rounded">
                                                             {currentSelectedItem.campaignCode}
                                                         </span>
                                                     )}
                                                 </div>
                                                 {currentSelectedItem.campaignPurpose && (
-                                                    <p className="text-xs text-slate-600 mt-0.5 font-medium">{currentSelectedItem.campaignPurpose}</p>
+                                                    <p className="text-xs text-slate-600 mt-1 font-medium">{currentSelectedItem.campaignPurpose}</p>
                                                 )}
                                             </div>
                                         </div>
@@ -3741,12 +3737,12 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     </div>
 
                                     {/* Counseling Note Text */}
-                                    <div className="bg-slate-50/70 rounded-2xl border border-slate-200 p-5">
-                                        <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider mb-2 flex items-center gap-2">
-                                            <FileText className="w-4 h-4 text-slate-500" />
+                                    <div className="bg-slate-50/70 rounded-lg border border-slate-200 p-5">
+                                        <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2 flex items-center gap-2">
+                                            <FileText className="w-4 h-4 " />
                                             상담 신청 사유 및 주 호소 내용
                                         </h3>
-                                        <div className="p-4 bg-white rounded-xl border border-slate-200 text-sm text-slate-800 leading-relaxed whitespace-pre-wrap font-medium shadow-xs">
+                                        <div className="p-4 bg-white rounded-lg border border-slate-200 text-sm text-slate-800 leading-relaxed whitespace-pre-wrap font-medium shadow-xs">
                                             {submissionDetail?.submission?.contact?.counselingRequestText ||
                                                 currentSelectedItem.counselingRequestText ||
                                                 '작성된 상담 신청 메모가 없습니다.'}
@@ -3754,19 +3750,19 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     </div>
 
                                     {/* Consent Status */}
-                                    <div className="p-4 bg-white rounded-xl border border-slate-200 flex items-center gap-4 text-xs font-medium text-slate-600 flex-wrap">
-                                        <span className="flex items-center gap-1.5 text-emerald-700 font-bold">
-                                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                                    <div className="p-4 bg-white rounded-lg border border-slate-200 flex items-center gap-4 text-xs font-medium text-slate-600 flex-wrap">
+                                        <span className="flex items-center gap-2 text-emerald-700 font-bold">
+                                            <CheckCircle2 className="w-4 h-4 " />
                                             개인정보 수집 및 이용 동의 완료
                                         </span>
                                         {currentSelectedItem.contactOnly ? (
-                                            <span className="flex items-center gap-1.5 text-slate-500 font-medium">
-                                                <AlertCircle className="w-4 h-4 text-slate-400" />
+                                            <span className="flex items-center gap-2 text-slate-500 font-medium">
+                                                <AlertCircle className="w-4 h-4 " />
                                                 민감정보 미동의 (접촉 전용)
                                             </span>
                                         ) : (
-                                            <span className="flex items-center gap-1.5 text-emerald-700 font-bold">
-                                                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                                            <span className="flex items-center gap-2 text-emerald-700 font-bold">
+                                                <CheckCircle2 className="w-4 h-4 " />
                                                 민감정보(검사결과) 처리 동의 완료
                                             </span>
                                         )}
@@ -3776,20 +3772,20 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                             {/* TAB 2: 검사결과 및 위험도 */}
                             {detailActiveTab === 'scales' && (
-                                <div className="space-y-5 animate-in fade-in duration-100">
+                                <div className="space-y-5 duration-100">
                                     {currentSelectedItem.contactOnly ? (
-                                        <div className="p-6 bg-slate-50 rounded-2xl border border-slate-200 text-slate-600 text-sm flex items-center gap-3">
-                                            <AlertCircle className="w-6 h-6 text-slate-400 shrink-0" />
+                                        <div className="p-6 bg-slate-50 rounded-lg border border-slate-200 text-slate-600 text-sm flex items-center gap-3">
+                                            <AlertCircle className="w-6 h-6 shrink-0" />
                                             <div>
                                                 <strong className="block text-slate-800 mb-1">접촉 전용 접수 건</strong>
                                                 내담자가 민감정보 처리에 동의하지 않아 온라인 자가검사 결과가 등록되지 않았습니다. 기본 연락처 기반의 초기면접 접촉을 진행해 주세요.
                                             </div>
                                         </div>
                                     ) : currentSelectedItem.isSbqrQuarantined ? (
-                                        <div className="p-6 bg-purple-50 rounded-2xl border border-purple-200 text-purple-900 text-sm flex items-center gap-3">
-                                            <ShieldAlert className="w-8 h-8 text-purple-600 shrink-0" />
+                                        <div className="p-6 bg-amber-50 rounded-lg border border-amber-200 text-amber-900 text-sm flex items-center gap-3">
+                                            <ShieldAlert className="w-8 h-8 shrink-0" />
                                             <div>
-                                                <strong className="text-purple-900 text-base block mb-1">SBQ-R 임상 안전 게이트 격리 보호 중</strong>
+                                                <strong className="text-amber-900 text-base block mb-1">SBQ-R 임상 안전 게이트 격리 보호 중</strong>
                                                 본 건은 자살 관련 척도(SBQ-R)를 포함하고 있어 기관 승인 프로토콜에 따라 자동 의뢰 연계가 보류되고 격리 보관되었습니다. 총점 및 세부 응답은 사전 승인 없이 노출되지 않습니다.
                                             </div>
                                         </div>
@@ -3806,21 +3802,21 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                             {/* TAB 3: PDF 리포트 바로보기 */}
                             {detailActiveTab === 'pdf' && (
-                                <div className="space-y-5 animate-in fade-in duration-100">
-                                    <div className="bg-slate-50/80 rounded-2xl border border-slate-200 p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                                <div className="space-y-5 duration-100">
+                                    <div className="bg-slate-50/80 rounded-lg border border-slate-200 p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                                         <div>
-                                            <div className="flex items-center gap-2 mb-1.5">
-                                                <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
-                                                    <FileText className="w-5 h-5 text-emerald-600" />
+                                            <div className="flex items-center gap-2 mb-2">
+                                                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                                                    <FileText className="w-5 h-5 " />
                                                     공문 서식 종합 결과보고서 (A4 PDF)
                                                 </h3>
-                                                <span className={`text-xs font-bold px-2.5 py-0.5 rounded-md ${
+                                                <span className={`text-xs font-bold px-2 py-1 rounded ${
                                                     currentSelectedItem.hasReport ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'
                                                 }`}>
                                                     {currentSelectedItem.hasReport ? '리포트 준비 완료' : '리포트 대기'}
                                                 </span>
                                             </div>
-                                            <p className="text-xs text-slate-500 font-mono">
+                                            <p className="text-xs text-slate-500 tabular-nums">
                                                 파일명: {currentSelectedItem.reportAttachment?.name || '온라인 마음건강 검진 결과보고서.pdf'}
                                             </p>
                                         </div>
@@ -3844,14 +3840,14 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     uploadedAt: new Date().toISOString()
                                                 });
                                             }}
-                                            className="px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold shadow-md hover:shadow transition flex items-center gap-2 shrink-0 min-h-[44px]"
+                                            className="px-5 py-3 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-sm font-bold shadow-md hover:shadow transition flex items-center gap-2 shrink-0 min-h-[44px]"
                                         >
                                             <Eye className="w-4 h-4" />
                                             결과보고서 바로보기 (PDF 뷰어)
                                         </button>
                                     </div>
                                     {currentSelectedItem.hasReport ? (
-                                        <div className="w-full h-[540px] md:h-[620px] rounded-2xl border border-slate-200 overflow-hidden bg-slate-100 shadow-inner">
+                                        <div className="w-full h-[540px] md:h-[620px] rounded-lg border border-slate-200 overflow-hidden bg-slate-100 shadow-inner">
                                             <iframe
                                                 src={`/api/surveys/submissions/${encodeURIComponent(currentSelectedItem.submissionId)}/report`}
                                                 title="PDF 결과보고서 미리보기"
@@ -3859,13 +3855,13 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             />
                                         </div>
                                     ) : (
-                                        <div className="p-12 text-center bg-slate-50 border border-dashed border-slate-200 rounded-2xl">
-                                            <FileText className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+                                        <div className="p-12 text-center bg-slate-50 border border-dashed border-slate-200 rounded-lg">
+                                            <FileText className="w-10 h-10 mx-auto mb-2" />
                                             <p className="text-sm font-bold text-slate-600">결과보고서 PDF 파일이 아직 생성되지 않았거나 대기 중입니다.</p>
                                         </div>
                                     )}
-                                    <div className="p-4 bg-white rounded-2xl border border-slate-200 text-xs text-slate-600 space-y-1">
-                                        <p className="font-bold text-slate-800">📄 리포트 문서 보안 안내</p>
+                                    <div className="p-4 bg-white rounded-lg border border-slate-200 text-xs text-slate-600 space-y-1">
+                                        <p className="font-bold text-slate-800">리포트 문서 보안 안내</p>
                                         <p>• 첨부 리포트 PDF는 서버측 감사 로그와 접근 제어가 적용되어 있어 인가된 담당자 및 관리자만 열람할 수 있습니다.</p>
                                         <p>• 30일 보존기간 만료 시 자동으로 안전하게 파기 처리됩니다.</p>
                                     </div>
@@ -3874,27 +3870,27 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                             {/* TAB 4: 담당 직원 배정 및 관리 */}
                             {detailActiveTab === 'assignment' && (
-                                <div className="space-y-6 animate-in fade-in duration-100">
+                                <div className="space-y-6 duration-100">
                                     {/* Current Assignment Status Card */}
-                                    <div className="bg-slate-50/80 rounded-2xl border border-slate-200 p-5">
-                                        <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider mb-3 flex items-center gap-2">
-                                            <UserCheck className="w-4 h-4 text-indigo-600" />
+                                    <div className="bg-slate-50/80 rounded-lg border border-slate-200 p-5">
+                                        <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-3 flex items-center gap-2">
+                                            <UserCheck className="w-4 h-4 " />
                                             현재 담당 직원 배정 현황
                                         </h3>
                                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                                            <div className="p-3.5 bg-white rounded-xl border border-slate-200 shadow-xs">
+                                            <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-xs">
                                                 <span className="text-[11px] font-bold text-slate-400 block mb-1">현재 배정자</span>
-                                                <strong className="text-sm font-black text-slate-900">
+                                                <strong className="text-sm font-bold text-slate-900">
                                                     {getStaffDisplayName(currentSelectedItem.assignedUserId)}
                                                 </strong>
                                             </div>
-                                            <div className="p-3.5 bg-white rounded-xl border border-slate-200 shadow-xs">
+                                            <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-xs">
                                                 <span className="text-[11px] font-bold text-slate-400 block mb-1">소속 부서 / 역할</span>
                                                 <span className="text-sm font-bold text-slate-800">
                                                     {currentSelectedItem.assignedDepartmentId || '지정 없음'}
                                                 </span>
                                             </div>
-                                            <div className="p-3.5 bg-white rounded-xl border border-slate-200 shadow-xs">
+                                            <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-xs">
                                                 <span className="text-[11px] font-bold text-slate-400 block mb-1">배정일시</span>
                                                 <span className="text-xs font-bold text-slate-700">
                                                     {currentSelectedItem.assignedAt ? formatKstDateTime(currentSelectedItem.assignedAt, 'detail') : '미배정'}
@@ -3905,14 +3901,14 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                                     {/* Assignment Form (Admin Only) */}
                                     {hasSurveyAssignmentAccess(currentUser) ? (
-                                        <div className="bg-white rounded-2xl border border-indigo-200/90 p-5 shadow-sm space-y-4">
-                                            <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
-                                                <UserPlus className="w-4 h-4 text-indigo-600" />
+                                        <div className="bg-white rounded-lg border border-teal-200/90 p-5 shadow-sm space-y-4">
+                                            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                                                <UserPlus className="w-4 h-4 " />
                                                 {currentSelectedItem.assignedUserId ? '담당 직원 재배정' : '신규 담당 직원 배정'}
                                             </h3>
 
                                             {detailAssignFeedback && (
-                                                <div className={`p-3.5 rounded-xl text-xs font-bold flex items-center gap-2 ${
+                                                <div className={`p-3 rounded-lg text-xs font-bold flex items-center gap-2 ${
                                                     detailAssignFeedback.type === 'success'
                                                         ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                                                         : 'bg-rose-50 text-rose-800 border border-rose-200'
@@ -3924,13 +3920,13 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                                             {/* Staff Selector */}
                                             <div>
-                                                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                                                <label className="block text-xs font-bold text-slate-700 mb-2">
                                                     배정할 직원 선택 (온라인 설문 권한 보유 직원) *
                                                 </label>
                                                 <select
                                                     value={detailSelectedStaffId}
                                                     onChange={e => setDetailSelectedStaffId(e.target.value)}
-                                                    className="w-full px-4 py-3 bg-white border border-slate-300 rounded-xl text-xs md:text-sm font-medium text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 min-h-[44px]"
+                                                    className="w-full px-4 py-3 bg-white border border-slate-300 rounded-lg text-xs md:text-sm font-medium text-slate-800 focus:border-teal-700 focus:ring-2 focus:ring-teal-100 min-h-[44px]"
                                                 >
                                                     <option value="">담당 직원을 선택하세요</option>
                                                     {assignableStaff.map(staff => (
@@ -3943,8 +3939,8 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                                             {/* Priority Selector */}
                                             <div>
-                                                <label className="block text-xs font-bold text-slate-700 mb-1.5">검토 우선순위 *</label>
-                                                <div className="grid grid-cols-3 gap-2.5">
+                                                <label className="block text-xs font-bold text-slate-700 mb-2">검토 우선순위 *</label>
+                                                <div className="grid grid-cols-3 gap-2">
                                                     {[
                                                         { id: 'NORMAL', label: '일반 검토' },
                                                         { id: 'PRIORITY_REVIEW', label: '우선 검토' },
@@ -3954,9 +3950,9 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                             key={p.id}
                                                             type="button"
                                                             onClick={() => setDetailSelectedPriority(p.id as any)}
-                                                            className={`py-2.5 text-xs font-bold rounded-xl border transition min-h-[44px] ${
+                                                            className={`py-2 text-xs font-bold rounded-lg border transition min-h-[44px] ${
                                                                 detailSelectedPriority === p.id
-                                                                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                                                    ? 'bg-teal-700 text-white border-teal-700 shadow-xs'
                                                                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                                                             }`}
                                                         >
@@ -3968,13 +3964,13 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                                             {/* Reason Note */}
                                             <div>
-                                                <label className="block text-xs font-bold text-slate-700 mb-1.5">배정 사유 및 전달 메모</label>
+                                                <label className="block text-xs font-bold text-slate-700 mb-2">배정 사유 및 전달 메모</label>
                                                 <textarea
                                                     value={detailAssignReason}
                                                     onChange={e => setDetailAssignReason(e.target.value)}
                                                     placeholder="담당 직원에게 전달할 특이사항이나 배정 사유를 입력하세요..."
                                                     rows={3}
-                                                    className="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 resize-none"
+                                                    className="w-full px-4 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:border-teal-700 focus:ring-2 focus:ring-teal-100 resize-none"
                                                 />
                                             </div>
 
@@ -3984,7 +3980,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     <button
                                                         type="button"
                                                         onClick={() => handleOpenHistoryModal(currentSelectedItem)}
-                                                        className="px-4 py-2.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl border border-slate-200 transition flex items-center gap-1.5 min-h-[44px]"
+                                                        className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg border border-slate-200 transition flex items-center gap-2 min-h-[44px]"
                                                     >
                                                         <History className="w-3.5 h-3.5" />
                                                         배정 이력 확인
@@ -3993,7 +3989,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                         <button
                                                             type="button"
                                                             onClick={handleLargeDetailUnassign}
-                                                            className="px-4 py-2.5 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-xl border border-rose-200 transition flex items-center gap-1.5 min-h-[44px]"
+                                                            className="px-4 py-2 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded border border-rose-200 transition flex items-center gap-2 min-h-[44px]"
                                                         >
                                                             <UserMinus className="w-3.5 h-3.5" />
                                                             배정 취소
@@ -4005,7 +4001,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     type="button"
                                                     onClick={handleLargeDetailAssign}
                                                     disabled={isDetailAssigning || !detailSelectedStaffId}
-                                                    className="px-6 py-2.5 text-xs md:text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-md transition disabled:opacity-50 flex items-center gap-2 min-h-[44px]"
+                                                    className="px-6 py-2 text-xs md:text-sm font-bold text-white bg-teal-700 hover:bg-teal-800 rounded shadow-md transition disabled:opacity-50 flex items-center gap-2 min-h-[44px]"
                                                 >
                                                     {isDetailAssigning ? <RefreshCw className="w-4 h-4 animate-spin" /> : <UserCheck className="w-4 h-4" />}
                                                     {currentSelectedItem.assignedUserId ? '담당 직원 재배정 실행' : '신규 담당 직원 배정'}
@@ -4013,7 +4009,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             </div>
                                         </div>
                                     ) : (
-                                        <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-500">
+                                        <div className="p-4 bg-slate-50 rounded-lg border border-slate-200 text-xs text-slate-500">
                                             담당 직원 배정 및 변경은 관리자 또는 설문 담당자 배정 권한 보유자만 실행할 수 있습니다.
                                         </div>
                                     )}
@@ -4022,15 +4018,15 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                         </div>
 
                         {/* Sticky Action Footer */}
-                        <div className="px-5 py-3.5 md:px-6 md:py-4 border-t border-slate-200 bg-slate-50/95 flex items-center justify-between gap-3 shrink-0 flex-wrap">
+                        <div className="px-5 py-3 md:px-6 md:py-4 border-t border-slate-200 bg-slate-50/95 flex items-center justify-between gap-3 shrink-0 flex-wrap">
                             <div className="text-xs text-slate-600 font-medium">
                                 대상자: <strong className="text-slate-900">{currentSelectedItem.maskedClientName}</strong> • {currentSelectedItem.maskedPhone}
                             </div>
-                            <div className="flex items-center gap-2.5">
+                            <div className="flex items-center gap-2">
                                 <button
                                     type="button"
                                     onClick={() => setIsLargeDetailModalOpen(false)}
-                                    className="px-5 py-2.5 text-xs md:text-sm font-bold text-slate-700 bg-slate-200 hover:bg-slate-300 rounded-xl transition min-h-[44px]"
+                                    className="px-5 py-2 text-xs md:text-sm font-bold text-slate-700 bg-slate-200 hover:bg-slate-300 rounded-lg transition min-h-[44px]"
                                 >
                                     닫기
                                 </button>
@@ -4041,7 +4037,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             setIsLargeDetailModalOpen(false);
                                             onNavigateToReferrals({ targetReferralId: currentSelectedItem.referralId || currentSelectedItem.refNo });
                                         }}
-                                        className="px-5 py-2.5 text-xs md:text-sm font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-xl shadow-sm transition flex items-center gap-2 min-h-[44px]"
+                                        className="px-5 py-2 text-xs md:text-sm font-bold text-white bg-teal-700 hover:bg-teal-800 rounded-lg shadow-sm transition flex items-center gap-2 min-h-[44px]"
                                     >
                                         <ExternalLink className="w-4 h-4" />
                                         등록된 의뢰대장 열기
@@ -4054,7 +4050,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             handleOpenReferralRegister(currentSelectedItem);
                                         }}
                                         disabled={loadingDraftId === currentSelectedItem.submissionId}
-                                        className="px-5 py-2.5 text-xs md:text-sm font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-xl shadow-sm transition flex items-center gap-2 min-h-[44px] disabled:opacity-50"
+                                        className="px-5 py-2 text-xs md:text-sm font-bold text-white bg-teal-700 hover:bg-teal-800 rounded-lg shadow-sm transition flex items-center gap-2 min-h-[44px] disabled:opacity-50"
                                     >
                                         {loadingDraftId === currentSelectedItem.submissionId ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ExternalLink className="w-4 h-4" />}
                                         의뢰대장 열기 (신규 등록)
@@ -4068,34 +4064,34 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
             {/* 1. Staff Assignment Modal */}
             {isAssignModalOpen && assignTargetItem && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-[21px]">
-                    <div className="bg-white rounded-[24px] max-w-[448px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-[21px] shadow-2xl border border-slate-100 text-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-5">
+                    <div className="bg-white rounded-lg max-w-[448px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-5 shadow-md border border-slate-100 text-left duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                                <UserPlus className="w-5 h-5 text-indigo-600" />
+                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <UserPlus className="w-5 h-5 " />
                                 담당 직원 배정 및 우선순위 지정
                             </h3>
                             <button
                                 onClick={() => setIsAssignModalOpen(false)}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg"
                             >
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
 
                         <div className="mt-4 space-y-4 text-xs">
-                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+                            <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
                                 <div className="text-slate-500">대상 신청자: <strong className="text-slate-900">{assignTargetItem.maskedClientName}</strong> ({assignTargetItem.maskedPhone})</div>
-                                <div className="text-slate-500 mt-1">접수 ID: <span className="font-mono text-slate-700">{assignTargetItem.submissionId}</span></div>
+                                <div className="text-slate-500 mt-1">접수 ID: <span className="tabular-nums text-slate-700">{assignTargetItem.submissionId}</span></div>
                             </div>
 
                             {/* Staff Selector */}
                             <div>
-                                <label className="block font-bold text-slate-700 mb-1.5">배정할 담당 직원 선택 *</label>
+                                <label className="block font-bold text-slate-700 mb-2">배정할 담당 직원 선택 *</label>
                                 <select
                                     value={selectedStaffId}
                                     onChange={e => setSelectedStaffId(e.target.value)}
-                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:border-teal-700 focus:outline-none"
                                 >
                                     <option value="">담당 직원을 선택하세요</option>
                                     {assignableStaff.map(staff => (
@@ -4108,7 +4104,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                             {/* Priority Selector */}
                             <div>
-                                <label className="block font-bold text-slate-700 mb-1.5">검토 우선순위 *</label>
+                                <label className="block font-bold text-slate-700 mb-2">검토 우선순위 *</label>
                                 <div className="grid grid-cols-3 gap-2">
                                     {[
                                         { id: 'NORMAL', label: '일반' },
@@ -4119,7 +4115,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             key={p.id}
                                             type="button"
                                             onClick={() => setSelectedPriority(p.id as any)}
-                                            className={`py-2 text-xs font-bold rounded-xl border transition-all ${selectedPriority === p.id ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'}`}
+                                            className={`py-2 text-xs font-bold rounded-lg border transition-all ${selectedPriority === p.id ? 'bg-teal-700 text-white border-teal-700 shadow-sm' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'}`}
                                         >
                                             {p.label}
                                         </button>
@@ -4129,22 +4125,22 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                             {/* Reason Note */}
                             <div>
-                                <label className="block font-bold text-slate-700 mb-1.5">배정 사유 / 전달 메모</label>
+                                <label className="block font-bold text-slate-700 mb-2">배정 사유 / 전달 메모</label>
                                 <textarea
                                     value={assignReason}
                                     onChange={e => setAssignReason(e.target.value)}
                                     placeholder="배정 사유나 담당 직원에게 전달할 전달사항을 입력하세요..."
                                     rows={3}
-                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none resize-none"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:border-teal-700 focus:outline-none resize-none"
                                 />
                             </div>
                         </div>
 
-                        <div className="mt-6 flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                        <div className="mt-6 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                             <button
                                 type="button"
                                 onClick={() => setIsAssignModalOpen(false)}
-                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition"
                             >
                                 취소
                             </button>
@@ -4152,7 +4148,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 type="button"
                                 onClick={handleConfirmAssign}
                                 disabled={isAssigning || !selectedStaffId}
-                                className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-md transition disabled:opacity-50 flex items-center gap-2"
+                                className="px-4 py-2 text-xs font-bold text-white bg-teal-700 hover:bg-teal-800 rounded shadow-md transition disabled:opacity-50 flex items-center gap-2"
                             >
                                 {isAssigning ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5" />}
                                 배정 완료
@@ -4164,33 +4160,33 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
             {/* 2. Status Change Modal */}
             {isStatusModalOpen && assignTargetItem && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-[21px]">
-                    <div className="bg-white rounded-[24px] max-w-[448px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-[21px] shadow-2xl border border-slate-100 text-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-5">
+                    <div className="bg-white rounded-lg max-w-[448px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-5 shadow-md border border-slate-100 text-left duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                                <Activity className="w-5 h-5 text-teal-600" />
+                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <Activity className="w-5 h-5 " />
                                 상담 진행상태 변경
                             </h3>
                             <button
                                 onClick={() => setIsStatusModalOpen(false)}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg"
                             >
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
 
                         <div className="mt-4 space-y-4 text-xs">
-                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+                            <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
                                 <div className="text-slate-500">대상 신청자: <strong className="text-slate-900">{assignTargetItem.maskedClientName}</strong></div>
-                                <div className="text-slate-500 mt-1">현재 상태: <span className="font-bold text-indigo-700">{assignTargetItem.consultationStatus || '신규접수대기'}</span></div>
+                                <div className="text-slate-500 mt-1">현재 상태: <span className="font-bold text-teal-800">{assignTargetItem.consultationStatus || '신규접수대기'}</span></div>
                             </div>
 
                             <div>
-                                <label className="block font-bold text-slate-700 mb-1.5">변경할 상태 선택 *</label>
+                                <label className="block font-bold text-slate-700 mb-2">변경할 상태 선택 *</label>
                                 <select
                                     value={targetConsultationStatus}
                                     onChange={e => setTargetConsultationStatus(e.target.value)}
-                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:border-teal-500 focus:outline-none"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:border-teal-500 focus:outline-none"
                                 >
                                     <option value="신규접수대기">신규접수대기 (접수 직후)</option>
                                     <option value="상담배정">상담배정 (담당자 지정됨)</option>
@@ -4201,22 +4197,22 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                             </div>
 
                             <div>
-                                <label className="block font-bold text-slate-700 mb-1.5">상태 변경 메모 / 사유</label>
+                                <label className="block font-bold text-slate-700 mb-2">상태 변경 메모 / 사유</label>
                                 <textarea
                                     value={statusChangeNote}
                                     onChange={e => setStatusChangeNote(e.target.value)}
                                     placeholder="상태 변경 사유나 상담 진행 요약을 입력하세요..."
                                     rows={3}
-                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:border-teal-500 focus:outline-none resize-none"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:border-teal-500 focus:outline-none resize-none"
                                 />
                             </div>
                         </div>
 
-                        <div className="mt-6 flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                        <div className="mt-6 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                             <button
                                 type="button"
                                 onClick={() => setIsStatusModalOpen(false)}
-                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition"
                             >
                                 취소
                             </button>
@@ -4224,7 +4220,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 type="button"
                                 onClick={handleConfirmStatusChange}
                                 disabled={isUpdatingStatus}
-                                className="px-4 py-2 text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-xl shadow-md transition disabled:opacity-50 flex items-center gap-2"
+                                className="px-4 py-2 text-xs font-bold text-white bg-teal-700 hover:bg-teal-800 rounded shadow-md transition disabled:opacity-50 flex items-center gap-2"
                             >
                                 {isUpdatingStatus ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                                 상태 변경 적용
@@ -4236,16 +4232,16 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
             {/* 3. Assignment History Modal */}
             {isHistoryModalOpen && historyItem && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-[21px]">
-                    <div className="bg-white rounded-[24px] max-w-[672px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-[21px] shadow-2xl border border-slate-100 text-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-5">
+                    <div className="bg-white rounded-lg max-w-[672px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-5 shadow-md border border-slate-100 text-left duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                                <History className="w-5 h-5 text-indigo-600" />
+                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <History className="w-5 h-5 " />
                                 직원 배정 변경 이력
                             </h3>
                             <button
                                 onClick={() => setIsHistoryModalOpen(false)}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg"
                             >
                                 <X className="w-4 h-4" />
                             </button>
@@ -4254,7 +4250,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                         <div className="mt-4 max-h-80 overflow-y-auto space-y-3 custom-scrollbar text-xs">
                             {loadingHistory ? (
                                 <div className="flex items-center justify-center py-8 text-slate-400">
-                                    <RefreshCw className="w-5 h-5 animate-spin text-indigo-600 mr-2" />
+                                    <RefreshCw className="w-5 h-5 animate-spin mr-2" />
                                     이력을 불러오는 중...
                                 </div>
                             ) : assignmentHistory.length === 0 ? (
@@ -4263,9 +4259,9 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 </div>
                             ) : (
                                 assignmentHistory.map((h, idx) => (
-                                    <div key={idx} className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-1">
+                                    <div key={idx} className="p-3 bg-slate-50 rounded-lg border border-slate-100 space-y-1">
                                         <div className="flex items-center justify-between font-bold">
-                                            <span className="text-indigo-700">
+                                            <span className="text-teal-800">
                                                 {h.previousAssignedUserId ? (
                                                     `${getStaffDisplayName(h.previousAssignedUserId)} → ${getStaffDisplayName(h.assignedUserId || h.newAssignedUserId)}`
                                                 ) : (
@@ -4292,7 +4288,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                         <div className="mt-6 flex justify-end pt-3 border-t border-slate-100">
                             <button
                                 onClick={() => setIsHistoryModalOpen(false)}
-                                className="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+                                className="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition"
                             >
                                 닫기
                             </button>
@@ -4303,23 +4299,23 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
             {/* 4. Excel Export Modal */}
             {isExportModalOpen && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-[21px]">
-                    <div className="bg-white rounded-[24px] max-w-[448px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-[21px] shadow-2xl border border-slate-100 text-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-5">
+                    <div className="bg-white rounded-lg max-w-[448px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-5 shadow-md border border-slate-100 text-left duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                                <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <FileSpreadsheet className="w-5 h-5 " />
                                 설문 데이터 엑셀 내보내기 (보안 준수)
                             </h3>
                             <button
                                 onClick={() => setIsExportModalOpen(false)}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg"
                             >
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
 
-                        <div className="mt-4 space-y-3.5 text-xs">
-                            <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-100 text-emerald-900">
+                        <div className="mt-4 space-y-3 text-xs">
+                            <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-100 text-emerald-900">
                                 <strong>CWE-1236 수식 삽입 방어 적용:</strong> 모든 위험 기호(=, +, -, @)는 안전하게 이스케이프 처리되며 감사 로그가 자동으로 기록됩니다.
                             </div>
 
@@ -4328,7 +4324,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 <select
                                     value={exportFilters.campaignCode}
                                     onChange={e => setExportFilters(f => ({ ...f, campaignCode: e.target.value }))}
-                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium"
                                 >
                                     <option value="all">전체 (미지정 포함)</option>
                                     <option value="unspecified">미지정 (일반 접수)</option>
@@ -4345,7 +4341,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 <select
                                     value={exportFilters.assessmentId}
                                     onChange={e => setExportFilters(f => ({ ...f, assessmentId: e.target.value }))}
-                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium"
                                 >
                                     <option value="all">전체 검사 척도</option>
                                     <option value="phq-9">우울 (PHQ-9)</option>
@@ -4361,7 +4357,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 <select
                                     value={exportFilters.consultationStatus}
                                     onChange={e => setExportFilters(f => ({ ...f, consultationStatus: e.target.value }))}
-                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium"
                                 >
                                     <option value="all">전체 상태</option>
                                     <option value="신규접수대기">신규접수대기</option>
@@ -4379,7 +4375,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         type="date"
                                         value={exportFilters.startDate}
                                         onChange={e => setExportFilters(f => ({ ...f, startDate: e.target.value }))}
-                                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium"
+                                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium"
                                     />
                                 </div>
                                 <div>
@@ -4388,23 +4384,23 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         type="date"
                                         value={exportFilters.endDate}
                                         onChange={e => setExportFilters(f => ({ ...f, endDate: e.target.value }))}
-                                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium"
+                                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium"
                                     />
                                 </div>
                             </div>
                         </div>
 
-                        <div className="mt-6 flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                        <div className="mt-6 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                             <button
                                 onClick={() => setIsExportModalOpen(false)}
-                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition"
                             >
                                 취소
                             </button>
                             <button
                                 onClick={handleExecuteExport}
                                 disabled={isExporting}
-                                className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-md transition disabled:opacity-50 flex items-center gap-2"
+                                className="px-4 py-2 text-xs font-bold text-white bg-teal-700 hover:bg-teal-800 rounded shadow-md transition disabled:opacity-50 flex items-center gap-2"
                             >
                                 {isExporting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                                 엑셀 파일 다운로드
@@ -4424,41 +4420,41 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
             {/* 6. Admin Purge Demo Data Modal */}
             {isPurgeDemoModalOpen && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-[21px]">
-                    <div className="bg-white rounded-[24px] max-w-[672px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-[21px] shadow-2xl border border-slate-100 text-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-5">
+                    <div className="bg-white rounded-lg max-w-[672px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-5 shadow-md border border-slate-100 text-left duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-base font-black text-rose-700 flex items-center gap-2">
-                                <Trash2 className="w-5 h-5 text-rose-600" />
+                            <h3 className="text-base font-bold text-rose-700 flex items-center gap-2">
+                                <Trash2 className="w-5 h-5 " />
                                 더미 설문 데이터를 삭제하시겠습니까?
                             </h3>
                             <button
                                 onClick={() => setIsPurgeDemoModalOpen(false)}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg"
                             >
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
 
                         <div className="mt-4 space-y-4 text-xs">
-                            <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-900 leading-relaxed font-medium">
+                            <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-900 leading-relaxed font-medium">
                                 선택한 더미 대상자와 연결된 의뢰, PDF 및 첨부자료가 함께 삭제됩니다. 이 작업은 되돌릴 수 없습니다.
                             </div>
 
                             {/* Dry-run Result Box */}
-                            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
                                 <div className="flex items-center justify-between font-bold text-slate-700">
                                     <span>삭제 대상 더미 자료 (Dry-Run 결과)</span>
                                     {purgeDryRunLoading ? (
-                                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-teal-600" />
+                                        <RefreshCw className="w-3.5 h-3.5 animate-spin " />
                                     ) : (
-                                        <span className="text-rose-600 font-mono font-black">{purgeDryRunResult?.targetsCount || 0}건 대상</span>
+                                        <span className="text-rose-600 tabular-nums font-bold">{purgeDryRunResult?.targetsCount || 0}건 대상</span>
                                     )}
                                 </div>
                                 {!purgeDryRunLoading && purgeDryRunResult?.targets && (
-                                    <div className="max-h-24 overflow-y-auto space-y-1 font-mono text-[11px] text-slate-600 custom-scrollbar">
+                                    <div className="max-h-24 overflow-y-auto space-y-1 tabular-nums text-[11px] text-slate-600 custom-scrollbar">
                                         {purgeDryRunResult.targets.map((t: string) => (
-                                            <div key={t} className="flex items-center gap-1.5">
-                                                <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                                            <div key={t} className="flex items-center gap-2">
+                                                <span className="w-1.5 h-1.5 rounded bg-rose-500"></span>
                                                 <span>{t}</span>
                                             </div>
                                         ))}
@@ -4476,7 +4472,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     value={purgeReason}
                                     onChange={e => setPurgeReason(e.target.value)}
                                     placeholder="예: 2026.6.1 MVP 로컬 시험 더미 데이터 일괄 정리"
-                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:border-rose-500 focus:outline-none"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:border-rose-500 focus:outline-none"
                                 />
                             </div>
 
@@ -4485,7 +4481,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 <label className="block font-bold text-slate-700 mb-1">
                                     확인 문구 입력 * (아래 문구를 정확히 입력하세요)
                                 </label>
-                                <div className="text-[11px] font-mono font-bold text-rose-700 mb-1.5">
+                                <div className="text-[11px] tabular-nums font-bold text-rose-700 mb-2">
                                     DELETE DEMO DATA
                                 </div>
                                 <input
@@ -4493,16 +4489,16 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     value={purgeConfirmationPhrase}
                                     onChange={e => setPurgeConfirmationPhrase(e.target.value)}
                                     placeholder="DELETE DEMO DATA"
-                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-medium text-slate-800 focus:border-rose-500 focus:outline-none"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs tabular-nums font-medium text-slate-800 focus:border-rose-500 focus:outline-none"
                                 />
                             </div>
                         </div>
 
-                        <div className="mt-6 flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                        <div className="mt-6 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                             <button
                                 type="button"
                                 onClick={() => setIsPurgeDemoModalOpen(false)}
-                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition"
                             >
                                 취소
                             </button>
@@ -4510,7 +4506,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 type="button"
                                 onClick={handleConfirmPurgeDemo}
                                 disabled={isPurging || !purgeReason.trim() || purgeConfirmationPhrase !== 'DELETE DEMO DATA' || (purgeDryRunResult?.targetsCount || 0) === 0}
-                                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-md transition disabled:opacity-50 flex items-center gap-2"
+                                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded shadow-md transition disabled:opacity-50 flex items-center gap-2"
                             >
                                 {isPurging ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                                 더미 데이터 삭제
@@ -4522,28 +4518,28 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
             {/* 7. Admin Individual Subject Deletion Modal */}
             {isDeleteSubjectModalOpen && deleteSubjectItem && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-[21px]">
-                    <div className="bg-white rounded-[24px] max-w-[448px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-[21px] shadow-2xl border border-slate-100 text-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-5">
+                    <div className="bg-white rounded-lg max-w-[448px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-5 shadow-md border border-slate-100 text-left duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-base font-black text-rose-700 flex items-center gap-2">
-                                <Trash2 className="w-5 h-5 text-rose-600" />
+                            <h3 className="text-base font-bold text-rose-700 flex items-center gap-2">
+                                <Trash2 className="w-5 h-5 " />
                                 대상자 및 연결자료 완전 삭제
                             </h3>
                             <button
                                 onClick={() => setIsDeleteSubjectModalOpen(false)}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg"
                             >
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
 
                         <div className="mt-4 space-y-4 text-xs">
-                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+                            <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
                                 <div className="text-slate-500">삭제 대상자: <strong className="text-slate-900">{deleteSubjectItem.maskedClientName}</strong></div>
-                                <div className="text-slate-500 mt-1">접수 ID: <span className="font-mono text-rose-600 font-bold">{deleteSubjectItem.submissionId}</span></div>
+                                <div className="text-slate-500 mt-1">접수 ID: <span className="tabular-nums text-rose-600 font-bold">{deleteSubjectItem.submissionId}</span></div>
                             </div>
 
-                            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-[11px] leading-relaxed">
+                            <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 text-[11px] leading-relaxed">
                                 <strong>주의:</strong> 본 대상자와 연결된 의뢰대장 초안, 저장된 PDF 리포트 파일, 첨부자료 메타데이터, 개인정보 동의서 및 검색 인덱스가 완전히 삭제됩니다.
                             </div>
 
@@ -4557,7 +4553,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     value={deleteSubjectReason}
                                     onChange={e => setDeleteSubjectReason(e.target.value)}
                                     placeholder="삭제 사유를 구체적으로 입력하세요..."
-                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:border-rose-500 focus:outline-none"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:border-rose-500 focus:outline-none"
                                 />
                             </div>
 
@@ -4566,7 +4562,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 <label className="block font-bold text-slate-700 mb-1">
                                     접수 ID 재입력 * (실수 방지 확인)
                                 </label>
-                                <div className="text-[11px] font-mono text-slate-500 mb-1">
+                                <div className="text-[11px] tabular-nums text-slate-500 mb-1">
                                     {deleteSubjectItem.submissionId}
                                 </div>
                                 <input
@@ -4574,16 +4570,16 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     value={deleteSubjectConfirmId}
                                     onChange={e => setDeleteSubjectConfirmId(e.target.value)}
                                     placeholder="접수 ID를 그대로 복사/입력하세요"
-                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-medium text-slate-800 focus:border-rose-500 focus:outline-none"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs tabular-nums font-medium text-slate-800 focus:border-rose-500 focus:outline-none"
                                 />
                             </div>
                         </div>
 
-                        <div className="mt-6 flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                        <div className="mt-6 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                             <button
                                 type="button"
                                 onClick={() => setIsDeleteSubjectModalOpen(false)}
-                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition"
                             >
                                 취소
                             </button>
@@ -4591,7 +4587,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 type="button"
                                 onClick={handleConfirmDeleteSubject}
                                 disabled={isDeletingSubject || !deleteSubjectReason.trim() || deleteSubjectConfirmId !== deleteSubjectItem.submissionId}
-                                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-md transition disabled:opacity-50 flex items-center gap-2"
+                                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded shadow-md transition disabled:opacity-50 flex items-center gap-2"
                             >
                                 {isDeletingSubject ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                                 대상자 영구 삭제
@@ -4603,11 +4599,11 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
             {/* 7.5. Staff Individual Safe Soft Deletion Modal */}
             {isStaffDeleteModalOpen && staffDeleteItem && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-[21px]">
-                    <div className="bg-white rounded-[24px] max-w-[448px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-[21px] shadow-2xl border border-slate-100 text-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-5">
+                    <div className="bg-white rounded-lg max-w-[448px] max-h-[calc(100vh-89px)] overflow-y-auto w-full p-5 shadow-md border border-slate-100 text-left duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                                <Trash2 className="w-5 h-5 text-rose-600" />
+                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <Trash2 className="w-5 h-5 " />
                                 온라인 설문 결과 삭제
                             </h3>
                             <button
@@ -4615,19 +4611,19 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     setIsStaffDeleteModalOpen(false);
                                     setStaffDeleteStep(1);
                                 }}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
                             >
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
 
                         <div className="mt-4 space-y-4 text-xs">
-                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+                            <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
                                 <div className="text-slate-500">삭제 대상자: <strong className="text-slate-900">{staffDeleteItem.maskedClientName}</strong></div>
-                                <div className="text-slate-500 mt-1">접수 ID: <span className="font-mono text-rose-600 font-bold">{staffDeleteItem.submissionId}</span></div>
+                                <div className="text-slate-500 mt-1">접수 ID: <span className="tabular-nums text-rose-600 font-bold">{staffDeleteItem.submissionId}</span></div>
                             </div>
 
-                            <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 text-[11px] leading-relaxed space-y-1">
+                            <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-blue-900 text-[11px] leading-relaxed space-y-1">
                                 <div><strong>온라인 설문 결과</strong>를 안전하게 삭제합니다.</div>
                                 <div className="text-blue-800">• <strong>삭제 후 기본 목록에서 제외</strong>됩니다.</div>
                                 <div className="text-blue-800">• 물리 파일 및 대장은 안전하게 보존되며, <strong>관리자가 복구 가능</strong>합니다.</div>
@@ -4646,7 +4642,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         setStaffDeleteStep(1);
                                     }}
                                     placeholder="삭제 사유를 구체적으로 입력하세요..."
-                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:border-rose-500 focus:outline-none"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:border-rose-500 focus:outline-none"
                                 />
                             </div>
 
@@ -4655,7 +4651,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 <label className="block font-bold text-slate-700 mb-1">
                                     접수 ID 재입력 * (실수 방지 확인)
                                 </label>
-                                <div className="text-[11px] font-mono text-slate-500 mb-1">
+                                <div className="text-[11px] tabular-nums text-slate-500 mb-1">
                                     {staffDeleteItem.submissionId}
                                 </div>
                                 <input
@@ -4666,19 +4662,19 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         setStaffDeleteStep(1);
                                     }}
                                     placeholder="접수 ID를 그대로 입력하세요"
-                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-medium text-slate-800 focus:border-rose-500 focus:outline-none"
+                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs tabular-nums font-medium text-slate-800 focus:border-rose-500 focus:outline-none"
                                 />
                             </div>
                         </div>
 
-                        <div className="mt-6 flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                        <div className="mt-6 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                             <button
                                 type="button"
                                 onClick={() => {
                                     setIsStaffDeleteModalOpen(false);
                                     setStaffDeleteStep(1);
                                 }}
-                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition cursor-pointer"
                             >
                                 취소
                             </button>
@@ -4686,7 +4682,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 type="button"
                                 onClick={handleConfirmStaffDelete}
                                 disabled={isStaffDeleting || !staffDeleteReason.trim() || staffDeleteConfirmId !== staffDeleteItem.submissionId}
-                                className={`px-4 py-2 text-xs font-bold text-white rounded-xl shadow-md transition disabled:opacity-50 flex items-center gap-2 cursor-pointer ${
+                                className={`px-4 py-2 text-xs font-bold text-white rounded shadow-md transition disabled:opacity-50 flex items-center gap-2 cursor-pointer ${
                                     staffDeleteStep === 2
                                         ? 'bg-rose-700 hover:bg-rose-800 ring-2 ring-rose-500 ring-offset-2 animate-pulse'
                                         : 'bg-rose-600 hover:bg-rose-700'
@@ -4705,23 +4701,23 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
             )}
             {/* 8. Bulk Assignment Confirmation Modal */}
             {isBulkConfirmModalOpen && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 text-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-lg max-w-md w-full p-6 shadow-md border border-slate-100 text-left duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                                <UserPlus className="w-5 h-5 text-indigo-600" />
+                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <UserPlus className="w-5 h-5 " />
                                 {bulkMode === 'include-reassignment' ? '일괄 배정 및 재배정 확인' : '미배정 건 일괄 배정 확인'}
                             </h3>
                             <button
                                 onClick={() => setIsBulkConfirmModalOpen(false)}
                                 disabled={isBulkAssigning}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
                             >
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
 
-                        <div className="mt-4 space-y-3.5 text-xs text-slate-700">
+                        <div className="mt-4 space-y-3 text-xs text-slate-700">
                             <p className="font-bold text-slate-800 text-sm leading-snug">
                                 {bulkMode === 'include-reassignment'
                                     ? `선택한 대상자를 [${getStaffDisplayName(bulkTargetStaffId)}] 담당자에게 배정 또는 재배정할까요?`
@@ -4729,8 +4725,8 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                             </p>
 
                             {/* Breakdown summary */}
-                            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1 font-medium">
-                                <div className="font-black text-slate-900 mb-1">예상 결과:</div>
+                            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1 font-medium">
+                                <div className="font-bold text-slate-900 mb-1">예상 결과:</div>
                                 <div className="text-emerald-700 font-bold">• 신규 배정 {selectionSummary.unassignedCount}건</div>
                                 {bulkMode === 'include-reassignment' ? (
                                     <>
@@ -4751,29 +4747,29 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                             {/* Reassignment Warning */}
                             {bulkMode === 'include-reassignment' && (
-                                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-[11px] leading-relaxed flex items-start gap-2" role="alert">
-                                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 text-[11px] leading-relaxed flex items-start gap-2" role="alert">
+                                    <AlertTriangle className="w-4 h-4 shrink-0 mt-1" />
                                     <div>
                                         <strong>재배정 위험 안내:</strong>
-                                        <div className="mt-0.5">기존 담당자의 미처리 배지와 업무목록에서 해당 건이 제거되고 새 담당자에게 이동합니다.</div>
+                                        <div className="mt-1">기존 담당자의 미처리 배지와 업무목록에서 해당 건이 제거되고 새 담당자에게 이동합니다.</div>
                                     </div>
                                 </div>
                             )}
 
                             {bulkNote && (
-                                <div className="p-2.5 bg-indigo-50/70 border border-indigo-100 rounded-xl text-slate-600 text-[11px]">
-                                    <span className="font-bold text-indigo-900">배정 메모: </span>
+                                <div className="p-2 bg-teal-50/70 border border-teal-100 rounded-lg text-slate-600 text-[11px]">
+                                    <span className="font-bold text-teal-900">배정 메모: </span>
                                     {bulkNote}
                                 </div>
                             )}
                         </div>
 
-                        <div className="mt-6 flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                        <div className="mt-6 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                             <button
                                 type="button"
                                 onClick={() => setIsBulkConfirmModalOpen(false)}
                                 disabled={isBulkAssigning}
-                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition cursor-pointer"
                             >
                                 취소
                             </button>
@@ -4781,8 +4777,8 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 type="button"
                                 onClick={handleExecuteBulkAssign}
                                 disabled={isBulkAssigning}
-                                className={`px-4 py-2 text-xs font-bold text-white rounded-xl shadow-md transition disabled:opacity-50 flex items-center gap-2 cursor-pointer ${
-                                    bulkMode === 'include-reassignment' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-indigo-600 hover:bg-indigo-700'
+                                className={`px-4 py-2 text-xs font-bold text-white rounded shadow-md transition disabled:opacity-50 flex items-center gap-2 cursor-pointer ${
+                                    bulkMode === 'include-reassignment' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-teal-700 hover:bg-teal-800'
                                 }`}
                             >
                                 {isBulkAssigning ? (
@@ -4804,16 +4800,16 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
             {/* 9. Bulk Assignment Result Modal */}
             {isBulkResultModalOpen && bulkResult && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 text-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-lg max-w-md w-full p-6 shadow-md border border-slate-100 text-left duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                                <CheckCircle2 className="w-5 h-5 text-teal-600" />
+                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <CheckCircle2 className="w-5 h-5 " />
                                 일괄 배정 완료
                             </h3>
                             <button
                                 onClick={() => setIsBulkResultModalOpen(false)}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
                             >
                                 <X className="w-4 h-4" />
                             </button>
@@ -4821,26 +4817,26 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                         <div className="mt-4 space-y-3 text-xs text-slate-700" aria-live="polite">
                             <div className="grid grid-cols-2 gap-2 text-center">
-                                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
+                                <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg">
                                     <div className="text-[11px] text-slate-500 font-bold">요청 건수</div>
-                                    <div className="text-base font-black text-slate-900">{bulkResult.requested}건</div>
+                                    <div className="text-base font-bold text-slate-900">{bulkResult.requested}건</div>
                                 </div>
-                                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl">
+                                <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-lg">
                                     <div className="text-[11px] text-emerald-700 font-bold">신규 배정</div>
-                                    <div className="text-base font-black text-emerald-800">{bulkResult.assigned}건</div>
+                                    <div className="text-base font-bold text-emerald-800">{bulkResult.assigned}건</div>
                                 </div>
-                                <div className="p-2.5 bg-indigo-50 border border-indigo-200 rounded-xl">
-                                    <div className="text-[11px] text-indigo-700 font-bold">재배정</div>
-                                    <div className="text-base font-black text-indigo-800">{bulkResult.reassigned}건</div>
+                                <div className="p-2 bg-teal-50 border border-teal-200 rounded-lg">
+                                    <div className="text-[11px] text-teal-800 font-bold">재배정</div>
+                                    <div className="text-base font-bold text-teal-800">{bulkResult.reassigned}건</div>
                                 </div>
-                                <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl">
+                                <div className="p-2 bg-amber-50 border border-amber-200 rounded-lg">
                                     <div className="text-[11px] text-amber-700 font-bold">제외 / 유지</div>
-                                    <div className="text-base font-black text-amber-800">{bulkResult.skipped}건</div>
+                                    <div className="text-base font-bold text-amber-800">{bulkResult.skipped}건</div>
                                 </div>
                             </div>
 
                             {bulkResult.failed > 0 && (
-                                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-center text-rose-700 font-bold">
+                                <div className="p-2 bg-rose-50 border border-rose-200 rounded-lg text-center text-rose-700 font-bold">
                                     실패: {bulkResult.failed}건
                                 </div>
                             )}
@@ -4851,8 +4847,8 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     <div className="text-[11px] font-bold text-slate-600 mb-1">제외·실패 내역:</div>
                                     <div className="max-h-36 overflow-y-auto space-y-1 custom-scrollbar text-[10px]">
                                         {bulkResult.results.filter(r => r.status === 'SKIPPED' || r.status === 'FAILED').map((r, idx) => (
-                                            <div key={idx} className="p-1.5 bg-slate-50 border border-slate-200 rounded flex items-center justify-between">
-                                                <span className="font-mono text-slate-700">{r.submissionId}</span>
+                                            <div key={idx} className="p-2 bg-slate-50 border border-slate-200 rounded flex items-center justify-between">
+                                                <span className="tabular-nums text-slate-700">{r.submissionId}</span>
                                                 <span className="font-bold text-slate-500">[{r.status}] {r.reasonCode}</span>
                                             </div>
                                         ))}
@@ -4861,11 +4857,11 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                             )}
                         </div>
 
-                        <div className="mt-6 flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                        <div className="mt-6 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                             <button
                                 type="button"
                                 onClick={() => setIsBulkResultModalOpen(false)}
-                                className="px-4 py-2 text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-xl shadow-md transition cursor-pointer"
+                                className="px-4 py-2 text-xs font-bold text-white bg-teal-700 hover:bg-teal-800 rounded-lg shadow-md transition cursor-pointer"
                             >
                                 결과 닫기
                             </button>
@@ -4876,34 +4872,34 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
             {/* 9-2. Bulk Campaign Assignment Modal */}
             {isBulkCampaignModalOpen && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 text-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-lg max-w-md w-full p-6 shadow-md border border-slate-100 text-left duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                                <Tag className="w-5 h-5 text-teal-600" />
+                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <Tag className="w-5 h-5 " />
                                 캠페인 지정
                             </h3>
                             <button
                                 onClick={() => setIsBulkCampaignModalOpen(false)}
                                 disabled={isBulkCampaignApplying}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
                             >
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
 
-                        <div className="mt-4 space-y-3.5 text-xs text-slate-700">
+                        <div className="mt-4 space-y-3 text-xs text-slate-700">
                             <p className="font-bold text-slate-800 text-sm leading-snug">
                                 선택한 접수 {selectedSubmissionIds.size}건에 캠페인을 지정합니다.
                             </p>
 
                             <div>
-                                <label className="block font-bold text-slate-700 mb-1.5">지정할 캠페인 선택 *</label>
+                                <label className="block font-bold text-slate-700 mb-2">지정할 캠페인 선택 *</label>
                                 <div className="relative">
                                     <select
                                         value={bulkCampaignTargetCode}
                                         onChange={e => setBulkCampaignTargetCode(e.target.value)}
-                                        className="w-full min-h-[44px] px-3 pr-8 rounded-xl text-xs font-bold border border-slate-300 bg-white focus:ring-2 focus:ring-teal-500 focus:outline-none appearance-none cursor-pointer"
+                                        className="w-full min-h-[44px] px-3 pr-8 rounded-lg text-xs font-bold border border-slate-300 bg-white focus:ring-2 focus:ring-teal-500 focus:outline-none appearance-none cursor-pointer"
                                         aria-label="지정할 캠페인 선택"
                                     >
                                         <option value="">[ 캠페인 선택 ▼ ]</option>
@@ -4914,25 +4910,25 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         ))}
                                         <option value="__UNSPECIFIED__">미지정 (일반 접수)으로 변경</option>
                                     </select>
-                                    <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500">
+                                    <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-500">
                                         <ChevronDown className="w-4 h-4" />
                                     </div>
                                 </div>
                             </div>
 
-                            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl font-medium space-y-1">
+                            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg font-medium space-y-1">
                                 <div>• 이미 다른 캠페인이 지정된 건도 선택한 캠페인으로 <strong>변경</strong>됩니다.</div>
                                 <div>• 미지정(일반접수) 건도 동일하게 지정할 수 있습니다.</div>
                                 <div>• 적용 즉시 목록의 캠페인 표시와 캠페인별 건수가 갱신됩니다.</div>
                             </div>
                         </div>
 
-                        <div className="mt-6 flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                        <div className="mt-6 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                             <button
                                 type="button"
                                 onClick={() => setIsBulkCampaignModalOpen(false)}
                                 disabled={isBulkCampaignApplying}
-                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition cursor-pointer"
                             >
                                 취소
                             </button>
@@ -4940,7 +4936,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 type="button"
                                 onClick={handleExecuteBulkCampaign}
                                 disabled={isBulkCampaignApplying || !bulkCampaignTargetCode}
-                                className="px-4 py-2 text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-xl shadow-md transition disabled:opacity-50 flex items-center gap-2 cursor-pointer"
+                                className="px-4 py-2 text-xs font-bold text-white bg-teal-700 hover:bg-teal-800 rounded shadow-md transition disabled:opacity-50 flex items-center gap-2 cursor-pointer"
                             >
                                 {isBulkCampaignApplying ? (
                                     <>
@@ -4961,52 +4957,52 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
             {/* 9-3. Bulk Campaign Assignment Result Modal */}
             {isBulkCampaignResultModalOpen && bulkCampaignResult && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 text-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-lg max-w-md w-full p-6 shadow-md border border-slate-100 text-left duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                                <CheckCircle2 className="w-5 h-5 text-teal-600" />
+                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <CheckCircle2 className="w-5 h-5 " />
                                 캠페인 지정 완료
                             </h3>
                             <button
                                 onClick={() => setIsBulkCampaignResultModalOpen(false)}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
                             >
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
 
                         <div className="mt-4 space-y-3 text-xs text-slate-700" aria-live="polite">
-                            <div className="p-3 bg-teal-50 border border-teal-200 rounded-xl font-bold text-teal-900">
+                            <div className="p-3 bg-teal-50 border border-teal-200 rounded-lg font-bold text-teal-900">
                                 {bulkCampaignResult.campaignCode
                                     ? `캠페인 [${bulkCampaignResult.campaign?.companyName || bulkCampaignResult.campaignCode}] 으로 지정되었습니다.`
                                     : '캠페인이 해제되어 미지정(일반접수)으로 변경되었습니다.'}
                             </div>
                             <div className="grid grid-cols-2 gap-2 text-center">
-                                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
+                                <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg">
                                     <div className="text-[11px] text-slate-500 font-bold">요청 건수</div>
-                                    <div className="text-base font-black text-slate-900">{bulkCampaignResult.requested}건</div>
+                                    <div className="text-base font-bold text-slate-900">{bulkCampaignResult.requested}건</div>
                                 </div>
-                                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl">
+                                <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-lg">
                                     <div className="text-[11px] text-emerald-700 font-bold">변경 완료</div>
-                                    <div className="text-base font-black text-emerald-800">{bulkCampaignResult.updated}건</div>
+                                    <div className="text-base font-bold text-emerald-800">{bulkCampaignResult.updated}건</div>
                                 </div>
-                                <div className="p-2.5 bg-indigo-50 border border-indigo-200 rounded-xl">
-                                    <div className="text-[11px] text-indigo-700 font-bold">동일 캠페인 유지</div>
-                                    <div className="text-base font-black text-indigo-800">{bulkCampaignResult.unchanged}건</div>
+                                <div className="p-2 bg-teal-50 border border-teal-200 rounded-lg">
+                                    <div className="text-[11px] text-teal-800 font-bold">동일 캠페인 유지</div>
+                                    <div className="text-base font-bold text-teal-800">{bulkCampaignResult.unchanged}건</div>
                                 </div>
-                                <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl">
+                                <div className="p-2 bg-amber-50 border border-amber-200 rounded-lg">
                                     <div className="text-[11px] text-amber-700 font-bold">제외 / 없음</div>
-                                    <div className="text-base font-black text-amber-800">{(bulkCampaignResult.skipped || 0) + (bulkCampaignResult.notFound || 0)}건</div>
+                                    <div className="text-base font-bold text-amber-800">{(bulkCampaignResult.skipped || 0) + (bulkCampaignResult.notFound || 0)}건</div>
                                 </div>
                             </div>
                         </div>
 
-                        <div className="mt-6 flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                        <div className="mt-6 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                             <button
                                 type="button"
                                 onClick={() => setIsBulkCampaignResultModalOpen(false)}
-                                className="px-4 py-2 text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-xl shadow-md transition cursor-pointer"
+                                className="px-4 py-2 text-xs font-bold text-white bg-teal-700 hover:bg-teal-800 rounded-lg shadow-md transition cursor-pointer"
                             >
                                 결과 닫기
                             </button>
@@ -5017,17 +5013,17 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
             {/* 9-4. Simplified Bulk Deletion Modal (2-Step Confirmation) */}
             {isBulkDeleteModalOpen && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 text-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-lg max-w-md w-full p-6 shadow-md border border-slate-100 text-left duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-base font-black text-rose-700 flex items-center gap-2">
-                                <Trash2 className="w-5 h-5 text-rose-600" />
+                            <h3 className="text-base font-bold text-rose-700 flex items-center gap-2">
+                                <Trash2 className="w-5 h-5 " />
                                 선택 접수 삭제 {bulkDeleteStep === 1 ? '(1/2 확인)' : '(2/2 최종 확인)'}
                             </h3>
                             <button
                                 onClick={() => { setIsBulkDeleteModalOpen(false); setBulkDeleteStep(1); setBulkDeleteConfirmText(''); }}
                                 disabled={isBulkDeleting}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
                             >
                                 <X className="w-4 h-4" />
                             </button>
@@ -5035,17 +5031,17 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                         {bulkDeleteStep === 1 ? (
                             <>
-                                <div className="mt-4 space-y-3.5 text-xs text-slate-700">
+                                <div className="mt-4 space-y-3 text-xs text-slate-700">
                                     <p className="font-bold text-slate-800 text-sm leading-snug">
                                         선택한 접수 {selectedSubmissionIds.size}건을 삭제할까요?
                                     </p>
 
-                                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5 font-medium max-h-44 overflow-y-auto custom-scrollbar">
+                                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2 font-medium max-h-44 overflow-y-auto custom-scrollbar">
                                         {imports.filter(i => selectedSubmissionIds.has(i.submissionId)).slice(0, 8).map(item => (
                                             <div key={item.submissionId} className="flex items-center justify-between gap-2">
                                                 <span className="font-bold text-slate-800">{item.maskedClientName || '이름없음'} <span className="text-slate-400 font-medium">{item.maskedPhone}</span></span>
                                                 {item.referralId
-                                                    ? <span className="text-amber-700 font-black shrink-0">의뢰 전환됨</span>
+                                                    ? <span className="text-amber-700 font-bold shrink-0">의뢰 전환됨</span>
                                                     : <span className="text-rose-600 font-bold shrink-0">삭제 대상</span>}
                                             </div>
                                         ))}
@@ -5055,25 +5051,25 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     </div>
 
                                     {selectionSummary.registeredCount > 0 && (
-                                        <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-[11px] leading-relaxed flex items-start gap-2" role="alert">
-                                            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                                        <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 text-[11px] leading-relaxed flex items-start gap-2" role="alert">
+                                            <AlertTriangle className="w-4 h-4 shrink-0 mt-1" />
                                             <div>
                                                 <strong>주의 — 의뢰 전환 건 {selectionSummary.registeredCount}건 포함:</strong>
-                                                <div className="mt-0.5">이미 의뢰대장으로 등록된 건은 삭제되지 않고 제외됩니다. 의뢰대장 기록은 그대로 유지됩니다.</div>
+                                                <div className="mt-1">이미 의뢰대장으로 등록된 건은 삭제되지 않고 제외됩니다. 의뢰대장 기록은 그대로 유지됩니다.</div>
                                             </div>
                                         </div>
                                     )}
 
-                                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-900 text-[11px] leading-relaxed">
+                                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-900 text-[11px] leading-relaxed">
                                         삭제되는 건의 접수 기록과 리포트 PDF 파일이 함께 정리됩니다. <strong>이 작업은 되돌릴 수 없습니다.</strong>
                                     </div>
                                 </div>
 
-                                <div className="mt-6 flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                                <div className="mt-6 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                                     <button
                                         type="button"
                                         onClick={() => { setIsBulkDeleteModalOpen(false); setBulkDeleteStep(1); }}
-                                        className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                                        className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition cursor-pointer"
                                     >
                                         취소
                                     </button>
@@ -5081,7 +5077,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         type="button"
                                         onClick={() => setBulkDeleteStep(2)}
                                         disabled={selectedSubmissionIds.size - selectionSummary.registeredCount <= 0}
-                                        className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-md transition disabled:opacity-50 flex items-center gap-2 cursor-pointer"
+                                        className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-md transition disabled:opacity-50 flex items-center gap-2 cursor-pointer"
                                         title={selectedSubmissionIds.size - selectionSummary.registeredCount <= 0 ? '삭제 가능한 건이 없습니다 (전부 의뢰 전환 건)' : ''}
                                     >
                                         다음 — 최종 확인
@@ -5091,8 +5087,8 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                             </>
                         ) : (
                             <>
-                                <div className="mt-4 space-y-3.5 text-xs text-slate-700">
-                                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-900 leading-relaxed">
+                                <div className="mt-4 space-y-3 text-xs text-slate-700">
+                                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-900 leading-relaxed">
                                         <strong>최종 확인:</strong> 삭제 대상 {selectedSubmissionIds.size - selectionSummary.registeredCount}건이 영구 삭제됩니다.
                                         {selectionSummary.registeredCount > 0 && ` 의뢰 전환 ${selectionSummary.registeredCount}건은 제외됩니다.`}
                                     </div>
@@ -5107,18 +5103,18 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             onChange={e => setBulkDeleteConfirmText(e.target.value)}
                                             placeholder="삭제"
                                             autoFocus
-                                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:border-rose-500 focus:outline-none"
+                                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 focus:border-rose-500 focus:outline-none"
                                             aria-label="삭제 확인 문구 입력"
                                         />
                                     </div>
                                 </div>
 
-                                <div className="mt-6 flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                                <div className="mt-6 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                                     <button
                                         type="button"
                                         onClick={() => setBulkDeleteStep(1)}
                                         disabled={isBulkDeleting}
-                                        className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                                        className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition cursor-pointer"
                                     >
                                         이전
                                     </button>
@@ -5126,7 +5122,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         type="button"
                                         onClick={handleExecuteBulkDelete}
                                         disabled={isBulkDeleting || bulkDeleteConfirmText.trim() !== '삭제'}
-                                        className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-md transition disabled:opacity-50 flex items-center gap-2 cursor-pointer"
+                                        className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded shadow-md transition disabled:opacity-50 flex items-center gap-2 cursor-pointer"
                                     >
                                         {isBulkDeleting ? (
                                             <>
@@ -5149,16 +5145,16 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
             {/* 9-5. Bulk Deletion Result Modal */}
             {isBulkDeleteResultModalOpen && bulkDeleteResult && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 text-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-lg max-w-md w-full p-6 shadow-md border border-slate-100 text-left duration-150">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                                <CheckCircle2 className="w-5 h-5 text-teal-600" />
+                            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                <CheckCircle2 className="w-5 h-5 " />
                                 일괄 삭제 완료
                             </h3>
                             <button
                                 onClick={() => setIsBulkDeleteResultModalOpen(false)}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
                             >
                                 <X className="w-4 h-4" />
                             </button>
@@ -5166,21 +5162,21 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
 
                         <div className="mt-4 space-y-3 text-xs text-slate-700" aria-live="polite">
                             <div className="grid grid-cols-2 gap-2 text-center">
-                                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
+                                <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg">
                                     <div className="text-[11px] text-slate-500 font-bold">요청 건수</div>
-                                    <div className="text-base font-black text-slate-900">{bulkDeleteResult.requested}건</div>
+                                    <div className="text-base font-bold text-slate-900">{bulkDeleteResult.requested}건</div>
                                 </div>
-                                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl">
+                                <div className="p-2 bg-rose-50 border border-rose-200 rounded-lg">
                                     <div className="text-[11px] text-rose-700 font-bold">삭제 완료</div>
-                                    <div className="text-base font-black text-rose-800">{bulkDeleteResult.deleted}건</div>
+                                    <div className="text-base font-bold text-rose-800">{bulkDeleteResult.deleted}건</div>
                                 </div>
-                                <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl">
+                                <div className="p-2 bg-amber-50 border border-amber-200 rounded-lg">
                                     <div className="text-[11px] text-amber-700 font-bold">제외 (의뢰 전환 등)</div>
-                                    <div className="text-base font-black text-amber-800">{bulkDeleteResult.skipped}건</div>
+                                    <div className="text-base font-bold text-amber-800">{bulkDeleteResult.skipped}건</div>
                                 </div>
-                                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl">
+                                <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg">
                                     <div className="text-[11px] text-slate-500 font-bold">실패</div>
-                                    <div className="text-base font-black text-slate-900">{bulkDeleteResult.failed}건</div>
+                                    <div className="text-base font-bold text-slate-900">{bulkDeleteResult.failed}건</div>
                                 </div>
                             </div>
 
@@ -5189,8 +5185,8 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     <div className="text-[11px] font-bold text-slate-600 mb-1">제외·실패 내역:</div>
                                     <div className="max-h-36 overflow-y-auto space-y-1 custom-scrollbar text-[10px]">
                                         {bulkDeleteResult.results.filter(r => r.status !== 'DELETED').map((r, idx) => (
-                                            <div key={idx} className="p-1.5 bg-slate-50 border border-slate-200 rounded flex items-center justify-between gap-2">
-                                                <span className="font-mono text-slate-700 truncate">{r.submissionId}</span>
+                                            <div key={idx} className="p-2 bg-slate-50 border border-slate-200 rounded flex items-center justify-between gap-2">
+                                                <span className="tabular-nums text-slate-700 truncate">{r.submissionId}</span>
                                                 <span className="font-bold text-slate-500 shrink-0">
                                                     {r.status === 'SKIPPED_REFERRAL_LINKED' ? `의뢰 전환됨${r.refNo ? ` (${r.refNo})` : ''}` : r.status}
                                                 </span>
@@ -5201,11 +5197,11 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                             )}
                         </div>
 
-                        <div className="mt-6 flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                        <div className="mt-6 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                             <button
                                 type="button"
                                 onClick={() => setIsBulkDeleteResultModalOpen(false)}
-                                className="px-4 py-2 text-xs font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-xl shadow-md transition cursor-pointer"
+                                className="px-4 py-2 text-xs font-bold text-white bg-teal-700 hover:bg-teal-800 rounded-lg shadow-md transition cursor-pointer"
                             >
                                 결과 닫기
                             </button>
@@ -5220,16 +5216,16 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="sync-progress-title"
-                    className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+                    className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 duration-150"
                 >
-                    <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-150 text-left">
+                    <div className="bg-white rounded-lg max-w-md w-full p-6 shadow-md border border-slate-200 duration-150 text-left">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <div className="flex items-center gap-2.5">
-                                <div className={`p-2.5 rounded-2xl ${syncProgress.isSyncing ? 'bg-teal-100 text-teal-700 animate-pulse' : syncProgress.isError ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                            <div className="flex items-center gap-2">
+                                <div className={`p-2 rounded-lg ${syncProgress.isSyncing ? 'bg-teal-100 text-teal-700 animate-pulse' : syncProgress.isError ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
                                     {syncProgress.isSyncing ? <RefreshCw className="w-5 h-5 animate-spin" /> : syncProgress.isError ? <X className="w-5 h-5" /> : <CheckCircle2 className="w-5 h-5" />}
                                 </div>
                                 <div>
-                                    <h3 id="sync-progress-title" className="text-sm font-black text-slate-900">
+                                    <h3 id="sync-progress-title" className="text-sm font-bold text-slate-900">
                                         {syncProgress.isSyncing ? '설문 안전 동기화 진행 중' : (syncProgress.isError ? '설문 동기화 오류' : '설문 동기화 완료')}
                                     </h3>
                                     <p className="text-[11px] text-slate-500 font-medium">Track A 암호문 수신 및 검사 결과 리포트 처리</p>
@@ -5238,7 +5234,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                             {!syncProgress.isSyncing && (
                                 <button
                                     onClick={() => setSyncProgress(prev => ({ ...prev, isOpen: false }))}
-                                    className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition"
+                                    className="p-2 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition"
                                     aria-label="닫기"
                                 >
                                     <X className="w-5 h-5" />
@@ -5247,27 +5243,27 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                         </div>
 
                         <div className="py-4 space-y-3">
-                            <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-medium text-slate-700">
+                            <div className="p-3 bg-slate-50 border border-slate-200/80 rounded-lg text-xs font-medium text-slate-700">
                                 {syncProgress.isSyncing ? '온라인 설문을 안전하게 동기화하고 있습니다...' : syncProgress.message}
                             </div>
 
                             <div className="grid grid-cols-3 gap-2 text-center">
-                                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+                                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg">
                                     <div className="text-[10px] text-emerald-600 font-bold">신규 수신</div>
-                                    <div className="text-lg font-black text-emerald-800">{syncProgress.imported}건</div>
+                                    <div className="text-lg font-bold text-emerald-800">{syncProgress.imported}건</div>
                                 </div>
-                                <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl">
-                                    <div className="text-[10px] text-indigo-600 font-bold">재사용/중복</div>
-                                    <div className="text-lg font-black text-indigo-800">{syncProgress.reused}건</div>
+                                <div className="p-3 bg-teal-50 border border-teal-200 rounded-lg">
+                                    <div className="text-[10px] text-teal-700 font-bold">재사용/중복</div>
+                                    <div className="text-lg font-bold text-teal-800">{syncProgress.reused}건</div>
                                 </div>
-                                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl">
+                                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
                                     <div className="text-[10px] text-amber-600 font-bold">오류/격리</div>
-                                    <div className="text-lg font-black text-amber-800">{syncProgress.failed}건</div>
+                                    <div className="text-lg font-bold text-amber-800">{syncProgress.failed}건</div>
                                 </div>
                             </div>
 
                             {syncProgress.stopReason && (
-                                <div className="text-[11px] text-slate-400 font-mono text-center">
+                                <div className="text-[11px] text-slate-400 tabular-nums text-center">
                                     처리 상태: {syncProgress.stopReason}
                                 </div>
                             )}
@@ -5278,7 +5274,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 <button
                                     type="button"
                                     onClick={() => setSyncProgress(prev => ({ ...prev, isOpen: false }))}
-                                    className="px-5 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow transition cursor-pointer"
+                                    className="px-5 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-bold shadow transition cursor-pointer"
                                 >
                                     확인
                                 </button>
@@ -5294,19 +5290,19 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="campaign-modal-title"
-                    className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150 overflow-y-auto"
+                    className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-3 sm:p-4 duration-150 overflow-y-auto"
                 >
-                    <div className="bg-white rounded-3xl max-w-4xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-150 text-left my-auto max-h-[90vh] flex flex-col">
+                    <div className="bg-white rounded-lg max-w-4xl w-full p-5 sm:p-6 shadow-md border border-slate-200 duration-150 text-left my-auto max-h-[90vh] flex flex-col">
                         {/* Modal Header */}
-                        <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 shrink-0">
-                            <div className="flex items-center gap-2.5">
-                                <div className="p-2.5 bg-indigo-100 text-indigo-700 rounded-2xl">
+                        <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+                            <div className="flex items-center gap-2">
+                                <div className="p-2 bg-teal-100 text-teal-800 rounded-lg">
                                     <Building2 className="w-5 h-5" />
                                 </div>
                                 <div>
-                                    <h3 id="campaign-modal-title" className="text-base font-black text-slate-900 flex items-center gap-2">
+                                    <h3 id="campaign-modal-title" className="text-base font-bold text-slate-900 flex items-center gap-2">
                                         온라인 설문 캠페인 관리
-                                        <span className="text-xs px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-full font-bold border border-indigo-200">
+                                        <span className="text-xs px-2 py-1 bg-teal-50 text-teal-800 rounded font-bold border border-teal-200">
                                             {campaignsList.length}개 운영 중
                                         </span>
                                     </h3>
@@ -5321,7 +5317,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     setIsCampaignModalOpen(false);
                                     handleStartCreateCampaign();
                                 }}
-                                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition"
+                                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition"
                                 aria-label="닫기"
                             >
                                 <X className="w-5 h-5" />
@@ -5331,17 +5327,17 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                         {/* Modal Body - Scrollable */}
                         <div className="py-4 space-y-5 overflow-y-auto custom-scrollbar flex-1 pr-1">
                             {/* Campaign Create/Edit Form Box */}
-                            <div className="bg-slate-50/80 border border-slate-200/90 rounded-2xl p-4 sm:p-5">
+                            <div className="bg-slate-50/80 border border-slate-200/90 rounded-lg p-4 sm:p-5">
                                 <div className="flex items-center justify-between mb-3">
-                                    <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                                    <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
                                         {campaignFormMode === 'create' ? (
                                             <>
-                                                <Plus className="w-4 h-4 text-indigo-600" />
+                                                <Plus className="w-4 h-4 " />
                                                 신규 캠페인 등록
                                             </>
                                         ) : (
                                             <>
-                                                <Edit2 className="w-4 h-4 text-amber-600" />
+                                                <Edit2 className="w-4 h-4 " />
                                                 캠페인 메타데이터 수정 (코드 변경 불가)
                                             </>
                                         )}
@@ -5358,8 +5354,8 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                 </div>
 
                                 {campaignFormError && (
-                                    <div className="mb-3 p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700 flex items-center gap-2">
-                                        <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                                    <div className="mb-3 p-2 bg-rose-50 border border-rose-200 rounded-lg text-xs font-bold text-rose-700 flex items-center gap-2">
+                                        <AlertCircle className="w-4 h-4 shrink-0 " />
                                         <span>{campaignFormError}</span>
                                     </div>
                                 )}
@@ -5380,10 +5376,10 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                 disabled={campaignFormMode === 'edit'}
                                                 onChange={e => setCampaignFormData(f => ({ ...f, code: e.target.value.toUpperCase() }))}
                                                 placeholder="예: SEC-2026, HY-HEALTH"
-                                                className={`w-full px-3 py-2 text-xs font-mono font-bold border rounded-xl focus:outline-none ${
+                                                className={`w-full px-3 py-2 text-xs tabular-nums font-bold border rounded-lg focus:outline-none ${
                                                     campaignFormMode === 'edit'
                                                         ? 'bg-slate-100 text-slate-500 border-slate-200 cursor-not-allowed'
-                                                        : 'bg-white text-slate-800 border-slate-300 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500'
+                                                        : 'bg-white text-slate-800 border-slate-300 focus:border-teal-700 focus:ring-1 focus:ring-teal-700'
                                                 }`}
                                             />
                                         </div>
@@ -5398,7 +5394,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                 value={campaignFormData.companyName}
                                                 onChange={e => setCampaignFormData(f => ({ ...f, companyName: e.target.value }))}
                                                 placeholder="예: 삼성전자 기흥사업장"
-                                                className="w-full px-3 py-2 text-xs font-bold border border-slate-300 rounded-xl bg-white text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+                                                className="w-full px-3 py-2 text-xs font-bold border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-teal-700 focus:ring-1 focus:ring-teal-700"
                                             />
                                         </div>
                                     </div>
@@ -5413,7 +5409,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             value={campaignFormData.purpose}
                                             onChange={e => setCampaignFormData(f => ({ ...f, purpose: e.target.value }))}
                                             placeholder="예: 2026 임직원 스트레스 검진 및 상담 연계"
-                                            className="w-full px-3 py-2 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+                                            className="w-full px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-teal-700 focus:ring-1 focus:ring-teal-700"
                                         />
                                     </div>
 
@@ -5425,7 +5421,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                 type="date"
                                                 value={campaignFormData.startsAt}
                                                 onChange={e => setCampaignFormData(f => ({ ...f, startsAt: e.target.value }))}
-                                                className="w-full px-2.5 py-1.5 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 focus:outline-none focus:border-indigo-500"
+                                                className="w-full px-2 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-teal-700"
                                             />
                                         </div>
                                         <div>
@@ -5434,7 +5430,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                 type="date"
                                                 value={campaignFormData.endsAt}
                                                 onChange={e => setCampaignFormData(f => ({ ...f, endsAt: e.target.value }))}
-                                                className="w-full px-2.5 py-1.5 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 focus:outline-none focus:border-indigo-500"
+                                                className="w-full px-2 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-teal-700"
                                             />
                                         </div>
                                         <div className="flex items-center gap-2 pt-2">
@@ -5443,7 +5439,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                     type="checkbox"
                                                     checked={campaignFormData.isActive}
                                                     onChange={e => setCampaignFormData(f => ({ ...f, isActive: e.target.checked }))}
-                                                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                                    className="w-4 h-4 rounded text-teal-700 focus:ring-teal-700 cursor-pointer"
                                                 />
                                                 <span>캠페인 활성화</span>
                                             </label>
@@ -5470,7 +5466,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             ].map(scale => (
                                                 <label
                                                     key={scale.id}
-                                                    className="flex items-center gap-2 px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-xl cursor-pointer hover:border-indigo-300 hover:bg-indigo-50 transition"
+                                                    className="flex items-center gap-2 px-2 py-2 text-xs bg-white border border-slate-200 rounded cursor-pointer hover:border-teal-300 hover:bg-teal-50 transition"
                                                 >
                                                     <input
                                                         type="checkbox"
@@ -5481,7 +5477,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                                 ? [...(f.selectedAssessments || []), scale.id]
                                                                 : (f.selectedAssessments || []).filter(id => id !== scale.id)
                                                         }))}
-                                                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                                        className="w-4 h-4 rounded text-teal-700 focus:ring-teal-700 cursor-pointer"
                                                     />
                                                     <div className="flex flex-col">
                                                         <span className="font-bold text-slate-800">{scale.label}</span>
@@ -5497,7 +5493,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                             <button
                                                 type="button"
                                                 onClick={handleStartCreateCampaign}
-                                                className="px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-200/70 rounded-xl transition"
+                                                className="px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200/70 rounded transition"
                                             >
                                                 수정 취소
                                             </button>
@@ -5505,7 +5501,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                         <button
                                             type="submit"
                                             disabled={isSavingCampaign}
-                                            className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition disabled:opacity-50 flex items-center gap-1.5"
+                                            className="px-4 py-2 text-xs font-bold text-white bg-teal-700 hover:bg-teal-800 rounded shadow-xs transition disabled:opacity-50 flex items-center gap-2"
                                         >
                                             {isSavingCampaign ? (
                                                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -5523,8 +5519,8 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                             {/* Campaign Table List */}
                             <div className="space-y-2">
                                 <div className="flex items-center justify-between">
-                                    <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                                        <Layers className="w-4 h-4 text-slate-500" />
+                                    <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
+                                        <Layers className="w-4 h-4 " />
                                         운영 및 접수 캠페인 목록
                                     </h4>
                                     <span className="text-[11px] text-slate-400 font-medium">
@@ -5532,17 +5528,17 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     </span>
                                 </div>
 
-                                <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-xs">
+                                <div className="border border-slate-200 rounded-lg overflow-hidden bg-white shadow-xs">
                                     <div className="overflow-x-auto">
                                         <table className="w-full text-left text-xs">
                                             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                                                 <tr>
-                                                    <th className="py-2.5 px-3">코드</th>
-                                                    <th className="py-2.5 px-3">회사/기관명</th>
-                                                    <th className="py-2.5 px-3">운영 목적</th>
-                                                    <th className="py-2.5 px-3 text-center">상태</th>
-                                                    <th className="py-2.5 px-3 text-center">접수/대기/완료</th>
-                                                    <th className="py-2.5 px-3 text-right">작업</th>
+                                                    <th className="py-2 px-3">코드</th>
+                                                    <th className="py-2 px-3">회사/기관명</th>
+                                                    <th className="py-2 px-3">운영 목적</th>
+                                                    <th className="py-2 px-3 text-center">상태</th>
+                                                    <th className="py-2 px-3 text-center">접수/대기/완료</th>
+                                                    <th className="py-2 px-3 text-right">작업</th>
                                                 </tr>
                                             </thead>
                                             <tbody className="divide-y divide-slate-100">
@@ -5563,42 +5559,42 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                                         };
                                                         return (
                                                             <tr key={camp.code} className="hover:bg-slate-50/80 transition">
-                                                                <td className="py-2.5 px-3 font-mono font-bold text-indigo-700 whitespace-nowrap">
-                                                                    <div className="flex items-center gap-1.5">
+                                                                <td className="py-2 px-3 tabular-nums font-bold text-teal-800 whitespace-nowrap">
+                                                                    <div className="flex items-center gap-2">
                                                                         <span>{camp.code}</span>
                                                                         {isUnregistered && (
-                                                                            <span className="px-1.5 py-0.2 bg-rose-100 text-rose-700 text-[10px] rounded font-bold">
+                                                                            <span className="px-2 py-1 bg-rose-100 text-rose-700 text-[10px] rounded font-bold">
                                                                                 미등록
                                                                             </span>
                                                                         )}
                                                                     </div>
                                                                 </td>
-                                                                <td className="py-2.5 px-3 font-bold text-slate-800 whitespace-nowrap">
+                                                                <td className="py-2 px-3 font-bold text-slate-800 whitespace-nowrap">
                                                                     {camp.companyName}
                                                                 </td>
-                                                                <td className="py-2.5 px-3 text-slate-600 max-w-[200px] truncate" title={camp.purpose || ''}>
+                                                                <td className="py-2 px-3 text-slate-600 max-w-[200px] truncate" title={camp.purpose || ''}>
                                                                     {camp.purpose || '-'}
                                                                 </td>
-                                                                <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                                                <td className="py-2 px-3 text-center whitespace-nowrap">
                                                                     {camp.isActive ? (
-                                                                        <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[10px] font-bold">
+                                                                        <span className="px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[10px] font-bold">
                                                                             활성
                                                                         </span>
                                                                     ) : (
-                                                                        <span className="px-2 py-0.5 bg-slate-100 text-slate-500 border border-slate-200 rounded-full text-[10px] font-bold">
+                                                                        <span className="px-2 py-1 bg-slate-100 text-slate-500 border border-slate-200 rounded text-[10px] font-bold">
                                                                             비활성
                                                                         </span>
                                                                     )}
                                                                 </td>
-                                                                <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                                                <td className="py-2 px-3 text-center whitespace-nowrap">
                                                                     <div className="text-[11px] font-medium text-slate-600">
                                                                         <span className="font-bold text-slate-900" title="수신 건수">{counts.receivedCount}</span> /{' '}
                                                                         <span className="font-bold text-amber-600" title="검토 대기">{counts.pendingReviewCount}</span> /{' '}
                                                                         <span className="font-bold text-emerald-600" title="완료">{counts.completedCount}</span>
                                                                     </div>
                                                                 </td>
-                                                                <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                                                                    <div className="flex items-center justify-end gap-1.5">
+                                                                <td className="py-2 px-3 text-right whitespace-nowrap">
+                                                                    <div className="flex items-center justify-end gap-2">
                                                                         {/* Copy Link Button */}
                                                                         <button
                                                                             type="button"
@@ -5673,7 +5669,7 @@ export const SurveyManagementPage: React.FC<SurveyManagementPageProps> = ({
                                     setIsCampaignModalOpen(false);
                                     handleStartCreateCampaign();
                                 }}
-                                className="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+                                className="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition"
                             >
                                 닫기
                             </button>

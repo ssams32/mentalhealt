@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { mhisApi } from '../assets/assetApi';
 import { ACTION_LABEL, FIXED_SOURCE, MhisAction, MhisField, MhisStep, MhisTemplate } from './mhisTypes';
 
-const FIELD = 'px-2 py-1.5 border border-slate-300 rounded-lg text-sm bg-white';
+const FIELD = 'px-2 py-2 border border-slate-300 rounded-lg text-sm bg-white';
 
 const stepFromLabel = (label: string, fields: MhisField[]): MhisStep => {
     const field = fields.find(f => label.replace(/\s/g, '').includes(f.label.replace(/\s/g, '')));
@@ -66,8 +66,8 @@ const MhisTemplatesPanel: React.FC<{ showToast?: (message: string) => void }> = 
     };
 
     return (
-        <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6 mb-4" aria-label="MHIS 칸 순서">
-            <h3 className="text-lg font-black text-slate-900">MHIS 채우기 칸 순서</h3>
+        <section className="bg-white rounded-lg border border-slate-100 shadow-sm p-6 mb-4" aria-label="MHIS 칸 순서">
+            <h3 className="text-lg font-bold text-slate-900">MHIS 채우기 칸 순서</h3>
             <p className="text-xs font-bold text-slate-400 mt-1">
                 MHIS 화면에서 첫 칸을 누르고 Tab을 누를 때마다 커서가 가는 순서대로 적습니다. 직원이 "MHIS에 채우기"를 누르면 PC 도우미가 이 순서로 칸을 채우고, 저장은 직원이 직접 합니다.
             </p>
@@ -75,11 +75,11 @@ const MhisTemplatesPanel: React.FC<{ showToast?: (message: string) => void }> = 
             <div className="flex flex-wrap items-center gap-2 mt-4">
                 {templates.map(t => (
                     <button key={t.id} onClick={() => choose(t)} aria-pressed={t.id === selectedId}
-                        className={`px-3 py-1.5 rounded-xl text-sm font-bold ${t.id === selectedId ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                        className={`px-3 py-2 rounded text-sm font-bold ${t.id === selectedId ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>
                         {t.name} <span className="font-semibold opacity-60">{t.steps.length}칸</span>
                     </button>
                 ))}
-                <button onClick={addScreen} className="px-3 py-1.5 rounded-xl text-sm font-bold bg-white border border-slate-200 text-slate-600 flex items-center gap-1"><Plus size={14} />화면 추가</button>
+                <button onClick={addScreen} className="px-3 py-2 rounded text-sm font-bold bg-white border border-slate-200 text-slate-600 flex items-center gap-1"><Plus size={14} />화면 추가</button>
             </div>
 
             {selectedId && (
@@ -88,7 +88,7 @@ const MhisTemplatesPanel: React.FC<{ showToast?: (message: string) => void }> = 
                         <label className="text-sm font-bold text-slate-700">화면 이름 <input aria-label="화면 이름" value={name} onChange={(e) => setName(e.target.value)} className={`${FIELD} ml-1`} /></label>
                         <button onClick={removeScreen} className="ml-auto text-xs font-bold text-slate-400 hover:text-rose-600">이 화면 지우기</button>
                     </div>
-                    <div className="max-h-[28rem] overflow-y-auto overflow-x-auto border border-slate-200 rounded-xl">
+                    <div className="max-h-[28rem] overflow-y-auto overflow-x-auto border border-slate-200 rounded">
                         <table className="w-full text-sm min-w-[46rem]" aria-label="칸 순서">
                             <thead className="bg-slate-50 text-slate-500 sticky top-0">
                                 <tr>{['순서', '칸 이름 (MHIS에 보이는 이름)', '하는 일', '넣을 값', '모양', ''].map(h => <th key={h} className="text-left px-2 py-2 font-medium whitespace-nowrap">{h}</th>)}</tr>
@@ -96,14 +96,14 @@ const MhisTemplatesPanel: React.FC<{ showToast?: (message: string) => void }> = 
                             <tbody>
                                 {steps.map((step, index) => (
                                     <tr key={index} className="border-t border-slate-100">
-                                        <td className="px-2 py-1.5 text-slate-500">{index + 1}</td>
-                                        <td className="px-2 py-1.5"><input aria-label={`${index + 1}번 칸 이름`} value={step.label} onChange={(e) => change(index, { label: e.target.value })} className={`${FIELD} w-full`} /></td>
-                                        <td className="px-2 py-1.5">
+                                        <td className="px-2 py-2 text-slate-500">{index + 1}</td>
+                                        <td className="px-2 py-2"><input aria-label={`${index + 1}번 칸 이름`} value={step.label} onChange={(e) => change(index, { label: e.target.value })} className={`${FIELD} w-full`} /></td>
+                                        <td className="px-2 py-2">
                                             <select aria-label={`${index + 1}번 하는 일`} value={step.action} onChange={(e) => change(index, { action: e.target.value as MhisAction, source: e.target.value === 'fill' ? step.source || fields[0]?.key : null })} className={FIELD}>
                                                 {(Object.keys(ACTION_LABEL) as MhisAction[]).map(action => <option key={action} value={action}>{ACTION_LABEL[action]}</option>)}
                                             </select>
                                         </td>
-                                        <td className="px-2 py-1.5">
+                                        <td className="px-2 py-2">
                                             {step.action === 'fill' && (
                                                 <div className="flex gap-1">
                                                     <select aria-label={`${index + 1}번 넣을 값`} value={step.source || ''} onChange={(e) => change(index, { source: e.target.value })} className={FIELD}>
@@ -114,7 +114,7 @@ const MhisTemplatesPanel: React.FC<{ showToast?: (message: string) => void }> = 
                                                 </div>
                                             )}
                                         </td>
-                                        <td className="px-2 py-1.5">
+                                        <td className="px-2 py-2">
                                             {step.action === 'fill' && (
                                                 <select aria-label={`${index + 1}번 모양`} value={step.format} onChange={(e) => change(index, { format: e.target.value as MhisStep['format'] })} className={FIELD}>
                                                     <option value="as-is">그대로</option>
@@ -122,7 +122,7 @@ const MhisTemplatesPanel: React.FC<{ showToast?: (message: string) => void }> = 
                                                 </select>
                                             )}
                                         </td>
-                                        <td className="px-2 py-1.5 whitespace-nowrap">
+                                        <td className="px-2 py-2 whitespace-nowrap">
                                             <button onClick={() => move(index, -1)} aria-label={`${index + 1}번 위로`} className="p-1 text-slate-400 hover:text-slate-700"><ArrowUp size={14} /></button>
                                             <button onClick={() => move(index, 1)} aria-label={`${index + 1}번 아래로`} className="p-1 text-slate-400 hover:text-slate-700"><ArrowDown size={14} /></button>
                                             <button onClick={() => setSteps(steps.filter((_, i) => i !== index))} aria-label={`${index + 1}번 빼기`} className="p-1 text-slate-400 hover:text-rose-600"><Trash2 size={14} /></button>
@@ -137,9 +137,9 @@ const MhisTemplatesPanel: React.FC<{ showToast?: (message: string) => void }> = 
                         <label className="text-xs font-bold text-slate-600 flex-1 min-w-[16rem]">칸 이름을 한 줄에 하나씩 넣어 한꺼번에 추가 (이름이 같은 의뢰 항목은 자동으로 연결)
                             <textarea aria-label="칸 이름 여러 줄" value={bulk} onChange={(e) => setBulk(e.target.value)} rows={3} placeholder={'성명\n생년월일\n성별\n연락처'} className={`${FIELD} w-full mt-1`} />
                         </label>
-                        <button onClick={addBulk} disabled={!bulk.trim()} className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold disabled:opacity-40">추가</button>
-                        <button onClick={() => setSteps([...steps, { label: '', action: 'skip', source: null, format: 'as-is', fixedValue: null }])} className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold">빈 칸 하나 추가</button>
-                        <button onClick={save} className="px-4 py-2 rounded-xl bg-orange-600 text-white text-sm font-bold">저장</button>
+                        <button onClick={addBulk} disabled={!bulk.trim()} className="px-3 py-2 rounded bg-slate-100 text-slate-700 text-sm font-bold disabled:opacity-40">추가</button>
+                        <button onClick={() => setSteps([...steps, { label: '', action: 'skip', source: null, format: 'as-is', fixedValue: null }])} className="px-3 py-2 rounded bg-slate-100 text-slate-700 text-sm font-bold">빈 칸 하나 추가</button>
+                        <button onClick={save} className="px-4 py-2 rounded bg-teal-700 text-white text-sm font-bold">저장</button>
                     </div>
                 </div>
             )}

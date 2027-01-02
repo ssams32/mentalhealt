@@ -170,10 +170,10 @@ const AssetLabelsPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     const toggleAll = () => setSelected(allVisibleSelected ? selected.filter(id => !visibleIds.includes(id)) : Array.from(new Set([...selected, ...visibleIds])));
     const toggle = (id: string) => setSelected(selected.includes(id) ? selected.filter(x => x !== id) : [...selected, id]);
     const pages = pagesOf(labels, sheet);
-    const field = 'px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white';
+    const field = 'px-3 py-2 border border-slate-300 rounded text-sm bg-white';
 
     return (
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                     <h2 className="font-bold text-slate-900">QR 라벨 인쇄</h2>
@@ -181,9 +181,9 @@ const AssetLabelsPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                         ? '라벨을 비품에 붙이고 휴대폰 카메라로 찍으면 그 비품의 확인 화면이 열립니다.'
                         : '서랍장·캐비닛·책상에 붙이는 라벨입니다. 찍으면 그 안에 있는 비품이 한꺼번에 나오고, 한 번에 확인할 수 있습니다.'}</p>
                 </div>
-                <div className="flex bg-slate-100 rounded-xl p-0.5" role="group" aria-label="라벨 종류">
+                <div className="flex bg-slate-100 rounded p-1" role="group" aria-label="라벨 종류">
                     {KIND_TABS.map(([value, label]) => (
-                        <button key={value} onClick={() => setKind(value)} aria-pressed={kind === value} className={`px-3 py-1.5 rounded-lg text-sm font-bold ${kind === value ? 'bg-white text-orange-600 shadow-sm' : 'text-slate-500'}`}>{label}</button>
+                        <button key={value} onClick={() => setKind(value)} aria-pressed={kind === value} className={`px-3 py-2 rounded-lg text-sm font-bold ${kind === value ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-500'}`}>{label}</button>
                     ))}
                 </div>
             </div>
@@ -191,36 +191,36 @@ const AssetLabelsPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
             {message && <p className="text-sm text-green-700" role="status">{message}</p>}
 
             {kind === 'place' && placesWithoutQr.length > 0 && (
-                <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 border border-amber-200 p-3">
-                    <QrCode size={18} className="text-amber-600" />
+                <div className="flex flex-wrap items-center gap-3 rounded bg-amber-50 border border-amber-200 p-3">
+                    <QrCode size={18} />
                     <span className="text-sm font-bold text-amber-800">비품이 들어 있는데 QR이 없는 보관함·자리가 {placesWithoutQr.length}곳 있습니다.</span>
                     {isAdmin
-                        ? <button onClick={issueMissingPlaces} className="px-3 py-1.5 rounded-xl bg-orange-600 text-white text-sm font-semibold">보관함·자리 QR 만들기</button>
+                        ? <button onClick={issueMissingPlaces} className="px-3 py-2 rounded bg-teal-700 text-white text-sm font-semibold">보관함·자리 QR 만들기</button>
                         : <span className="text-xs text-amber-700">QR은 관리자가 만들 수 있습니다.</span>}
                 </div>
             )}
             {kind === 'place' && places.length === 0 && (
-                <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">아직 비품이 들어 있는 가구가 없습니다. "사무실 배치"에서 가구를 누르고 그 자리에 비품을 두면 여기에 나타납니다.</p>
+                <p className="rounded bg-slate-50 p-3 text-sm text-slate-600">아직 비품이 들어 있는 가구가 없습니다. "사무실 배치"에서 가구를 누르고 그 자리에 비품을 두면 여기에 나타납니다.</p>
             )}
 
             {kind === 'asset' && withoutQr.length > 0 && (
-                <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 border border-amber-200 p-3">
-                    <QrCode size={18} className="text-amber-600" />
+                <div className="flex flex-wrap items-center gap-3 rounded bg-amber-50 border border-amber-200 p-3">
+                    <QrCode size={18} />
                     <span className="text-sm font-bold text-amber-800">QR이 아직 없는 비품이 {withoutQr.length}개 있습니다.</span>
                     {isAdmin
-                        ? <button onClick={issueMissing} className="px-3 py-1.5 rounded-xl bg-orange-600 text-white text-sm font-semibold">QR 한꺼번에 만들기</button>
+                        ? <button onClick={issueMissing} className="px-3 py-2 rounded bg-teal-700 text-white text-sm font-semibold">QR 한꺼번에 만들기</button>
                         : <span className="text-xs text-amber-700">QR은 관리자가 만들 수 있습니다.</span>}
                 </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded bg-slate-50 p-3">
                 <label className="text-sm text-slate-700">라벨지 종류
                     <select value={sheetId} onChange={(e) => setSheetId(e.target.value)} className={`${field} mt-1 w-full`}>
                         {LABEL_SHEETS.map(s => <option key={s.id} value={s.id}>A4 {s.name}</option>)}
                     </select>
                 </label>
                 <label className="text-sm text-slate-700">휴대폰이 접속하는 주소
-                    <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className={`${field} mt-1 w-full font-mono`} />
+                    <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className={`${field} mt-1 w-full tabular-nums`} />
                 </label>
                 <div className="text-sm text-slate-700 md:col-span-2 flex flex-wrap items-center gap-2">
                     인쇄 위치 맞추기(mm)
@@ -236,13 +236,13 @@ const AssetLabelsPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                     {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
                 </select>
                 <input aria-label="라벨 검색" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={kind === 'asset' ? '품명·자산번호 검색' : '가구 이름 검색'} className={`${field} flex-1 min-w-[10rem]`} />
-                <button onClick={() => window.print()} disabled={labels.length === 0} className="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold flex items-center gap-1 disabled:opacity-40">
+                <button onClick={() => window.print()} disabled={labels.length === 0} className="px-4 py-2 rounded bg-slate-900 text-white text-sm font-semibold flex items-center gap-1 disabled:opacity-40">
                     <Printer size={16} />선택한 {labels.length}개 인쇄 ({pages.length}장)
                 </button>
             </div>
 
             {kind === 'place' && (
-                <div className="max-h-[24rem] overflow-y-auto border border-slate-200 rounded-xl">
+                <div className="max-h-[24rem] overflow-y-auto border border-slate-200 rounded">
                     <table className="w-full text-sm">
                         <thead className="bg-slate-50 text-slate-500 sticky top-0">
                             <tr>
@@ -260,7 +260,7 @@ const AssetLabelsPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                                     <td className="px-3 py-2 font-medium text-slate-900">{place.name}</td>
                                     <td className="px-3 py-2 text-slate-600">{place.roomName || '-'}</td>
                                     <td className="px-3 py-2 text-right text-slate-600">{place.assetCount}개</td>
-                                    {isAdmin && <td className="px-3 py-2 text-right"><button onClick={() => reissuePlace(place)} className="text-xs text-slate-500 inline-flex items-center gap-1 hover:text-orange-600"><RefreshCw size={12} />QR 새로 만들기</button></td>}
+                                    {isAdmin && <td className="px-3 py-2 text-right"><button onClick={() => reissuePlace(place)} className="text-xs text-slate-500 inline-flex items-center gap-1 hover:text-teal-800"><RefreshCw size={12} />QR 새로 만들기</button></td>}
                                 </tr>
                             ))}
                             {visiblePlaces.length === 0 && <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-400">QR이 있는 보관함·자리가 없습니다.</td></tr>}
@@ -269,7 +269,7 @@ const AssetLabelsPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                 </div>
             )}
 
-            {kind === 'asset' && <div className="max-h-[24rem] overflow-y-auto border border-slate-200 rounded-xl">
+            {kind === 'asset' && <div className="max-h-[24rem] overflow-y-auto border border-slate-200 rounded">
                 <table className="w-full text-sm">
                     <thead className="bg-slate-50 text-slate-500 sticky top-0">
                         <tr>
@@ -284,10 +284,10 @@ const AssetLabelsPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                         {visible.map(asset => (
                             <tr key={asset.id} className="border-t border-slate-100">
                                 <td className="px-3 py-2 text-center"><input type="checkbox" aria-label={`${asset.name} 선택`} checked={selected.includes(asset.id)} onChange={() => toggle(asset.id)} /></td>
-                                <td className="px-3 py-2 font-mono text-xs">{asset.assetNumber}</td>
+                                <td className="px-3 py-2 tabular-nums text-xs">{asset.assetNumber}</td>
                                 <td className="px-3 py-2 font-medium text-slate-900">{asset.name}</td>
                                 <td className="px-3 py-2 text-slate-600">{asset.roomName || '-'}</td>
-                                {isAdmin && <td className="px-3 py-2 text-right"><button onClick={() => reissue(asset)} className="text-xs text-slate-500 inline-flex items-center gap-1 hover:text-orange-600"><RefreshCw size={12} />QR 새로 만들기</button></td>}
+                                {isAdmin && <td className="px-3 py-2 text-right"><button onClick={() => reissue(asset)} className="text-xs text-slate-500 inline-flex items-center gap-1 hover:text-teal-800"><RefreshCw size={12} />QR 새로 만들기</button></td>}
                             </tr>
                         ))}
                         {visible.length === 0 && <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-400">QR이 있는 비품이 없습니다.</td></tr>}
@@ -298,7 +298,7 @@ const AssetLabelsPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
             {pages.length > 0 && (
                 <div>
                     <p className="text-xs text-slate-400 mb-1">미리보기 (첫 장)</p>
-                    <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-100" style={{ height: '148mm' }} aria-label="라벨 미리보기">
+                    <div className="border border-slate-200 rounded overflow-hidden bg-slate-100" style={{ height: '148mm' }} aria-label="라벨 미리보기">
                         <div style={{ transform: 'scale(0.5)', transformOrigin: 'top left' }}>
                             <LabelSheetPage lastPage labels={pages[0]} sheet={sheet} offsetX={offsetX} offsetY={offsetY} centerName={centerName} />
                         </div>

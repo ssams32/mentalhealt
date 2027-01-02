@@ -1,8 +1,6 @@
 
 import React from 'react';
 import { CounselorPerformance } from '../../types';
-import { FileSignature, MessageSquare, Users, BarChart3 } from 'lucide-react';
-
 import _ from 'lodash';
 
 interface SummaryCardsProps {
@@ -20,80 +18,46 @@ const SummaryCards: React.FC<SummaryCardsProps> = ({ counselorData }) => {
     const generalRatio = grandTotal > 0 ? Math.round((generalTotal / grandTotal) * 100) : 0;
 
     return (
-        <div className="mb-[var(--space-7,34px)]">
-            <h2 className="text-[21px] font-black text-slate-800 mb-[21px] tracking-tight">분석결과 요약</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-[21px]">
-                {/* Card 1: 등록자 상담 건수 (Primary) */}
-                <div className="relative bg-white rounded-[24px] p-[21px] border-2 border-indigo-100 shadow-sm hover:shadow-lg transition-all duration-300 group overflow-hidden">
-                    <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-indigo-50 to-transparent rounded-bl-[3rem] opacity-60 group-hover:opacity-100 transition-opacity"></div>
-                    <div className="relative z-10">
-                        <div className="flex items-center mb-4">
-                            <div className="w-11 h-11 rounded-xl bg-indigo-50 flex items-center justify-center">
-                                <FileSignature className="text-indigo-600" size={22} />
-                            </div>
-                        </div>
-                        <p className="text-[13px] font-bold text-slate-500 mb-1">등록자 상담 건수 (개별+자원조정)</p>
-                        <div className="flex items-baseline gap-2">
-                            <span className="text-[34px] font-black text-slate-900">{registrantTotal.toLocaleString()}</span>
-                            <span className="text-[16px] font-bold text-indigo-500">{registrantRatio}%</span>
-                        </div>
-                        <div className="mt-3 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                            <div className="h-full bg-indigo-500 rounded-full transition-all duration-1000" style={{ width: `${registrantRatio}%` }}></div>
-                        </div>
+        <section aria-label="분석결과 요약" className="space-y-2">
+            <h2 className="text-sm font-bold text-slate-900 tracking-tight">분석결과 요약</h2>
+            <div className="bg-white rounded-lg border border-slate-200 overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+                <div className="px-5 py-4">
+                    <div className="flex items-baseline gap-2">
+                        <span className="text-2xl font-bold text-slate-900 tabular-nums tracking-tight">{registrantTotal.toLocaleString()}</span>
+                        <span className="text-xs font-semibold text-teal-700 tabular-nums">{registrantRatio}%</span>
+                    </div>
+                    <p className="text-xs font-semibold text-slate-700 mt-1">등록자 상담 건수</p>
+                    <p className="text-[11px] text-slate-500 mt-1">개별상담 + 자원조정</p>
+                    <div className="mt-2 h-1 bg-slate-100 rounded overflow-hidden">
+                        <div className="h-full bg-teal-700 rounded" style={{ width: `${registrantRatio}%` }} />
                     </div>
                 </div>
 
-                {/* Card 2: 일반 상담 건수 (Secondary) */}
-                <div className="relative bg-white rounded-[24px] p-[21px] border-2 border-emerald-100 shadow-sm hover:shadow-lg transition-all duration-300 group overflow-hidden">
-                    <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-emerald-50 to-transparent rounded-bl-[3rem] opacity-60 group-hover:opacity-100 transition-opacity"></div>
-                    <div className="relative z-10">
-                        <div className="flex items-center mb-4">
-                            <div className="w-11 h-11 rounded-xl bg-emerald-50 flex items-center justify-center">
-                                <MessageSquare className="text-emerald-600" size={22} />
-                            </div>
-                        </div>
-                        <p className="text-[13px] font-bold text-slate-500 mb-1">일반상담 건수</p>
-                        <div className="flex items-baseline gap-2">
-                            <span className="text-[34px] font-black text-slate-900">{generalTotal.toLocaleString()}</span>
-                            <span className="text-[16px] font-bold text-emerald-500">{generalRatio}%</span>
-                        </div>
-                        <div className="mt-3 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                            <div className="h-full bg-emerald-500 rounded-full transition-all duration-1000" style={{ width: `${generalRatio}%` }}></div>
-                        </div>
+                <div className="px-5 py-4">
+                    <div className="flex items-baseline gap-2">
+                        <span className="text-2xl font-bold text-slate-900 tabular-nums tracking-tight">{generalTotal.toLocaleString()}</span>
+                        <span className="text-xs font-semibold text-slate-600 tabular-nums">{generalRatio}%</span>
+                    </div>
+                    <p className="text-xs font-semibold text-slate-700 mt-1">일반상담 건수</p>
+                    <p className="text-[11px] text-slate-500 mt-1">접수상담대장 집계</p>
+                    <div className="mt-2 h-1 bg-slate-100 rounded overflow-hidden">
+                        <div className="h-full bg-slate-300 rounded" style={{ width: `${generalRatio}%` }} />
                     </div>
                 </div>
 
-                {/* Card 3: 총 상담 건수 */}
-                <div className="relative bg-white rounded-[24px] p-[21px] border-2 border-slate-100 shadow-sm hover:shadow-lg transition-all duration-300 group overflow-hidden">
-                    <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-slate-50 to-transparent rounded-bl-[3rem] opacity-60 group-hover:opacity-100 transition-opacity"></div>
-                    <div className="relative z-10">
-                        <div className="flex items-center justify-between mb-4">
-                            <div className="w-11 h-11 rounded-xl bg-slate-100 flex items-center justify-center">
-                                <BarChart3 className="text-slate-600" size={22} />
-                            </div>
-                        </div>
-                        <p className="text-[13px] font-bold text-slate-500 mb-1">총 상담 건수</p>
-                        <span className="text-[34px] font-black text-slate-900">{grandTotal.toLocaleString()}</span>
-                        <p className="text-[13px] text-slate-500 mt-2 font-medium">등록자 + 일반 합계</p>
-                    </div>
+                <div className="px-5 py-4">
+                    <div className="text-2xl font-bold text-slate-900 tabular-nums tracking-tight">{grandTotal.toLocaleString()}</div>
+                    <p className="text-xs font-semibold text-slate-700 mt-1">총 상담 건수</p>
+                    <p className="text-[11px] text-slate-500 mt-1">등록자 + 일반 합계</p>
                 </div>
 
-                {/* Card 4: 총 상담자 수 */}
-                <div className="relative bg-white rounded-[24px] p-[21px] border-2 border-slate-100 shadow-sm hover:shadow-lg transition-all duration-300 group overflow-hidden">
-                    <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-amber-50 to-transparent rounded-bl-[3rem] opacity-60 group-hover:opacity-100 transition-opacity"></div>
-                    <div className="relative z-10">
-                        <div className="flex items-center justify-between mb-4">
-                            <div className="w-11 h-11 rounded-xl bg-amber-50 flex items-center justify-center">
-                                <Users className="text-amber-600" size={22} />
-                            </div>
-                        </div>
-                        <p className="text-[13px] font-bold text-slate-500 mb-1">총 상담자 수</p>
-                        <span className="text-[34px] font-black text-slate-900">{totalCounselors.toLocaleString()}</span>
-                        <p className="text-[13px] text-slate-500 mt-2 font-medium">분석 기간 내 활동</p>
-                    </div>
+                <div className="px-5 py-4">
+                    <div className="text-2xl font-bold text-slate-900 tabular-nums tracking-tight">{totalCounselors.toLocaleString()}</div>
+                    <p className="text-xs font-semibold text-slate-700 mt-1">총 상담자 수</p>
+                    <p className="text-[11px] text-slate-500 mt-1">선택 기간 내 활동 인원</p>
                 </div>
             </div>
-        </div>
+        </section>
     );
 };
 

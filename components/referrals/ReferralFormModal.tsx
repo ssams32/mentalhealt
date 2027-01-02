@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { Referral, User } from '../../types';
 import ReferralEditor from './ReferralEditor';
 import { X } from 'lucide-react';
@@ -39,17 +39,18 @@ const ReferralFormModal: React.FC<ReferralFormModalProps> = ({
     };
 
     return (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md flex items-center justify-center z-50 overflow-y-auto p-[var(--modal-padding)] animate-in fade-in duration-300">
-            <div className="bg-white/95 w-full max-w-[var(--modal-w-2xl)] h-full max-h-[var(--modal-max-h)] rounded-[2rem] shadow-2xl overflow-hidden relative flex flex-col animate-in zoom-in-95 duration-300 ring-1 ring-white/20">
+        <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 overflow-y-auto p-4">
+            <div className="bg-white w-full max-w-4xl h-full max-h-[90vh] rounded-lg border border-slate-200 shadow-md overflow-hidden relative flex flex-col">
                 <button
                     type="button"
+                    aria-label="닫기"
                     onClick={() => {
                         if (!referralData?.refNo && !window.confirm('작성 중인 신규 의뢰가 저장되지 않습니다. 창을 닫을까요?')) return;
                         onClose();
                     }}
-                    className="absolute top-3.5 right-3.5 md:top-5 md:right-5 z-50 p-2 bg-slate-100/80 hover:bg-slate-200 text-slate-500 rounded-full transition-all backdrop-blur-sm"
+                    className="absolute top-4 right-4 z-50 p-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded transition-colors"
                 >
-                    <X size={20} />
+                    <X size={18} />
                 </button>
 
                 <ReferralEditor

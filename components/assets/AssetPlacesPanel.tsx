@@ -65,11 +65,11 @@ const AssetPlacesPanel: React.FC<{ currentUser: User; onChanged: () => void }> =
         });
     };
 
-    const field = 'px-3 py-2 border border-slate-300 rounded-xl text-sm';
-    const addButton = 'px-4 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold disabled:opacity-50';
+    const field = 'px-3 py-2 border border-slate-300 rounded text-sm';
+    const addButton = 'px-4 py-2 rounded bg-teal-700 text-white text-sm font-semibold disabled:opacity-50';
 
     return (
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-5">
+        <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-5 space-y-5">
             {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
             {message && <p className="text-sm text-green-700" role="status">{message}</p>}
             {!isAdmin && <p className="text-sm text-slate-500">사무실과 분류는 관리자가 추가할 수 있습니다.</p>}
@@ -85,9 +85,9 @@ const AssetPlacesPanel: React.FC<{ currentUser: User; onChanged: () => void }> =
                 )}
                 <ul className="flex flex-wrap gap-2 mt-3">
                     {rooms.map(room => (
-                        <li key={room.id} className="flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-800">
+                        <li key={room.id} className="flex items-center gap-2 rounded bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-800">
                             {room.name}
-                            {isAdmin && <button onClick={() => renameRoom(room)} className="text-xs font-normal text-slate-500 hover:text-orange-600">이름 변경</button>}
+                            {isAdmin && <button onClick={() => renameRoom(room)} className="text-xs font-normal text-slate-500 hover:text-teal-800">이름 변경</button>}
                             {isAdmin && <button onClick={() => removeRoom(room)} className="text-xs font-normal text-slate-500 hover:text-red-600">빼기</button>}
                         </li>
                     ))}
@@ -107,9 +107,9 @@ const AssetPlacesPanel: React.FC<{ currentUser: User; onChanged: () => void }> =
                 )}
                 <ul className="flex flex-wrap gap-2 mt-3">
                     {categories.map(category => (
-                        <li key={category.id} className="flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-1.5 text-sm font-semibold text-slate-800">
-                            {category.name} <span className="font-mono text-xs font-normal text-slate-500">{category.code}</span>
-                            {isAdmin && <button onClick={() => editCategory(category)} className="text-xs font-normal text-slate-500 hover:text-orange-600">고치기</button>}
+                        <li key={category.id} className="flex items-center gap-2 rounded bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-800">
+                            {category.name} <span className="tabular-nums text-xs font-normal text-slate-500">{category.code}</span>
+                            {isAdmin && <button onClick={() => editCategory(category)} className="text-xs font-normal text-slate-500 hover:text-teal-800">고치기</button>}
                             {isAdmin && <button onClick={() => removeCategory(category)} className="text-xs font-normal text-slate-500 hover:text-red-600">빼기</button>}
                         </li>
                     ))}

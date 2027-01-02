@@ -14,9 +14,11 @@ interface AssignablePending {
 }
 
 export const AssignmentChip: React.FC<{ item: AssignablePending }> = ({ item }) => {
-    if (!item.assignedTeam) return <span className="text-[10px] font-black text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">팀 미배정</span>;
+    if (!item.assignedTeam) {
+        return <span className="text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-1 rounded">팀 미배정</span>;
+    }
     return (
-        <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${item.assignedStaffName ? 'text-emerald-700 bg-emerald-100' : 'text-amber-700 bg-amber-100'}`}>
+        <span className={`text-[11px] font-medium px-2 py-1 rounded ${item.assignedStaffName ? 'text-slate-700 bg-slate-100' : 'text-amber-800 bg-amber-50'}`}>
             {item.assignedTeam} · {item.assignedStaffName || '담당자 미지정'}
         </span>
     );
@@ -36,7 +38,7 @@ export const AssignmentControls: React.FC<AssignmentControlsProps> = ({ item, in
     if (!info.me.canAssignTeam && !canPickStaff) return null;
 
     const teamMembers = users.filter(u => u.team === item.assignedTeam && (u.status || 'active') === 'active');
-    const selectClass = 'px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500/20 disabled:opacity-50';
+    const selectClass = 'px-3 py-2 bg-white border border-slate-200 rounded text-xs font-medium text-slate-700 outline-none focus:ring-2 focus:ring-teal-600/20 disabled:opacity-50';
 
     const save = async (request: Promise<{ item: AssignablePending }>, done: string) => {
         setSaving(true);
@@ -51,10 +53,10 @@ export const AssignmentControls: React.FC<AssignmentControlsProps> = ({ item, in
     };
 
     return (
-        <div className="mt-3 p-3 bg-blue-50/60 rounded-xl flex flex-wrap items-center gap-3">
-            <span className="flex items-center gap-1 text-xs font-black text-blue-700"><UserCheck size={14} />배정</span>
+        <div className="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center gap-3">
+            <span className="flex items-center gap-1 text-xs font-semibold text-slate-700"><UserCheck size={14} className="shrink-0" />배정</span>
             {info.me.canAssignTeam && (
-                <label className="flex items-center gap-2 text-xs font-bold text-slate-600">
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
                     팀
                     <select
                         aria-label="팀 배정"
@@ -69,7 +71,7 @@ export const AssignmentControls: React.FC<AssignmentControlsProps> = ({ item, in
                 </label>
             )}
             {canPickStaff && (
-                <label className="flex items-center gap-2 text-xs font-bold text-slate-600">
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
                     담당자
                     <select
                         aria-label="담당자 지정"
@@ -138,9 +140,9 @@ export const SuicideClaimButton: React.FC<SuicideClaimButtonProps> = ({
             data-testid="suicide-claim-button"
             disabled={claiming}
             onClick={handleClaim}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-sm transition-all disabled:opacity-50 shrink-0 whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-3 py-1 rounded bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition-colors disabled:opacity-50 shrink-0 whitespace-nowrap"
         >
-            <UserCheck size={14} />
+            <UserCheck size={14} className="shrink-0" />
             <span>{claiming ? '접수 중...' : '내가 접수하기'}</span>
         </button>
     );
@@ -225,10 +227,10 @@ export const SuicideClaimManageControls: React.FC<SuicideClaimManageControlsProp
     return (
         <div
             data-testid="suicide-claim-manage-controls"
-            className="p-3 bg-white border border-indigo-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs"
+            className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs"
         >
-            <div className="flex items-center gap-2 font-bold text-slate-700">
-                <UserCheck size={14} className="text-indigo-600" />
+            <div className="flex items-center gap-2 font-semibold text-slate-700">
+                <UserCheck size={14} className="shrink-0" />
                 <span>
                     {hasOwner
                         ? `현재 접수: ${item.assignedStaffName || '지정됨'}${item.assignedTeam ? ` (${item.assignedTeam})` : ''}`
@@ -242,7 +244,7 @@ export const SuicideClaimManageControls: React.FC<SuicideClaimManageControlsProp
                         disabled={saving}
                         value={ownerId}
                         onChange={(e) => handleReassign(e.target.value)}
-                        className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
+                        className="px-3 py-1 bg-white border border-slate-200 rounded text-xs font-medium text-slate-700 outline-none focus:ring-2 focus:ring-teal-600/20 disabled:opacity-50"
                     >
                         <option value="">미지정</option>
                         {eligibleStaff.map((staff) => (
@@ -258,7 +260,7 @@ export const SuicideClaimManageControls: React.FC<SuicideClaimManageControlsProp
                         data-testid="suicide-unclaim-button"
                         disabled={saving}
                         onClick={handleUnclaim}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-bold text-slate-700 disabled:opacity-50"
+                        className="px-3 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 font-medium text-slate-700 disabled:opacity-50"
                     >
                         접수 해제
                     </button>

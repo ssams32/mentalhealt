@@ -13,7 +13,7 @@ export interface Field {
 
 export type Values = Record<string, string>;
 
-const INPUT = 'mt-1 w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white';
+const INPUT = 'mt-1 w-full px-3 py-2 border border-slate-300 rounded text-sm bg-white';
 
 export const FieldsForm: React.FC<{
     title: string;
@@ -24,7 +24,7 @@ export const FieldsForm: React.FC<{
     onSubmit: () => void;
     onCancel: () => void;
 }> = ({ title, fields, values, submitLabel, onChange, onSubmit, onCancel }) => (
-    <form aria-label={title} onSubmit={(event) => { event.preventDefault(); onSubmit(); }} className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+    <form aria-label={title} onSubmit={(event) => { event.preventDefault(); onSubmit(); }} className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
         <h3 className="font-bold text-slate-900">{title}</h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {fields.map(field => (
@@ -41,8 +41,8 @@ export const FieldsForm: React.FC<{
             ))}
         </div>
         <div className="flex gap-2">
-            <button type="submit" className="px-4 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold">{submitLabel}</button>
-            <button type="button" onClick={onCancel} className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-slate-600 text-sm">취소</button>
+            <button type="submit" className="px-4 py-2 rounded bg-teal-700 text-white text-sm font-semibold">{submitLabel}</button>
+            <button type="button" onClick={onCancel} className="px-4 py-2 rounded bg-white border border-slate-200 text-slate-600 text-sm">취소</button>
         </div>
     </form>
 );
@@ -55,8 +55,8 @@ export const valuesOf = (fields: Field[], row?: object | null): Values => Object
 const EXPIRY_STYLE: Record<Expiry, string> = {
     none: 'text-slate-400',
     ok: 'text-slate-600',
-    soon: 'bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded',
-    expired: 'bg-rose-100 text-rose-800 font-bold px-1.5 py-0.5 rounded',
+    soon: 'bg-amber-100 text-amber-800 font-bold px-2 py-1 rounded',
+    expired: 'bg-rose-100 text-rose-800 font-bold px-2 py-1 rounded',
 };
 
 export const ExpiryText: React.FC<{ expiresOn: string | null; expiry: Expiry; daysLeft: number | null }> = ({ expiresOn, expiry, daysLeft }) => (

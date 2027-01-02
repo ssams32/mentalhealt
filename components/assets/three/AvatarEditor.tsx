@@ -55,7 +55,7 @@ const AvatarPreview: React.FC<{ avatar: Avatar }> = ({ avatar }) => {
 
     useEffect(() => { if (figure.current) figure.current.geometry = avatarGeometry(avatar); }, [avatar]);
 
-    return <div ref={hostRef} className="w-full h-80 rounded-2xl" style={{ background: 'linear-gradient(180deg,#dfe9fb 0%,#f8fafc 75%)' }} />;
+    return <div ref={hostRef} className="w-full h-80 rounded-lg" style={{ background: '#f8fafc' }} />;
 };
 
 interface AvatarEditorProps {
@@ -80,39 +80,39 @@ const AvatarEditor: React.FC<AvatarEditorProps> = ({ initial, seed, onSave, onCl
     const shuffle = () => { setAvatar(avatarFromSeed(`${seed}-${shuffles + 1}-${Date.now()}`)); setShuffles(shuffles + 1); };
 
     return (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 overflow-y-auto p-4 md:p-8" role="dialog" aria-label="내 캐릭터 꾸미기">
-            <div className="bg-white rounded-3xl shadow-2xl max-w-4xl mx-auto p-5">
+        <div className="fixed inset-0 bg-slate-900/40  z-50 overflow-y-auto p-4 md:p-8" role="dialog" aria-label="내 캐릭터 꾸미기">
+            <div className="bg-white rounded-lg shadow-md max-w-4xl mx-auto p-5">
                 <div className="flex items-center gap-2 mb-3">
-                    <h2 className="text-lg font-black text-slate-900">내 캐릭터 꾸미기</h2>
+                    <h2 className="text-lg font-bold text-slate-900">내 캐릭터 꾸미기</h2>
                     <div className="ml-auto flex gap-2">
-                        <button onClick={shuffle} className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold flex items-center gap-1"><Shuffle size={14} />무작위</button>
-                        <button onClick={save} disabled={saving} className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-black disabled:opacity-40">{saving ? '저장 중...' : '저장'}</button>
-                        <button onClick={onClose} aria-label="닫기" className="px-3 py-2 rounded-xl bg-slate-100 text-slate-500"><X size={16} /></button>
+                        <button onClick={shuffle} className="px-3 py-2 rounded bg-slate-100 text-slate-700 text-sm font-bold flex items-center gap-1"><Shuffle size={14} />무작위</button>
+                        <button onClick={save} disabled={saving} className="px-4 py-2 rounded bg-teal-700 text-white text-sm font-bold disabled:opacity-40">{saving ? '저장 중...' : '저장'}</button>
+                        <button onClick={onClose} aria-label="닫기" className="px-3 py-2 rounded bg-slate-100 text-slate-500"><X size={16} /></button>
                     </div>
                 </div>
                 {error && <p className="text-sm text-red-600 mb-2" role="alert">{error}</p>}
                 <div className="grid grid-cols-1 md:grid-cols-[18rem_minmax(0,1fr)] gap-4">
                     <div className="space-y-2">
                         <AvatarPreview avatar={avatar} />
-                        <div className="flex flex-wrap gap-1.5" aria-label="기본 모양">
+                        <div className="flex flex-wrap gap-2" aria-label="기본 모양">
                             {AVATAR_PRESETS.map(preset => (
-                                <button key={preset.name} onClick={() => setAvatar(preset.avatar)} className="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">{preset.name}</button>
+                                <button key={preset.name} onClick={() => setAvatar(preset.avatar)} className="px-2 py-2 rounded bg-slate-100 text-slate-700 text-xs font-bold">{preset.name}</button>
                             ))}
                         </div>
                     </div>
                     <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
                         {parts.map(part => (
                             <div key={part} role="group" aria-label={AVATAR_PARTS[part].name}>
-                                <p className="text-xs font-black text-slate-500 mb-1">{AVATAR_PARTS[part].name}</p>
-                                <div className="flex flex-wrap gap-1.5">
+                                <p className="text-xs font-bold text-slate-500 mb-1">{AVATAR_PARTS[part].name}</p>
+                                <div className="flex flex-wrap gap-2">
                                     {(AVATAR_PARTS[part].options as AvatarOption[]).map(option => {
                                         const chosen = avatar[part] === option.id;
                                         return option.color ? (
                                             <button key={option.id} onClick={() => setAvatar({ ...avatar, [part]: option.id })} aria-pressed={chosen} title={option.name} aria-label={option.name}
-                                                className={`w-8 h-8 rounded-full border-2 ${chosen ? 'border-indigo-600 ring-2 ring-indigo-200' : 'border-slate-200'}`} style={{ background: option.color }} />
+                                                className={`w-8 h-8 rounded border-2 ${chosen ? 'border-teal-700 ring-2 ring-teal-200' : 'border-slate-200'}`} style={{ background: option.color }} />
                                         ) : (
                                             <button key={option.id} onClick={() => setAvatar({ ...avatar, [part]: option.id })} aria-pressed={chosen}
-                                                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold ${chosen ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{option.name}</button>
+                                                className={`px-2 py-2 rounded text-xs font-bold ${chosen ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-700'}`}>{option.name}</button>
                                         );
                                     })}
                                 </div>

@@ -1,35 +1,24 @@
-
 import { BarChart3Icon } from 'lucide-react';
 import React from 'react';
 
 interface StatCardProps {
     title: string;
     value: string | number;
-    color: string;
+    color?: string;
 }
 
-const StatCard: React.FC<StatCardProps> = ({ title, value, color }) => (
-    <div
-        className="p-[var(--card-padding-md)] rounded-3xl bg-white shadow-sm border border-slate-100 flex items-center justify-between transition hover:shadow-md"
-        style={{ padding: 'var(--card-padding-md)' }}
-    >
-        <div>
-            <p
-                className="text-[length:var(--font-base)] font-bold text-slate-400 uppercase tracking-wider mb-1"
-                style={{ fontSize: 'var(--font-base)' }}
-            >
-                {title}
-            </p>
-            <p
-                className="text-[length:var(--font-3xl)] font-extrabold text-slate-900"
-                style={{ fontSize: 'var(--font-3xl)' }}
-            >
-                {value}
-            </p>
+const StatCard: React.FC<StatCardProps> = ({ title, value, color = 'bg-slate-300' }) => (
+    <div className="p-4 bg-white flex items-start justify-between gap-3">
+        <div className="min-w-0">
+            <div className="flex items-center gap-2 mb-1">
+                <span className={`w-1 h-4 rounded ${color}`} />
+                <p className="text-xs font-semibold text-slate-500">{title}</p>
+            </div>
+            <p className="text-2xl font-bold text-slate-900 tabular-nums">{value}</p>
         </div>
-        <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-white text-lg shadow-lg ${color}`}>
-            <BarChart3Icon className="inline-block w-[1em] h-[1em]" />
-        </div>
+        <span className="text-slate-400 p-1 shrink-0">
+            <BarChart3Icon className="w-4 h-4" />
+        </span>
     </div>
 );
 

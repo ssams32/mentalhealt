@@ -118,12 +118,12 @@ const AssetDataPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
         return '내려받았습니다.';
     });
 
-    const field = 'px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white';
+    const field = 'px-3 py-2 rounded border border-slate-300 text-sm bg-white';
     const committed = job?.status === 'COMMITTED';
 
     return (
         <div className="space-y-4">
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4" aria-label="엑셀로 한꺼번에 등록">
+            <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-5 space-y-4" aria-label="엑셀로 한꺼번에 등록">
                 <div>
                     <h2 className="font-bold text-slate-900">엑셀 비품대장으로 한꺼번에 등록</h2>
                     <p className="text-sm text-slate-500 mt-1">쓰던 엑셀을 그대로 올리면 됩니다. 품명 칸만 있으면 등록되고, 자산번호가 없으면 자동으로 붙습니다. 파일에 적힌 분류와 사무실이 아직 없으면 함께 만들어집니다.</p>
@@ -134,7 +134,7 @@ const AssetDataPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
 
                 {isAdmin && (
                     <div className="flex flex-wrap items-center gap-3">
-                        <label className="px-4 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold cursor-pointer flex items-center gap-1.5">
+                        <label className="px-4 py-2 rounded bg-teal-700 text-white text-sm font-semibold cursor-pointer flex items-center gap-2">
                             <FileSpreadsheet size={16} />엑셀 파일 고르기
                             <input type="file" accept=".xlsx,.xls" className="hidden" aria-label="엑셀 파일" onChange={(e) => { const file = e.target.files?.[0]; if (file) openFile(file); e.target.value = ''; }} />
                         </label>
@@ -149,7 +149,7 @@ const AssetDataPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
 
                 {isAdmin && grid.length > 0 && (
                     <>
-                        <div className="rounded-xl border border-slate-200 overflow-hidden">
+                        <div className="rounded border border-slate-200 overflow-hidden">
                             <table className="w-full text-sm" aria-label="칸 짝짓기">
                                 <thead className="bg-slate-50 text-slate-500">
                                     <tr><th className="text-left px-3 py-2 font-medium w-40">등록할 내용</th><th className="text-left px-3 py-2 font-medium">엑셀의 칸</th><th className="text-left px-3 py-2 font-medium">첫 줄 예시</th></tr>
@@ -159,15 +159,15 @@ const AssetDataPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                                         const column = mapping[importField.key];
                                         return (
                                             <tr key={importField.key} className="border-t border-slate-100">
-                                                <td className="px-3 py-1.5 font-semibold text-slate-800">{importField.label}{importField.required && <span className="text-red-500"> *</span>}</td>
-                                                <td className="px-3 py-1.5">
-                                                    <select aria-label={`${importField.label} 칸`} value={column ?? ''} className={`${field} py-1.5`}
+                                                <td className="px-3 py-2 font-semibold text-slate-800">{importField.label}{importField.required && <span className="text-red-500"> *</span>}</td>
+                                                <td className="px-3 py-2">
+                                                    <select aria-label={`${importField.label} 칸`} value={column ?? ''} className={`${field} py-2`}
                                                         onChange={(e) => { setMapping({ ...mapping, [importField.key]: e.target.value === '' ? null : Number(e.target.value) }); setJob(null); setPreview([]); }}>
                                                         <option value="">(없음)</option>
                                                         {headers.map((title, index) => <option key={index} value={index}>{columnName(index)}: {String(title ?? '') || '(제목 없음)'}</option>)}
                                                     </select>
                                                 </td>
-                                                <td className="px-3 py-1.5 text-slate-500">{column === null || column === undefined ? '' : String(firstDataRow[column] instanceof Date ? (firstDataRow[column] as Date).toLocaleDateString('ko-KR') : firstDataRow[column] ?? '')}</td>
+                                                <td className="px-3 py-2 text-slate-500">{column === null || column === undefined ? '' : String(firstDataRow[column] instanceof Date ? (firstDataRow[column] as Date).toLocaleDateString('ko-KR') : firstDataRow[column] ?? '')}</td>
                                             </tr>
                                         );
                                     })}
@@ -175,26 +175,26 @@ const AssetDataPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                             </table>
                         </div>
                         <div className="flex flex-wrap items-center gap-3">
-                            <label className="text-sm text-slate-700 flex items-center gap-1.5">제목이 있는 줄
-                                <input type="number" min={1} max={grid.length} value={headerRow + 1} className={`${field} w-20 py-1.5`}
+                            <label className="text-sm text-slate-700 flex items-center gap-2">제목이 있는 줄
+                                <input type="number" min={1} max={grid.length} value={headerRow + 1} className={`${field} w-20 py-2`}
                                     onChange={(e) => { const next = Math.max(0, Math.min(grid.length - 1, (Number(e.target.value) || 1) - 1)); setHeaderRow(next); setMapping(guessColumns(grid[next] || [])); setJob(null); setPreview([]); }} />
                             </label>
-                            <label className="text-sm text-slate-700 flex items-center gap-1.5">
+                            <label className="text-sm text-slate-700 flex items-center gap-2">
                                 <input type="checkbox" checked={updateExisting} onChange={(e) => { setUpdateExisting(e.target.checked); setJob(null); setPreview([]); }} />이미 등록된 자산번호는 내용을 고칩니다
                             </label>
                             <span className="text-sm font-bold text-slate-700">읽은 비품 {rows.length}개</span>
                             {rows.length > MAX_ROWS && <span className="text-sm text-red-600">한 번에 {MAX_ROWS}개까지 올릴 수 있습니다. 파일을 나눠 주세요.</span>}
                         </div>
                         <div className="flex flex-wrap gap-2">
-                            <button onClick={check} disabled={busy || mapping.name === null || mapping.name === undefined || rows.length === 0 || rows.length > MAX_ROWS} className="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold disabled:opacity-40">1. 확인하기</button>
-                            <button onClick={register} disabled={busy || !job || job.status !== 'VALIDATED' || job.validRows === 0} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold disabled:opacity-40">2. {job ? `${job.validRows}개 ` : ''}등록하기</button>
-                            {committed && <button onClick={undo} disabled={busy} className="px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-600 text-sm font-semibold">방금 등록 되돌리기</button>}
+                            <button onClick={check} disabled={busy || mapping.name === null || mapping.name === undefined || rows.length === 0 || rows.length > MAX_ROWS} className="px-4 py-2 rounded bg-slate-900 text-white text-sm font-semibold disabled:opacity-40">1. 확인하기</button>
+                            <button onClick={register} disabled={busy || !job || job.status !== 'VALIDATED' || job.validRows === 0} className="px-4 py-2 rounded bg-emerald-600 text-white text-sm font-semibold disabled:opacity-40">2. {job ? `${job.validRows}개 ` : ''}등록하기</button>
+                            {committed && <button onClick={undo} disabled={busy} className="px-4 py-2 rounded bg-white border border-slate-300 text-slate-600 text-sm font-semibold">방금 등록 되돌리기</button>}
                         </div>
                     </>
                 )}
 
                 {preview.length > 0 && (
-                    <div className="max-h-80 overflow-y-auto rounded-xl border border-slate-200">
+                    <div className="max-h-80 overflow-y-auto rounded border border-slate-200">
                         <table className="w-full text-sm" aria-label="확인 결과">
                             <thead className="bg-slate-50 text-slate-500 sticky top-0">
                                 <tr><th className="text-left px-3 py-2 font-medium">줄</th><th className="text-left px-3 py-2 font-medium">품명</th><th className="text-left px-3 py-2 font-medium">자산번호</th><th className="text-left px-3 py-2 font-medium">결과</th><th className="text-left px-3 py-2 font-medium">알림</th></tr>
@@ -202,11 +202,11 @@ const AssetDataPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                             <tbody>
                                 {preview.map(row => (
                                     <tr key={row.id} className="border-t border-slate-100">
-                                        <td className="px-3 py-1.5 text-slate-400">{row.rowNumber}</td>
-                                        <td className="px-3 py-1.5 text-slate-900">{row.rawDataJson?.name || '-'}</td>
-                                        <td className="px-3 py-1.5 font-mono text-xs">{row.rawDataJson?.assetNumber || '자동'}</td>
-                                        <td className={`px-3 py-1.5 font-semibold ${ROW_STATUS[row.validationStatus]?.className || ''}`}>{row.actionTaken ? ACTION_LABEL[row.actionTaken] || row.actionTaken : ROW_STATUS[row.validationStatus]?.label || row.validationStatus}</td>
-                                        <td className="px-3 py-1.5 text-slate-500">{row.errorMessages.join(' ')}</td>
+                                        <td className="px-3 py-2 text-slate-400">{row.rowNumber}</td>
+                                        <td className="px-3 py-2 text-slate-900">{row.rawDataJson?.name || '-'}</td>
+                                        <td className="px-3 py-2 tabular-nums text-xs">{row.rawDataJson?.assetNumber || '자동'}</td>
+                                        <td className={`px-3 py-2 font-semibold ${ROW_STATUS[row.validationStatus]?.className || ''}`}>{row.actionTaken ? ACTION_LABEL[row.actionTaken] || row.actionTaken : ROW_STATUS[row.validationStatus]?.label || row.validationStatus}</td>
+                                        <td className="px-3 py-2 text-slate-500">{row.errorMessages.join(' ')}</td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -215,7 +215,7 @@ const AssetDataPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                 )}
             </div>
 
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5" aria-label="엑셀로 내려받기">
+            <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-5" aria-label="엑셀로 내려받기">
                 <h2 className="font-bold text-slate-900">엑셀로 내려받기</h2>
                 <div className="flex flex-wrap gap-2 mt-3">
                     <select aria-label="내려받을 목록" value={preset} onChange={(e) => { setPreset(e.target.value); if (e.target.value !== 'ALL_ASSETS') setFormat('csv'); }} className={field}>
@@ -228,7 +228,7 @@ const AssetDataPage: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                         {preset === 'ALL_ASSETS' && <option value="xlsx">엑셀(.xlsx)</option>}
                         <option value="csv">CSV</option>
                     </select>
-                    <button onClick={download} disabled={busy} className="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold disabled:opacity-40">내려받기</button>
+                    <button onClick={download} disabled={busy} className="px-4 py-2 rounded bg-slate-900 text-white text-sm font-semibold disabled:opacity-40">내려받기</button>
                 </div>
             </div>
         </div>

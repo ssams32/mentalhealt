@@ -1,5 +1,4 @@
 import { setUnsavedChanges } from '../../utils/unsavedChanges';
-import { AlertCircleIcon } from 'lucide-react';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Referral, User, Attachment, Note, ReferralNote, Team } from '../../types';
 import {
@@ -16,12 +15,8 @@ import {
 const CUSTOM_DIAGNOSIS = '__custom__';
 import { getOrgConfig, getTeams, getRegions, getReferralPaths, getSubTeamsFor } from '../../services/orgConfig';
 import {
-    X, Check, Save, Share2, Printer, AlertCircle, FileText, Download, Trash2,
-    MessageSquare, Clock, User as UserIcon, Phone, MapPin, Building2, Calendar,
-    MoreHorizontal, ChevronDown, ChevronRight, Edit2, History, Paperclip,
-    Sparkles, Eye, Loader2, Plus, Search, Star, CheckCircle2, PhoneCall,
-    Filter, LayoutGrid, List, FileUp, Pencil, ArrowRightCircle, RotateCcw,
-    Monitor, UserCheck, ChevronLeft
+    X, Check, Share2, AlertCircle, FileText, Download, Trash2,
+    Edit2, Paperclip, Eye, Loader2, Plus
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
 import ToggleSwitch from '../common/ToggleSwitch';
@@ -880,65 +875,61 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
         showToast(saved ? '기록이 추가되어 저장되었습니다.' : '기록을 저장하지 못했습니다. 상단의 저장 버튼을 눌러 다시 저장해 주세요.');
     };
 
-    const inputClass = "w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-bold focus:ring-2 focus:ring-blue-500/10 focus:bg-white transition-all outline-none text-xs";
-    const labelClass = "block text-[10px] font-black text-slate-400 uppercase tracking-tight mb-1 ml-0.5";
+    const inputClass = "w-full px-3 py-2 bg-white border border-slate-200 rounded text-slate-900 font-medium focus:border-teal-700 transition-colors outline-none text-xs";
+    const labelClass = "block text-xs font-semibold text-slate-600 mb-1";
 
-    // CRI 등급에 따른 헤더 테마 색상 결정
-    const getHeaderTheme = (level?: string) => {
+    const getCriBadgeClass = (level?: string) => {
         const lv = (level || 'c').toLowerCase();
-        switch (lv) {
-            case 'a': return { bg: 'bg-red-50', border: 'border-red-200', divider: 'border-red-200/60', badgeBorder: 'border-red-200/50', text: 'text-red-900', accent: 'bg-red-500', badge: 'bg-red-100 text-red-600' };
-            case 'b': return { bg: 'bg-orange-50', border: 'border-orange-200', divider: 'border-orange-200/60', badgeBorder: 'border-orange-200/50', text: 'text-orange-900', accent: 'bg-orange-500', badge: 'bg-orange-100 text-orange-600' };
-            case 'c': return { bg: 'bg-amber-50', border: 'border-amber-200', divider: 'border-amber-200/60', badgeBorder: 'border-amber-200/50', text: 'text-amber-900', accent: 'bg-amber-500', badge: 'bg-amber-100 text-amber-600' };
-            case 'd':
-            case 'e': return { bg: 'bg-emerald-50', border: 'border-emerald-200', divider: 'border-emerald-200/60', badgeBorder: 'border-emerald-200/50', text: 'text-emerald-900', accent: 'bg-emerald-500', badge: 'bg-emerald-100 text-emerald-600' };
-            default: return { bg: 'bg-slate-50', border: 'border-slate-200', divider: 'border-slate-200/60', badgeBorder: 'border-slate-200/50', text: 'text-slate-900', accent: 'bg-slate-500', badge: 'bg-slate-100 text-slate-600' };
-        }
+        if (lv === 'a') return 'bg-rose-50 text-rose-700 border-rose-200';
+        if (lv === 'b') return 'bg-amber-50 text-amber-800 border-amber-200';
+        return 'bg-slate-100 text-slate-700 border-slate-200';
     };
 
-    const theme = getHeaderTheme(formData.criLevel);
-
     return (
-        <form onSubmit={handleSubmit} className={`relative flex flex-col flex-1 h-full bg-white ${mode === 'workspace' ? '' : 'rounded-[2.5rem] overflow-hidden'}`}>
+        <form onSubmit={handleSubmit} className={`relative flex flex-col flex-1 h-full bg-slate-50 ${mode === 'workspace' ? '' : 'rounded-lg overflow-hidden'}`}>
             {/* Header / Command Bar - Unified for Workspace or Modal */}
-            <div className={`relative z-30 ${theme.bg} border-b ${theme.border} shadow-sm flex flex-col px-6 py-4 shrink-0 transition-all duration-500`}>
-                <div className={`flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-3 border-b ${theme.divider} pb-3`}>
-                    <div className={`flex items-center gap-3 w-full md:w-auto min-w-0 ${mode === 'modal' ? 'pr-10 md:pr-0' : ''}`}>
-                        <div className={`w-1.5 h-5 ${theme.accent} rounded-full shadow-sm shrink-0`}></div>
-                        <h2 className="text-xl font-black text-slate-800 leading-tight md:leading-none break-keep">
+            <div className="relative z-30 bg-white border-b border-slate-200 flex flex-col px-6 py-4 shrink-0">
+                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-3 border-b border-slate-200 pb-3">
+                    <div className={`flex flex-wrap items-center gap-2 w-full md:w-auto min-w-0 shrink-0 ${mode === 'modal' ? 'pr-10 md:pr-0' : ''}`}>
+                        <h2 className="text-lg font-bold text-slate-900 leading-tight break-keep">
                             {isEditing ? (formData.name || '대상자 정보') : '신규 의뢰 등록'}
-                            {isEditing && (
-                                <div className="inline-flex flex-wrap items-center gap-1.5 ml-3 align-middle">
-                                    <span className={`px-2 py-0.5 ${theme.badge} text-[10px] font-bold rounded-md shadow-sm border ${theme.badgeBorder}`}>
-                                        의뢰번호: {formData.refNo || 'NO ID'}
-                                    </span>
-                                    {formData.externalIdx && (
-                                        <span className="px-2 py-0.5 bg-indigo-50 text-indigo-600 border border-indigo-100 text-[10px] font-black rounded-md shadow-sm">
-                                            홈페이지 일련번호: {formData.externalIdx}
-                                        </span>
-                                    )}
-                                    {formData.referralStatus === 'PENDING_STAFF_REVIEW' && (
-                                        <span className="px-2 py-0.5 bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-black rounded-md shadow-sm">
-                                            온라인검진 자동접수 (검토대기)
-                                        </span>
-                                    )}
-                                </div>
-                            )}
                         </h2>
+                        {isEditing && (
+                            <>
+                                <span className="px-2 py-1 bg-slate-100 text-slate-700 text-[11px] font-medium rounded border border-slate-200 tabular-nums">
+                                    {formData.refNo || 'NO ID'}
+                                </span>
+                                <span className={`px-2 py-1 text-[11px] font-medium rounded border ${getCriBadgeClass(formData.criLevel)}`}>
+                                    {CRI_LEVELS[formData.criLevel || 'c'] || formData.criLevel}
+                                </span>
+                                {formData.externalIdx && (
+                                    <span className="px-2 py-1 bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-medium rounded tabular-nums">
+                                        홈페이지 {formData.externalIdx}
+                                    </span>
+                                )}
+                                {formData.referralStatus === 'PENDING_STAFF_REVIEW' && (
+                                    <span className="px-2 py-1 bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold rounded">
+                                        온라인검진 검토대기
+                                    </span>
+                                )}
+                                <span className="text-[11px] font-medium whitespace-nowrap">
+                                    {saveStatus === 'idle' && <span className="text-slate-500 inline-flex items-center gap-1"><Check size={11} /><span>자동저장 준비됨</span></span>}
+                                    {saveStatus === 'saving' && <span className="text-teal-700 inline-flex items-center gap-1"><Loader2 size={11} className="animate-spin" /><span>저장 중</span></span>}
+                                    {saveStatus === 'saved' && <span className="text-teal-700 inline-flex items-center gap-1"><Check size={11} /><span>자동 저장됨</span></span>}
+                                    {saveStatus === 'error' && <span className="text-rose-700 inline-flex items-center gap-1"><AlertCircle size={11} /><span>저장 실패</span></span>}
+                                </span>
+                            </>
+                        )}
                     </div>
-                    <div className={`flex flex-wrap items-center justify-end md:items-start gap-2 md:pt-1 md:h-[56px] w-full md:w-auto ${mode === 'modal' ? 'md:pr-12' : ''}`}>
-                        <div className="hidden md:flex flex-col items-end justify-center mr-2 h-[38px]">
-                            {/* Status moved below manual save button */}
-                        </div>
-
+                    <div className={`flex flex-wrap items-center justify-end gap-2 w-full md:w-auto ${mode === 'modal' ? 'md:pr-12' : ''}`}>
                         {isEditing && onOpenOcroOrganizer && (
                             <button
                                 type="button"
                                 data-testid="btn-detail-open-ocro"
                                 onClick={() => onOpenOcroOrganizer({ ...(referralData || {}), ...(formData as Referral) } as Referral)}
-                                className="flex items-center gap-1.5 px-3 py-1.5 h-10 bg-teal-50 border border-teal-200 text-teal-700 hover:bg-teal-100 rounded-xl font-black text-xs transition-all shrink-0 whitespace-nowrap"
+                                className="flex items-center gap-1 px-2 py-1 bg-white border border-slate-200 text-teal-700 hover:bg-slate-50 rounded font-semibold text-xs transition-colors shrink-0 whitespace-nowrap"
                             >
-                                <FileText size={14} className="shrink-0" />
+                                <FileText size={13} className="shrink-0" />
                                 <span>상담기록 정리</span>
                             </button>
                         )}
@@ -947,90 +938,80 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 type="button"
                                 disabled
                                 title="MHIS 옮기기 기능은 현재 준비 중입니다."
-                                className="flex items-center gap-1.5 px-3 py-1.5 h-10 bg-slate-100 border border-slate-200 text-slate-400 rounded-xl font-black text-xs cursor-not-allowed shrink-0 whitespace-nowrap"
+                                className="flex items-center gap-1 px-2 py-1 bg-slate-100 border border-slate-200 text-slate-400 rounded font-medium text-xs cursor-not-allowed shrink-0 whitespace-nowrap"
                             >
-                                <Share2 size={14} className="shrink-0" />
+                                <Share2 size={13} className="shrink-0" />
                                 <span>MHIS 옮기기</span>
-                                <span className="text-[10px] font-bold text-slate-400">(준비 중)</span>
+                                <span className="text-[11px] font-normal">(준비 중)</span>
                             </button>
                         )}
+                        {isEditing && (formData.referralId || formData.refNo) && <MhisFillButton referralId={(formData.referralId || formData.refNo) as string} />}
                         {isEditing && currentUser?.role === 'admin' && (
                             <button
                                 type="button"
                                 onClick={handleDelete}
-                                className={`flex items-center gap-1.5 px-3 py-1.5 h-9 ${theme.text} hover:bg-white/50 rounded-lg font-black text-xs transition-all shrink-0 whitespace-nowrap`}
+                                className="flex items-center gap-1 px-2 py-1 bg-white border border-slate-200 text-rose-700 hover:bg-rose-50 rounded font-semibold text-xs transition-colors shrink-0 whitespace-nowrap"
                             >
-                                <Trash2 size={14} className="shrink-0" />
+                                <Trash2 size={13} className="shrink-0" />
                                 <span>기록 삭제</span>
                             </button>
                         )}
-                        {isEditing && (formData.referralId || formData.refNo) && <MhisFillButton referralId={(formData.referralId || formData.refNo) as string} />}
                         {onCancel && (
                             <button
                                 type="button"
                                 onClick={handleCancelWithSave}
-                                className="px-4 py-1.5 h-9 text-slate-500 hover:bg-slate-100/50 rounded-lg font-black text-xs transition-all shrink-0 whitespace-nowrap"
+                                className="px-3 py-1 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded font-semibold text-xs transition-colors shrink-0 whitespace-nowrap"
                             >
                                 취소
                             </button>
                         )}
-                        <div className="relative flex flex-col items-center justify-start md:ml-2 w-[130px] shrink-0">
-                            <button
-                                type="submit"
-                                disabled={isSubmitting}
-                                className={`flex items-center justify-center gap-1.5 px-3 h-10 ${isSubmitting ? 'bg-blue-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700 active:scale-95'} text-white rounded-xl shadow-xl shadow-blue-200 transition-all w-full shrink-0 relative z-10`}
-                            >
-                                {isSubmitting ? (
-                                    <Loader2 size={16} className="animate-spin shrink-0" />
-                                ) : (
-                                    <Check size={16} className="shrink-0" />
-                                )}
-                                <span className="font-black text-sm whitespace-nowrap">
-                                    {isSubmitting ? '저장 중...' : (isEditing ? '수동 저장' : '등록')}
-                                </span>
-                            </button>
-                            {isEditing && (
-                                <div className="absolute top-full left-0 right-0 flex items-center justify-center text-[11px] font-black tracking-tight w-full whitespace-nowrap mt-1.5 opacity-90 z-20">
-                                    {saveStatus === 'idle' && <span className="text-slate-400 flex items-center gap-1"><Check size={10} strokeWidth={3} /> 자동저장 준비됨</span>}
-                                    {saveStatus === 'saving' && <span className="text-indigo-600 flex items-center gap-1 animate-pulse"><Loader2 size={12} className="animate-spin" /> 입력 중...</span>}
-                                    {saveStatus === 'saved' && <span className="text-emerald-500 flex items-center gap-1"><Check size={12} strokeWidth={3} /> 자동 저장됨</span>}
-                                    {saveStatus === 'error' && <span className="text-rose-500 flex items-center gap-1"><AlertCircle size={12} strokeWidth={3} /> 저장 실패</span>}
-                                </div>
+                        <button
+                            type="submit"
+                            disabled={isSubmitting}
+                            className={`flex items-center justify-center gap-1 px-3 py-1 ${isSubmitting ? 'bg-slate-400 cursor-not-allowed' : 'bg-teal-700 hover:bg-teal-800'} text-white rounded font-semibold text-xs transition-colors shrink-0 whitespace-nowrap`}
+                        >
+                            {isSubmitting ? (
+                                <Loader2 size={13} className="animate-spin shrink-0" />
+                            ) : (
+                                <Check size={13} className="shrink-0" />
                             )}
-                        </div>
+                            <span>
+                                {isSubmitting ? '저장 중' : (isEditing ? '수동 저장' : '등록')}
+                            </span>
+                        </button>
                     </div>
                 </div>
 
                 {/* Inline Basic Info in Header */}
-                <div className="grid grid-cols-6 lg:grid-cols-12 gap-3 pb-1">
-                    <div className="col-span-3 lg:col-span-2">
-                        <label className={`${labelClass} text-rose-800`}>대상자 성명 <span className="text-rose-500">*</span></label>
-                        <input type="text" name="name" value={formData.name || ''} onChange={handleInputChange} className={`${inputClass} border-rose-200 focus:ring-rose-500/20 shadow-sm`} required placeholder="성명" />
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-[1.2fr_1.5fr_1fr_0.8fr_1.2fr_2.3fr] gap-3">
+                    <div>
+                        <label className={labelClass}>대상자 성명 <span className="text-rose-600">*</span></label>
+                        <input type="text" name="name" value={formData.name || ''} onChange={handleInputChange} className={inputClass} required placeholder="성명" />
                     </div>
-                    <div className="col-span-3 lg:col-span-2">
-                        <label className={`${labelClass} text-rose-800`}>연락처 <span className="text-rose-500">*</span></label>
-                        <input type="tel" name="phone" value={formData.phone || ''} onChange={handleInputChange} className={`${inputClass} border-rose-200 focus:ring-rose-500/20 shadow-sm`} placeholder="010-0000-0000" />
+                    <div>
+                        <label className={labelClass}>연락처 <span className="text-rose-600">*</span></label>
+                        <input type="tel" name="phone" value={formData.phone || ''} onChange={handleInputChange} className={`${inputClass} tabular-nums`} placeholder="010-0000-0000" />
                     </div>
-                    <div className="col-span-2 lg:col-span-1">
-                        <label className={`${labelClass} text-rose-800`}>성별 <span className="text-rose-500">*</span></label>
-                        <select name="gender" value={formData.gender || ''} onChange={handleInputChange} className={`${inputClass} border-rose-200 focus:ring-rose-500/20 shadow-sm`}>
-                            <option value="">성별 선택</option>
+                    <div>
+                        <label className={labelClass}>성별 <span className="text-rose-600">*</span></label>
+                        <select name="gender" value={formData.gender || ''} onChange={handleInputChange} className={inputClass}>
+                            <option value="">선택</option>
                             {GENDER_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
                         </select>
                     </div>
-                    <div className="col-span-2 lg:col-span-1">
-                        <label className={`${labelClass} text-rose-800`}>연령 <span className="text-rose-500">*</span></label>
-                        <input type="number" name="age" value={formData.age ?? ''} onChange={handleInputChange} className={`${inputClass} border-rose-200 focus:ring-rose-500/20 shadow-sm`} placeholder="세" />
+                    <div>
+                        <label className={labelClass}>연령 <span className="text-rose-600">*</span></label>
+                        <input type="number" name="age" value={formData.age ?? ''} onChange={handleInputChange} className={`${inputClass} tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`} placeholder="세" />
                     </div>
-                    <div className="col-span-2 lg:col-span-2">
-                        <label className={`${labelClass} text-rose-800`}>거주 지역 <span className="text-rose-500">*</span></label>
-                        <select name="region" value={formData.region || getRegions()[0] || ''} onChange={handleInputChange} className={`${inputClass} border-rose-200 focus:ring-rose-500/20 shadow-sm`}>
+                    <div>
+                        <label className={labelClass}>거주 지역 <span className="text-rose-600">*</span></label>
+                        <select name="region" value={formData.region || getRegions()[0] || ''} onChange={handleInputChange} className={inputClass}>
                             {getRegions().length > 0 ? getRegions().map(r => <option key={r} value={r}>{r}</option>) : <option value="">미지정</option>}
                         </select>
                     </div>
 
-                    <div className="col-span-6 lg:col-span-4">
-                        <label className={`${labelClass} text-rose-800`}>주 진단명 <span className="text-rose-500">*</span></label>
+                    <div>
+                        <label className={labelClass}>주 진단명 <span className="text-rose-600">*</span></label>
                         <div className="flex gap-2">
                             <select
                                 name="diagnosisName"
@@ -1045,7 +1026,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                         return updated;
                                     });
                                 }}
-                                className={`${inputClass} !w-1/2 border-rose-200 focus:ring-rose-500/20 shadow-sm`}
+                                className={isCustomDiagnosis ? `${inputClass} !w-1/2` : inputClass}
                             >
                                 <option value="" disabled>선택하세요</option>
                                 {DIAGNOSIS_OPTIONS.map(d => <option key={d} value={d}>{d}</option>)}
@@ -1063,7 +1044,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                             return updated;
                                         });
                                     }}
-                                    className={`${inputClass} !flex-1 animate-in slide-in-from-left-2 border-rose-200 focus:ring-rose-500/20 shadow-sm`}
+                                    className={`${inputClass} !flex-1`}
                                     placeholder="진단명 직접 입력"
                                 />
                             )}
@@ -1073,19 +1054,19 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
             </div>
 
             {/* Scrollable Body */}
-            <div className="flex-1 overflow-y-auto custom-scrollbar p-6 space-y-4 bg-slate-50/20">
+            <div className="flex-1 overflow-y-auto custom-scrollbar px-6 py-5 space-y-5 bg-slate-50">
                 {isEditing && siblingReferrals && siblingReferrals.length > 0 && (
-                    <div data-testid="collapsed-duplicate-notice" className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3 space-y-2">
-                        <p className="text-indigo-950 text-xs font-black flex items-center gap-1.5">
-                            <AlertCircle size={14} className="text-indigo-600 shrink-0" />
-                            <span>같은 분 기록이 {siblingReferrals.length}건 더 있어요</span>
+                    <div data-testid="collapsed-duplicate-notice" className="bg-white border-y border-r border-slate-200 border-l-4 border-l-teal-700 rounded-lg p-4 space-y-2">
+                        <p className="text-slate-900 text-xs font-semibold flex items-center gap-2">
+                            <AlertCircle size={14} className="shrink-0" />
+                            <span>같은 분 기록이 {siblingReferrals.length}건 더 있습니다</span>
                         </p>
-                        <div className="space-y-1.5">
+                        <div className="divide-y divide-slate-200 border-t border-slate-200">
                             {siblingReferrals.map((sibling) => (
-                                <div key={getReferralKey(sibling)} className="flex flex-wrap items-center justify-between gap-2 bg-white/90 border border-indigo-100 rounded-lg px-3 py-2 text-xs">
-                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-700 font-bold">
+                                <div key={getReferralKey(sibling)} className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs">
+                                    <div className="flex flex-wrap items-center gap-2 text-slate-700 font-medium tabular-nums">
                                         {!isPlaceholderRefNo(sibling.refNo) && (
-                                            <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded text-[10px] font-black">{sibling.refNo}</span>
+                                            <span className="px-2 py-1 bg-slate-100 text-slate-700 rounded text-[11px] font-semibold">{sibling.refNo}</span>
                                         )}
                                         <span>의뢰일: {sibling.requestDate || '-'}</span>
                                         <span className="text-slate-300">·</span>
@@ -1095,7 +1076,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                         <button
                                             type="button"
                                             onClick={() => onSelectReferral(sibling)}
-                                            className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-black transition-colors shrink-0"
+                                            className="px-3 py-1 bg-teal-700 hover:bg-teal-800 text-white rounded text-xs font-semibold transition-colors shrink-0"
                                         >
                                             기록 열기
                                         </button>
@@ -1107,19 +1088,19 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                 )}
 
                 {!isEditing && suspectedDuplicateMatches.length > 0 && (
-                    <div data-testid="duplicate-registration-warning" role="status" className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2">
-                        <div className="flex items-start gap-2">
-                            <AlertCircle size={15} className="text-amber-600 shrink-0 mt-0.5" />
-                            <div className="space-y-0.5">
-                                <p className="text-amber-950 text-xs font-black">이미 등록된 분이 있어요</p>
-                                <p className="text-amber-800 text-[11px] font-semibold">같은 이름·연령·연락처·의뢰일 기록이 있습니다. 확인 후 계속 등록할 수 있습니다.</p>
+                    <div data-testid="duplicate-registration-warning" role="status" className="bg-white border-y border-r border-slate-200 border-l-4 border-l-amber-500 rounded-lg p-4 space-y-2">
+                        <div className="flex items-start gap-2 text-amber-800">
+                            <AlertCircle size={15} className="shrink-0 mt-1" />
+                            <div className="space-y-1">
+                                <p className="text-slate-900 text-xs font-semibold">이미 등록된 대상자 기록이 있습니다</p>
+                                <p className="text-slate-600 text-xs font-normal">같은 이름, 연령, 연락처, 의뢰일 기록이 있습니다. 확인 후 계속 등록할 수 있습니다.</p>
                             </div>
                         </div>
-                        <div className="space-y-1.5">
+                        <div className="divide-y divide-slate-200 border-t border-slate-200">
                             {suspectedDuplicateMatches.map((match) => (
-                                <div key={getReferralKey(match)} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 bg-white/90 border border-amber-200 rounded-lg px-3 py-2 text-xs font-bold text-slate-700">
+                                <div key={getReferralKey(match)} className="flex flex-wrap items-center gap-2 pt-2 text-xs font-medium text-slate-700 tabular-nums">
                                     {!isPlaceholderRefNo(match.refNo) && (
-                                        <span className="px-1.5 py-0.5 bg-amber-100 text-amber-800 rounded text-[10px] font-black">{match.refNo}</span>
+                                        <span className="px-2 py-1 bg-amber-50 text-amber-800 rounded text-[11px] font-semibold">{match.refNo}</span>
                                     )}
                                     <span>이름: {match.name || '-'}</span>
                                     <span className="text-slate-300">·</span>
@@ -1132,22 +1113,26 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                     </div>
                 )}
 
-                {error && <div className="bg-red-50 p-3 rounded-xl border border-red-100 animate-shake"><p className="text-red-600 text-[11px] font-bold flex items-center gap-2"><AlertCircleIcon className="inline-block w-[1em] h-[1em]" /> {error}</p></div>}
+                {error && (
+                    <div className="bg-rose-50 p-3 rounded-lg border border-rose-200">
+                        <p className="text-rose-700 text-xs font-semibold flex items-center gap-2">
+                            <AlertCircle size={15} className="shrink-0" />
+                            <span>{error}</span>
+                        </p>
+                    </div>
+                )}
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
-                    {/* 의뢰 상세가 앞으로 옴 */}
-
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {/* 의뢰 상세 */}
-                    <div className="space-y-3">
-                        <div className="flex items-center gap-2 border-b border-slate-50 pb-2">
-                            <div className="w-1 h-3 bg-indigo-500 rounded-full"></div>
-                            <h3 className="text-sm font-black text-slate-900">의뢰 상세</h3>
+                    <section className="bg-white rounded-lg border border-slate-200 p-5 space-y-4">
+                        <div className="border-b border-slate-200 pb-2">
+                            <h3 className="text-sm font-semibold text-slate-900">의뢰 상세</h3>
                         </div>
 
                         <div className="grid grid-cols-2 gap-3">
                             <div>
-                                <label className={labelClass}>의뢰 접수일 <span className="text-red-500">*</span></label>
-                                <input type="date" name="requestDate" value={formData.requestDate || ''} onChange={handleInputChange} className={inputClass} required />
+                                <label className={labelClass}>의뢰 접수일 <span className="text-rose-600">*</span></label>
+                                <input type="date" name="requestDate" value={formData.requestDate || ''} onChange={handleInputChange} className={`${inputClass} tabular-nums`} required />
                             </div>
                             <div>
                                 <label className={labelClass}>의뢰 경로</label>
@@ -1160,60 +1145,58 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                             </div>
                         </div>
                         <div>
-                            <label className={labelClass}>의뢰 기관 (직접 입력) <span className="text-red-500">*</span></label>
+                            <label className={labelClass}>의뢰 기관 (직접 입력) <span className="text-rose-600">*</span></label>
                             <input type="text" name="requestAgency" value={formData.requestAgency || ''} onChange={handleInputChange} className={inputClass} placeholder="기관명 입력" />
                         </div>
 
-                        <div className="grid grid-cols-2 gap-x-6 gap-y-2 bg-slate-50/50 p-3 rounded-2xl border border-slate-100">
-                            <div className="flex items-center justify-between py-1 border-b border-slate-100/50">
-                                <span className="text-[11px] font-black text-slate-700">진단.보호 의뢰서</span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 pt-3 border-t border-slate-200">
+                            <div className="flex items-center justify-between py-1">
+                                <span className="text-xs font-medium text-slate-700">진단·보호 의뢰서</span>
                                 <ToggleSwitch checked={!!formData.diagnosisProtectionRequest} onChange={(val) => handleToggleChange('diagnosisProtectionRequest', val)} />
                             </div>
-                            <div className="flex items-center justify-between py-1 border-b border-slate-100/50">
-                                <span className="text-[11px] font-black text-slate-700">공문 접수</span>
+                            <div className="flex items-center justify-between py-1">
+                                <span className="text-xs font-medium text-slate-700">공문 접수</span>
                                 <ToggleSwitch checked={!!formData.writtenRequest} onChange={(val) => handleToggleChange('writtenRequest', val)} />
                             </div>
                             <div className="flex items-center justify-between py-1">
-                                <span className="text-[11px] font-black text-slate-700">전화 접수</span>
+                                <span className="text-xs font-medium text-slate-700">전화 접수</span>
                                 <ToggleSwitch checked={!!formData.phoneRequest} onChange={(val) => handleToggleChange('phoneRequest', val)} />
                             </div>
                             <div className="flex items-center justify-between py-1">
-                                <span className="text-[11px] font-black text-slate-700">경찰 동행</span>
+                                <span className="text-xs font-medium text-slate-700">경찰 동행</span>
                                 <ToggleSwitch checked={!!formData.policeIntervention} onChange={(val) => handleToggleChange('policeIntervention', val)} />
                             </div>
                             <div className="flex items-center justify-between py-1">
-                                <span className="text-[11px] font-black text-indigo-700">신규 의뢰로 표시</span>
+                                <span className="text-xs font-medium text-slate-700">신규 의뢰로 표시</span>
                                 <ToggleSwitch checked={!!formData.isWebsiteReferral} onChange={(val) => handleToggleChange('isWebsiteReferral', val)} />
                             </div>
                         </div>
+                    </section>
 
-                    </div>
-
-                    {/* 조치 결과 (오밀조밀하게 우측 배치) */}
-                    <div className="space-y-3">
-                        <div className="flex items-center gap-2 border-b border-slate-50 pb-2">
-                            <div className="w-1 h-3 bg-emerald-500 rounded-full"></div>
-                            <h3 className="text-sm font-black text-slate-900">개입 결과</h3>
+                    {/* 개입 결과 */}
+                    <section className="bg-white rounded-lg border border-slate-200 p-5 space-y-4">
+                        <div className="border-b border-slate-200 pb-2">
+                            <h3 className="text-sm font-semibold text-slate-900">개입 결과</h3>
                         </div>
 
                         <div className="grid grid-cols-2 gap-3">
                             <div>
-                                <label className={labelClass}>담당팀 <span className="text-red-500">*</span></label>
+                                <label className={labelClass}>담당팀 <span className="text-rose-600">*</span></label>
                                 <select name="team" value={effectiveTeam} onChange={handleInputChange} className={inputClass}>
                                     {configuredTeams.map(t => <option key={t} value={t}>{t}</option>)}
                                 </select>
                             </div>
                             {getSubTeamsFor(effectiveTeam).length > 0 && (
-                                <div className="animate-in slide-in-from-top-1 duration-300">
-                                    <label className={labelClass}>{effectiveTeam} 세부 분류 <span className="text-red-500">*</span></label>
-                                    <select name="subTeam" value={formData.subTeam || ''} onChange={handleInputChange} className={`${inputClass} border-indigo-200 bg-indigo-50/30`}>
+                                <div>
+                                    <label className={labelClass}>{effectiveTeam} 세부 분류 <span className="text-rose-600">*</span></label>
+                                    <select name="subTeam" value={formData.subTeam || ''} onChange={handleInputChange} className={inputClass}>
                                         <option value="">분류 선택</option>
                                         {getSubTeamsFor(effectiveTeam).map(st => <option key={st} value={st}>{st}</option>)}
                                     </select>
                                 </div>
                             )}
                             <div>
-                                <label className={labelClass}>담당자 <span className="text-red-500">*</span></label>
+                                <label className={labelClass}>담당자 <span className="text-rose-600">*</span></label>
                                 <select name="assignee" value={formData.assignee || ''} onChange={handleInputChange} className={inputClass} required>
                                     <option value="">담당자 선택</option>
                                     {filteredStaffList.map(s => (
@@ -1232,13 +1215,13 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 </select>
                             </div>
                             <div>
-                                <label className={labelClass}>CRI <span className="text-red-500">*</span></label>
+                                <label className={labelClass}>CRI <span className="text-rose-600">*</span></label>
                                 <select name="criLevel" value={formData.criLevel || 'c'} onChange={handleInputChange} className={inputClass} required>
                                     {Object.entries(CRI_LEVELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                                 </select>
                             </div>
                             <div>
-                                <label className={labelClass}>조치 결과 <span className="text-red-500">*</span></label>
+                                <label className={labelClass}>조치 결과 <span className="text-rose-600">*</span></label>
                                 <select
                                     name="actionResult"
                                     value={formData.actionResult || ''}
@@ -1262,24 +1245,24 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                             </div>
                             <div>
                                 <label className={labelClass}>다음 연락일</label>
-                                <input type="date" name="nextContactDate" value={formData.nextContactDate || ''} onChange={handleInputChange} className={inputClass} />
+                                <input type="date" name="nextContactDate" value={formData.nextContactDate || ''} onChange={handleInputChange} className={`${inputClass} tabular-nums`} />
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-x-6 gap-y-2 bg-emerald-50/30 p-3 rounded-2xl border border-emerald-100">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 pt-3 border-t border-slate-200">
                             <div className="flex items-center justify-between py-1">
-                                <span className="text-[11px] font-black text-slate-700">회신 여부</span>
+                                <span className="text-xs font-medium text-slate-700">회신 여부</span>
                                 <div className="flex items-center gap-2">
-                                    <span className={`text-[10px] font-black ${formData.reply ? 'text-emerald-600' : 'text-slate-400'}`}>
+                                    <span className={`text-xs font-medium ${formData.reply ? 'text-teal-700' : 'text-slate-500'}`}>
                                         {formData.reply ? '진행' : '없음'}
                                     </span>
                                     <ToggleSwitch checked={!!formData.reply} onChange={(val) => handleToggleChange('reply', val)} />
                                 </div>
                             </div>
                             <div className="flex items-center justify-between py-1">
-                                <span className="text-[11px] font-black text-slate-700">종결 상태</span>
+                                <span className="text-xs font-medium text-slate-700">종결 상태</span>
                                 <div className="flex items-center gap-2">
-                                    <span className={`text-[10px] font-black ${formData.closureStatus === '종결' ? 'text-blue-600' : 'text-slate-400'}`}>
+                                    <span className={`text-xs font-medium ${formData.closureStatus === '종결' ? 'text-teal-700' : 'text-slate-500'}`}>
                                         {formData.closureStatus === '종결' ? '종결' : '미종결'}
                                     </span>
                                     <ToggleSwitch
@@ -1293,30 +1276,25 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 </div>
                             </div>
                         </div>
-                    </div>
+                    </section>
                 </div>
 
                 {showSuicideFields && (
-                    <div
+                    <section
                         data-testid="referral-suicide-fields-section"
-                        className={`p-3.5 rounded-2xl border transition-colors ${
-                            formData.suicideCategory && formData.suicideCategory !== '해당없음'
-                                ? 'bg-rose-50/50 border-rose-200'
-                                : 'bg-slate-50/60 border-slate-200/80'
-                        }`}
+                        className="bg-white p-5 rounded-lg border border-slate-200 space-y-3"
                     >
-                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
                             <div className="flex items-center gap-2">
-                                <div className="w-1 h-3.5 bg-rose-500 rounded-full"></div>
-                                <h3 className="text-xs font-black text-slate-900">자살 전용 항목 (선택)</h3>
+                                <h3 className="text-sm font-semibold text-slate-900">자살 전용 항목 (선택)</h3>
                                 {formData.suicideCategory && formData.suicideCategory !== '해당없음' && (
-                                    <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-black">
+                                    <span className="px-2 py-1 rounded bg-teal-50 text-teal-800 text-[11px] font-medium">
                                         자살 통계 집계 대상
                                     </span>
                                 )}
                             </div>
-                            <span className="text-[10px] font-bold text-slate-400">
-                                자살 구분을 지정하면 자살 통계(퇴원 연계·고위험군 서비스 등록율·65세 이상 의뢰)에 반영됩니다.
+                            <span className="text-xs font-normal text-slate-500">
+                                자살 구분을 지정하면 자살 통계(퇴원 연계, 고위험군 서비스 등록율, 65세 이상 의뢰)에 반영됩니다.
                             </span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1372,137 +1350,139 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 </select>
                             </div>
                         </div>
-                    </div>
+                    </section>
                 )}
 
-                <div className="space-y-3 pt-4 border-t border-slate-100">
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                            <div className="w-1.5 h-4 bg-slate-900 rounded-full"></div>
-                            <h3 className="text-base font-black text-slate-900">상담/개입 이력</h3>
-                        </div>
+                {/* 상담/개입 이력 */}
+                <section className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                    <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold text-slate-900">상담/개입 이력</h3>
                         <div className="flex gap-2">
                             <button
                                 type="button"
                                 onClick={() => setCurrentNote(prev => prev ? prev + '\n' + INTERVENTION_TEMPLATE : INTERVENTION_TEMPLATE)}
-                                className="px-3 py-1.5 text-xs font-black text-slate-500 bg-slate-100 hover:bg-slate-200 rounded-lg transition-all"
+                                className="px-3 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded transition-colors"
                             >
                                 템플릿
                             </button>
                             <button
                                 type="button"
                                 onClick={handleAddNewNote}
-                                className="px-4 py-1.5 bg-slate-900 text-white rounded-xl text-xs font-black shadow-lg transition-all hover:bg-slate-800 active:scale-95"
+                                className="px-3 py-1 bg-teal-700 hover:bg-teal-800 text-white rounded text-xs font-semibold transition-colors"
                             >
                                 기록 추가
                             </button>
                         </div>
                     </div>
 
-                    {/* Inline Add Note Form */}
-                    <div className="relative">
+                    <div className="p-5 border-b border-slate-200">
                         <textarea
                             value={currentNote}
                             onChange={(e) => {
                                 setCurrentNote(e.target.value);
                             }}
-                            className="w-full p-4 bg-white border-2 border-slate-200 rounded-2xl text-sm font-bold text-slate-700 min-h-[100px] focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 transition-all outline-none resize-none shadow-sm"
-                            placeholder="변경하거나 추가할 내용을 입력하세요..."
+                            className="w-full p-3 bg-white border border-slate-200 rounded text-xs font-normal text-slate-800 min-h-[88px] focus:border-teal-700 transition-colors outline-none resize-y"
+                            placeholder="상담 및 개입 내용을 입력하세요"
                         />
                     </div>
 
-                    <div className="grid grid-cols-1 gap-2">
-                        {formData.notes?.map((note) => (
-                            <div key={note.id} className="bg-slate-50/50 border border-slate-100 rounded-xl p-3 hover:bg-white hover:shadow-sm transition-all group">
-                                {editingNoteId === note.id ? (
-                                    <div className="space-y-2">
-                                        <textarea
-                                            value={editedNoteContent}
-                                            onChange={(e) => setEditedNoteContent(e.target.value)}
-                                            className="w-full p-2 bg-white border border-blue-200 rounded-lg text-xs font-bold text-slate-700 min-h-[100px] outline-none"
-                                        />
-                                        <div className="flex justify-end gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={handleEditCancel}
-                                                className="px-2 py-1 text-[10px] font-bold text-slate-500 hover:bg-slate-100 rounded"
-                                            >
-                                                취소
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={handleEditSave}
-                                                className="px-2 py-1 text-[10px] font-black bg-indigo-600 text-white rounded hover:bg-indigo-700"
-                                            >
-                                                내용수정 완료
-                                            </button>
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <>
-                                        <div className="flex justify-between items-center mb-2">
-                                            <div className="flex items-center gap-2">
-                                                <span className="text-sm font-black text-slate-900">{note.author}</span>
-                                                <span className="text-[11px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">{note.createdAt}</span>
-                                            </div>
-                                            <div className="flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                                                <button type="button" onClick={() => handleEditStart(note)} className="p-1.5 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-all"><Edit2 size={14} /></button>
-                                                <button type="button" onClick={() => handleDeleteNote(note.id)} className="p-1.5 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"><Trash2 size={14} /></button>
+                    {formData.notes && formData.notes.length > 0 ? (
+                        <div className="divide-y divide-slate-200">
+                            {formData.notes.map((note) => (
+                                <div key={note.id} className="px-5 py-4 hover:bg-slate-50 transition-colors group">
+                                    {editingNoteId === note.id ? (
+                                        <div className="space-y-2">
+                                            <textarea
+                                                value={editedNoteContent}
+                                                onChange={(e) => setEditedNoteContent(e.target.value)}
+                                                className="w-full p-3 bg-white border border-slate-200 focus:border-teal-700 rounded text-xs font-normal text-slate-800 min-h-[88px] outline-none"
+                                            />
+                                            <div className="flex justify-end gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={handleEditCancel}
+                                                    className="px-3 py-1 text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded"
+                                                >
+                                                    취소
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={handleEditSave}
+                                                    className="px-3 py-1 text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white rounded"
+                                                >
+                                                    내용수정 완료
+                                                </button>
                                             </div>
                                         </div>
-                                        <p className="text-[13px] font-bold text-slate-700 whitespace-pre-wrap leading-relaxed bg-white border border-slate-100 rounded-lg p-3 shadow-sm">{note.content}</p>
-                                    </>
-                                )}
-                            </div>
-                        ))}
-                    </div>
-                </div>
+                                    ) : (
+                                        <>
+                                            <div className="flex justify-between items-center gap-2">
+                                                <div className="flex items-center gap-2">
+                                                    <span className="text-xs font-semibold text-slate-900">{note.author}</span>
+                                                    <span className="text-xs font-normal text-slate-500 tabular-nums">{note.createdAt}</span>
+                                                </div>
+                                                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                                    <button type="button" onClick={() => handleEditStart(note)} className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors"><Edit2 size={14} /></button>
+                                                    <button type="button" onClick={() => handleDeleteNote(note.id)} className="p-1 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded transition-colors"><Trash2 size={14} /></button>
+                                                </div>
+                                            </div>
+                                            <p className="mt-2 text-xs font-normal text-slate-800 whitespace-pre-wrap leading-relaxed">{note.content}</p>
+                                        </>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <p className="px-5 py-6 text-xs text-slate-500 text-center">등록된 상담 기록이 없습니다.</p>
+                    )}
+                </section>
 
-                {/* 첨부파일 목록 (스크롤 끝에 표시) */}
-                <div className="pt-4 border-t border-slate-100 pb-10">
-                    <div className="flex items-center gap-2 mb-3">
-                        <div className="w-1 h-3 bg-blue-500 rounded-full"></div>
-                        <h3 className="text-sm font-black text-slate-900">첨부된 파일</h3>
+                {/* 첨부파일 목록 */}
+                <section className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                    <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
+                        <h3 className="text-sm font-semibold text-slate-900">첨부된 파일</h3>
+                        {formData.attachments && formData.attachments.length > 0 && (
+                            <span className="px-2 py-1 bg-slate-100 text-slate-600 text-xs font-semibold rounded tabular-nums">
+                                {formData.attachments.length}
+                            </span>
+                        )}
                     </div>
                     {formData.attachments && formData.attachments.length > 0 ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        <div className="divide-y divide-slate-200">
                             {formData.attachments.map((file) => (
-                                <div key={file.id} className="group flex items-center justify-between p-2 bg-white border border-slate-100 rounded-xl hover:border-blue-200 hover:shadow-sm transition-all">
+                                <div key={file.id} className="group flex items-center justify-between px-5 py-3 hover:bg-slate-50 transition-colors gap-3">
                                     <div
-                                        className="flex items-center gap-2 flex-1 cursor-pointer overflow-hidden"
+                                        className="flex items-center gap-3 flex-1 cursor-pointer overflow-hidden text-slate-700"
                                         onClick={() => setPreviewFile(file)}
                                     >
-                                        <div className="p-1.5 bg-blue-50 text-blue-600 rounded-lg">
-                                            {file.type?.startsWith('image/') ? <Sparkles size={14} /> : <FileText size={14} />}
-                                        </div>
-                                        <div className="flex flex-col min-w-0">
-                                            <span className="text-[11px] font-bold text-slate-700 truncate">{file.name}</span>
-                                            <span className="text-[9px] text-slate-400 font-medium">{(file.size / 1024).toFixed(1)}KB</span>
+                                        <FileText size={16} className="shrink-0" />
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <span className="text-xs font-medium text-slate-900 truncate">{file.name}</span>
+                                            <span className="text-xs text-slate-500 font-normal tabular-nums shrink-0">{(file.size / 1024).toFixed(1)}KB</span>
                                         </div>
                                     </div>
-                                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                                        <button type="button" onClick={() => setPreviewFile(file)} className="p-1.5 text-slate-400 hover:text-blue-600 transition-all"><Eye size={12} /></button>
-                                        <button type="button" onClick={() => handleDeleteAttachment(file)} className="p-1.5 text-slate-400 hover:text-rose-600 transition-all"><Trash2 size={12} /></button>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                        <button type="button" onClick={() => setPreviewFile(file)} className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors"><Eye size={14} /></button>
+                                        <button type="button" onClick={() => handleDeleteAttachment(file)} className="p-1 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded transition-colors"><Trash2 size={14} /></button>
                                     </div>
                                 </div>
                             ))}
                         </div>
                     ) : (
-                        <div className="p-6 bg-slate-50/50 rounded-2xl border border-dashed border-slate-200 flex flex-col items-center justify-center text-slate-400">
-                            <Paperclip size={24} className="mb-2 opacity-20" />
-                            <span className="text-[10px] font-bold">첨부된 파일이 없습니다</span>
+                        <div className="px-5 py-6 flex items-center justify-center gap-2 text-slate-500">
+                            <Paperclip size={15} />
+                            <span className="text-xs font-normal">첨부된 파일이 없습니다</span>
                         </div>
                     )}
-                </div>
+                </section>
             </div>
 
             {/* Sticky Attachment Footer */}
-            <div className="sticky bottom-0 z-40 bg-white border-t border-slate-200 px-6 py-2.5 flex items-center justify-between shadow-[0_-4px_12px_rgba(0,0,0,0.03)]">
+            <div className="sticky bottom-0 z-40 bg-white border-t border-slate-200 px-6 py-3 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                    <div className="w-1.5 h-4 bg-blue-600 rounded-full shadow-sm shadow-blue-100"></div>
-                    <h3 className="text-xs font-black text-slate-900 tracking-tight">공식문서 / 첨부파일</h3>
+                    <h3 className="text-xs font-semibold text-slate-800">공식문서 / 첨부파일</h3>
                     {formData.attachments && formData.attachments.length > 0 && (
-                        <span className="px-1.5 py-0.5 bg-blue-50 text-[10px] font-black text-blue-600 rounded-md ml-1 border border-blue-100">
+                        <span className="px-2 py-1 bg-slate-100 text-xs font-semibold text-slate-600 rounded tabular-nums">
                             {formData.attachments.length}
                         </span>
                     )}
@@ -1565,27 +1545,25 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                     <button
                         type="button"
                         onClick={() => document.getElementById('direct-file-upload')?.click()}
-                        className="flex items-center gap-1.5 px-4 py-1.5 bg-blue-600 text-white hover:bg-blue-700 rounded-xl font-black text-xs transition-all shadow-lg shadow-blue-100 active:scale-95"
+                        className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 rounded font-semibold text-xs transition-colors"
                     >
-                        <Plus size={14} strokeWidth={3} />
+                        <Plus size={14} className="shrink-0" />
                         <span>파일 추가</span>
                     </button>
                 </div>
 
-                {/* Inline Previewer (Slide-up from footer) */}
+                {/* Inline Previewer */}
                 {previewFile && (
-                    <div className="absolute bottom-[calc(100%+8px)] left-4 right-4 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xl animate-in fade-in slide-in-from-bottom-4 duration-300 z-50 ring-1 ring-black/5">
-                        <div className="px-4 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                                <div className="p-1 bg-blue-100 text-blue-600 rounded">
-                                    <Eye size={12} />
-                                </div>
-                                <span className="text-[11px] font-black text-slate-700 truncate max-w-[250px]">{previewFile.name}</span>
+                    <div className="absolute bottom-[calc(100%+8px)] left-6 right-6 bg-white border border-slate-200 rounded-lg overflow-hidden shadow-md z-50">
+                        <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                            <div className="flex items-center gap-2 text-slate-700 min-w-0">
+                                <Eye size={14} className="shrink-0" />
+                                <span className="text-xs font-semibold truncate max-w-[320px]">{previewFile.name}</span>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => setPreviewFile(null)}
-                                className="p-1 hover:bg-slate-200 rounded-full text-slate-400 transition-colors"
+                                className="p-1 hover:bg-slate-200 rounded text-slate-500 transition-colors"
                             >
                                 <X size={14} />
                             </button>
@@ -1611,7 +1589,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 if (isImage && safePreviewUrl) {
                                     return (
                                         <div className="w-full h-full bg-slate-50 flex items-center justify-center overflow-auto p-4">
-                                            <img src={safePreviewUrl} alt={previewFile.name} className="max-w-full max-h-full object-contain shadow-md rounded-lg" />
+                                            <img src={safePreviewUrl} alt={previewFile.name} className="max-w-full max-h-full object-contain rounded-lg" />
                                         </div>
                                     );
                                 }
@@ -1624,11 +1602,12 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                     );
                                 }
                                 return (
-                                    <div className="flex flex-col items-center justify-center h-full bg-slate-50 text-slate-400 p-8 rounded-2xl">
-                                        <p className="mb-4 font-bold text-center text-xs">미리보기를 불러올 수 없거나 허용되지 않는 경로입니다.</p>
+                                    <div className="flex flex-col items-center justify-center h-full bg-slate-50 text-slate-500 p-8 rounded-lg">
+                                        <p className="mb-4 font-medium text-center text-xs">미리보기를 불러올 수 없거나 허용되지 않는 경로입니다.</p>
                                         {safeDownloadUrl && (
-                                            <a href={safeDownloadUrl} download={previewFile.name} className="flex items-center gap-2 px-6 py-2 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors font-bold text-xs shadow-lg">
-                                                <Download size={14} /> 파일 다운로드
+                                            <a href={safeDownloadUrl} download={previewFile.name} className="flex items-center gap-2 px-4 py-2 bg-teal-700 text-white rounded hover:bg-teal-800 transition-colors font-semibold text-xs">
+                                                <Download size={14} />
+                                                <span>파일 다운로드</span>
                                             </a>
                                         )}
                                     </div>
@@ -1637,16 +1616,11 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                         </div>
                     </div>
                 )}
-                </div>
+            </div>
 
-
-            {/* FilePreviewModal is now only for modal mode if needed, but we keep it here as a safety fallback or remove if we prefer purely inline.
-                Let's keep it but only trigger if NOT in workspace mode?
-                Actually, the user wants it inline, so we can hide the global modal in workspace mode.
-            */}
             {mode !== 'workspace' && <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />}
 
-            {/* [NEW] Hidden Summary Renderer for PNG Export */}
+            {/* Hidden Summary Renderer for PNG Export */}
             <div className="fixed -left-[9999px] top-0 pointer-events-none">
                 <div
                     ref={summaryRef}
@@ -1658,9 +1632,9 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                     }}
                 >
                     <div style={{ padding: '40px', border: '2px solid #e2e8f0', borderRadius: '16px', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '30px', borderBottom: '4px solid #6366f1', paddingBottom: '15px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '30px', borderBottom: '4px solid #0f766e', paddingBottom: '15px' }}>
                             <h1 style={{ fontSize: '28px', fontWeight: '900', color: '#0f172a', margin: 0 }}>홈페이지 의뢰 상세</h1>
-                            <div style={{ background: '#eef2ff', color: '#4338ca', padding: '6px 12px', borderRadius: '8px', fontSize: '13px', fontWeight: '800' }}>홈페이지 연동 건</div>
+                            <div style={{ background: '#f0fdfa', color: '#115e59', padding: '6px 12px', borderRadius: '8px', fontSize: '13px', fontWeight: '800' }}>홈페이지 연동 건</div>
                         </div>
 
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '30px' }}>
@@ -1699,9 +1673,9 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                                 <label style={{ fontSize: '10px', color: '#166534', fontWeight: '800' }}>장애여부</label>
                                 <div style={{ fontSize: '13px', fontWeight: '700', color: '#15803d' }}>{formData.disabilityStatus || '미상'}</div>
                             </div>
-                            <div style={{ background: '#f5f3ff', padding: '10px', borderRadius: '8px', border: '1px solid #ede9fe' }}>
-                                <label style={{ fontSize: '10px', color: '#5b21b6', fontWeight: '800' }}>의뢰동의</label>
-                                <div style={{ fontSize: '13px', fontWeight: '700', color: '#6d28d9' }}>{formData.consentToReferral || '미상'}</div>
+                            <div style={{ background: '#f0fdfa', padding: '10px', borderRadius: '8px', border: '1px solid #ccfbf1' }}>
+                                <label style={{ fontSize: '10px', color: '#115e59', fontWeight: '800' }}>의뢰동의</label>
+                                <div style={{ fontSize: '13px', fontWeight: '700', color: '#0f766e' }}>{formData.consentToReferral || '미상'}</div>
                             </div>
                         </div>
 
@@ -1716,7 +1690,7 @@ const ReferralEditor: React.FC<ReferralEditorProps> = ({
                         )}
 
                         <div style={{ marginBottom: '30px' }}>
-                            <label style={{ fontSize: '11px', color: '#64748b', fontWeight: '800', display: 'block', marginBottom: '10px', borderLeft: '3px solid #6366f1', paddingLeft: '8px' }}>의뢰 사유 및 정보</label>
+                            <label style={{ fontSize: '11px', color: '#64748b', fontWeight: '800', display: 'block', marginBottom: '10px', borderLeft: '3px solid #0f766e', paddingLeft: '8px' }}>의뢰 사유 및 정보</label>
                             <div style={{ fontSize: '13px', fontWeight: '700', color: '#334155', lineHeight: '1.6', background: '#f8fafc', padding: '15px', borderRadius: '12px', whiteSpace: 'pre-wrap' }}>
                                 {formData.reason || '내용없음'}
                             </div>

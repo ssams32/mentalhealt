@@ -322,12 +322,12 @@ function renderHangulBlocks(blocks: readonly HangulPageBlock[], keyPrefix: strin
                 return null;
             }
             return (
-                <div key={key} className="my-2.5 flex justify-center">
+                <div key={key} className="my-2 flex justify-center">
                     <img
                         src={block.dataUrl}
                         alt={block.alt || '문서 내 그림'}
                         data-testid="mail-hwp-embedded-image"
-                        className="max-w-full h-auto rounded border border-slate-200 shadow-sm"
+                        className="max-w-full h-auto rounded border border-slate-200"
                     />
                 </div>
             );
@@ -335,7 +335,7 @@ function renderHangulBlocks(blocks: readonly HangulPageBlock[], keyPrefix: strin
 
         if (block.kind === 'table') {
             return (
-                <div key={key} className="my-2.5 overflow-x-auto">
+                <div key={key} className="my-2 overflow-x-auto">
                     <table
                         data-testid="mail-hwp-table"
                         className="w-full border-collapse border border-slate-500 text-[13px] text-slate-900"
@@ -350,10 +350,10 @@ function renderHangulBlocks(blocks: readonly HangulPageBlock[], keyPrefix: strin
                                                 key={`${key}-c${cell.row}-${cell.col}`}
                                                 rowSpan={cell.rowSpan > 1 ? cell.rowSpan : undefined}
                                                 colSpan={cell.colSpan > 1 ? cell.colSpan : undefined}
-                                                className={`border border-slate-400 px-2.5 py-2 align-middle break-words ${
+                                                className={`border border-slate-400 px-3 py-2 align-middle break-words ${
                                                     isLabel
-                                                        ? 'bg-slate-100/90 font-extrabold text-slate-800 text-center w-[110px]'
-                                                        : 'bg-white font-medium text-slate-900'
+                                                        ? 'bg-slate-100/90 font-semibold text-slate-800 text-center w-28'
+                                                        : 'bg-white font-normal text-slate-900'
                                                 }`}
                                             >
                                                 {renderHangulBlocks(cell.blocks, `${key}-c${cell.row}-${cell.col}`)}
@@ -370,7 +370,7 @@ function renderHangulBlocks(blocks: readonly HangulPageBlock[], keyPrefix: strin
 
         const text = block.text ?? '';
         if (!text.trim()) {
-            return <div key={key} className="h-2.5" aria-hidden="true" />;
+            return <div key={key} className="h-2" aria-hidden="true" />;
         }
         const alignClass =
             block.align === 'center'
@@ -383,11 +383,11 @@ function renderHangulBlocks(blocks: readonly HangulPageBlock[], keyPrefix: strin
             pt >= 20
                 ? 'text-xl sm:text-2xl tracking-wide my-2'
                 : pt >= 15
-                    ? 'text-base sm:text-lg my-1.5'
+                    ? 'text-base sm:text-lg my-2'
                     : pt >= 12.5
                         ? 'text-[15px] my-1'
-                        : 'text-[13.5px] my-0.5';
-        const weightClass = block.bold || pt >= 16 ? 'font-extrabold text-slate-950' : 'font-medium text-slate-800';
+                        : 'text-[13.5px] my-1';
+        const weightClass = block.bold || pt >= 16 ? 'font-bold text-slate-950' : 'font-normal text-slate-800';
 
         return (
             <p
@@ -685,42 +685,42 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
     return (
         <div
             data-testid="mail-document-viewer"
-            className="rounded-2xl border border-slate-800 bg-slate-900 text-slate-100 shadow-lg overflow-hidden flex flex-col h-[560px] lg:h-[720px]"
+            className="rounded-lg border border-slate-800 bg-slate-900 text-slate-100 overflow-hidden flex flex-col h-[560px] lg:h-[720px]"
         >
-            <div className="px-3.5 py-2.5 bg-slate-950/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
-                <div className="flex items-center gap-2 min-w-[160px] flex-1">
+            <div className="px-3 py-2 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-40 flex-1 text-slate-100">
                     {activeKind === 'image' ? (
-                        <ImageIcon size={15} className="text-amber-400 shrink-0" />
+                        <ImageIcon size={15} className="shrink-0" />
                     ) : (
-                        <FileText size={15} className="text-sky-400 shrink-0" />
+                        <FileText size={15} className="shrink-0" />
                     )}
-                    <span className="text-xs font-black text-white truncate">
+                    <span className="text-xs font-semibold text-white truncate">
                         {activeAttachment ? activeAttachment.name : '원본 문서 미리보기'}
                     </span>
                     {activeAttachment && activeKindBadgeLabel && (
                         <span
                             data-testid="mail-viewer-kind-badge"
-                            className="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 shrink-0"
+                            className="text-[10px] font-semibold px-2 py-1 rounded bg-slate-800 text-slate-300 border border-slate-700 shrink-0"
                         >
                             {activeKindBadgeLabel}
                         </span>
                     )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {showPdfPageControls && (
                         <div
                             data-testid="mail-pdf-page-controls"
                             role="group"
                             aria-label="PDF 페이지 이동"
-                            className="inline-flex items-center bg-slate-800 rounded-lg border border-slate-700 p-0.5"
+                            className="inline-flex items-center bg-slate-800 rounded border border-slate-700 p-1"
                         >
                             <button
                                 type="button"
                                 data-testid="mail-pdf-prev-page"
                                 onClick={() => handlePdfPageChange(currentPdfPage - 1)}
                                 disabled={currentPdfPage <= 1}
-                                className="inline-flex items-center gap-0.5 px-2 py-0.5 text-[11px] font-black text-slate-200 hover:text-white hover:bg-slate-700 disabled:text-slate-600 disabled:hover:bg-transparent disabled:cursor-not-allowed rounded transition-colors whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:text-white hover:bg-slate-700 disabled:text-slate-600 disabled:hover:bg-transparent disabled:cursor-not-allowed rounded transition-colors whitespace-nowrap"
                                 title="이전 장"
                                 aria-label="이전 장"
                             >
@@ -730,7 +730,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                             <div className="relative inline-flex items-center border-x border-slate-700/80">
                                 <span
                                     data-testid="mail-pdf-page-indicator"
-                                    className="px-2 py-0.5 text-[11px] font-black tabular-nums text-slate-100 whitespace-nowrap pointer-events-none"
+                                    className="px-2 py-1 text-[11px] font-semibold tabular-nums text-slate-100 whitespace-nowrap pointer-events-none"
                                 >
                                     {resolvedPdfPageCount !== null
                                         ? `${currentPdfPage} / ${resolvedPdfPageCount}장`
@@ -760,7 +760,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                                 data-testid="mail-pdf-next-page"
                                 onClick={() => handlePdfPageChange(currentPdfPage + 1)}
                                 disabled={resolvedPdfPageCount !== null ? currentPdfPage >= resolvedPdfPageCount : false}
-                                className="inline-flex items-center gap-0.5 px-2 py-0.5 text-[11px] font-black text-slate-200 hover:text-white hover:bg-slate-700 disabled:text-slate-600 disabled:hover:bg-transparent disabled:cursor-not-allowed rounded transition-colors whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:text-white hover:bg-slate-700 disabled:text-slate-600 disabled:hover:bg-transparent disabled:cursor-not-allowed rounded transition-colors whitespace-nowrap"
                                 title="다음 장"
                                 aria-label="다음 장"
                             >
@@ -775,14 +775,14 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                             data-testid="mail-hwp-page-controls"
                             role="group"
                             aria-label="한글 문서 페이지 이동"
-                            className="inline-flex items-center bg-slate-800 rounded-lg border border-slate-700 p-0.5"
+                            className="inline-flex items-center bg-slate-800 rounded border border-slate-700 p-1"
                         >
                             <button
                                 type="button"
                                 data-testid="mail-hwp-prev-page"
                                 onClick={() => handleHwpPageChange(currentHwpPage - 1)}
                                 disabled={currentHwpPage <= 1}
-                                className="inline-flex items-center gap-0.5 px-2 py-0.5 text-[11px] font-black text-slate-200 hover:text-white hover:bg-slate-700 disabled:text-slate-600 disabled:hover:bg-transparent disabled:cursor-not-allowed rounded transition-colors whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:text-white hover:bg-slate-700 disabled:text-slate-600 disabled:hover:bg-transparent disabled:cursor-not-allowed rounded transition-colors whitespace-nowrap"
                                 title="이전 장"
                                 aria-label="이전 장"
                             >
@@ -792,7 +792,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                             <div className="relative inline-flex items-center border-x border-slate-700/80">
                                 <span
                                     data-testid="mail-hwp-page-indicator"
-                                    className="px-2 py-0.5 text-[11px] font-black tabular-nums text-slate-100 whitespace-nowrap pointer-events-none"
+                                    className="px-2 py-1 text-[11px] font-semibold tabular-nums text-slate-100 whitespace-nowrap pointer-events-none"
                                 >
                                     {`${currentHwpPage} / ${resolvedHwpPageCount}장`}
                                 </span>
@@ -818,7 +818,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                                 data-testid="mail-hwp-next-page"
                                 onClick={() => handleHwpPageChange(currentHwpPage + 1)}
                                 disabled={currentHwpPage >= resolvedHwpPageCount}
-                                className="inline-flex items-center gap-0.5 px-2 py-0.5 text-[11px] font-black text-slate-200 hover:text-white hover:bg-slate-700 disabled:text-slate-600 disabled:hover:bg-transparent disabled:cursor-not-allowed rounded transition-colors whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:text-white hover:bg-slate-700 disabled:text-slate-600 disabled:hover:bg-transparent disabled:cursor-not-allowed rounded transition-colors whitespace-nowrap"
                                 title="다음 장"
                                 aria-label="다음 장"
                             >
@@ -829,7 +829,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                     )}
 
                     {showZoomControls && (
-                        <div className="inline-flex items-center bg-slate-800 rounded-lg border border-slate-700 p-0.5">
+                        <div className="inline-flex items-center bg-slate-800 rounded border border-slate-700 p-1">
                             <button
                                 type="button"
                                 onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
@@ -842,7 +842,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                             <button
                                 type="button"
                                 onClick={() => setZoom(1)}
-                                className="px-1.5 py-0.5 text-[11px] font-black text-slate-200 hover:text-white"
+                                className="px-2 py-1 text-[11px] font-semibold text-slate-200 hover:text-white tabular-nums"
                                 title="원래 크기"
                             >
                                 {Math.round(zoom * 100)}%
@@ -865,7 +865,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                             target="_blank"
                             rel="noopener noreferrer"
                             data-testid="mail-viewer-open-new-tab"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 transition-colors whitespace-nowrap"
+                            className="inline-flex items-center gap-1 px-3 py-1 rounded text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition-colors whitespace-nowrap"
                         >
                             <ExternalLink size={12} />
                             <span>{activeKind === 'hwp' ? '원본 내려받기' : '새 탭으로 열기'}</span>
@@ -875,7 +875,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
             </div>
 
             {showAttachmentBar && (
-                <div className="px-3 py-1.5 bg-slate-900 border-b border-slate-800 flex items-center gap-1.5 overflow-x-auto shrink-0">
+                <div className="px-3 py-2 bg-slate-900 border-b border-slate-800 flex items-center gap-2 overflow-x-auto shrink-0">
                     {previewableList.map((att) => {
                         const key = getMailAttachmentKey(att);
                         const isCurrent = key === activeKey;
@@ -886,9 +886,9 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                                 data-testid="mail-viewer-tab-preview"
                                 onClick={() => onSelectAttachment?.(att)}
                                 aria-pressed={isCurrent}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-colors ${
+                                className={`inline-flex items-center gap-1 px-3 py-1 rounded text-[11px] font-semibold whitespace-nowrap transition-colors ${
                                     isCurrent
-                                        ? 'bg-sky-600 text-white'
+                                        ? 'bg-teal-700 text-white'
                                         : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white'
                                 }`}
                             >
@@ -908,11 +908,11 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                             target="_blank"
                             rel="noopener noreferrer"
                             data-testid="mail-viewer-tab-external"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white border border-slate-700/80 transition-colors"
+                            className="inline-flex items-center gap-1 px-3 py-1 rounded text-[11px] font-semibold whitespace-nowrap bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white border border-slate-700/80 transition-colors"
                         >
                             <Paperclip size={11} />
                             <span>{att.name}</span>
-                            <ExternalLink size={10} className="text-sky-300" />
+                            <ExternalLink size={10} />
                         </a>
                     ))}
                 </div>
@@ -940,17 +940,17 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                                     ? { width: `${Math.round(zoom * 100)}%`, maxWidth: 'none' }
                                     : undefined
                             }
-                            className="max-w-full h-auto object-contain rounded-lg shadow-2xl bg-white mx-auto"
+                            className="max-w-full h-auto object-contain rounded-lg bg-white mx-auto"
                         />
                     </div>
                 ) : activeAttachment && activeAttachment.url && activeKind === 'hwp' ? (
                     currentHwpView.status === 'loading' ? (
                         <div
                             data-testid="mail-document-hwp-loading"
-                            className="flex-1 min-h-[360px] p-6 flex flex-col items-center justify-center text-center gap-2.5"
+                            className="flex-1 min-h-[360px] p-6 flex flex-col items-center justify-center text-center gap-3 text-slate-200"
                         >
-                            <Loader2 size={28} className="text-sky-400 animate-spin" />
-                            <p className="text-xs font-black text-slate-200">
+                            <Loader2 size={24} className="animate-spin" />
+                            <p className="text-xs font-semibold">
                                 한글 문서를 화면용으로 불러오는 중입니다...
                             </p>
                         </div>
@@ -971,7 +971,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                                           }
                                         : undefined
                                 }
-                                className="mx-auto w-full max-w-[760px] min-h-[540px] bg-white text-slate-900 rounded-lg shadow-2xl border border-slate-300 px-6 py-7 sm:px-10 sm:py-9 flex flex-col justify-between"
+                                className="mx-auto w-full max-w-[760px] min-h-[540px] bg-white text-slate-900 rounded-lg border border-slate-300 px-6 py-8 sm:px-10 sm:py-8 flex flex-col justify-between"
                             >
                                 <div>
                                     {renderHangulBlocks(activeHwpPageObj.blocks, `p${currentHwpPage}`)}
@@ -979,7 +979,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                                 {currentHwpView.pageCount > 1 && (
                                     <div
                                         data-testid="mail-document-hwp-sheet-footer"
-                                        className="mt-6 pt-3 border-t border-slate-200 text-center text-[11px] font-bold text-slate-400 tabular-nums"
+                                        className="mt-6 pt-3 border-t border-slate-200 text-center text-[11px] font-medium text-slate-500 tabular-nums"
                                     >
                                         {`- ${currentHwpPage} / ${currentHwpView.pageCount} -`}
                                     </div>
@@ -996,14 +996,14 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                             return (
                                 <div
                                     data-testid="mail-document-hwp-fallback"
-                                    className="flex-1 min-h-[360px] p-6 flex flex-col items-center justify-center text-center gap-3"
+                                    className="flex-1 min-h-[360px] p-6 flex flex-col items-center justify-center text-center gap-3 text-slate-200"
                                 >
-                                    <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center">
-                                        <AlertTriangle size={24} className="text-amber-400" />
+                                    <div className="w-12 h-12 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center">
+                                        <AlertTriangle size={20} />
                                     </div>
                                     <div className="space-y-1 max-w-md">
-                                        <p className="text-sm font-black text-white">{msg.title}</p>
-                                        <p className="text-xs font-bold text-slate-300 leading-relaxed">
+                                        <p className="text-sm font-semibold text-white">{msg.title}</p>
+                                        <p className="text-xs font-normal text-slate-300 leading-relaxed">
                                             {msg.detail}
                                         </p>
                                     </div>
@@ -1014,7 +1014,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                                                 target="_blank"
                                                 rel="noopener noreferrer"
                                                 data-testid="mail-hwp-fallback-open"
-                                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black transition-colors"
+                                                className="inline-flex items-center gap-2 px-4 py-2 rounded bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition-colors"
                                             >
                                                 <ExternalLink size={13} />
                                                 <span>새 탭으로 열기 ({activeAttachment.name})</span>
@@ -1025,7 +1025,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                                                     target="_blank"
                                                     rel="noopener noreferrer"
                                                     data-testid="mail-hwp-fallback-download"
-                                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-black transition-colors"
+                                                    className="inline-flex items-center gap-2 px-4 py-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-semibold transition-colors"
                                                 >
                                                     <Download size={13} />
                                                     <span>원본 내려받기</span>
@@ -1038,12 +1038,12 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                         })()
                     )
                 ) : activeAttachment && hasImageLoadError ? (
-                    <div className="flex-1 min-h-[360px] p-6 flex flex-col items-center justify-center text-center gap-3">
-                        <FileText size={32} className="text-slate-400" />
-                        <p className="text-sm font-black text-white">
+                    <div className="flex-1 min-h-[360px] p-6 flex flex-col items-center justify-center text-center gap-3 text-slate-300">
+                        <FileText size={28} />
+                        <p className="text-sm font-semibold text-white">
                             문서 이미지를 화면에 불러오지 못했습니다.
                         </p>
-                        <p className="text-xs font-bold text-slate-400 max-w-sm leading-relaxed">
+                        <p className="text-xs font-normal text-slate-400 max-w-sm leading-relaxed">
                             로그인 세션이나 열람 권한을 확인하거나 새 탭으로 열어 원본을 확인해 주세요.
                         </p>
                         {activeAttachment.url && isAllowedPreviewUrl(activeAttachment.url) && (
@@ -1051,7 +1051,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                                 href={activeAttachment.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black transition-colors"
+                                className="inline-flex items-center gap-2 px-4 py-2 rounded bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition-colors"
                             >
                                 <ExternalLink size={13} />
                                 <span>새 탭으로 열기 ({activeAttachment.name})</span>
@@ -1061,18 +1061,18 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                 ) : (
                     <div
                         data-testid="mail-document-empty"
-                        className="flex-1 min-h-[360px] p-6 flex flex-col items-center justify-center text-center gap-3"
+                        className="flex-1 min-h-[360px] p-6 flex flex-col items-center justify-center text-center gap-3 text-slate-300"
                     >
-                        <div className="w-12 h-12 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center">
-                            <FileText size={24} className="text-slate-400" />
+                        <div className="w-12 h-12 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center">
+                            <FileText size={20} />
                         </div>
                         <div className="space-y-1 max-w-sm">
-                            <p className="text-sm font-black text-slate-100">
+                            <p className="text-sm font-semibold text-slate-100">
                                 {externalOpenableList.length > 0
                                     ? '브라우저에서 바로 볼 수 있는 문서(PDF·그림·한글)가 없습니다.'
                                     : '미리볼 수 있는 첨부 문서가 없습니다.'}
                             </p>
-                            <p className="text-xs font-bold text-slate-400 leading-relaxed">
+                            <p className="text-xs font-normal text-slate-400 leading-relaxed">
                                 {externalOpenableList.length > 0
                                     ? '텍스트 등 기타 첨부는 아래 링크를 눌러 새 탭에서 원본을 확인하세요.'
                                     : '오른쪽 메일 정보와 본문 내용을 확인한 뒤 접수 항목을 입력해 주세요.'}
@@ -1087,7 +1087,7 @@ const MailDocumentViewer: React.FC<MailDocumentViewerProps> = ({
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         data-testid="mail-viewer-external-link"
-                                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-black transition-colors"
+                                        className="inline-flex items-center gap-2 px-3 py-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-xs font-semibold transition-colors"
                                     >
                                         <Paperclip size={12} />
                                         <span>{att.name}</span>

@@ -15,7 +15,7 @@ const CounselorPerformanceTab: React.FC<CounselorPerformanceTabProps> = ({ data,
     const stackedBarChartData = useMemo(() => {
         const sortedData = [...data].sort((a, b) => _.sum(Object.values(b.types)) - _.sum(Object.values(a.types)));
         const counselingTypes = { inOffice: '내소', visit: '방문', online: '온라인', emergency: '응급', phone: '전화', message: '문자', other: '기타' };
-        const colors = { inOffice: '#6366f1', visit: '#8b5cf6', online: '#10b981', emergency: '#f43f5e', phone: '#f59e0b', message: '#38bdf8', other: '#94a3b8' }; // Adjusted for Bento palette
+        const colors = { inOffice: '#0f766e', visit: '#14b8a6', online: '#0284c7', emergency: '#e11d48', phone: '#64748b', message: '#94a3b8', other: '#cbd5e1' };
         return {
             labels: sortedData.map(d => d.counselorName),
             datasets: Object.keys(counselingTypes).map(typeKey => ({
@@ -106,65 +106,60 @@ const CounselorPerformanceTab: React.FC<CounselorPerformanceTabProps> = ({ data,
     }), []);
 
     return (
-        <div className="space-y-[var(--space-7,34px)] animate-in fade-in slide-in-from-bottom-2 duration-500">
-            {/* Chart Section */}
-            <div style={{ height: `${chartHeight}px` }}> {/* Height controlled by content */}
+        <div className="space-y-5">
+            <div style={{ height: `${chartHeight}px` }}>
                 <AnalysisChart
-                    title={`상담사 유형별 실적 (총 ${totalSessions.toLocaleString()}건) - 전체 기간`}
+                    title={`상담사 유형별 실적 (총 ${totalSessions.toLocaleString()}건)`}
                     type="bar"
                     data={stackedBarChartData}
                     options={chartOptions}
                 />
             </div>
 
-            {/* Table Section */}
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
-                <div className="p-[21px] border-b border-slate-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 bg-slate-50/50">
-                    <div className="flex items-center gap-2">
-                        <span className="w-1 h-4 bg-indigo-500 rounded-full"></span>
-                        <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide">대면 실적 분석 (내소 + 방문)</h3>
-                    </div>
-                    <span className="px-3 py-1 bg-indigo-50 text-indigo-600 text-[10px] font-bold rounded-full border border-indigo-100">
+            <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                <div className="px-5 py-3 border-b border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 bg-slate-50">
+                    <h3 className="text-sm font-bold text-slate-900">대면 실적 분석 (내소 + 방문)</h3>
+                    <span className="px-2 py-1 bg-white text-slate-600 text-xs font-medium rounded border border-slate-200 tabular-nums">
                         기간: {dateRange.start} ~ {dateRange.end}
                     </span>
                 </div>
 
                 <div className="overflow-x-auto">
-                    <table className="w-full">
-                        <thead className="bg-slate-50 border-b border-slate-100">
+                    <table className="w-full text-xs">
+                        <thead className="bg-slate-50 border-b border-slate-200">
                             <tr>
-                                <th className="px-6 py-3 text-left text-[10px] font-black text-slate-400 uppercase tracking-wider">상담사</th>
-                                <th className="px-6 py-3 text-left text-[10px] font-black text-slate-400 uppercase tracking-wider">부서</th>
-                                <th className="px-6 py-3 text-right text-[10px] font-black text-slate-400 uppercase tracking-wider">총 대면 건수</th>
-                                <th className="px-6 py-3 text-right text-[10px] font-black text-slate-400 uppercase tracking-wider">월 평균</th>
-                                <th className="px-6 py-3 text-right text-[10px] font-black text-slate-400 uppercase tracking-wider">주 평균</th>
+                                <th className="px-5 py-3 text-left font-semibold text-slate-600">상담사</th>
+                                <th className="px-5 py-3 text-left font-semibold text-slate-600">부서</th>
+                                <th className="px-5 py-3 text-right font-semibold text-slate-600">총 대면 건수</th>
+                                <th className="px-5 py-3 text-right font-semibold text-slate-600">월 평균</th>
+                                <th className="px-5 py-3 text-right font-semibold text-slate-600">주 평균</th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-50">
+                        <tbody className="divide-y divide-slate-200 tabular-nums">
                             {faceToFaceStats.map((stat, idx) => (
-                                <tr key={idx} className="group hover:bg-indigo-50/30 transition-colors">
-                                    <td className="px-6 py-3.5 whitespace-nowrap text-xs font-bold text-slate-700 group-hover:text-indigo-700">{stat.counselorName}</td>
-                                    <td className="px-6 py-3.5 whitespace-nowrap text-xs text-slate-500">{stat.department}</td>
-                                    <td className="px-6 py-3.5 whitespace-nowrap text-xs font-black text-slate-800 text-right">{stat.total}</td>
-                                    <td className="px-6 py-3.5 whitespace-nowrap text-xs text-slate-500 text-right">{stat.monthlyAvg}</td>
-                                    <td className="px-6 py-3.5 whitespace-nowrap text-xs text-slate-500 text-right">{stat.weeklyAvg}</td>
+                                <tr key={idx} className="hover:bg-slate-50 transition-colors">
+                                    <td className="px-5 py-3 whitespace-nowrap font-semibold text-slate-800">{stat.counselorName}</td>
+                                    <td className="px-5 py-3 whitespace-nowrap text-slate-500">{stat.department}</td>
+                                    <td className="px-5 py-3 whitespace-nowrap font-bold text-slate-900 text-right">{stat.total}</td>
+                                    <td className="px-5 py-3 whitespace-nowrap text-slate-600 text-right">{stat.monthlyAvg}</td>
+                                    <td className="px-5 py-3 whitespace-nowrap text-slate-600 text-right">{stat.weeklyAvg}</td>
                                 </tr>
                             ))}
                             {faceToFaceStats.length === 0 && (
                                 <tr>
-                                    <td colSpan={5} className="px-6 py-8 text-center text-xs text-slate-400 font-medium">데이터가 없습니다. 날짜 범위를 확인하세요.</td>
+                                    <td colSpan={5} className="px-5 py-8 text-center text-xs text-slate-400">데이터가 없습니다. 날짜 범위를 확인하세요.</td>
                                 </tr>
                             )}
                         </tbody>
-                        <tfoot className="bg-slate-50/50 border-t border-slate-100 font-bold">
+                        <tfoot className="bg-slate-50 border-t border-slate-200 font-semibold tabular-nums">
                             <tr>
-                                <td colSpan={2} className="px-6 py-3.5 text-center text-xs text-slate-600">전체 평균 (1인당)</td>
-                                <td className="px-6 py-3.5 text-right text-xs text-indigo-600">
+                                <td colSpan={2} className="px-5 py-3 text-center text-xs text-slate-700">전체 평균 (1인당)</td>
+                                <td className="px-5 py-3 text-right text-xs text-teal-700 font-bold">
                                     {totalStats.avgTotal}
-                                    <span className="text-[10px] text-slate-400 font-normal ml-1">(총 {totalStats.total}건)</span>
+                                    <span className="text-[11px] text-slate-500 font-normal ml-1">(총 {totalStats.total}건)</span>
                                 </td>
-                                <td className="px-6 py-3.5 text-right text-xs text-indigo-600">{totalStats.monthlyAvg}</td>
-                                <td className="px-6 py-3.5 text-right text-xs text-indigo-600">{totalStats.weeklyAvg}</td>
+                                <td className="px-5 py-3 text-right text-xs text-teal-700 font-bold">{totalStats.monthlyAvg}</td>
+                                <td className="px-5 py-3 text-right text-xs text-teal-700 font-bold">{totalStats.weeklyAvg}</td>
                             </tr>
                         </tfoot>
                     </table>

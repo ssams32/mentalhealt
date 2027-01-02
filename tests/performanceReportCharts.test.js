@@ -460,7 +460,8 @@ describe('Performance report charts: data alignment and print SVG rendering', ()
             assert.equal(printHtml.includes('data-legend-rank="1"'), true);
 
             assert.equal(printHtml.includes('#0088FE'), true);
-            assert.equal(printHtml.includes('#8884d8'), true);
+            assert.equal(printHtml.includes('#0f766e'), true);
+            assert.equal(printHtml.includes('#8884d8'), false);
             assert.equal(printHtml.includes('#FFBB28'), true);
             assert.equal(printHtml.includes('#10b981'), true);
             assert.equal(printHtml.includes('#D97706'), true);

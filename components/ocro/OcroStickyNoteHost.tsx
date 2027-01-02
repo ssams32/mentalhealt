@@ -90,11 +90,11 @@ function extractChecklistLines(content: string): Array<{ lineIndex: number; chec
     const lines = String(content || '').split('\n');
     const items: Array<{ lineIndex: number; checked: boolean; label: string }> = [];
     for (let i = 0; i < lines.length; i++) {
-        const m = lines[i].match(/^\s*([☐☑])\s*(.*)$/);
+        const m = lines[i].match(/^\s*([\u2610\u2611])\s*(.*)$/);
         if (m) {
             items.push({
                 lineIndex: i,
-                checked: m[1] === '☑',
+                checked: m[1] === '\u2611',
                 label: m[2] || '(빈 항목)',
             });
         }
@@ -847,7 +847,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
         const generalSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
         const resizeSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-        // [상담🔒] 상태 (100% Zero-Storage 클로저 휘발성 · 서버 전송 0 Byte)
+        // [상담(보안)] 상태 (100% Zero-Storage 클로저 휘발성 · 서버 전송 0 Byte)
         const counselingRawRef = useRef('');
         const counselingSelStartRef = useRef<number | null>(null);
         const counselingSelEndRef = useRef<number | null>(null);
@@ -1394,7 +1394,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                         .map(
                             (it) =>
                                 `<div class="checklist-row${it.checked ? ' is-done' : ''}" data-checklist-line="${it.lineIndex}">` +
-                                `<span>${it.checked ? '☑' : '☐'}</span>` +
+                                `<span>${it.checked ? '\u2611' : '\u2610'}</span>` +
                                 `<span class="checklist-text">${escapeStickyHtml(it.label)}</span>` +
                                 `</div>`,
                         )
@@ -1411,10 +1411,10 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                             if (!note || !Number.isInteger(idx)) return;
                             const lines = note.content.split('\n');
                             if (idx >= 0 && idx < lines.length) {
-                                if (/^\s*☐/.test(lines[idx])) {
-                                    lines[idx] = lines[idx].replace(/^(\s*)☐/, '$1☑');
-                                } else if (/^\s*☑/.test(lines[idx])) {
-                                    lines[idx] = lines[idx].replace(/^(\s*)☑/, '$1☐');
+                                if (/^\s*\u2610/.test(lines[idx])) {
+                                    lines[idx] = lines[idx].replace(/^(\s*)\u2610/, '$1\u2611');
+                                } else if (/^\s*\u2611/.test(lines[idx])) {
+                                    lines[idx] = lines[idx].replace(/^(\s*)\u2611/, '$1\u2610');
                                 }
                                 note.content = lines.join('\n');
                                 const ta = doc.getElementById('stickyGeneralTextarea') as HTMLTextAreaElement | null;
@@ -1430,7 +1430,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                         if (!note) return;
                         note.content = note.content
                             .split('\n')
-                            .filter((line) => !/^\s*☑/.test(line))
+                            .filter((line) => !/^\s*\u2611/.test(line))
                             .join('\n');
                         const ta = doc.getElementById('stickyGeneralTextarea') as HTMLTextAreaElement | null;
                         if (ta) ta.value = note.content;
@@ -1505,11 +1505,11 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                     <div class="first-run-center">
                       <div class="first-run-title">스티커 메모 기본 시작 탭 선택 (최초 1회)</div>
                       <button type="button" id="btnChooseDefaultGeneral" class="first-run-card">
-                        📝 일반 메모로 시작
+                        일반 메모로 시작
                         <span class="first-run-sub">할 일 · 내선번호 · 행정 메모 (내 계정에 자동 저장)</span>
                       </button>
                       <button type="button" id="btnChooseDefaultCounseling" class="first-run-card">
-                        🔒 상담 메모로 시작
+                        상담 메모로 시작
                         <span class="first-run-sub">비정형 속기 → 원클릭 MHIS 변환 (무저장 보안)</span>
                       </button>
                     </div>
@@ -1525,7 +1525,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                             return `<input type="text" id="stickyNoteTitleEditInput" class="note-title-edit" maxlength="16" value="${escapeStickyHtml(n.title)}" />`;
                         }
                         const isAct = n.id === activeNote.id;
-                        const label = `${n.pinned ? '📌' : ''}${escapeStickyHtml(n.title)}`;
+                        const label = `${n.pinned ? '· ' : ''}${escapeStickyHtml(n.title)}`;
                         return `<button type="button" class="note-idx-tab${isAct ? ' is-active' : ''}" data-note-id="${escapeStickyHtml(n.id)}" title="클릭: 전환 / 더블클릭: 제목 편집">${label}</button>`;
                     })
                     .join('');
@@ -1534,7 +1534,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                         ? `<button type="button" id="btnAddGeneralNote" class="note-idx-action" title="새 메모 추가 (최대 5장)">+</button>`
                         : '';
                 const pinDeleteHtml = `<span class="note-idx-spacer"></span>
-                  <button type="button" id="btnTogglePinActiveNote" class="note-idx-action" title="${activeNote.pinned ? '고정 해제' : '상단 고정'}">${activeNote.pinned ? '📌' : '📍'}</button>
+                  <button type="button" id="btnTogglePinActiveNote" class="note-idx-action" title="${activeNote.pinned ? '고정 해제' : '상단 고정'}">${activeNote.pinned ? '고정됨' : '고정'}</button>
                   ${
                       notes.length > 1 && !activeNote.pinned
                           ? `<button type="button" id="btnDeleteActiveNote" class="note-idx-action" title="현재 메모 삭제">×</button>`
@@ -1558,7 +1558,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                   <div class="postit-body" id="stickyGeneralPane">
                     <textarea id="stickyGeneralTextarea" class="postit-textarea" placeholder="자유 메모 ([] 체크박스 · /시간 타임스탬프 · Ctrl+F 검색)">${escapeStickyHtml(activeNote.content)}</textarea>
                     <div id="stickyChecklistContainer"></div>
-                    <button type="button" id="btnMoveGeneralToCounseling" class="leak-subtle-link" style="display:${showLeak ? 'block' : 'none'};">🔒 민감 상담 내용 감지 — 보안 상담 메모로 옮기고 지우기</button>
+                    <button type="button" id="btnMoveGeneralToCounseling" class="leak-subtle-link" style="display:${showLeak ? 'block' : 'none'};">민감 상담 내용 감지: 보안 상담 메모로 옮기고 지우기</button>
                   </div>
                 `;
             } else if (isPinLockedRef.current) {
@@ -1604,7 +1604,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                     ${inlineClearHtml}
                     <div class="postit-bottom-bar" id="stickyFrontBar">
                       <button type="button" id="btnStickyOrganize" class="btn-convert-full"${isOrganizingRef.current ? ' disabled' : ''}>${
-                          isOrganizingRef.current ? '변환 중...' : '⚡ 원클릭 변환'
+                          isOrganizingRef.current ? '변환 중...' : '원클릭 변환'
                       }</button>
                     </div>
                   </div>
@@ -1627,7 +1627,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                       </div>
                     </div>
                     <div class="postit-bottom-bar" id="stickyBackBar">
-                      <button type="button" id="btnStickyBackEdit" class="btn-back-raw" title="원문으로 돌아가기 (Esc)">↩ 원문</button>
+                      <button type="button" id="btnStickyBackEdit" class="btn-back-raw" title="원문으로 돌아가기 (Esc)">원문</button>
                       <div class="back-copy-group">
                         <button type="button" id="btnStickyCopyContent" class="btn-copy-clean${cCopied ? ' is-copied' : ''}" title="상담내용 복사 (Ctrl+Enter)">${
                             cCopied ? '✓ 복사됨' : '내용 복사'
@@ -1648,12 +1648,12 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                   <div class="postit-tabs">
                     <button type="button" id="stickyTabGeneral" class="postit-tab${activeTab === 'general' ? ' is-active' : ''}">일반</button>
                     <span class="postit-tab-sep">|</span>
-                    <button type="button" id="stickyTabCounseling" class="postit-tab${activeTab === 'counseling' ? ' is-active' : ''}">상담🔒</button>
+                    <button type="button" id="stickyTabCounseling" class="postit-tab${activeTab === 'counseling' ? ' is-active' : ''}">상담(보안)</button>
                   </div>
                   <div class="postit-icons">
-                    <button type="button" id="btnStickyLockNow" class="postit-icon-btn" title="상담 메모 잠금 (Alt+L)">🔒</button>
-                    <button type="button" id="btnStickyPinGear" class="postit-icon-btn${pinPopoverOpenRef.current ? ' is-active' : ''}" title="포스트잇 · PIN 설정">⚙</button>
-                    <button type="button" id="btnStickyOpenFull" class="postit-icon-btn" title="접수상담 정리기 본 화면 열기">↗</button>
+                    <button type="button" id="btnStickyLockNow" class="postit-icon-btn" title="상담 메모 잠금 (Alt+L)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></button>
+                    <button type="button" id="btnStickyPinGear" class="postit-icon-btn${pinPopoverOpenRef.current ? ' is-active' : ''}" title="포스트잇 · PIN 설정"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+                    <button type="button" id="btnStickyOpenFull" class="postit-icon-btn" title="접수상담 정리기 본 화면 열기"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></button>
                   </div>
                 </div>
                 ${popoverHtml}
@@ -1955,12 +1955,12 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                     let cursor = genTa.selectionStart ?? val.length;
                     let mutated = false;
 
-                    // 1) [] / - [ ] -> ☐ , [x] / - [x] -> ☑ 자동 치환 (실시간 타이핑 및 붙여넣기 모두 지원)
+                    // 1) [] / - [ ] -> \u2610 , [x] / - [x] -> \u2611 자동 치환 (실시간 타이핑 및 붙여넣기 모두 지원)
                     const beforeCursor = val.slice(0, cursor);
                     const afterCursor = val.slice(cursor);
                     const convertedBefore = beforeCursor
-                        .replace(/(^|\n)(\s*)(?:-\s*\[\s*\]|\[\s*\])\s/g, '$1$2☐ ')
-                        .replace(/(^|\n)(\s*)(?:-\s*\[[xX]\]|\[[xX]\])\s/g, '$1$2☑ ');
+                        .replace(/(^|\n)(\s*)(?:-\s*\[\s*\]|\[\s*\])\s/g, '$1$2\u2610 ')
+                        .replace(/(^|\n)(\s*)(?:-\s*\[[xX]\]|\[[xX]\])\s/g, '$1$2\u2611 ');
                     if (convertedBefore !== beforeCursor) {
                         val = convertedBefore + afterCursor;
                         cursor = convertedBefore.length;
@@ -2025,7 +2025,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                     }
                 });
 
-                // 줄 맨 앞 ☐ / ☑ 클릭 시 즉시 토글
+                // 줄 맨 앞 \u2610 / \u2611 클릭 시 즉시 토글
                 genTa.addEventListener('click', () => {
                     if (genTa.selectionStart !== genTa.selectionEnd) return;
                     const pos = genTa.selectionStart ?? 0;
@@ -2036,10 +2036,10 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                     const lineEndIdx = val.indexOf('\n', lineStart);
                     const line = lineEndIdx === -1 ? val.slice(lineStart) : val.slice(lineStart, lineEndIdx);
                     let toggledLine: string | null = null;
-                    if (/^\s*☐/.test(line)) {
-                        toggledLine = line.replace(/^(\s*)☐/, '$1☑');
-                    } else if (/^\s*☑/.test(line)) {
-                        toggledLine = line.replace(/^(\s*)☑/, '$1☐');
+                    if (/^\s*\u2610/.test(line)) {
+                        toggledLine = line.replace(/^(\s*)\u2610/, '$1\u2611');
+                    } else if (/^\s*\u2611/.test(line)) {
+                        toggledLine = line.replace(/^(\s*)\u2611/, '$1\u2610');
                     }
                     if (toggledLine !== null) {
                         const nextVal =
@@ -2062,7 +2062,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                 });
             }
 
-            // ── [일반] -> [상담🔒] 민감 내용 1클릭 보안 이관 및 소거 ──
+            // ── [일반] -> [상담(보안)] 민감 내용 1클릭 보안 이관 및 소거 ──
             doc.getElementById('btnMoveGeneralToCounseling')?.addEventListener('click', async () => {
                 const activeNote = getActiveGeneralNote();
                 const moving = (activeNote?.content || '').trim();
@@ -2086,7 +2086,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                 await persistGeneralMemoPayload();
             });
 
-            // ── [상담🔒] PIN 잠금 해제 입력 ──
+            // ── [상담(보안)] PIN 잠금 해제 입력 ──
             const hiddenPinInput = doc.getElementById('stickyPinHiddenInput') as HTMLInputElement | null;
             if (hiddenPinInput) {
                 hiddenPinInput.addEventListener('input', () => {
@@ -2126,7 +2126,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                 }
             });
 
-            // ── [상담🔒] 앞면 (비정형 원문 적기 & 새 메모 인라인 확인) ──
+            // ── [상담(보안)] 앞면 (비정형 원문 적기 & 새 메모 인라인 확인) ──
             doc.getElementById('btnStickyNewCounselingMemo')?.addEventListener('click', () => {
                 if (!counselingRawRef.current.trim()) {
                     focusActiveTextareaEnd();
@@ -2203,7 +2203,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                 dispatchStickyOrganizeRequest({});
             });
 
-            // ── [상담🔒] 뒷면 ([↩ 원문] & 클린 복사) ──
+            // ── [상담(보안)] 뒷면 ([원문] & 클린 복사) ──
             doc.getElementById('btnStickyBackEdit')?.addEventListener('click', () => {
                 subViewRef.current = 'edit';
                 renderStickyDom();
@@ -2396,7 +2396,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                         return;
                     }
 
-                    // [상담🔒] 뒷면 단축키: Esc -> [↩ 원문], Ctrl+Enter -> [내용 복사]
+                    // [상담(보안)] 뒷면 단축키: Esc -> [원문], Ctrl+Enter -> [내용 복사]
                     if (
                         activeTabRef.current === 'counseling' &&
                         !isPinLockedRef.current &&
@@ -2830,7 +2830,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                                 userSelect: 'none',
                             }}
                         >
-                            <span>📌 포스트잇</span>
+                            <span>스티커 메모</span>
                             <button
                                 type="button"
                                 data-testid="ocro-inapp-sticky-close"
@@ -2889,9 +2889,9 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                     >
                         <form
                             onSubmit={handleParentRecoverySubmit}
-                            className="w-full max-w-sm bg-white rounded-2xl border border-slate-200 shadow-2xl p-5 flex flex-col gap-3"
+                            className="w-full max-w-sm bg-white rounded-lg border border-slate-200 shadow-md p-5 flex flex-col gap-3"
                         >
-                            <h3 className="text-base font-extrabold text-slate-900">
+                            <h3 className="text-base font-bold text-slate-900">
                                 보안 상담 메모 PIN 해제 (로그인 비밀번호 확인)
                             </h3>
                             <p className="text-xs text-slate-600 leading-relaxed">
@@ -2903,7 +2903,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                                 value={recoveryPassword}
                                 onChange={(e) => setRecoveryPassword(e.target.value)}
                                 placeholder="현재 로그인 비밀번호"
-                                className="px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium"
+                                className="px-3 py-2 border border-slate-300 rounded text-xs font-medium"
                                 autoFocus
                             />
                             <input
@@ -2914,14 +2914,14 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                                 maxLength={4}
                                 inputMode="numeric"
                                 placeholder="새 4자리 숫자 PIN (선택)"
-                                className="px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium"
+                                className="px-3 py-2 border border-slate-300 rounded text-xs font-medium"
                             />
                             {recoveryError && <p className="text-xs font-bold text-rose-600">{recoveryError}</p>}
                             <div className="flex items-center justify-end gap-2 pt-1">
                                 <button
                                     type="button"
                                     onClick={() => setParentRecoveryOpen(false)}
-                                    className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-700"
+                                    className="px-3 py-2 rounded border border-slate-300 text-xs font-bold text-slate-700"
                                 >
                                     취소
                                 </button>
@@ -2929,7 +2929,7 @@ const OcroStickyNoteHost = forwardRef<OcroStickyNoteHostHandle, OcroStickyNoteHo
                                     type="submit"
                                     data-testid="ocro-recovery-submit-btn"
                                     disabled={isRecovering || !recoveryPassword}
-                                    className="px-3.5 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-extrabold disabled:opacity-50"
+                                    className="px-4 py-2 rounded bg-teal-700 text-white text-xs font-bold disabled:opacity-50"
                                 >
                                     {isRecovering ? '확인 중...' : '잠금 해제'}
                                 </button>

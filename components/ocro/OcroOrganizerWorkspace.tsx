@@ -2,6 +2,28 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Referral, User } from '../../types';
 import { clearOcroBrowserStorage, registerStandaloneOcroTab } from '../../utils/sessionCleanup';
 
+const StickyNoteSvg: React.FC = () => (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z" />
+        <path d="M15 3v4a2 2 0 0 0 2 2h4" />
+    </svg>
+);
+
+const LockSvg: React.FC = () => (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+    </svg>
+);
+
+const ExternalLinkSvg: React.FC = () => (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+        <polyline points="15 3 21 3 21 9" />
+        <line x1="10" x2="21" y1="14" y2="3" />
+    </svg>
+);
+
 export const OCRO_FEEDBACK_PRIVACY_NOTICE = '상담기록 내용은 적지 마세요';
 
 export interface OcroPrefillContext {
@@ -292,23 +314,27 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
                       }
             }
         >
-            <div
+            <header
                 className={
                     active
-                        ? 'no-print flex-none px-4 py-1.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs'
+                        ? 'no-print flex-none px-4 py-3 md:px-6 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs'
                         : 'hidden no-print'
                 }
             >
-                <span className="font-bold text-slate-700">접수상담 정리기 (브라우저 내 오프라인 처리)</span>
+                <div className="flex flex-wrap items-baseline gap-3">
+                    <h1 className="text-base font-bold text-slate-900 tracking-tight">접수상담 정리기</h1>
+                    <span className="text-xs font-medium text-slate-500">브라우저 내 오프라인 처리</span>
+                </div>
                 <div className="flex items-center gap-2 shrink-0">
                     {onOpenStickyNote && (
                         <button
                             type="button"
                             data-testid="workspace-ocro-sticky-btn"
                             onClick={onOpenStickyNote}
-                            className="px-2.5 py-1 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 font-extrabold transition"
+                            className="inline-flex items-center gap-1 px-3 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold transition-colors"
                         >
-                            📌 스티커 메모
+                            <StickyNoteSvg />
+                            <span>스티커 메모</span>
                         </button>
                     )}
                     {onTogglePinLock && (
@@ -316,14 +342,15 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
                             type="button"
                             data-testid="workspace-ocro-lock-btn"
                             onClick={onTogglePinLock}
-                            className={`px-2.5 py-1 rounded-md border font-extrabold transition ${
+                            className={`inline-flex items-center gap-1 px-3 py-1 rounded border font-bold transition-colors ${
                                 isPinLocked
                                     ? 'border-teal-700 bg-teal-700 text-white'
                                     : 'border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-900'
                             }`}
                             title="상담 메모 보안 잠금 (단축키: Alt+L)"
                         >
-                            {isPinLocked ? '🔒 잠김' : '🔒 잠금 (Alt+L)'}
+                            <LockSvg />
+                            <span>{isPinLocked ? '잠김' : '잠금 (Alt+L)'}</span>
                         </button>
                     )}
                     <a
@@ -337,29 +364,30 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
                                 registerStandaloneOcroTab(opened);
                             }
                         }}
-                        className="font-bold text-indigo-600 hover:text-indigo-800 underline underline-offset-2"
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 font-bold text-teal-800 hover:text-teal-900 transition-colors"
                     >
-                        새 탭에서 열기 ↗
+                        <ExternalLinkSvg />
+                        <span>새 탭에서 열기</span>
                     </a>
                 </div>
-            </div>
+            </header>
 
             <form
                 onSubmit={handleSubmit}
                 data-testid="ocro-feedback-form"
                 className={
                     active
-                        ? 'no-print flex-none px-4 py-2 bg-white border-b border-slate-200 flex flex-col gap-1.5'
+                        ? 'no-print flex-none px-4 py-2 md:px-6 bg-slate-50 border-b border-slate-200 flex flex-col gap-2'
                         : 'hidden no-print'
                 }
             >
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                     <label
                         htmlFor="ocro-feedback-input"
-                        className="text-xs font-extrabold text-slate-700 shrink-0 flex items-center gap-1.5"
+                        className="text-xs font-bold text-slate-700 shrink-0 flex items-center gap-2"
                     >
                         <span>의견 보내기</span>
-                        <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-bold">
+                        <span className="px-2 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold">
                             {OCRO_FEEDBACK_PRIVACY_NOTICE}
                         </span>
                     </label>
@@ -376,13 +404,13 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
                             maxLength={2000}
                             placeholder="정리기 개선 의견을 입력해 주세요 (상담기록 내용은 적지 마세요)"
                             aria-label="접수상담 정리기 의견 입력"
-                            className="flex-1 min-w-0 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                            className="flex-1 min-w-0 px-3 py-2 bg-white border border-slate-300 rounded text-xs font-medium text-slate-800 focus:outline-none focus:border-teal-700"
                         />
                         <button
                             type="submit"
                             data-testid="ocro-feedback-submit"
                             disabled={!canSubmit}
-                            className="shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-extrabold bg-indigo-600 text-white hover:bg-indigo-700 transition disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed"
+                            className="shrink-0 px-4 py-2 rounded text-xs font-bold bg-teal-700 text-white hover:bg-teal-800 transition-colors disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed"
                         >
                             {isSending ? '전송 중...' : '보내기'}
                         </button>
@@ -402,7 +430,7 @@ const OcroOrganizerWorkspace: React.FC<OcroOrganizerWorkspaceProps> = ({
                     <p
                         data-testid="ocro-feedback-result"
                         role="status"
-                        className={`text-[11px] font-bold ${feedbackResult.tone === 'ok' ? 'text-emerald-700' : 'text-rose-600'}`}
+                        className={`text-[11px] font-bold ${feedbackResult.tone === 'ok' ? 'text-teal-800' : 'text-rose-600'}`}
                     >
                         {feedbackResult.text}
                     </p>

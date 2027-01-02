@@ -48,7 +48,7 @@ const AssetHistoryList: React.FC<{ assetId: string; version: string }> = ({ asse
             {!entries && !error && <p className="text-sm text-slate-400 mt-1">불러오는 중…</p>}
             {entries && entries.length === 0 && <p className="text-sm text-slate-400 mt-1">아직 기록이 없습니다.</p>}
             {entries && entries.length > 0 && (
-                <ul className="mt-1 max-h-56 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl">
+                <ul className="mt-1 max-h-56 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded">
                     {entries.map((entry, index) => (
                         <li key={index} className="px-3 py-2 text-sm flex flex-wrap gap-x-3">
                             <span className="text-slate-500 whitespace-nowrap">{toKSTMinuteString(new Date(entry.at))}</span>

@@ -116,27 +116,27 @@ const MailReferralDetails: React.FC<MailReferralDetailsProps> = ({
 
     return (
         <div className="space-y-3">
-            <div className="p-3 bg-indigo-50 rounded-xl text-xs font-bold text-slate-700 space-y-1">
-                <div className="flex items-center gap-1 text-indigo-700 font-black"><Mail size={12} />받은 메일</div>
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 space-y-1">
+                <div className="flex items-center gap-1 text-slate-900 font-semibold"><Mail size={12} />받은 메일</div>
                 <div>보낸 사람: {mail.from || '-'}</div>
                 <div>제목: {mail.subject || '-'}</div>
                 <div>받은 시각: {receivedAt || '-'}</div>
             </div>
 
             {mail.failed && (
-                <div className="p-3 bg-rose-50 rounded-xl text-xs font-bold text-rose-700 flex items-center gap-2">
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs font-semibold text-rose-700 flex items-center gap-2">
                     <AlertTriangle size={14} />메일을 자동으로 분석하지 못했습니다. 첨부된 메일 원본을 직접 확인하세요.
                 </div>
             )}
 
             {(item.attachments || []).length > 0 && (
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/70">
-                    <span className="text-[11px] font-black text-slate-500">
+                <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                    <span className="text-[11px] font-semibold text-slate-600">
                         {onSelectAttachment
                             ? '첨부 문서 (PDF·그림·한글 클릭 시 왼쪽에 크게 표시)'
                             : '첨부 (눌러서 열기)'}
                     </span>
-                    <ul className="mt-1.5 space-y-1.5">
+                    <ul className="mt-2 space-y-2">
                         {(item.attachments || []).map((att) => {
                             const note = fileNote(mail.files?.find((f) => f.name === att.name));
                             const attKey = getAttachmentKey
@@ -146,27 +146,27 @@ const MailReferralDetails: React.FC<MailReferralDetailsProps> = ({
                             const isActive = Boolean(canPreview && activeAttachmentKey && attKey === activeAttachmentKey);
 
                             return (
-                                <li key={attKey} className="text-xs font-bold">
+                                <li key={attKey} className="text-xs font-medium">
                                     {canPreview ? (
-                                        <div className="flex flex-wrap items-center gap-1.5">
+                                        <div className="flex flex-wrap items-center gap-2">
                                             <button
                                                 type="button"
                                                 data-testid="mail-attachment-preview-btn"
                                                 aria-pressed={isActive}
                                                 onClick={() => onSelectAttachment?.(att)}
-                                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-left transition-colors ${
+                                                className={`inline-flex items-center gap-2 px-3 py-1 rounded border text-left transition-colors ${
                                                     isActive
-                                                        ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
-                                                        : 'bg-white text-slate-800 border-slate-200 hover:border-slate-400 hover:bg-slate-100'
+                                                        ? 'bg-teal-700 text-white border-teal-700'
+                                                        : 'bg-white text-slate-800 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
                                                 }`}
                                             >
-                                                <Eye size={12} className={isActive ? 'text-sky-300 shrink-0' : 'text-blue-600 shrink-0'} />
+                                                <Eye size={12} className="shrink-0" />
                                                 <span className="break-all">{att.name}</span>
                                                 <span
-                                                    className={`text-[10px] font-black px-1.5 py-0.5 rounded whitespace-nowrap ${
+                                                    className={`text-[10px] font-semibold px-2 py-1 rounded whitespace-nowrap ${
                                                         isActive
-                                                            ? 'bg-sky-500/20 text-sky-200'
-                                                            : 'bg-blue-50 text-blue-700'
+                                                            ? 'bg-teal-800 text-white'
+                                                            : 'bg-slate-100 text-slate-700'
                                                     }`}
                                                 >
                                                     {isActive ? '왼쪽에 표시 중' : '왼쪽에 보기'}
@@ -177,9 +177,9 @@ const MailReferralDetails: React.FC<MailReferralDetailsProps> = ({
                                                     href={att.url}
                                                     target="_blank"
                                                     rel="noopener noreferrer"
-                                                    className="inline-flex items-center gap-0.5 px-2 py-1 rounded-lg text-[11px] font-bold text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 transition-colors whitespace-nowrap"
+                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 transition-colors whitespace-nowrap"
                                                 >
-                                                    <ExternalLink size={11} />
+                                                    <ExternalLink size={12} />
                                                     <span>새 탭</span>
                                                 </a>
                                             )}
@@ -190,12 +190,12 @@ const MailReferralDetails: React.FC<MailReferralDetailsProps> = ({
                                             target="_blank"
                                             rel="noopener noreferrer"
                                             data-testid="mail-attachment-external-link"
-                                            className="inline-flex items-center gap-1.5 text-blue-600 hover:underline"
+                                            className="inline-flex items-center gap-2 text-teal-700 hover:underline"
                                         >
                                             <Paperclip size={12} className="shrink-0" />
                                             <span className="break-all">{att.name}</span>
                                             {onSelectAttachment && (
-                                                <span className="inline-flex items-center gap-0.5 text-[10px] font-black text-slate-600 bg-slate-200/80 px-1.5 py-0.5 rounded no-underline whitespace-nowrap">
+                                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600 bg-slate-200/80 px-2 py-1 rounded no-underline whitespace-nowrap">
                                                     <span>새 탭 열기</span>
                                                     <ExternalLink size={10} />
                                                 </span>
@@ -203,7 +203,7 @@ const MailReferralDetails: React.FC<MailReferralDetailsProps> = ({
                                         </a>
                                     )}
                                     {note && (
-                                        <div className={`mt-0.5 text-[11px] ${note.warn ? 'text-amber-600' : 'text-slate-400'}`}>
+                                        <div className={`mt-1 text-[11px] ${note.warn ? 'text-amber-700' : 'text-slate-500'}`}>
                                             {note.text}
                                         </div>
                                     )}
@@ -215,34 +215,34 @@ const MailReferralDetails: React.FC<MailReferralDetailsProps> = ({
             )}
 
             {hasNoAttachment ? (
-                <div role="note" className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
-                    <div className="flex items-center gap-1.5 font-black text-amber-800">
+                <div role="note" className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 space-y-1">
+                    <div className="flex items-center gap-2 font-semibold text-amber-800">
                         <AlertTriangle size={14} className="shrink-0" />
                         <span>의뢰서 파일이 첨부되지 않았어요.</span>
                     </div>
-                    <p className="font-bold leading-relaxed text-amber-800/90">
+                    <p className="font-medium leading-relaxed text-amber-800/90">
                         메일 본문에서도 항목을 찾지 못했습니다. 보낸 기관에 의뢰서 파일(HWP·PDF)을 첨부해 다시 보내달라고 요청하세요. 본문에 '성명: 홍길동'처럼 항목을 적어 보내도 읽을 수 있습니다.
                     </p>
                 </div>
             ) : hasNeedsCheck ? (
-                <div role="note" className="px-3 py-2 bg-amber-50/70 border border-amber-200/80 rounded-xl text-xs font-bold text-amber-800 leading-relaxed">
+                <div role="note" className="px-3 py-2 bg-amber-50/70 border border-amber-200 rounded-lg text-xs font-medium text-amber-800 leading-relaxed">
                     메일이 읽히려면: 의뢰서 파일(HWP·HWPX·PDF)을 첨부하거나, 본문에 '성명: / 생년월일: / 연락처: / 의뢰기관: / 의뢰사유:'처럼 항목을 적어 보내주세요.
                 </div>
             ) : null}
 
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/70">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                    <span className="text-[11px] font-black text-slate-600">
+            <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <span className="text-[11px] font-semibold text-slate-700">
                         {onFieldChange
-                            ? '접수 항목 대조 · 못 읽은 칸은 왼쪽 원본을 보고 직접 입력하세요'
-                            : '자동으로 읽은 항목 · 등록 전에 원본과 대조하세요'}
+                            ? '접수 항목 대조, 못 읽은 칸은 왼쪽 원본을 보고 직접 입력하세요'
+                            : '자동으로 읽은 항목, 등록 전에 원본과 대조하세요'}
                     </span>
                     {onFieldChange && hasNeedsCheck && (
                         <span
-                            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                            className={`text-[10px] font-semibold px-2 py-1 rounded ${
                                 remainingNeedsCheckCount > 0
-                                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                                    : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                    : 'bg-teal-50 text-teal-800 border border-teal-700/20'
                             }`}
                         >
                             {remainingNeedsCheckCount > 0
@@ -267,14 +267,14 @@ const MailReferralDetails: React.FC<MailReferralDetailsProps> = ({
 
                             if (!onFieldChange) {
                                 return (
-                                    <tr key={field} className="border-t border-slate-100 align-top">
-                                        <th className="py-1 pr-2 text-left font-black text-slate-500 whitespace-nowrap">{label}</th>
-                                        <td className="py-1 font-bold text-slate-800 whitespace-pre-wrap">
+                                    <tr key={field} className="border-t border-slate-200/70 align-top">
+                                        <th className="py-1 pr-2 text-left font-semibold text-slate-600 whitespace-nowrap">{label}</th>
+                                        <td className="py-1 font-medium text-slate-800 whitespace-pre-wrap">
                                             {missing
-                                                ? <span className={needsCheck.has(field) ? 'text-amber-600' : 'text-slate-300'}>{needsCheck.has(field) ? '찾지 못함 · 확인 필요' : '-'}</span>
+                                                ? <span className={needsCheck.has(field) ? 'text-amber-700' : 'text-slate-400'}>{needsCheck.has(field) ? '찾지 못함, 확인 필요' : '-'}</span>
                                                 : currentValue}
                                             {!missing && evidence && (
-                                                <div className="text-[10px] font-medium text-slate-400 whitespace-pre-wrap">근거({evidence.source}): {evidence.text}</div>
+                                                <div className="text-[10px] font-normal text-slate-500 whitespace-pre-wrap">근거({evidence.source}): {evidence.text}</div>
                                             )}
                                         </td>
                                     </tr>
@@ -284,17 +284,17 @@ const MailReferralDetails: React.FC<MailReferralDetailsProps> = ({
                             const inputToneClass = isFlaggedMissing
                                 ? 'border-amber-300 bg-amber-50/70 text-slate-900 placeholder:text-amber-700/70 focus:border-amber-500 focus:bg-white'
                                 : isManuallyEdited
-                                    ? 'border-sky-400 bg-sky-50/40 text-slate-900 focus:border-sky-600 focus:bg-white'
+                                    ? 'border-teal-700/40 bg-teal-50/40 text-slate-900 focus:border-teal-700 focus:bg-white'
                                     : 'border-slate-200 bg-white text-slate-800 placeholder:text-slate-400 focus:border-slate-500';
 
                             return (
                                 <tr key={field} className="border-t border-slate-200/70 align-top">
-                                    <th className="py-1.5 pr-2.5 text-left font-black text-slate-600 whitespace-nowrap w-24">
+                                    <th className="py-2 pr-3 text-left font-semibold text-slate-600 whitespace-nowrap w-24">
                                         <label htmlFor={`mail-intake-${item.id || 'row'}-${field}`} className="cursor-pointer">
                                             {label}
                                         </label>
                                     </th>
-                                    <td className="py-1.5 font-bold text-slate-800">
+                                    <td className="py-2 font-medium text-slate-800">
                                         {field === 'gender' ? (
                                             <select
                                                 id={`mail-intake-${item.id || 'row'}-${field}`}
@@ -303,9 +303,9 @@ const MailReferralDetails: React.FC<MailReferralDetailsProps> = ({
                                                 data-testid={`mail-field-input-${field}`}
                                                 value={currentValue}
                                                 onChange={(e) => onFieldChange(field, e.target.value)}
-                                                className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold outline-none transition-colors ${inputToneClass}`}
+                                                className={`w-full px-3 py-2 rounded border text-xs font-medium outline-none transition-colors ${inputToneClass}`}
                                             >
-                                                <option value="">{isFlaggedMissing ? '찾지 못함 · 성별 선택' : '선택 안 함'}</option>
+                                                <option value="">{isFlaggedMissing ? '찾지 못함, 성별 선택' : '선택 안 함'}</option>
                                                 {currentValue && !STANDARD_GENDERS.includes(currentValue) && (
                                                     <option value={currentValue}>{currentValue}</option>
                                                 )}
@@ -323,11 +323,11 @@ const MailReferralDetails: React.FC<MailReferralDetailsProps> = ({
                                                 value={currentValue}
                                                 placeholder={
                                                     isFlaggedMissing
-                                                        ? '찾지 못함 · 왼쪽 원본을 보고 직접 입력'
+                                                        ? '찾지 못함, 왼쪽 원본을 보고 직접 입력'
                                                         : FIELD_PLACEHOLDERS[field] || ''
                                                 }
                                                 onChange={(e) => onFieldChange(field, e.target.value)}
-                                                className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold outline-none transition-colors resize-y ${inputToneClass}`}
+                                                className={`w-full px-3 py-2 rounded border text-xs font-medium outline-none transition-colors resize-y ${inputToneClass}`}
                                             />
                                         ) : (
                                             <input
@@ -339,26 +339,26 @@ const MailReferralDetails: React.FC<MailReferralDetailsProps> = ({
                                                 value={currentValue}
                                                 placeholder={
                                                     isFlaggedMissing
-                                                        ? '찾지 못함 · 왼쪽 원본을 보고 직접 입력'
+                                                        ? '찾지 못함, 왼쪽 원본을 보고 직접 입력'
                                                         : FIELD_PLACEHOLDERS[field] || ''
                                                 }
                                                 onChange={(e) => onFieldChange(field, e.target.value)}
-                                                className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold outline-none transition-colors ${inputToneClass}`}
+                                                className={`w-full px-3 py-2 rounded border text-xs font-medium outline-none transition-colors ${inputToneClass}`}
                                             />
                                         )}
-                                        <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                                        <div className="flex flex-wrap items-center gap-2 mt-1">
                                             {isFlaggedMissing && (
-                                                <span className="text-[10px] font-black text-amber-600">
+                                                <span className="text-[10px] font-semibold text-amber-700">
                                                     찾지 못함 · 확인 필요
                                                 </span>
                                             )}
                                             {isManuallyEdited && (
-                                                <span className="text-[10px] font-black text-sky-700">
+                                                <span className="text-[10px] font-semibold text-teal-800">
                                                     수기 입력됨
                                                 </span>
                                             )}
                                             {ocrString.trim() !== '' && evidence && (
-                                                <span className="text-[10px] font-medium text-slate-400 whitespace-pre-wrap">
+                                                <span className="text-[10px] font-normal text-slate-500 whitespace-pre-wrap">
                                                     근거({evidence.source}): {evidence.text}
                                                 </span>
                                             )}

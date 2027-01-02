@@ -39,15 +39,15 @@ const AnalysisChart: React.FC<AnalysisChartProps> = React.memo(({ title, type, d
                     }
                 },
                 tooltip: {
-                    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-                    titleColor: '#1e293b',
+                    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                    titleColor: '#0f172a',
                     bodyColor: '#475569',
                     borderColor: '#e2e8f0',
                     borderWidth: 1,
                     padding: 12,
-                    cornerRadius: 12,
+                    cornerRadius: 4,
                     displayColors: true,
-                    titleFont: { weight: 'bold' as const, size: 13 },
+                    titleFont: { weight: 'bold' as const, size: 12 },
                     bodyFont: { size: 12 }
                 }
             },
@@ -99,16 +99,9 @@ const AnalysisChart: React.FC<AnalysisChartProps> = React.memo(({ title, type, d
     }, []);
 
     return (
-        <div className="bg-white p-8 rounded-[2.5rem] shadow-sm border-2 border-slate-50 flex flex-col h-full group hover:shadow-xl transition-all duration-500 hover:-translate-y-1">
-            <div className="flex justify-between items-center mb-6">
-                <div className="flex items-center gap-3">
-                    <span className="w-1.5 h-6 bg-indigo-500 rounded-full group-hover:scale-y-125 transition-transform"></span>
-                    <h3 className="text-lg font-black text-slate-800 tracking-tight">{title}</h3>
-                </div>
-                <div className="flex gap-1.5">
-                    <div className="w-2 h-2 rounded-full bg-slate-100 group-hover:bg-indigo-100 transition-colors"></div>
-                    <div className="w-2 h-2 rounded-full bg-slate-100 group-hover:bg-indigo-200 transition-colors"></div>
-                </div>
+        <div className="bg-white p-5 rounded-lg border border-slate-200 flex flex-col h-full">
+            <div className="flex justify-between items-center mb-4">
+                <h3 className="text-sm font-bold text-slate-900 tracking-tight">{title}</h3>
             </div>
             <div className="flex-1 relative min-h-0" style={height ? { height: `${height}px` } : {}}>
                 <canvas ref={chartRef} />

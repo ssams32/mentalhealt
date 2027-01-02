@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
+import { AlertTriangle, ExternalLink, Lock, StickyNote } from 'lucide-react';
 import { User, Referral, SuicideAttempterReferral, Team, Page, Note, Attachment } from './types';
 import { initialReferrals, initialSuicideAttempterReferrals, PAGES_CONFIG, VOICE_CALLS_VISIBLE } from './constants';
 import { apiClient, registerSessionExpiredHandler, notifySessionExpired, resetSessionExpiredGuard } from './services/apiClient';
@@ -678,7 +679,7 @@ function App() {
         if (newItems.length > 0) {
             const mailCount = newItems.filter((item: any) => item.source === 'mail').length;
             const channels = [newItems.length - mailCount > 0 ? `홈페이지 ${newItems.length - mailCount}건` : '', mailCount > 0 ? `메일 ${mailCount}건` : ''].filter(Boolean).join(', ');
-            setToastMessage(`📢 신규 의뢰가 접수되었습니다 (${channels}).`);
+            setToastMessage(`신규 의뢰가 접수되었습니다 (${channels}).`);
         }
         safeSessionStorage.setItem('seenPendingReferralIds', JSON.stringify(currentIds));
     }, [visibleWebsiteReferralItems]);
@@ -1562,7 +1563,7 @@ function App() {
 
     if (isLoadingData) {
         return (
-            <div className="flex items-center justify-center h-screen bg-gradient-to-br from-blue-50 to-indigo-100">
+            <div className="flex items-center justify-center h-screen bg-slate-100">
                 <div className="text-center">
                     <div className="inline-block animate-spin rounded-full h-16 w-16 border-b-4 border-blue-600 mb-4"></div>
                     <p className="text-xl font-bold text-slate-700">데이터 로딩 중...</p>
@@ -1668,7 +1669,7 @@ function App() {
                             <p className="text-slate-500 text-sm mb-6">자살시도자 대장은 자살예방팀과 관리자만 접근할 수 있습니다.</p>
                             <button
                                 onClick={() => setActivePage('home')}
-                                className="px-5 py-2.5 bg-slate-800 text-white rounded-xl text-sm font-bold hover:bg-slate-700"
+                                className="px-5 py-2 bg-slate-800 text-white rounded text-sm font-bold hover:bg-slate-700"
                             >
                                 홈으로 돌아가기
                             </button>
@@ -1716,7 +1717,7 @@ function App() {
                             <p className="text-slate-500 text-sm mb-6">데이터 관리 및 일괄 백업 화면은 관리자만 접근할 수 있습니다.</p>
                             <button
                                 onClick={() => setActivePage('home')}
-                                className="px-5 py-2.5 bg-slate-800 text-white rounded-xl text-sm font-bold hover:bg-slate-700"
+                                className="px-5 py-2 bg-slate-800 text-white rounded text-sm font-bold hover:bg-slate-700"
                             >
                                 홈으로 돌아가기
                             </button>
@@ -1761,7 +1762,7 @@ function App() {
                             <p className="text-slate-500 text-sm mb-6">음성 녹음 분석(AI) 기능은 관리자 또는 승인된 사용자만 접근할 수 있습니다.</p>
                             <button
                                 onClick={() => setActivePage('home')}
-                                className="px-5 py-2.5 bg-slate-800 text-white rounded-xl text-sm font-bold hover:bg-slate-700"
+                                className="px-5 py-2 bg-slate-800 text-white rounded text-sm font-bold hover:bg-slate-700"
                             >
                                 홈으로 돌아가기
                             </button>
@@ -1797,7 +1798,7 @@ function App() {
                             <p className="text-slate-500 text-sm mb-6">온라인 설문 기능은 관리자 또는 승인된 사용자만 접근할 수 있습니다.</p>
                             <button
                                 onClick={() => setActivePage('home')}
-                                className="px-5 py-2.5 bg-slate-800 text-white rounded-xl text-sm font-bold hover:bg-slate-700"
+                                className="px-5 py-2 bg-slate-800 text-white rounded text-sm font-bold hover:bg-slate-700"
                             >
                                 홈으로 돌아가기
                             </button>
@@ -1864,7 +1865,7 @@ function App() {
 
     return (
         <ErrorBoundary>
-            <div className="flex h-screen supports-[height:100dvh]:h-[100dvh] bg-[#F2F2F7] text-slate-800 font-sans overflow-hidden">
+            <div className="flex h-screen supports-[height:100dvh]:h-[100dvh] bg-slate-50 text-slate-800 font-sans overflow-hidden">
                 <InactivityTimer onLogout={handleAutoLogout} />
                 {!hideChromeForSuicideFullscreen && (
                     <Sidebar
@@ -1883,13 +1884,10 @@ function App() {
                     />
                 )}
                 <main className="flex-1 flex flex-col min-w-0 min-h-0 relative overflow-hidden text-left">
-                    {!hideChromeForSuicideFullscreen && (
-                        <ManualLinksBar currentUser={currentUser} />
-                    )}
                     {!hideChromeForSuicideFullscreen && isOfflineFallback && (
-                        <div className="bg-amber-500 text-white px-4 py-2 text-xs font-bold flex items-center justify-between shadow-md z-40">
+                        <div className="bg-amber-600 text-white px-6 py-2 text-xs font-semibold flex items-center justify-between border-b border-amber-700 z-40">
                             <span className="flex items-center gap-2">
-                                <span>⚠️</span>
+                                <AlertTriangle size={14} className="shrink-0" />
                                 <span>[서버 연결 불가] 서버에서 데이터를 불러오지 못했습니다. 데이터 무결성을 위해 신규 저장/수정이 제한됩니다. 잠시 후 다시 연결해 주세요.</span>
                             </span>
                             <button
@@ -1902,16 +1900,16 @@ function App() {
                                         window.location.reload();
                                     }
                                 }}
-                                className="bg-amber-600 hover:bg-amber-700 px-3 py-1 rounded-lg text-[11px] transition-colors"
+                                className="bg-amber-700 hover:bg-amber-800 px-3 py-1 rounded text-[11px] font-semibold transition-colors"
                             >
                                 서버 재연결 시도
                             </button>
                         </div>
                     )}
                     {!hideChromeForSuicideFullscreen && passwordChangeRecommended && (
-                        <div className="bg-indigo-600 text-white px-4 py-2 text-xs font-bold flex flex-wrap items-center justify-between gap-2 shadow-md z-40">
+                        <div className="bg-teal-800 text-white px-6 py-2 text-xs font-semibold flex flex-wrap items-center justify-between gap-2 border-b border-teal-900 z-40">
                             <span className="flex items-center gap-2">
-                                <span>🔒</span>
+                                <Lock size={14} className="shrink-0" />
                                 <span>현재 비밀번호가 단순합니다(숫자만 사용 또는 8자 미만). 개인정보 보호를 위해 {PASSWORD_RECOMMENDATION_TEXT}</span>
                             </span>
                             <span className="flex items-center gap-2">
@@ -1920,13 +1918,13 @@ function App() {
                                         setOpenChangePasswordOnAccounts(true);
                                         setActivePage('accounts');
                                     }}
-                                    className="bg-white text-indigo-700 hover:bg-indigo-50 px-3 py-1 rounded-lg text-[11px] transition-colors"
+                                    className="bg-white text-teal-800 hover:bg-teal-50 px-3 py-1 rounded text-[11px] font-semibold transition-colors"
                                 >
                                     지금 변경하기
                                 </button>
                                 <button
                                     onClick={dismissPasswordRecommendation}
-                                    className="bg-indigo-700 hover:bg-indigo-800 px-3 py-1 rounded-lg text-[11px] transition-colors"
+                                    className="bg-teal-900 hover:bg-teal-950 px-3 py-1 rounded text-[11px] font-semibold transition-colors"
                                 >
                                     나중에
                                 </button>
@@ -1934,29 +1932,55 @@ function App() {
                         </div>
                     )}
                     {!hideChromeForSuicideFullscreen && (
-                        <div className="flex-none px-4 py-1.5 bg-white/85 backdrop-blur-sm border-b border-slate-200/80 flex items-center justify-end gap-2 z-30 no-print">
-                            <button
-                                type="button"
-                                data-testid="topbar-ocro-sticky-btn"
-                                onClick={handleOpenOcroSticky}
-                                className="px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-xs font-extrabold flex items-center gap-1.5 shadow-sm transition"
-                                title="바탕화면 항상 위 스티커 메모장 (일반 업무 메모 / 보안 상담 메모 분리)"
-                            >
-                                <span aria-hidden="true">📌</span>
-                                <span>스티커 메모</span>
-                            </button>
-                            <MhisSyncStatusWidget
-                                refreshTrigger={mhisSyncTick}
-                                onStatusMutated={() => {
-                                    void refreshLedgersAfterMhisChange();
-                                }}
-                            />
+                        <div className="flex-none px-4 py-2 md:px-6 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 z-30 no-print">
+                            <ManualLinksBar currentUser={currentUser} />
+                            <div className="flex items-center gap-2 ml-auto">
+                                <button
+                                    type="button"
+                                    data-testid="topbar-ocro-sticky-btn"
+                                    onClick={handleOpenOcroSticky}
+                                    className="px-3 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 text-xs font-medium flex items-center gap-2 transition-colors"
+                                    title="바탕화면 항상 위 스티커 메모장 (일반 업무 메모, 보안 상담 메모 분리)"
+                                >
+                                    <StickyNote size={14} className="shrink-0" />
+                                    <span>스티커 메모</span>
+                                </button>
+                                <MhisSyncStatusWidget
+                                    refreshTrigger={mhisSyncTick}
+                                    onStatusMutated={() => {
+                                        void refreshLedgersAfterMhisChange();
+                                    }}
+                                />
+                            </div>
                         </div>
                     )}
                     <div className="flex-1 flex flex-col min-h-0 relative overflow-hidden">
                         <Suspense fallback={<div className="p-10 text-sm font-bold text-slate-400">화면을 불러오는 중...</div>}>
                             {renderPage()}
                         </Suspense>
+                        {(activePage === 'genogram' || activePage === 'mseAssistant') && (
+                            <header className="no-print flex-none px-4 py-3 md:px-6 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-baseline gap-3">
+                                    <h1 className="text-base font-bold text-slate-900 tracking-tight">
+                                        {activePage === 'mseAssistant' ? 'MSE 보조도구' : '가계도 보조도구'}
+                                    </h1>
+                                    <span className="text-xs font-medium text-slate-500">
+                                        {activePage === 'mseAssistant'
+                                            ? '정신상태검사 관찰 항목을 선택하여 상담기록 문안을 작성합니다 (브라우저 내 로컬 처리).'
+                                            : '가족 관계 및 지지체계를 도식화하여 가계도를 작성합니다 (브라우저 내 로컬 처리).'}
+                                    </span>
+                                </div>
+                                <a
+                                    href={activePage === 'mseAssistant' ? '/mse/index.html' : '/TalkFile.html'}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-3 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors"
+                                >
+                                    <ExternalLink size={13} />
+                                    <span>새 탭에서 열기</span>
+                                </a>
+                            </header>
+                        )}
                         {visitedTools.genogram && (
                             <iframe
                                 src="/TalkFile.html"

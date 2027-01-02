@@ -138,30 +138,30 @@ const PerformanceReportView: React.FC<PerformanceReportViewProps> = ({ referrals
         saveAs(new Blob([out], { type: 'application/octet-stream' }), `실적보고서_${period.from}_${period.to}.xlsx`);
     };
 
-    const fieldClass = 'px-3 py-2 bg-slate-50 rounded-xl text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500/20';
-    const buttonClass = 'px-4 py-2 rounded-xl text-sm font-black flex items-center gap-1 disabled:opacity-40';
+    const fieldClass = 'px-3 py-2 bg-white border border-slate-300 rounded text-xs font-bold text-slate-800 outline-none focus:border-teal-700 tabular-nums';
+    const buttonClass = 'px-3 py-2 rounded text-xs font-bold flex items-center gap-1 disabled:opacity-40 transition-colors';
 
     return (
         <>
-            <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 overflow-y-auto p-4 md:p-8 no-print" role="dialog" aria-label="실적 보고서">
-                <div className="bg-white rounded-3xl shadow-2xl max-w-5xl mx-auto p-6">
+            <div className="fixed inset-0 bg-slate-900/50 z-50 overflow-y-auto p-4 md:p-8 no-print" role="dialog" aria-label="실적 보고서">
+                <div className="bg-white rounded-lg border border-slate-200 shadow-md max-w-5xl mx-auto p-6">
                     <div className="flex flex-wrap items-center gap-2 mb-4">
-                        <h2 className="text-lg font-black text-slate-900 mr-2">실적 보고서</h2>
+                        <h2 className="text-lg font-bold text-slate-900 mr-2">실적 보고서</h2>
                         <input type="date" aria-label="시작일" value={period.from} onChange={(e) => setPeriod(prev => ({ ...prev, from: e.target.value }))} className={fieldClass} />
-                        <span className="font-black text-slate-300">~</span>
+                        <span className="font-bold text-slate-300">~</span>
                         <input type="date" aria-label="종료일" value={period.to} onChange={(e) => setPeriod(prev => ({ ...prev, to: e.target.value }))} className={fieldClass} />
-                        <button onClick={() => setPeriod(previousMonthRange(todayKST()))} className={`${buttonClass} bg-slate-100 text-slate-600`}>지난달</button>
-                        <button onClick={thisMonth} className={`${buttonClass} bg-slate-100 text-slate-600`}>이번 달</button>
-                        {isLoadingDetails && <span className="text-xs font-bold text-indigo-600">상담기록 집계 불러오는 중...</span>}
+                        <button onClick={() => setPeriod(previousMonthRange(todayKST()))} className={`${buttonClass} bg-slate-100 text-slate-700 hover:bg-slate-200`}>지난달</button>
+                        <button onClick={thisMonth} className={`${buttonClass} bg-slate-100 text-slate-700 hover:bg-slate-200`}>이번 달</button>
+                        {isLoadingDetails && <span className="text-xs font-bold text-teal-700">상담기록 집계 불러오는 중...</span>}
                         <div className="ml-auto flex gap-2">
-                            <button onClick={() => window.print()} disabled={!validPeriod} className={`${buttonClass} bg-white border border-slate-200 text-slate-700`}><Printer size={16} />인쇄</button>
-                            <button onClick={downloadExcel} disabled={!validPeriod} className={`${buttonClass} bg-indigo-600 text-white`}><FileDown size={16} />엑셀</button>
-                            <button onClick={onClose} aria-label="닫기" className={`${buttonClass} bg-slate-100 text-slate-500`}><X size={16} /></button>
+                            <button onClick={() => window.print()} disabled={!validPeriod} className={`${buttonClass} bg-white border border-slate-300 text-slate-700 hover:bg-slate-50`}><Printer size={15} />인쇄</button>
+                            <button onClick={downloadExcel} disabled={!validPeriod} className={`${buttonClass} bg-teal-700 text-white hover:bg-teal-800`}><FileDown size={15} />엑셀</button>
+                            <button onClick={onClose} aria-label="닫기" className={`${buttonClass} bg-slate-100 text-slate-600 hover:bg-slate-200`}><X size={15} /></button>
                         </div>
                     </div>
                     {validPeriod
-                        ? <div className="border border-slate-200 rounded-2xl p-6"><ReportBody report={report} centerName={centerName} /></div>
-                        : <p className="text-sm font-bold text-red-600 bg-red-50 rounded-2xl p-4">시작일이 종료일보다 늦습니다. 기간을 다시 선택하세요.</p>}
+                        ? <div className="border border-slate-200 rounded-lg p-6"><ReportBody report={report} centerName={centerName} /></div>
+                        : <p className="text-sm font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded p-4">시작일이 종료일보다 늦습니다. 기간을 다시 선택하세요.</p>}
                 </div>
             </div>
             {validPeriod && createPortal(<div className="print-only performance-report-print"><ReportBody report={report} centerName={centerName} /></div>, document.body)}

@@ -3,7 +3,7 @@ import { User, BudgetTransaction, BudgetFilter, BudgetPreset } from '../../types
 import {
     Upload, Download, Calculator, Filter, Save, RotateCcw, RotateCw,
     Search, X, Edit2, Check, ChevronDown, ChevronRight, Plus, Trash2, ArrowUpDown, ArrowUp, ArrowDown,
-    CreditCard, PieChart, TrendingUp, DollarSign, Settings
+    CreditCard, PieChart, TrendingUp, DollarSign, Settings, AlertTriangle
 } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
 import { getOrgShortName, getTeams, getSubTeamParent, getBudgetDocType } from '../../services/orgConfig';
@@ -274,19 +274,19 @@ const getBudgetItemEmoji = (name: string, customMap: Record<string, string> = {}
 // --- HYUNDAI CARD STYLE COMPONENTS ---
 
 const HCard = ({ children, className = '', ...props }: { children: React.ReactNode; className?: string } & React.HTMLAttributes<HTMLDivElement>) => (
-    <div className={`bg-white rounded-xl shadow-sm border border-gray-100 ${className}`} {...props}>
+    <div className={`bg-white rounded-lg border border-slate-200 ${className}`} {...props}>
         {children}
     </div>
 );
 
 const HButton = ({ onClick, children, variant = 'primary', className = '', title = '', disabled = false, type = 'button' }: any) => {
-    const baseStyle = "px-4 py-2 rounded-lg font-bold text-sm transition-all duration-200 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed";
+    const baseStyle = "px-3 py-2 rounded font-bold text-xs transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed";
     const variants = {
-        primary: "bg-black text-white hover:bg-gray-800 shadow-md hover:shadow-lg",
-        secondary: "bg-gray-100 text-gray-700 hover:bg-gray-200",
-        outline: "border-2 border-gray-200 text-gray-600 hover:border-black hover:text-black",
-        ghost: "text-gray-500 hover:text-black hover:bg-gray-50",
-        danger: "bg-red-50 text-red-600 hover:bg-red-100"
+        primary: "bg-teal-700 text-white hover:bg-teal-800",
+        secondary: "bg-slate-100 text-slate-700 hover:bg-slate-200",
+        outline: "border border-slate-300 text-slate-700 hover:border-slate-500 hover:text-slate-900",
+        ghost: "text-slate-600 hover:text-slate-900 hover:bg-slate-100",
+        danger: "bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
     };
     return (
         <button type={type} disabled={disabled} onClick={onClick} className={`${baseStyle} ${variants[variant as keyof typeof variants]} ${className}`} title={title}>
@@ -311,7 +311,7 @@ const HBadge = ({ children, color = 'gray' }: { children: React.ReactNode; color
         black: 'bg-black text-white'
     };
     return (
-        <span className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wider ${colors[color] || colors.gray}`}>
+        <span className={`px-2 py-1 rounded text-[11px] font-bold uppercase tracking-wider ${colors[color] || colors.gray}`}>
             {children}
         </span>
     );
@@ -348,7 +348,7 @@ const BudgetGroupNameInput = ({ initialValue, onSave, placeholder = '미지정' 
     return (
         <input
             type="text"
-            className="bg-white border border-gray-300 rounded px-1 py-0.5 text-xs flex-1"
+            className="bg-white border border-gray-300 rounded px-1 py-1 text-xs flex-1"
             value={localValue}
             placeholder={placeholder}
             onCompositionStart={() => { isComposing.current = true; }}
@@ -384,7 +384,7 @@ const BudgetAmountInput = ({ value, onCommit, disabled, title }: { value: number
             inputMode="numeric"
             disabled={disabled}
             title={title}
-            className={`border border-gray-300 rounded px-1 py-0.5 text-right text-xs w-24 ${disabled ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-white'}`}
+            className={`border border-gray-300 rounded px-1 py-1 text-right text-xs w-24 ${disabled ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-white'}`}
             value={localValue}
             onChange={(e) => setLocalValue(e.target.value)}
             onBlur={commit}
@@ -400,7 +400,7 @@ const BudgetAmountInput = ({ value, onCommit, disabled, title }: { value: number
 
 function renderCrosscheckCell(match: ProposalMatchResult) {
     if (match.status === 'skipped') {
-        return <span className="text-gray-300 px-1 text-center block font-mono">-</span>;
+        return <span className="text-gray-300 px-1 text-center block tabular-nums">-</span>;
     }
     const badgeClass =
         match.status === 'matched'
@@ -411,8 +411,8 @@ function renderCrosscheckCell(match: ProposalMatchResult) {
                     ? 'bg-amber-50 text-amber-700 border-amber-200'
                     : 'bg-slate-100 text-slate-600 border-slate-200';
     return (
-        <div className="flex items-center gap-1.5 min-w-0 max-w-[208px]">
-            <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border shrink-0 ${badgeClass}`}>
+        <div className="flex items-center gap-2 min-w-0 max-w-[208px]">
+            <span className={`inline-flex items-center px-2 py-1 rounded text-[10px] font-bold border shrink-0 ${badgeClass}`}>
                 {match.badgeText}
             </span>
             {match.detailText && (
@@ -501,7 +501,7 @@ const ManualEntryTableRow = React.memo(function ManualEntryTableRow({
                 data-row-checkbox="true"
                 onMouseDown={(e) => onCheckboxMouseDown(e, entry)}
                 onClick={(e) => onCheckboxClick(e, entry)}
-                className={`p-1.5 border-r border-gray-200 col-select text-center align-middle select-none ${selectable ? 'cursor-pointer' : ''}`}
+                className={`p-2 border-r border-gray-200 col-select text-center align-middle select-none ${selectable ? 'cursor-pointer' : ''}`}
             >
                 {selectable ? (
                     <button
@@ -522,7 +522,7 @@ const ManualEntryTableRow = React.memo(function ManualEntryTableRow({
                         {isSelected && <Check size={11} strokeWidth={3} />}
                     </button>
                 ) : (
-                    <span className="text-gray-200 font-mono text-[10px] select-none">-</span>
+                    <span className="text-gray-200 tabular-nums text-[10px] select-none">-</span>
                 )}
             </td>
             <td className="p-0 border-r border-gray-200 col-date">
@@ -531,7 +531,7 @@ const ManualEntryTableRow = React.memo(function ManualEntryTableRow({
                     value={entry.date}
                     onChange={(e) => onFieldChange(entry.id, 'date', e.target.value)}
                     onFocus={() => onCellFocus(entry.id, 'date')}
-                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-mono font-medium text-gray-700"
+                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none tabular-nums font-medium text-gray-700"
                 />
             </td>
             <td className="p-0 border-r border-gray-200 col-writer">
@@ -550,7 +550,7 @@ const ManualEntryTableRow = React.memo(function ManualEntryTableRow({
                     onChange={(e) => onFieldChange(entry.id, 'amount', parseAmount(e.target.value))}
                     onFocus={() => onCellFocus(entry.id, 'amount')}
                     placeholder="0"
-                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none text-right font-mono tabular-nums font-bold text-black"
+                    className="w-full px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none text-right tabular-nums tabular-nums font-bold text-black"
                 />
             </td>
             <td className="p-0 border-r border-gray-200 col-desc">
@@ -561,14 +561,14 @@ const ManualEntryTableRow = React.memo(function ManualEntryTableRow({
                         onChange={(e) => onFieldChange(entry.id, 'description', e.target.value)}
                         onFocus={() => onCellFocus(entry.id, 'description')}
                         placeholder="내역을 입력하세요..."
-                        className="flex-1 min-w-0 px-2.5 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-medium text-gray-800"
+                        className="flex-1 min-w-0 px-2 py-2 bg-transparent outline-none focus:bg-white focus:ring-1 focus:ring-blue-400 border-none font-medium text-gray-800"
                     />
                     {importedApprovalNo && (
                         <span
                             data-testid={`imported-proposal-chip-${entry.id}`}
                             data-approval-no={importedApprovalNo}
                             title={`품의 ${importedApprovalNo}에서 가져옴`}
-                            className="inline-flex items-center px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold font-mono whitespace-nowrap shrink-0"
+                            className="inline-flex items-center px-2 py-1 rounded bg-teal-50 text-teal-800 border border-teal-200 text-[11px] font-bold tabular-nums whitespace-nowrap shrink-0"
                         >
                             품의 {importedApprovalNo}에서 가져옴
                         </span>
@@ -577,7 +577,7 @@ const ManualEntryTableRow = React.memo(function ManualEntryTableRow({
             </td>
             <td
                 data-testid={`resolution-crosscheck-${entry.id}`}
-                className="px-2 py-1.5 border-r border-gray-200 col-crosscheck align-middle"
+                className="px-2 py-2 border-r border-gray-200 col-crosscheck align-middle"
             >
                 {renderCrosscheckCell(resolutionMatch)}
             </td>
@@ -587,7 +587,7 @@ const ManualEntryTableRow = React.memo(function ManualEntryTableRow({
                         type="button"
                         data-testid={`delete-manual-entry-${entry.id}`}
                         onClick={() => onDelete(entry.id)}
-                        className="p-1 text-gray-300 hover:text-red-500 transition-all transform hover:scale-125 rounded-md hover:bg-red-50"
+                        className="p-1 text-gray-300 hover:text-red-500 transition-all transform hover:scale-125 rounded hover:bg-red-50"
                         title="삭제"
                     >
                         <Trash2 size={14} />
@@ -636,13 +636,13 @@ const ProposalImportItemRow = React.memo(function ProposalImportItemRow({
             data-proposal-id={proposal.id}
             data-already-imported={alreadyImported ? 'true' : 'false'}
             onClick={() => onToggleCandidate(proposal, alreadyImported)}
-            className={`px-3.5 py-2.5 flex items-start gap-2.5 transition-colors ${
+            className={`px-4 py-2 flex items-start gap-2 transition-colors ${
                 fixedHeight ? 'h-[64px] border-b border-slate-100 overflow-hidden' : ''
             } ${
                 alreadyImported
                     ? 'bg-slate-50/90 opacity-65 cursor-not-allowed'
                     : isChecked
-                        ? 'bg-indigo-50/70 hover:bg-indigo-50 cursor-pointer'
+                        ? 'bg-teal-50/70 hover:bg-teal-50 cursor-pointer'
                         : 'bg-white hover:bg-slate-50 cursor-pointer'
             }`}
         >
@@ -656,12 +656,12 @@ const ProposalImportItemRow = React.memo(function ProposalImportItemRow({
                     e.stopPropagation();
                     onToggleCandidate(proposal, alreadyImported);
                 }}
-                className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                className={`mt-1 w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
                     alreadyImported
                         ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed'
                         : isChecked
-                            ? 'bg-indigo-600 border-indigo-600 text-white'
-                            : 'bg-white border-slate-300 hover:border-indigo-500'
+                            ? 'bg-teal-700 border-teal-700 text-white'
+                            : 'bg-white border-slate-300 hover:border-teal-700'
                 }`}
             >
                 {isChecked && <Check size={11} strokeWidth={3} />}
@@ -669,20 +669,20 @@ const ProposalImportItemRow = React.memo(function ProposalImportItemRow({
 
             <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-2">
-                    <div className={`flex items-center gap-1.5 min-w-0 ${fixedHeight ? 'flex-nowrap overflow-hidden' : 'flex-wrap'}`}>
-                        <span className="text-[11px] font-mono font-bold text-slate-500 shrink-0">
+                    <div className={`flex items-center gap-2 min-w-0 ${fixedHeight ? 'flex-nowrap overflow-hidden' : 'flex-wrap'}`}>
+                        <span className="text-[11px] tabular-nums font-bold text-slate-500 shrink-0">
                             {rawDate || '-'}
                         </span>
                         {rawDept && (
                             <span
                                 data-testid={`proposal-import-dept-${itemTestKey}`}
-                                className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-100 text-[10px] font-bold text-indigo-700 whitespace-nowrap shrink-0"
+                                className="px-2 py-1 rounded bg-teal-50 border border-teal-200 text-[10px] font-bold text-teal-800 whitespace-nowrap shrink-0"
                             >
                                 {rawDept}
                             </span>
                         )}
                         {rawApprovalNo && (
-                            <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-mono font-bold text-slate-800 whitespace-nowrap shrink-0">
+                            <span className="px-2 py-1 rounded bg-slate-100 border border-slate-200 text-[11px] tabular-nums font-bold text-slate-800 whitespace-nowrap shrink-0">
                                 {rawApprovalNo}
                             </span>
                         )}
@@ -692,7 +692,7 @@ const ProposalImportItemRow = React.memo(function ProposalImportItemRow({
                             </span>
                         )}
                     </div>
-                    <span className="text-xs font-mono tabular-nums font-black text-slate-900 shrink-0">
+                    <span className="text-xs tabular-nums tabular-nums font-bold text-slate-900 shrink-0">
                         {(Number(proposal.amount) || 0).toLocaleString()}원
                     </span>
                 </div>
@@ -704,7 +704,7 @@ const ProposalImportItemRow = React.memo(function ProposalImportItemRow({
                     {alreadyImported && (
                         <span
                             data-testid={`proposal-already-imported-${itemTestKey}`}
-                            className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-200/90 text-slate-600 text-[10px] font-black whitespace-nowrap shrink-0"
+                            className="inline-flex items-center px-2 py-1 rounded bg-slate-200/90 text-slate-600 text-[10px] font-bold whitespace-nowrap shrink-0"
                         >
                             이미 가져옴
                         </span>
@@ -788,20 +788,20 @@ const ProposalImportPanel = React.memo(function ProposalImportPanel({
         <aside
             data-testid="proposal-import-panel"
             aria-label="품의에서 가져오기 목록"
-            className="w-full xl:w-[440px] shrink-0 bg-white rounded-xl shadow-sm border border-indigo-200/80 flex flex-col overflow-hidden max-h-[340px] xl:max-h-none"
+            className="w-full xl:w-[440px] shrink-0 bg-white rounded-lg shadow-sm border border-teal-200 flex flex-col overflow-hidden max-h-[340px] xl:max-h-none"
         >
             <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
                 <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                        <h4 className="font-black text-sm tracking-tight">품의에서 가져오기</h4>
+                        <h4 className="font-bold text-sm tracking-tight">품의에서 가져오기</h4>
                         <span
                             data-testid="proposal-import-scope"
-                            className="px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-bold text-slate-100 whitespace-nowrap"
+                            className="px-2 py-1 rounded bg-white/15 text-[11px] font-bold text-slate-100 whitespace-nowrap"
                         >
                             전체 품의 {allCandidatesCount.toLocaleString()}건
                         </span>
                     </div>
-                    <p className="text-[11px] text-slate-300 font-medium mt-0.5">
+                    <p className="text-[11px] text-slate-300 font-medium mt-1">
                         전체 품의 {allCandidatesCount.toLocaleString()}건 중 가져올 수 있는 품의 {availableCandidatesCount.toLocaleString()}건
                     </p>
                 </div>
@@ -810,15 +810,15 @@ const ProposalImportPanel = React.memo(function ProposalImportPanel({
                     data-testid="close-proposal-import"
                     aria-label="품의 가져오기 목록 닫기"
                     onClick={onClose}
-                    className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+                    className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
                 >
                     <X size={18} />
                 </button>
             </div>
 
             <div className="p-3 border-b border-slate-200 bg-slate-50/80 space-y-2 shrink-0">
-                <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-lg border border-slate-200 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/10">
-                    <Search size={14} className="text-slate-400 shrink-0" />
+                <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-lg border border-slate-200 focus-within:border-teal-700 focus-within:ring-2 focus-within:ring-teal-700/10">
+                    <Search size={14} className=" shrink-0" />
                     <input
                         type="text"
                         data-testid="proposal-import-search"
@@ -852,7 +852,7 @@ const ProposalImportPanel = React.memo(function ProposalImportPanel({
                             <span
                                 className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
                                     allVisibleImportSelected
-                                        ? 'bg-indigo-600 border-indigo-600 text-white'
+                                        ? 'bg-teal-700 border-teal-700 text-white'
                                         : 'bg-white border-slate-300'
                                 }`}
                             >
@@ -860,7 +860,7 @@ const ProposalImportPanel = React.memo(function ProposalImportPanel({
                             </span>
                             <span>선택 가능 전체 선택 ({selectableVisibleCount.toLocaleString()}건)</span>
                         </button>
-                        <span className="text-[11px] font-mono font-bold text-slate-500">
+                        <span className="text-[11px] tabular-nums font-bold text-slate-500">
                             표시 {visibleCandidates.length.toLocaleString()}건
                         </span>
                     </div>
@@ -911,7 +911,7 @@ const ProposalImportPanel = React.memo(function ProposalImportPanel({
             </div>
 
             <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3 shrink-0">
-                <div className="text-xs font-bold text-slate-600 font-mono tabular-nums">
+                <div className="text-xs font-bold text-slate-600 tabular-nums tabular-nums">
                     {selectedImportCount > 0
                         ? `선택 ${selectedImportCount.toLocaleString()}건 · ${selectedImportTotal.toLocaleString()}원`
                         : '가져올 품의를 선택하세요'}
@@ -921,7 +921,7 @@ const ProposalImportPanel = React.memo(function ProposalImportPanel({
                     data-testid="confirm-proposal-import"
                     disabled={selectedImportCount === 0}
                     onClick={onConfirmImport}
-                    className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white text-xs font-black transition-colors whitespace-nowrap shadow-sm"
+                    className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white text-xs font-bold transition-colors whitespace-nowrap shadow-sm"
                 >
                     선택 {selectedImportCount.toLocaleString()}건 가져오기
                 </button>
@@ -1725,15 +1725,15 @@ export function ManualEntryModal({
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 font-sans p-3">
-            <div className="bg-white rounded-2xl shadow-2xl budget-manual-modal-container flex flex-col overflow-hidden animate-scale-in w-full max-w-[1640px] h-[calc(100vh-28px)] max-h-[calc(100vh-28px)]">
+        <div className="fixed inset-0 bg-black/60  flex items-center justify-center z-50 font-sans p-3">
+            <div className="bg-white rounded-lg shadow-md budget-manual-modal-container flex flex-col overflow-hidden animate-scale-in w-full max-w-[1640px] h-[calc(100vh-28px)] max-h-[calc(100vh-28px)]">
                 <div className="px-6 py-4 bg-black text-white flex justify-between items-center shrink-0">
                     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-                        <h3 className="font-black text-2xl tracking-tight">{title}</h3>
+                        <h3 className="font-bold text-2xl tracking-tight">{title}</h3>
                         <span className="text-gray-400 text-sm font-medium">지출 내역 수기 관리</span>
                         <span
                             data-testid="modal-doc-counts"
-                            className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-full bg-white/10 text-gray-200"
+                            className="text-xs tabular-nums font-bold px-2 py-1 rounded bg-white/10 text-gray-200"
                         >
                             품의 {effectiveProposalTransactions.length.toLocaleString()}건 · 결의 {effectiveResolutionTransactions.length.toLocaleString()}건
                         </span>
@@ -1743,12 +1743,12 @@ export function ManualEntryModal({
 
                 <div className="flex-1 flex flex-col overflow-hidden bg-slate-50">
                     <div className="px-5 pt-4 pb-2 shrink-0">
-                        <div className="flex flex-wrap justify-between items-center gap-4 bg-white px-5 py-3.5 rounded-2xl shadow-sm border border-gray-100 mb-3">
+                        <div className="flex flex-wrap justify-between items-center gap-4 bg-white px-5 py-4 rounded-lg shadow-sm border border-gray-100 mb-3">
                             <div className="flex flex-wrap items-center gap-5">
                                 <div>
-                                    <span className="text-xs font-bold text-gray-400 block mb-0.5">총 지출액 (현재 목록)</span>
-                                    <div className="flex items-baseline gap-1.5">
-                                        <span className="font-black text-3xl md:text-4xl font-mono tabular-nums text-gray-900 tracking-tighter transition-all duration-300">
+                                    <span className="text-xs font-bold text-gray-400 block mb-1">총 지출액 (현재 목록)</span>
+                                    <div className="flex items-baseline gap-2">
+                                        <span className="font-bold text-3xl md:text-4xl tabular-nums tabular-nums text-gray-900 tracking-tighter transition-all duration-300">
                                             {totalAmount.toLocaleString()}
                                         </span>
                                         <span className="text-sm font-bold text-gray-500">KRW</span>
@@ -1758,9 +1758,9 @@ export function ManualEntryModal({
                                 {selectionSummary.count > 0 && (
                                     <div
                                         data-testid="manual-selection-summary"
-                                        className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-950"
+                                        className="flex items-center gap-3 px-4 py-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-950"
                                     >
-                                        <span className="text-sm md:text-base font-black font-mono tabular-nums tracking-tight">
+                                        <span className="text-sm md:text-base font-bold tabular-nums tabular-nums tracking-tight">
                                             선택 {selectionSummary.count.toLocaleString()}건 합계 {selectionSummary.totalAmount.toLocaleString()}원
                                         </span>
                                         <button
@@ -1770,14 +1770,14 @@ export function ManualEntryModal({
                                                 selectionStateRef.current = empty;
                                                 setSelectionState(empty);
                                             }}
-                                            className="text-xs font-bold text-blue-700 hover:text-blue-950 px-2 py-0.5 rounded-md bg-white/80 hover:bg-white border border-blue-200 transition-colors"
+                                            className="text-xs font-bold text-blue-700 hover:text-blue-950 px-2 py-1 rounded bg-white/80 hover:bg-white border border-blue-200 transition-colors"
                                         >
                                             선택 해제
                                         </button>
                                     </div>
                                 )}
                             </div>
-                            <div className="flex flex-wrap items-center gap-2.5">
+                            <div className="flex flex-wrap items-center gap-2">
                                 {!singleEntryMode && undoableImportedIds.size > 0 && (
                                     <button
                                         type="button"
@@ -1787,7 +1787,7 @@ export function ManualEntryModal({
                                     >
                                         <RotateCcw size={16} />
                                         <span>가져온 내역 취소</span>
-                                        <span className="px-1.5 py-0.5 rounded-md text-xs font-mono tabular-nums bg-amber-200/80 text-amber-950">
+                                        <span className="px-2 py-1 rounded text-xs tabular-nums tabular-nums bg-amber-200/80 text-amber-950">
                                             {undoableImportedIds.size.toLocaleString()}
                                         </span>
                                     </button>
@@ -1799,17 +1799,17 @@ export function ManualEntryModal({
                                         onClick={handleToggleImportPanel}
                                         className={`h-11 px-4 rounded-lg font-bold text-sm md:text-base transition-all duration-200 flex items-center justify-center gap-2 border ${
                                             isImportOpen
-                                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-md hover:bg-indigo-700'
+                                                ? 'bg-teal-700 text-white border-teal-700 shadow-md hover:bg-teal-800'
                                                 : 'bg-white text-slate-800 border-slate-300 hover:border-slate-900 hover:bg-slate-50 shadow-sm'
                                         }`}
                                     >
                                         <Download size={17} />
                                         <span>품의에서 가져오기</span>
                                         <span
-                                            className={`px-1.5 py-0.5 rounded-md text-xs font-mono tabular-nums ${
+                                            className={`px-2 py-1 rounded text-xs tabular-nums tabular-nums ${
                                                 isImportOpen
                                                     ? 'bg-white/20 text-white'
-                                                    : 'bg-indigo-50 text-indigo-700'
+                                                    : 'bg-teal-50 text-teal-800'
                                             }`}
                                         >
                                             {availableProposalCandidates.length.toLocaleString()}
@@ -1822,8 +1822,8 @@ export function ManualEntryModal({
                             </div>
                         </div>
 
-                        <div className="flex flex-wrap gap-3 items-center bg-white p-2.5 rounded-xl border border-gray-200 shadow-sm">
-                            <div className="flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200">
+                        <div className="flex flex-wrap gap-3 items-center bg-white p-2 rounded-lg border border-gray-200 shadow-sm">
+                            <div className="flex items-center gap-2 bg-gray-50 px-3 py-2 rounded-lg border border-gray-200">
                                 <span className="text-xs font-bold text-gray-500 whitespace-nowrap">기간</span>
                                 <input
                                     type="date"
@@ -1840,8 +1840,8 @@ export function ManualEntryModal({
                                 />
                             </div>
 
-                            <div className="flex-1 min-w-[220px] flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200 focus-within:ring-2 focus-within:ring-black/5 focus-within:border-black transition-all">
-                                <Search size={16} className="text-gray-400" />
+                            <div className="flex-1 min-w-[220px] flex items-center gap-2 bg-gray-50 px-3 py-2 rounded-lg border border-gray-200 focus-within:ring-2 focus-within:ring-black/5 focus-within:border-black transition-all">
+                                <Search size={16} className="" />
                                 <input
                                     type="text"
                                     value={searchTerm}
@@ -1869,10 +1869,10 @@ export function ManualEntryModal({
                                         setManualViewportHeight(el.clientHeight);
                                     }
                                 }}
-                                className="bg-white rounded-xl shadow-sm border border-gray-200 manual-budget-table-scroll custom-scrollbar"
+                                className="bg-white rounded-lg shadow-sm border border-gray-200 manual-budget-table-scroll custom-scrollbar"
                             >
                                 <table className="w-full text-[11px] md:text-xs text-left border-collapse relative" onPaste={handlePaste}>
-                                    <thead className="bg-gray-100 text-gray-600 font-black border-b border-gray-200 sticky top-0 z-10 transition-colors">
+                                    <thead className="bg-gray-100 text-gray-600 font-bold border-b border-gray-200 sticky top-0 z-10 transition-colors">
                                         <tr>
                                             <th className="p-2 border-r border-gray-200 col-select text-center">
                                                 <button
@@ -2000,16 +2000,16 @@ export function ManualEntryModal({
                     </div>
                 </div>
 
-                <div className="px-6 py-3.5 border-t border-gray-100 bg-white flex items-center justify-between z-20 shrink-0 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
+                <div className="px-6 py-4 border-t border-gray-100 bg-white flex items-center justify-between z-20 shrink-0 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
                     <div className="flex items-center gap-2 text-[11px] font-bold">
                         {isAutoSaving ? (
-                            <div className="flex items-center gap-1.5 text-blue-500 animate-pulse">
-                                <div className="w-1.5 h-1.5 bg-blue-500 rounded-full" />
+                            <div className="flex items-center gap-2 text-blue-500 animate-pulse">
+                                <div className="w-1.5 h-1.5 bg-blue-500 rounded" />
                                 <span>자동 저장 중...</span>
                             </div>
                         ) : lastSaved ? (
-                            <div className="text-gray-400 flex items-center gap-1.5">
-                                <Check size={12} className="text-green-500" />
+                            <div className="text-gray-400 flex items-center gap-2">
+                                <Check size={12} className="" />
                                 <span>마지막 저장: {lastSaved.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
                             </div>
                         ) : null}
@@ -2020,7 +2020,7 @@ export function ManualEntryModal({
                         <HButton onClick={handleSave} variant="primary" className="bg-black hover:bg-gray-800 shadow-lg px-8" disabled={isSavingLocal || isAutoSaving}>
                             {isSavingLocal ? (
                                 <>
-                                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded animate-spin" />
                                     저장 중...
                                 </>
                             ) : "변경사항 저장"}
@@ -3520,7 +3520,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
         const saving = oneClickSavingId === t.id;
         if (state === 'entered') {
             return (
-                <span className={`inline-flex items-center justify-center px-2.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 ${fullWidth ? 'w-full' : ''}`}>
+                <span className={`inline-flex items-center justify-center px-2 py-2 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 ${fullWidth ? 'w-full' : ''}`}>
                     입력됨
                 </span>
             );
@@ -3531,7 +3531,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     type="button"
                     disabled
                     title="해당 과목의 수기 내역이 없습니다"
-                    className={`px-2.5 py-1.5 rounded-lg bg-gray-100 text-gray-400 text-xs font-bold cursor-not-allowed ${fullWidth ? 'w-full' : ''}`}
+                    className={`px-2 py-2 rounded-lg bg-gray-100 text-gray-400 text-xs font-bold cursor-not-allowed ${fullWidth ? 'w-full' : ''}`}
                 >
                     수기 입력
                 </button>
@@ -3542,7 +3542,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 type="button"
                 disabled={saving}
                 onClick={() => handleOneClickManualEntry(t)}
-                className={`px-2.5 py-1.5 rounded-lg bg-black text-white text-xs font-bold hover:bg-gray-800 transition-colors disabled:opacity-50 ${fullWidth ? 'w-full' : ''}`}
+                className={`px-2 py-2 rounded-lg bg-black text-white text-xs font-bold hover:bg-gray-800 transition-colors disabled:opacity-50 ${fullWidth ? 'w-full' : ''}`}
             >
                 {saving ? '입력 중...' : '수기 입력'}
             </button>
@@ -4482,35 +4482,30 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
     };
 
     return (
-        <div className="flex-1 h-full flex flex-col bg-[#f5f5f7] font-sans text-gray-900 overflow-hidden min-h-0">
+        <div className="flex-1 h-full flex flex-col bg-slate-50 font-sans text-slate-900 overflow-hidden min-h-0">
             {/* Header */}
-            <div className="bg-white/80 backdrop-blur-md border-b border-gray-200 p-[21px] shrink-0 z-10">
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 md:mb-6 gap-4">
-                    <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 bg-black text-white rounded-xl flex items-center justify-center shadow-lg shrink-0">
-                            <Calculator size={24} strokeWidth={2.5} />
-                        </div>
-                        <div>
-                            <h1 className="text-2xl md:text-3xl font-black tracking-tighter text-black leading-none">
-                                예산관리
-                            </h1>
-                            <p className="text-[10px] md:text-xs font-bold text-gray-400 tracking-widest mt-1 uppercase">
-                                {getOrgShortName().trim() ? `${getOrgShortName().trim()} Management` : 'Budget Management'}
-                            </p>
-                        </div>
+            <header className="bg-white border-b border-slate-200 px-4 py-3 md:px-6 shrink-0 z-10">
+                <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-3 gap-3">
+                    <div className="flex flex-wrap items-baseline gap-3">
+                        <h1 className="text-xl font-bold tracking-tight text-slate-900">
+                            예산관리
+                        </h1>
+                        <p className="text-xs font-medium text-slate-500">
+                            부서별 예산 편성 및 품의·지출결의 내역을 관리합니다.
+                        </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
                         <div className="flex flex-col items-end gap-1 mr-1">
                             <span
                                 data-testid="budget-doc-counts"
-                                className="px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 text-slate-800 text-xs font-bold font-mono tabular-nums whitespace-nowrap"
+                                className="px-2 py-1 rounded bg-slate-100 border border-slate-200 text-slate-800 text-xs font-bold tabular-nums tabular-nums whitespace-nowrap"
                             >
                                 품의 {yearProposalTransactions.length.toLocaleString()}건 · 결의 {yearResolutionTransactions.length.toLocaleString()}건
                             </span>
                             {isLoadingData ? (
                                 <span className="flex items-center gap-1 text-blue-600 text-xs font-bold">
-                                    <span className="w-1.5 h-1.5 bg-blue-600 rounded-full animate-pulse"></span>
+                                    <span className="w-1.5 h-1.5 bg-blue-600 rounded animate-pulse"></span>
                                     Loading...
                                 </span>
                             ) : (
@@ -4529,7 +4524,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 disabled={isClearingTransactions || isLoading || isLoadingData}
                                 onClick={handleClearYearTransactions}
                                 title={`${selectedYear}년 예산 내역 초기화`}
-                                className="px-3 py-2 md:px-3.5 md:py-2.5 bg-red-50 text-red-600 text-[10px] md:text-xs font-bold rounded-lg hover:bg-red-100 transition-all flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                                className="px-3 py-2 md:px-4 md:py-2 bg-red-50 text-red-600 text-[10px] md:text-xs font-bold rounded-lg hover:bg-red-100 transition-all flex items-center gap-2 disabled:opacity-50 whitespace-nowrap"
                             >
                                 <Trash2 size={15} />
                                 <span>{isClearingTransactions ? '초기화 중...' : 'CLEAR'}</span>
@@ -4552,7 +4547,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     XLSX.writeFile(workbook, docLabels.sampleFileName);
                                     showToast(docLabels.sampleDownloadToast);
                                 }}
-                                className="px-3 py-2 md:px-3.5 md:py-2.5 bg-white border border-gray-200 text-gray-700 font-bold text-xs rounded-lg hover:bg-gray-50 transition-all flex items-center gap-1.5 whitespace-nowrap"
+                                className="px-3 py-2 md:px-4 md:py-2 bg-white border border-gray-200 text-gray-700 font-bold text-xs rounded-lg hover:bg-gray-50 transition-all flex items-center gap-2 whitespace-nowrap"
                                 title={docLabels.sampleButtonTitle}
                             >
                                 <Download size={15} />
@@ -4564,7 +4559,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             <>
                                 <label
                                     data-testid="upload-proposal-button"
-                                    className="group relative overflow-hidden rounded-lg bg-black px-3.5 py-2 md:px-4 md:py-2.5 text-white font-bold text-xs transition-all hover:bg-gray-800 hover:shadow-md cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                                    className="rounded bg-teal-700 px-3 py-2 text-white font-bold text-xs transition-colors hover:bg-teal-800 cursor-pointer flex items-center gap-2 whitespace-nowrap"
                                 >
                                     <Upload size={15} />
                                     <span>품의 업로드</span>
@@ -4579,7 +4574,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 </label>
                                 <label
                                     data-testid="upload-resolution-button"
-                                    className="group relative overflow-hidden rounded-lg bg-slate-800 px-3.5 py-2 md:px-4 md:py-2.5 text-white font-bold text-xs transition-all hover:bg-slate-700 hover:shadow-md cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                                    className="rounded bg-white border border-slate-300 px-3 py-2 text-slate-800 font-bold text-xs transition-colors hover:bg-slate-50 cursor-pointer flex items-center gap-2 whitespace-nowrap"
                                 >
                                     <Upload size={15} />
                                     <span>지출결의 업로드</span>
@@ -4598,21 +4593,21 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                 </div>
 
                 <div className="flex flex-col md:flex-row md:flex-wrap justify-between items-start md:items-end gap-3">
-                    <div className="flex bg-gray-100 p-1 rounded-xl w-full md:w-auto shrink-0" role="group" aria-label="연도 선택">
+                    <div className="flex bg-gray-100 p-1 rounded-lg w-full md:w-auto shrink-0" role="group" aria-label="연도 선택">
                         {yearOptions.map(y => (
                             <button
                                 key={y}
                                 onClick={() => handleYearChange(y)}
-                                className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${y === selectedYear ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
+                                className={`flex-1 md:flex-none px-3 py-2 text-[13px] font-bold rounded-lg transition-all duration-300 ${y === selectedYear ? 'bg-teal-700 text-white' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}
                             >
                                 {y}년
                             </button>
                         ))}
                     </div>
-                    <div className="flex bg-gray-100 p-1 rounded-xl w-full md:w-auto shrink-0 max-w-full overflow-x-auto no-scrollbar">
+                    <div className="flex bg-gray-100 p-1 rounded-lg w-full md:w-auto shrink-0 max-w-full overflow-x-auto no-scrollbar">
                         <button
                             onClick={() => setActiveTab('status')}
-                            className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'status' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
+                            className={`flex-1 md:flex-none px-3 py-2 text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'status' ? 'bg-teal-700 text-white' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}
                         >
                             예산 현황
                         </button>
@@ -4624,16 +4619,16 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     setFilter(prev => ({ ...prev, budgetItem: [] }));
                                 }
                             }}
-                            className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'history' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
+                            className={`flex-1 md:flex-none px-3 py-2 text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'history' ? 'bg-teal-700 text-white' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}
                         >
                             {docLabels.historyTab} <span className="ml-1 opacity-50 text-[10px]">({yearHistoryTransactions.length.toLocaleString()})</span>
                         </button>
                         {!isResolution && (
                             <button
                                 onClick={() => setActiveTab('reconcile')}
-                                className={`flex-1 md:flex-none px-[13px] py-[8px] text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'reconcile' ? 'bg-white text-black shadow-md scale-100 md:scale-105' : 'text-gray-500 hover:text-gray-900'}`}
+                                className={`flex-1 md:flex-none px-3 py-2 text-[13px] font-bold rounded-lg transition-all duration-300 ${activeTab === 'reconcile' ? 'bg-teal-700 text-white' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}
                             >
-                                품의 검수 {reconcileIssueCount > 0 && <span className="ml-1 px-1.5 rounded-full bg-rose-500 text-white text-[10px]">{reconcileIssueCount.toLocaleString()}</span>}
+                                품의 검수 {reconcileIssueCount > 0 && <span className="ml-1 px-2 rounded bg-rose-500 text-white text-[10px]">{reconcileIssueCount.toLocaleString()}</span>}
                             </button>
                         )}
                     </div>
@@ -4642,7 +4637,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         <div className="flex gap-1">
                             <button
                                 onClick={() => setFilter({ ...filter, department: undefined })}
-                                className={`px-[13px] py-[8px] rounded-lg text-[13px] font-bold uppercase tracking-wider transition-all whitespace-nowrap ${!filter.department || filter.department.length === 0 ? 'bg-black text-white' : 'bg-white text-gray-500 hover:bg-gray-100'}`}
+                                className={`px-3 py-2 rounded-lg text-[13px] font-bold uppercase tracking-wider transition-all whitespace-nowrap ${!filter.department || filter.department.length === 0 ? 'bg-teal-700 text-white border border-teal-700' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
                             >
                                 ALL
                             </button>
@@ -4650,12 +4645,12 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 <button
                                     key={team}
                                     onClick={() => setFilter({ ...filter, department: [team] })}
-                                    className={`px-[13px] py-[8px] rounded-lg text-[13px] font-bold uppercase tracking-wider transition-all whitespace-nowrap ${filter.department?.includes(team) && filter.department.length === 1 ? 'bg-black text-white' : 'bg-white text-gray-500 hover:bg-gray-100'}`}
+                                    className={`px-3 py-2 rounded-lg text-[13px] font-bold uppercase tracking-wider transition-all whitespace-nowrap ${filter.department?.includes(team) && filter.department.length === 1 ? 'bg-teal-700 text-white border border-teal-700' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
                                 >
                                     {team}
                                 </button>
                             ))}
-                            <div className="flex items-center gap-2 bg-white px-3 py-1.5 md:py-2 rounded-lg border border-gray-200">
+                            <div className="flex items-center gap-2 bg-white px-3 py-2 md:py-2 rounded-lg border border-gray-200">
                                 <span className="text-[10px] md:text-xs font-bold text-gray-500 whitespace-nowrap">기간 필터</span>
                                 <input
                                     type="date"
@@ -4676,7 +4671,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             {activeTab === 'status' && filter.department && filter.department.length === 1 && (
                                 <button
                                     onClick={() => setItemSelectionModal({ isOpen: true, department: filter.department![0] })}
-                                    className="p-2 md:p-2.5 rounded-lg bg-white text-gray-400 hover:text-black transition-all hover:bg-gray-50 border border-gray-200"
+                                    className="p-2 md:p-2 rounded-lg bg-white text-gray-400 hover:text-black transition-all hover:bg-gray-50 border border-gray-200"
                                     title="예산 과목 설정"
                                 >
                                     <Settings size={18} className="md:w-5 md:h-5" />
@@ -4685,10 +4680,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         </div>
                     </div>
                 </div>
-            </div >
+            </header>
 
                 {/* Content */}
-                <div className="flex-1 flex overflow-hidden p-[21px] gap-[21px] relative">
+                <div className="flex-1 flex overflow-hidden px-4 py-4 md:px-6 gap-4 relative">
                     {!isResolution && activeTab === 'reconcile' &&
                         <BudgetReconcileTab
                             year={selectedYear}
@@ -4702,20 +4697,20 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     {activeTab === 'status' &&
                         <div className="flex-1 flex flex-col gap-4 overflow-hidden min-h-0">
                             {/* Hierarchy Control Bar */}
-                            <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 flex items-center justify-between z-20">
+                            <div className="bg-white rounded-lg p-4 shadow-sm border border-gray-100 flex items-center justify-between z-20">
                                 <div className="flex items-center gap-3">
                                     {!canEditBudget && (
                                         <span className="text-xs font-bold text-gray-500">{docLabels.readOnlyNotice}</span>
                                     )}
-                                    <div className={`${canEditBudget ? 'flex' : 'hidden'} items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200`}>
-                                        <div className={`w-2 h-2 rounded-full ${isHierarchyEditMode ? 'bg-green-500 animate-pulse' : 'bg-gray-300'}`} />
+                                    <div className={`${canEditBudget ? 'flex' : 'hidden'} items-center gap-2 bg-gray-50 px-3 py-2 rounded-lg border border-gray-200`}>
+                                        <div className={`w-2 h-2 rounded ${isHierarchyEditMode ? 'bg-green-500 animate-pulse' : 'bg-gray-300'}`} />
                                         <span className="text-xs font-bold text-gray-600">계층 편집 모드</span>
                                         <button
                                             data-testid="toggle-hierarchy-edit-mode"
                                             onClick={() => (isHierarchyEditMode ? handleCancelHierarchyEdit() : enterHierarchyEditMode())}
-                                            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none ${isHierarchyEditMode ? 'bg-black' : 'bg-gray-200'}`}
+                                            className={`relative inline-flex h-5 w-9 items-center rounded transition-colors focus:outline-none ${isHierarchyEditMode ? 'bg-black' : 'bg-gray-200'}`}
                                         >
-                                            <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${isHierarchyEditMode ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                                            <span className={`inline-block h-3.5 w-3.5 transform rounded bg-white transition-transform ${isHierarchyEditMode ? 'translate-x-5' : 'translate-x-0.5'}`} />
                                         </button>
                                     </div>
 
@@ -4783,9 +4778,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             </div>
 
                             {!hasSelectedYearContent && !isLoadingData && !isLoadingHierarchy && !isLoadingPlans ? (
-                                <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 flex flex-col items-center justify-center text-center gap-3 py-16">
-                                    <Calculator size={40} className="text-gray-300" />
-                                    <p className="text-lg font-black text-gray-800">{selectedYear}년 예산이 아직 없습니다.</p>
+                                <div className="bg-white rounded-lg p-4 shadow-sm border border-gray-100 flex flex-col items-center justify-center text-center gap-3 py-16">
+                                    <Calculator size={40} className="" />
+                                    <p className="text-lg font-bold text-gray-800">{selectedYear}년 예산이 아직 없습니다.</p>
                                     <p className="text-sm font-bold text-gray-500">
                                         {copySourceYear != null
                                             ? `${copySourceYear}년 과목 구조를 복사해서 ${selectedYear}년을 시작할 수 있습니다. 금액은 0원부터 시작합니다.`
@@ -4794,7 +4789,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                     {copySourceYear != null && canEditBudget && (
                                         <button
                                             onClick={handleCopyPlansToYear}
-                                            className="mt-2 px-6 py-2.5 bg-black text-white text-sm font-bold rounded-xl hover:bg-gray-800 transition-all shadow-lg active:scale-95"
+                                            className="mt-2 px-6 py-2 bg-black text-white text-sm font-bold rounded-lg hover:bg-gray-800 transition-all shadow-lg active:scale-95"
                                         >
                                             {copySourceYear}년 과목 구조 복사하기
                                         </button>
@@ -4803,14 +4798,14 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             ) : (
                             <>
                             {!hasSelectedYearPlans && copySourceYear != null && canEditBudget && (
-                                <div className="bg-white rounded-2xl px-5 py-3 shadow-sm border border-gray-100 flex items-center justify-between gap-3 shrink-0">
+                                <div className="bg-white rounded-lg px-5 py-3 shadow-sm border border-gray-100 flex items-center justify-between gap-3 shrink-0">
                                     <span className="text-xs font-bold text-gray-600">
                                         {copySourceYear}년 과목 구조를 복사해서 {selectedYear}년 예산을 시작할 수 있습니다.
                                     </span>
                                     <button
                                         type="button"
                                         onClick={handleCopyPlansToYear}
-                                        className="px-4 py-1.5 bg-black text-white text-xs font-bold rounded-lg hover:bg-gray-800"
+                                        className="px-4 py-2 bg-black text-white text-xs font-bold rounded-lg hover:bg-gray-800"
                                     >
                                         {copySourceYear}년 과목 구조 복사하기
                                     </button>
@@ -4846,70 +4841,73 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 />
                             )}
 
-                            <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 flex-none z-10 hidden md:block">
-                                <div className="flex items-center justify-between gap-4 mb-4 pb-4 border-b border-gray-100">
-                                    <div className="flex items-center gap-4">
-                                        <h2 className="text-lg font-black text-gray-800 flex items-center gap-2">
-                                            <PieChart className="text-black" size={20} />
+                            <section className="bg-white rounded-lg border border-slate-200 overflow-hidden flex-none z-10 hidden md:block">
+                                <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-4">
+                                    <div className="flex items-center gap-3">
+                                        <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                                            <PieChart size={16} />
                                             {filter.department ? (filter.department.length === 1 ? filter.department[0] : '선택 부서') : '전체 예산'} 현황
                                         </h2>
-                                        <span className="text-xs font-bold px-2 py-1 rounded-full bg-gray-100 text-gray-400">
+                                        <span className="text-xs font-semibold px-2 py-1 rounded bg-white border border-slate-200 text-slate-600 tabular-nums">
                                             {tableData.length}개 항목 표시 중
                                         </span>
                                     </div>
-                                    <div className="flex items-center gap-2 text-sm">
-                                        <span className="text-gray-400 font-bold">잔액 합계:</span>
-                                        <span className="font-mono font-bold text-blue-600 text-lg">
+                                    <div className="flex items-center gap-2 text-xs tabular-nums">
+                                        <span className="text-slate-500 font-semibold">잔액 합계:</span>
+                                        <span className="font-bold text-slate-900 text-sm">
                                             {totalSummary.balance.toLocaleString()}
                                         </span>
-                                        <span className="text-gray-300 mx-2">|</span>
-                                        <span className="text-gray-400 font-bold">집행률:</span>
-                                        <span className={`font-mono font-bold ${totalSummary.ratio > 90 ? 'text-red-500' : 'text-green-500'}`}>
+                                        <span className="text-slate-300 mx-2">|</span>
+                                        <span className="text-slate-500 font-semibold">집행률:</span>
+                                        <span className={`font-bold ${totalSummary.ratio > 90 ? 'text-rose-700' : 'text-teal-800'}`}>
                                             {totalSummary.ratio.toFixed(1)}%
                                         </span>
                                     </div>
                                 </div>
 
-                                <div className="grid grid-cols-4 gap-[13px]">
-                                    <div className="bg-gray-50 flex flex-col p-[21px] rounded-xl">
-                                        <span className="text-xs font-bold mb-1 text-gray-400">총 예산액</span>
-                                        <span className="text-lg font-black font-mono tracking-tight">{totalSummary.totalBudget.toLocaleString()}</span>
+                                <div className="grid grid-cols-4 divide-x divide-slate-200">
+                                    <div className="flex items-start gap-3 p-4">
+                                        <span className="w-1 h-5 rounded bg-teal-700 mt-1 shrink-0" />
+                                        <div className="flex flex-col">
+                                            <span className="text-xs font-semibold mb-1 text-slate-500">총 예산액</span>
+                                            <span className="text-lg font-bold tabular-nums tracking-tight text-slate-900">{totalSummary.totalBudget.toLocaleString()}</span>
+                                        </div>
                                     </div>
-                                    <div className="bg-gray-50 flex flex-col p-[21px] rounded-xl">
-                                        <span className="text-xs font-bold mb-1 text-gray-400">총 지출액</span>
-                                        <span className="text-lg font-black font-mono tracking-tight text-red-500" data-testid="summary-total-spent">
+                                    <div className="flex flex-col p-4">
+                                        <span className="text-xs font-semibold mb-1 text-slate-500">총 지출액</span>
+                                        <span className="text-lg font-bold tabular-nums tracking-tight text-slate-900" data-testid="summary-total-spent">
                                             {totalSummary.totalSpent.toLocaleString()}
                                         </span>
                                         {isResolution && totalSummary.unclassifiedSpent > 0 && (
-                                            <span className="text-[11px] font-bold text-amber-700 mt-0.5">
+                                            <span className="text-[11px] font-bold text-amber-700 mt-1 tabular-nums">
                                                 미분류 지출 {totalSummary.unclassifiedSpent.toLocaleString()}원 포함
                                             </span>
                                         )}
                                     </div>
-                                    <div className="bg-gray-50 flex flex-col p-[21px] rounded-xl">
-                                        <span className="text-xs font-bold mb-1 text-gray-400">잔액</span>
-                                        <span className="text-lg font-black font-mono tracking-tight text-blue-600">{totalSummary.balance.toLocaleString()}</span>
+                                    <div className="flex flex-col p-4">
+                                        <span className="text-xs font-semibold mb-1 text-slate-500">잔액</span>
+                                        <span className="text-lg font-bold tabular-nums tracking-tight text-teal-800">{totalSummary.balance.toLocaleString()}</span>
                                     </div>
-                                    <div className="bg-gray-50 flex flex-col p-[21px] rounded-xl">
-                                        <span className="text-xs font-bold mb-1 text-gray-400">집행률</span>
-                                        <div className="flex items-end gap-2">
-                                            <span className={`text-lg font-black font-mono tracking-tight ${totalSummary.ratio > 90 ? 'text-red-500' : 'text-green-500'}`}>
+                                    <div className="flex flex-col p-4">
+                                        <span className="text-xs font-semibold mb-1 text-slate-500">집행률</span>
+                                        <div className="flex items-center gap-2">
+                                            <span className={`text-lg font-bold tabular-nums tracking-tight ${totalSummary.ratio > 90 ? 'text-rose-700' : 'text-teal-800'}`}>
                                                 {totalSummary.ratio.toFixed(1)}%
                                             </span>
-                                            <div className="flex-1 h-2 bg-gray-200 rounded-full mb-1.5 overflow-hidden">
+                                            <div className="flex-1 h-2 bg-slate-100 rounded overflow-hidden">
                                                 <div
-                                                    className={`h-full rounded-full ${totalSummary.ratio > 90 ? 'bg-red-500' : 'bg-green-500'}`}
+                                                    className={`h-full rounded ${totalSummary.ratio > 90 ? 'bg-rose-600' : 'bg-teal-700'}`}
                                                     style={{ width: `${Math.min(totalSummary.ratio, 100)}%` }}
                                                 />
                                             </div>
                                         </div>
                                     </div>
                                 </div>
-                            </div>
+                            </section>
 
                             {/* Main Budget Table */}
                             <div className="flex-1 flex flex-col budget-management-wrapper custom-scrollbar min-h-0">
-                                <HCard className="flex-1 flex flex-col border-none shadow-sm bg-white overflow-hidden mb-6">
+                                <HCard className="flex-1 flex flex-col bg-white overflow-hidden mb-6">
                                     <div
                                         className="flex-1 min-h-0 overflow-x-auto custom-scrollbar pb-6"
                                         style={{ maxHeight: 'calc(100vh - 160px)', overflowY: 'auto' }}
@@ -4958,37 +4956,37 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                             <td className="px-4 py-3">
                                                                 <div className="flex items-center justify-between gap-2">
                                                                     <div className="flex items-center gap-2 whitespace-nowrap">
-                                                                        <span className="text-base shrink-0">⚠️</span>
+                                                                        <AlertTriangle size={15} className="shrink-0" />
                                                                         <span>미분류 지출</span>
-                                                                        <span className="px-2 py-0.5 rounded-full bg-amber-200/70 text-amber-900 text-[11px] font-bold">
+                                                                        <span className="px-2 py-1 rounded bg-amber-200/70 text-amber-900 text-[11px] font-bold">
                                                                             {visibleUnclassified.count}건
                                                                         </span>
                                                                     </div>
                                                                     <button
                                                                         type="button"
                                                                         onClick={handleFocusUnclassified}
-                                                                        className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 whitespace-nowrap shrink-0"
+                                                                        className="px-2 py-1 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 whitespace-nowrap shrink-0"
                                                                     >
                                                                         과목 지정
                                                                     </button>
                                                                 </div>
                                                             </td>
-                                                            <td className="px-4 py-3 text-right font-mono text-gray-400">-</td>
-                                                            <td className="px-4 py-3 text-right font-mono font-bold text-red-600">
+                                                            <td className="px-4 py-3 text-right tabular-nums text-gray-400">-</td>
+                                                            <td className="px-4 py-3 text-right tabular-nums font-bold text-red-600">
                                                                 {visibleUnclassified.amount.toLocaleString()}
                                                             </td>
-                                                            <td className="px-4 py-3 text-right font-mono text-gray-400">-</td>
+                                                            <td className="px-4 py-3 text-right tabular-nums text-gray-400">-</td>
                                                             <td className="px-4 py-3 text-center">
-                                                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">
+                                                                <span className="px-2 py-1 rounded text-[10px] font-bold bg-amber-100 text-amber-800">
                                                                     미분류
                                                                 </span>
                                                             </td>
-                                                            <td className="px-4 py-3 text-center font-mono text-gray-400">-</td>
-                                                            <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q1.toLocaleString()}</td>
-                                                            <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q2.toLocaleString()}</td>
-                                                            <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q3.toLocaleString()}</td>
-                                                            <td className="px-4 py-3 text-right font-mono text-amber-800 text-xs">{visibleUnclassified.quarters.q4.toLocaleString()}</td>
-                                                            <td className="px-4 py-3 text-right font-mono font-black text-amber-950 bg-amber-100/40">
+                                                            <td className="px-4 py-3 text-center tabular-nums text-gray-400">-</td>
+                                                            <td className="px-4 py-3 text-right tabular-nums text-amber-800 text-xs">{visibleUnclassified.quarters.q1.toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right tabular-nums text-amber-800 text-xs">{visibleUnclassified.quarters.q2.toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right tabular-nums text-amber-800 text-xs">{visibleUnclassified.quarters.q3.toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right tabular-nums text-amber-800 text-xs">{visibleUnclassified.quarters.q4.toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right tabular-nums font-bold text-amber-950 bg-amber-100/40">
                                                                 {visibleUnclassified.amount.toLocaleString()}
                                                             </td>
                                                         </tr>
@@ -5000,7 +4998,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                     
                                                     // Indentation and colors based on level
                                                     const levelColors = [
-                                                        'bg-gray-50/80 font-black text-gray-900 border-l-4 border-l-black', // Level 0 (Group/Hang)
+                                                        'bg-gray-50/80 font-bold text-gray-900 border-l-4 border-l-teal-700', // Level 0 (Group/Hang)
                                                         'bg-white font-bold text-gray-800 border-l-4 border-l-gray-300',    // Level 1 (Mok)
                                                         'bg-white/50 text-gray-600 border-l-4 border-l-gray-200',          // Level 2 (Semok)
                                                         'bg-white/30 text-gray-500 border-l-4 border-l-gray-100'           // Level 3 (Detail)
@@ -5035,7 +5033,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                                     prev.includes(row.id) ? prev.filter(k => k !== row.id) : [...prev, row.id]
                                                                                 );
                                                                             }}
-                                                                            className="p-0.5 hover:bg-gray-200 rounded transition-colors"
+                                                                            className="p-1 hover:bg-gray-200 rounded transition-colors"
                                                                         >
                                                                             {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                                                                         </button>
@@ -5074,7 +5072,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                     </div>
                                                                 </div>
                                                             </td>
-                                                            <td className="px-4 py-3 text-right font-mono font-bold">
+                                                            <td className="px-4 py-3 text-right tabular-nums font-bold">
                                                                 {!isGroup && isHierarchyEditMode ? (
                                                                     <BudgetAmountInput
                                                                         value={row.amount}
@@ -5086,14 +5084,14 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                     (row.amount || 0).toLocaleString()
                                                                 )}
                                                             </td>
-                                                            <td className="px-4 py-3 text-right font-mono font-bold text-red-600">
+                                                            <td className="px-4 py-3 text-right tabular-nums font-bold text-red-600">
                                                                 {(row.execution || 0).toLocaleString()}
                                                             </td>
-                                                            <td className="px-4 py-3 text-right font-mono font-bold text-blue-600">
+                                                            <td className="px-4 py-3 text-right tabular-nums font-bold text-blue-600">
                                                                 {(row.balance || 0).toLocaleString()}
                                                             </td>
                                                             <td className="px-4 py-3 text-center">
-                                                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${row.ratio > 90 ? 'bg-red-100 text-red-600' : 'bg-green-100 text-green-600'}`}>
+                                                                <span className={`px-2 py-1 rounded text-[10px] font-bold ${row.ratio > 90 ? 'bg-red-100 text-red-600' : 'bg-green-100 text-green-600'}`}>
                                                                     {(row.ratio || 0).toFixed(1)}%
                                                                 </span>
                                                             </td>
@@ -5103,18 +5101,18 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                         type="button"
                                                                         data-testid={`open-manual-modal-${row.dept}-${row.originalName}`}
                                                                         onClick={() => setModalState({ isOpen: true, department: row.dept, budgetItem: row.originalName, seedAmount: row.ownAmount })}
-                                                                        className="p-1.5 rounded-md text-red-500 hover:bg-red-50 active:scale-95 transition-all shadow-sm border border-red-100 bg-white mx-auto flex items-center justify-center"
+                                                                        className="p-2 rounded text-red-500 hover:bg-red-50 active:scale-95 transition-all shadow-sm border border-red-100 bg-white mx-auto flex items-center justify-center"
                                                                         title="지출 내역 수기 관리"
                                                                     >
                                                                         <Edit2 size={14} />
                                                                     </button>
                                                                 )}
                                                             </td>
-                                                            <td className="px-4 py-3 text-right font-mono text-gray-400 text-xs">{(row.q1 || 0).toLocaleString()}</td>
-                                                            <td className="px-4 py-3 text-right font-mono text-gray-400 text-xs">{(row.q2 || 0).toLocaleString()}</td>
-                                                            <td className="px-4 py-3 text-right font-mono text-gray-400 text-xs">{(row.q3 || 0).toLocaleString()}</td>
-                                                            <td className="px-4 py-3 text-right font-mono text-gray-400 text-xs">{(row.q4 || 0).toLocaleString()}</td>
-                                                            <td className="px-4 py-3 text-right font-mono font-black text-gray-900 bg-gray-50/30">
+                                                            <td className="px-4 py-3 text-right tabular-nums text-gray-400 text-xs">{(row.q1 || 0).toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right tabular-nums text-gray-400 text-xs">{(row.q2 || 0).toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right tabular-nums text-gray-400 text-xs">{(row.q3 || 0).toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right tabular-nums text-gray-400 text-xs">{(row.q4 || 0).toLocaleString()}</td>
+                                                            <td className="px-4 py-3 text-right tabular-nums font-bold text-gray-900 bg-gray-50/30">
                                                                 {(row.pumiSum || 0).toLocaleString()}
                                                             </td>
                                                         </tr>
@@ -5126,7 +5124,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                         <td colSpan={11} className="py-24 text-center">
                                                             <div className="flex flex-col items-center justify-center text-gray-400">
                                                                 <Calculator size={48} className="mb-4 opacity-20" />
-                                                                <p className="text-xl font-black text-gray-800">조회된 예산 항목이 없습니다.</p>
+                                                                <p className="text-xl font-bold text-gray-800">조회된 예산 항목이 없습니다.</p>
                                                                 <p className="text-sm font-bold mt-2">상단의 부서 필터를 확인하거나 계층 편집 모드에서 항목을 추가해 주세요.</p>
                                                             </div>
                                                         </td>
@@ -5143,9 +5141,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     }
                     {/* Global Saving Indicator Overlay */}
                     {isSaving && (
-                        <div className="fixed top-20 right-8 z-[200] animate-bounce-in">
-                            <div className="bg-black/90 backdrop-blur-md text-white px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-3 border border-white/10">
-                                <div className="w-5 h-5 border-3 border-white/30 border-t-white rounded-full animate-spin" />
+                        <div className="fixed top-20 right-8 z-[200] ">
+                            <div className="bg-black/90  text-white px-6 py-3 rounded-lg shadow-md flex items-center gap-3 border border-white/10">
+                                <div className="w-5 h-5 border-3 border-white/30 border-t-white rounded animate-spin" />
                                 <span className="font-bold tracking-tight">서버에 안전하게 저장 중...</span>
                             </div>
                         </div>
@@ -5155,7 +5153,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                         <div className="flex-1 flex flex-col gap-4 overflow-hidden min-h-0">
                             {isResolution && yearClassification && yearClassification.totalCount > 0 && (
                                 <div
-                                    className={`rounded-2xl px-5 py-3 border flex flex-wrap items-center justify-between gap-3 shrink-0 ${
+                                    className={`rounded-lg px-5 py-3 border flex flex-wrap items-center justify-between gap-3 shrink-0 ${
                                         yearClassification.unclassifiedCount > 0
                                             ? 'bg-amber-50 border-amber-200 text-amber-950'
                                             : 'bg-emerald-50 border-emerald-200 text-emerald-900'
@@ -5170,7 +5168,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                         <button
                                             type="button"
                                             onClick={handleFocusUnclassified}
-                                            className="px-3.5 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
+                                            className="px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
                                         >
                                             목록 보기
                                         </button>
@@ -5178,12 +5176,12 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 </div>
                             )}
 
-                            <div className="bg-white rounded-[24px] p-[21px] shadow-sm border border-gray-100 shrink-0">
+                            <div className="bg-white rounded-lg p-4 shadow-sm border border-gray-100 shrink-0">
                                 <div className="flex justify-between items-end">
                                     <div>
-                                        <h2 className="text-sm font-bold text-gray-400 uppercase tracking-widest mb-1">💰 실시간 지출 요약</h2>
+                                        <h2 className="text-sm font-bold text-gray-400 uppercase tracking-widest mb-1">실시간 지출 요약</h2>
                                         <div className="flex items-baseline gap-2">
-                                            <span className="text-3xl font-black text-gray-900 tracking-tighter">
+                                            <span className="text-3xl font-bold text-gray-900 tracking-tighter">
                                                 {filteredTotalAmount.toLocaleString()}
                                             </span>
                                             <span className="text-lg font-bold text-gray-500">KRW</span>
@@ -5211,16 +5209,16 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
                             {/* 2. Action Bar & Table */}
                             <HCard className="flex-1 flex flex-col bg-transparent shadow-none md:bg-white md:shadow-md border-none min-h-0">
-                                <div className="p-[21px] border-b border-gray-100 flex flex-col bg-gray-50 gap-3 md:flex-row md:items-center md:gap-0">
+                                <div className="p-4 border-b border-gray-100 flex flex-col bg-gray-50 gap-3 md:flex-row md:items-center md:gap-0">
                                     <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3 flex-1 w-full md:w-auto">
                                         {/* Search Input - Full width on mobile */}
                                         <div className="relative w-full md:w-[clamp(280px,calc((100vh-32px)*0.382),560px)]" style={{ width: 'clamp(280px, calc((100vh - 32px) * 0.382), 560px)' }}>
-                                            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 " />
                                             <input
                                                 type="text"
                                                 value={historySearch}
                                                 onChange={(e) => setHistorySearch(e.target.value)}
-                                                className="w-full pl-10 pr-4 py-3 md:py-2 bg-white border border-gray-200 rounded-xl md:rounded-lg text-sm font-bold focus:ring-2 focus:ring-black outline-none transition-all shadow-sm"
+                                                className="w-full pl-10 pr-4 py-3 md:py-2 bg-white border border-gray-200 rounded-lg md:rounded-lg text-sm font-bold focus:ring-2 focus:ring-black outline-none transition-all shadow-sm"
                                                 placeholder="적요, 작성자, 금액 검색..."
                                             />
                                         </div>
@@ -5228,11 +5226,11 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                         {/* Mobile Control Row: Sort Buttons + Add Button */}
                                         <div className="flex justify-between items-center w-full md:w-auto md:ml-2">
                                             {/* Sort Buttons */}
-                                            <div className="flex gap-1.5">
-                                                <button onClick={() => handleSort('date')} className={`px-3 py-2 md:py-1.5 rounded-lg md:rounded text-xs font-bold transition-colors shadow-sm md:shadow-none border border-gray-100 md:border-transparent ${sortConfig.key === 'date' ? 'bg-black text-white' : 'bg-white text-gray-500 hover:bg-gray-200'}`}>
+                                            <div className="flex gap-2">
+                                                <button onClick={() => handleSort('date')} className={`px-3 py-2 md:py-2 rounded-lg md:rounded text-xs font-bold transition-colors shadow-sm md:shadow-none border border-gray-100 md:border-transparent ${sortConfig.key === 'date' ? 'bg-black text-white' : 'bg-white text-gray-500 hover:bg-gray-200'}`}>
                                                     날짜순
                                                 </button>
-                                                <button onClick={() => handleSort('amount')} className={`px-3 py-2 md:py-1.5 rounded-lg md:rounded text-xs font-bold transition-colors shadow-sm md:shadow-none border border-gray-100 md:border-transparent ${sortConfig.key === 'amount' ? 'bg-black text-white' : 'bg-white text-gray-500 hover:bg-gray-200'}`}>
+                                                <button onClick={() => handleSort('amount')} className={`px-3 py-2 md:py-2 rounded-lg md:rounded text-xs font-bold transition-colors shadow-sm md:shadow-none border border-gray-100 md:border-transparent ${sortConfig.key === 'amount' ? 'bg-black text-white' : 'bg-white text-gray-500 hover:bg-gray-200'}`}>
                                                     금액순
                                                 </button>
                                             </div>
@@ -5293,10 +5291,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                             <tbody className="divide-y divide-gray-100 bg-white">
                                                 {filteredData.map((t) => (
                                                     <tr key={t.id} className="hover:bg-blue-50 transition-colors group">
-                                                        <td className="px-4 py-3 font-mono text-gray-600 border-r border-transparent group-hover:border-blue-100">{t.date}</td>
+                                                        <td className="px-4 py-3 tabular-nums text-gray-600 border-r border-transparent group-hover:border-blue-100">{t.date}</td>
                                                         <td className="px-4 py-3 font-bold text-gray-800 border-r border-transparent group-hover:border-blue-100">
                                                             <div className="flex items-center gap-2">
-                                                                <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center text-[10px] font-black text-gray-500">
+                                                                <div className="w-6 h-6 rounded bg-gray-100 flex items-center justify-center text-[10px] font-bold text-gray-500">
                                                                     {(t.writer || '?').charAt(0)}
                                                                 </div>
                                                                 {t.writer || '-'}
@@ -5308,25 +5306,25 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                 const resolved = yearClassification.resolvedByTransaction.get(t);
                                                                 if (resolved?.matched && resolved.cell) {
                                                                     return (
-                                                                        <span className="ml-2 text-[10px] bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded font-bold">
+                                                                        <span className="ml-2 text-[10px] bg-emerald-50 text-emerald-700 px-2 py-1 rounded font-bold">
                                                                             [{resolved.cell.department}] {resolved.cell.budgetItem}
                                                                         </span>
                                                                     );
                                                                 }
                                                                 return (
-                                                                    <span className="ml-2 text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold">
+                                                                    <span className="ml-2 text-[10px] bg-amber-100 text-amber-800 px-2 py-1 rounded font-bold">
                                                                         미분류 · {resolved?.bundleTitle || t.budgetItem}
                                                                     </span>
                                                                 );
                                                             })() : (
                                                                 t.department !== '공통' && (
-                                                                    <span className="ml-2 text-[10px] bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">
+                                                                    <span className="ml-2 text-[10px] bg-gray-100 text-gray-500 px-2 py-1 rounded">
                                                                         {t.department}
                                                                     </span>
                                                                 )
                                                             )}
                                                         </td>
-                                                        <td className="px-4 py-3 text-right font-mono font-bold text-black group-hover:text-blue-600">
+                                                        <td className="px-4 py-3 text-right tabular-nums font-bold text-black group-hover:text-blue-600">
                                                             {t.amount.toLocaleString()}
                                                         </td>
                                                         {!isResolution && (
@@ -5343,7 +5341,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                             data-testid={`edit-transaction-${t.id}`}
                                                                             disabled={mutatingTransactionId === t.id || isClearingTransactions}
                                                                             onClick={() => openEditTransactionModal(t)}
-                                                                            className="p-1.5 rounded-lg text-gray-500 hover:text-black hover:bg-gray-100 transition-colors disabled:opacity-40"
+                                                                            className="p-2 rounded-lg text-gray-500 hover:text-black hover:bg-gray-100 transition-colors disabled:opacity-40"
                                                                             title="내역 수정"
                                                                             aria-label={`${t.approvalNo || t.description || '거래'} 수정`}
                                                                         >
@@ -5354,7 +5352,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                             data-testid={`delete-transaction-${t.id}`}
                                                                             disabled={mutatingTransactionId === t.id || isClearingTransactions}
                                                                             onClick={() => handleDeleteTransaction(t)}
-                                                                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-40"
+                                                                            className="p-2 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-40"
                                                                             title="내역 삭제"
                                                                             aria-label={`${t.approvalNo || t.description || '거래'} 삭제`}
                                                                         >
@@ -5385,18 +5383,18 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
                                 <div className="md:hidden flex-1 flex flex-col gap-3 pb-60 overflow-y-auto custom-scrollbar">
                                     {filteredData.map((t) => (
-                                        <div key={t.id} className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col gap-3">
+                                        <div key={t.id} className="bg-white p-4 rounded-lg shadow-sm border border-gray-100 flex flex-col gap-3">
                                             <div className="flex justify-between items-start border-b border-gray-50 pb-2">
                                                 <div className="flex items-center gap-2">
-                                                    <div className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-xs font-black text-gray-500">
+                                                    <div className="w-8 h-8 rounded bg-gray-100 flex items-center justify-center text-xs font-bold text-gray-500">
                                                         {(t.writer || '?').charAt(0)}
                                                     </div>
                                                     <div>
                                                         <p className="text-xs font-bold text-gray-900">{t.writer || '-'}</p>
-                                                        <p className="text-[10px] text-gray-400 font-mono">{t.date}</p>
+                                                        <p className="text-[10px] text-gray-400 tabular-nums">{t.date}</p>
                                                     </div>
                                                 </div>
-                                                <div className="flex items-center gap-1.5">
+                                                <div className="flex items-center gap-2">
                                                     {t.department !== '공통' && (
                                                         <span className="text-[10px] bg-blue-50 text-blue-600 px-2 py-1 rounded font-bold">
                                                             {t.department}
@@ -5408,7 +5406,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                 type="button"
                                                                 disabled={mutatingTransactionId === t.id || isClearingTransactions}
                                                                 onClick={() => openEditTransactionModal(t)}
-                                                                className="p-1.5 rounded-lg text-gray-500 hover:text-black hover:bg-gray-100 disabled:opacity-40"
+                                                                className="p-2 rounded-lg text-gray-500 hover:text-black hover:bg-gray-100 disabled:opacity-40"
                                                                 title="내역 수정"
                                                                 aria-label={`${t.approvalNo || t.description || '거래'} 수정`}
                                                             >
@@ -5418,7 +5416,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                                 type="button"
                                                                 disabled={mutatingTransactionId === t.id || isClearingTransactions}
                                                                 onClick={() => handleDeleteTransaction(t)}
-                                                                className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
+                                                                className="p-2 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
                                                                 title="내역 삭제"
                                                                 aria-label={`${t.approvalNo || t.description || '거래'} 삭제`}
                                                             >
@@ -5429,18 +5427,18 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                 </div>
                                             </div>
                                             <div>
-                                                <span className="block text-[10px] text-gray-400 font-bold mb-0.5">적요 (내용)</span>
+                                                <span className="block text-[10px] text-gray-400 font-bold mb-1">적요 (내용)</span>
                                                 <p className="text-sm font-medium text-gray-800 break-words leading-snug">{t.description}</p>
                                                 {t.budgetItem && (
                                                     <div className="mt-2 text-xs">
                                                         <span className="text-[10px] text-gray-400 font-bold mr-1">세목:</span>
-                                                        <span className="font-bold text-gray-700 bg-gray-50 px-1.5 py-0.5 rounded">{t.budgetItem}</span>
+                                                        <span className="font-bold text-gray-700 bg-gray-50 px-2 py-1 rounded">{t.budgetItem}</span>
                                                     </div>
                                                 )}
                                             </div>
                                             <div className="flex justify-between items-center bg-gray-50 p-3 rounded-lg mt-2">
                                                 <span className="text-xs font-bold text-gray-500">집행금액</span>
-                                                <span className="font-mono font-bold text-lg text-black">{t.amount.toLocaleString()}</span>
+                                                <span className="tabular-nums font-bold text-lg text-black">{t.amount.toLocaleString()}</span>
                                             </div>
                                             {!isResolution && (
                                                 <div className="mt-1">
@@ -5501,20 +5499,20 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
                     {editingTransaction && (
                         <div
-                            className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[100] p-4 animate-fade-in"
+                            className="fixed inset-0 bg-black/60  flex items-center justify-center z-[100] p-4 animate-fade-in"
                             role="dialog"
                             aria-modal="true"
                             aria-labelledby="edit-transaction-modal-title"
                             data-testid="edit-transaction-modal"
                         >
-                            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
+                            <div className="bg-white rounded-lg shadow-md w-full max-w-lg overflow-hidden">
                                 <div className="p-5 bg-black text-white flex justify-between items-center">
                                     <div>
                                         <h3 id="edit-transaction-modal-title" className="font-bold text-lg">
                                             {docLabels.docShortName} 내역 수정
                                         </h3>
                                         {editingTransaction.approvalNo && (
-                                            <p className="text-xs text-gray-400 font-mono mt-0.5">{editingTransaction.approvalNo}</p>
+                                            <p className="text-xs text-gray-400 tabular-nums mt-1">{editingTransaction.approvalNo}</p>
                                         )}
                                     </div>
                                     <button
@@ -5620,7 +5618,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                 inputMode="numeric"
                                                 value={editAmountText}
                                                 onChange={(e) => setEditAmountText(e.target.value)}
-                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm font-mono font-bold text-right text-gray-900 focus:ring-2 focus:ring-black outline-none"
+                                                className="px-3 py-2 border border-gray-200 rounded-lg text-sm tabular-nums font-bold text-right text-gray-900 focus:ring-2 focus:ring-black outline-none"
                                             />
                                         </label>
                                     </div>
@@ -5629,14 +5627,14 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                             type="button"
                                             onClick={() => setEditingTransaction(null)}
                                             disabled={mutatingTransactionId === editingTransaction.id}
-                                            className="px-4 py-2.5 rounded-xl bg-gray-100 text-gray-700 text-sm font-bold hover:bg-gray-200 transition-colors disabled:opacity-50"
+                                            className="px-4 py-2 rounded-lg bg-gray-100 text-gray-700 text-sm font-bold hover:bg-gray-200 transition-colors disabled:opacity-50"
                                         >
                                             취소
                                         </button>
                                         <button
                                             type="submit"
                                             disabled={mutatingTransactionId === editingTransaction.id}
-                                            className="px-6 py-2.5 rounded-xl bg-black text-white text-sm font-bold hover:bg-gray-800 transition-colors disabled:opacity-50"
+                                            className="px-6 py-2 rounded-lg bg-black text-white text-sm font-bold hover:bg-gray-800 transition-colors disabled:opacity-50"
                                         >
                                             {mutatingTransactionId === editingTransaction.id ? '저장 중...' : '저장'}
                                         </button>
@@ -5647,8 +5645,8 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                     )}
 
                     {emojiModal && (
-                        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[100] animate-fade-in">
-                            <div className="bg-white rounded-2xl shadow-2xl w-96 overflow-hidden transform transition-all scale-100">
+                        <div className="fixed inset-0 bg-black/60  flex items-center justify-center z-[100] animate-fade-in">
+                            <div className="bg-white rounded-lg shadow-md w-96 overflow-hidden transform transition-all scale-100">
                                 <div className="p-5 bg-black text-white flex justify-between items-center">
                                     <h3 className="font-bold text-lg">아이콘 변경</h3>
                                     <button type="button" onClick={() => setEmojiModal(null)} className="text-gray-400 hover:text-white transition-colors">
@@ -5665,7 +5663,7 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                 type="button"
                                                 key={emoji}
                                                 onClick={() => handleEmojiSave(emojiModal.item, emoji)}
-                                                className={`text-xl p-2 rounded-xl transition-all hover:bg-blue-50 hover:scale-110 active:scale-95 ${emojiModal.currentEmoji === emoji ? 'bg-blue-100 ring-2 ring-blue-500' : 'bg-gray-50'}`}
+                                                className={`text-xl p-2 rounded-lg transition-all hover:bg-blue-50 hover:scale-110 active:scale-95 ${emojiModal.currentEmoji === emoji ? 'bg-blue-100 ring-2 ring-blue-500' : 'bg-gray-50'}`}
                                             >
                                                 {emoji}
                                             </button>
@@ -5745,18 +5743,18 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                             };
 
                             return (
-                            <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fade-in">
-                                <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+                            <div className="fixed inset-0 bg-black/60  z-50 flex items-center justify-center p-4 animate-fade-in">
+                                <div className="bg-white rounded-lg w-full max-w-2xl shadow-md overflow-hidden flex flex-col max-h-[85vh]">
                                     <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
                                         <div>
-                                            <h3 className="text-lg font-black text-gray-900">예산 과목 설정</h3>
+                                            <h3 className="text-lg font-bold text-gray-900">예산 과목 설정</h3>
                                             <p className="text-xs text-gray-500 font-bold mt-1">
                                                 <span className="text-blue-600">[{itemSelectionModal.department}]</span> 부서에서 사용할 예산 과목을 선택하세요.
                                             </p>
                                         </div>
                                         <button
                                             onClick={() => finalizeItemSelection(false)}
-                                            className="p-2 -mr-2 text-gray-400 hover:text-black hover:bg-gray-100 rounded-full transition-all"
+                                            className="p-2 -mr-2 text-gray-400 hover:text-black hover:bg-gray-100 rounded transition-all"
                                         >
                                             <X size={20} />
                                         </button>
@@ -5764,11 +5762,11 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
 
                                     <div className="p-4 border-b border-gray-100 bg-white sticky top-0 z-10">
                                         <div className="relative">
-                                            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 " />
                                             <input
                                                 type="text"
                                                 placeholder="예산 과목 검색..."
-                                                className="w-full pl-10 pr-4 py-2 bg-gray-50 border-none rounded-xl text-sm font-bold focus:ring-2 focus:ring-black/5"
+                                                className="w-full pl-10 pr-4 py-2 bg-gray-50 border-none rounded-lg text-sm font-bold focus:ring-2 focus:ring-black/5"
                                                 onChange={(e) => {
                                                     const query = e.target.value.toLowerCase();
                                                     const items = document.querySelectorAll('.budget-item-checkbox');
@@ -5797,10 +5795,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                                     <label
                                                         key={item}
                                                         data-label={item}
-                                                        className={`budget-item-checkbox flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer select-none group ${isSelected ? 'bg-blue-50 border-blue-200 shadow-sm' : 'bg-white border-gray-100 hover:border-gray-300'}`}
+                                                        className={`budget-item-checkbox flex items-center gap-3 p-3 rounded-lg border transition-all cursor-pointer select-none group ${isSelected ? 'bg-blue-50 border-blue-200 shadow-sm' : 'bg-white border-gray-100 hover:border-gray-300'}`}
                                                     >
-                                                        <div className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${isSelected ? 'bg-blue-600 border-blue-600' : 'bg-white border-gray-300 group-hover:border-gray-400'}`}>
-                                                            {isSelected && <Check size={12} className="text-white" />}
+                                                        <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${isSelected ? 'bg-blue-600 border-blue-600' : 'bg-white border-gray-300 group-hover:border-gray-400'}`}>
+                                                            {isSelected && <Check size={12} />}
                                                         </div>
                                                         <input
                                                             type="checkbox"
@@ -5869,10 +5867,10 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                         </div>
                                     </div>
 
-                                    <div className="p-5 border-t border-gray-100 bg-white flex justify-end gap-3 rounded-b-2xl">
+                                    <div className="p-5 border-t border-gray-100 bg-white flex justify-end gap-3 rounded-lg">
                                         <button
                                             onClick={() => finalizeItemSelection(true)}
-                                            className="px-6 py-2.5 bg-black text-white text-sm font-bold rounded-xl hover:bg-gray-800 transition-all shadow-lg hover:shadow-xl active:scale-95"
+                                            className="px-6 py-2 bg-black text-white text-sm font-bold rounded-lg hover:bg-gray-800 transition-all shadow-lg hover:shadow-md active:scale-95"
                                         >
                                             완료
                                         </button>
@@ -5892,9 +5890,9 @@ export function BudgetPage({ currentUser, showToast }: BudgetPageProps) {
                                 onDragLeave={handleSidebarDragLeave}
                                 onDrop={handleSidebarDrop}
                             >
-                                <div className={`flex flex-col items-center justify-center w-32 h-32 rounded-full shadow-2xl backdrop-blur-md border-4 transition-all ${isSidebarDragOver ? 'bg-red-500/90 border-red-500 text-white' : 'bg-white/80 border-gray-200 text-gray-400'}`}>
-                                    <Trash2 size={40} className={isSidebarDragOver ? 'animate-bounce' : ''} />
-                                    <span className="text-xs font-black mt-2 uppercase tracking-tight">Drop to Delete</span>
+                                <div className={`flex flex-col items-center justify-center w-32 h-32 rounded shadow-md  border-4 transition-all ${isSidebarDragOver ? 'bg-red-500/90 border-red-500 text-white' : 'bg-white/80 border-gray-200 text-gray-400'}`}>
+                                    <Trash2 size={40} className={isSidebarDragOver ? '' : ''} />
+                                    <span className="text-xs font-bold mt-2 uppercase tracking-tight">Drop to Delete</span>
                                 </div>
                             </div>
                         )

@@ -264,8 +264,8 @@ const AssetOfficeMap: React.FC<{ currentUser: User; onChanged?: () => void }> = 
 
     const kindNeedle = kindQuery.trim().toLowerCase();
     const shownKinds = FURNITURE_KINDS.filter(kind => (kindNeedle ? kind.name.toLowerCase().includes(kindNeedle) : kind.group === group));
-    const field = 'px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white';
-    const small = 'px-2.5 py-1.5 rounded-xl text-xs font-semibold';
+    const field = 'px-3 py-2 border border-slate-300 rounded text-sm bg-white';
+    const small = 'px-2 py-2 rounded text-xs font-semibold';
     const placeable = selected?.furnitureId ? allAssets.filter(a => a.location?.furnitureId !== selected.furnitureId) : [];
     const hasOwnName = (object: LayoutObject) => !object.label.startsWith(furnitureKind(object.kind).name);
     const personOf = (userId: string) => {
@@ -297,22 +297,22 @@ const AssetOfficeMap: React.FC<{ currentUser: User; onChanged?: () => void }> = 
     );
 
     return (
-        <div className={`bg-white rounded-2xl shadow-sm border border-slate-200 ${editing ? 'p-4 space-y-3' : 'p-5 space-y-4'}`}>
+        <div className={`bg-white rounded-lg shadow-sm border border-slate-200 ${editing ? 'p-4 space-y-3' : 'p-5 space-y-4'}`}>
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                     <h2 className="font-bold text-slate-900">사무실 배치</h2>
                     <p className="text-sm text-slate-500 mt-1">비품을 검색하면 어느 사무실 어느 자리에 있는지 그림에서 알려 줍니다.</p>
                 </div>
                 <div className="relative w-full md:w-80">
-                    <Search size={16} className="absolute left-3 top-3 text-slate-400" />
+                    <Search size={16} className="absolute left-3 top-3" />
                     <input aria-label="비품 찾기" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="비품 찾기 (품명·자산번호)" className={`${field} w-full pl-9`} />
                     {matches.length > 0 && (
-                        <ul className="absolute z-10 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden" aria-label="찾은 비품">
+                        <ul className="absolute z-10 mt-1 w-full bg-white border border-slate-200 rounded shadow-lg overflow-hidden" aria-label="찾은 비품">
                             {matches.map(asset => (
                                 <li key={asset.id}>
-                                    <button onClick={() => locate(asset)} className="w-full text-left px-3 py-2 text-sm hover:bg-orange-50">
+                                    <button onClick={() => locate(asset)} className="w-full text-left px-3 py-2 text-sm hover:bg-teal-50">
                                         <span className="font-semibold text-slate-900">{asset.name}</span>
-                                        <span className="font-mono text-xs text-slate-400 ml-2">{asset.assetNumber}</span>
+                                        <span className="tabular-nums text-xs text-slate-400 ml-2">{asset.assetNumber}</span>
                                         <span className="text-xs text-slate-500 ml-2">{asset.roomName || '위치 미정'}</span>
                                     </button>
                                 </li>
@@ -327,29 +327,29 @@ const AssetOfficeMap: React.FC<{ currentUser: User; onChanged?: () => void }> = 
             {rooms.length === 0 && <p className="text-sm text-slate-500">{isAdmin ? '아직 사무실이 없습니다. "+ 방 추가"를 눌러 사무실을 추가해 주세요.' : '아직 사무실이 없습니다. "사무실·분류" 탭에서 사무실을 먼저 추가해 주세요.'}</p>}
 
             {foundHere && foundAsset && (
-                <p className="flex items-center gap-2 rounded-xl bg-orange-50 border border-orange-200 px-3 py-2 text-sm font-bold text-orange-800" role="status" aria-label="찾은 위치">
+                <p className="flex items-center gap-2 rounded bg-teal-50 border border-teal-200 px-3 py-2 text-sm font-bold text-teal-900" role="status" aria-label="찾은 위치">
                     <MapPin size={16} />"{foundAsset.name}" ({foundAsset.assetNumber}) — {rooms.find(r => r.id === roomId)?.name}
                     {foundObject ? ` · ${foundObject.label}` : ' · 자리는 정해지지 않았습니다'}{foundHere.shelfSlot ? ` · ${foundHere.shelfSlot}` : ''}
-                    <button onClick={() => setFound(null)} className="ml-auto text-xs font-semibold text-orange-600">표시 끄기</button>
+                    <button onClick={() => setFound(null)} className="ml-auto text-xs font-semibold text-teal-800">표시 끄기</button>
                 </p>
             )}
 
             <div className="flex flex-wrap items-center gap-2">
                 {rooms.map(room => (
                     <button key={room.id} onClick={() => (!dirty || window.confirm('저장하지 않은 배치 변경을 버릴까요?')) && setRoomId(room.id)} aria-pressed={room.id === roomId}
-                        className={`px-3 py-1.5 rounded-xl text-sm font-semibold ${room.id === roomId ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>{room.name}</button>
+                        className={`px-3 py-2 rounded text-sm font-semibold ${room.id === roomId ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>{room.name}</button>
                 ))}
                 {isAdmin && (
                     <button type="button" onClick={() => (newRoom ? closeNewRoom() : openNewRoom())} aria-expanded={Boolean(newRoom)}
-                        className="px-3 py-1.5 rounded-xl text-sm font-semibold border border-dashed border-slate-300 text-slate-700 hover:border-orange-400 hover:text-orange-700">
+                        className="px-3 py-2 rounded text-sm font-semibold border border-dashed border-slate-300 text-slate-700 hover:border-teal-700 hover:text-teal-800">
                         + 방 추가
                     </button>
                 )}
                 {layout && (
                     <span className="ml-auto flex flex-wrap items-center gap-2">
-                        <span className="flex bg-slate-100 rounded-xl p-0.5" role="group" aria-label="보기 방식">
+                        <span className="flex bg-slate-100 rounded p-1" role="group" aria-label="보기 방식">
                             {(['3d', '2d'] as const).map(mode => (
-                                <button key={mode} onClick={() => setView(mode)} aria-pressed={view === mode} className={`px-2.5 py-1 rounded-lg text-xs font-black ${view === mode ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500'}`}>{mode === '3d' ? '3D' : '2.5D'}</button>
+                                <button key={mode} onClick={() => setView(mode)} aria-pressed={view === mode} className={`px-2 py-1 rounded-lg text-xs font-bold ${view === mode ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-500'}`}>{mode === '3d' ? '3D' : '2.5D'}</button>
                             ))}
                         </span>
                         <button onClick={() => setDressing(true)} disabled={!myAvatar} className={`${small} bg-pink-50 text-pink-700 flex items-center gap-1`}><Smile size={14} />내 캐릭터</button>
@@ -357,7 +357,7 @@ const AssetOfficeMap: React.FC<{ currentUser: User; onChanged?: () => void }> = 
                         {view === '2d' && <button onClick={() => setZoom(Math.max(ZOOM.min, Math.round((zoom - ZOOM.step) * 10) / 10))} aria-label="작게 보기" className={`${small} bg-slate-100 text-slate-700`}><ZoomOut size={14} /></button>}
                         {view === '2d' && <button onClick={() => setZoom(1)} className={`${small} bg-slate-100 text-slate-700`} aria-label="화면에 맞추기">{Math.round(zoom * 100)}%</button>}
                         {view === '2d' && <button onClick={() => setZoom(Math.min(ZOOM.max, Math.round((zoom + ZOOM.step) * 10) / 10))} aria-label="크게 보기" className={`${small} bg-slate-100 text-slate-700`}><ZoomIn size={14} /></button>}
-                        {isAdmin && !editing && <button onClick={() => setEditing(true)} className={`${small} bg-orange-600 text-white flex items-center gap-1`}><Pencil size={12} />배치 고치기</button>}
+                        {isAdmin && !editing && <button onClick={() => setEditing(true)} className={`${small} bg-teal-700 text-white flex items-center gap-1`}><Pencil size={12} />배치 고치기</button>}
                         {isAdmin && editing && <button onClick={save} disabled={!dirty} className={`${small} bg-emerald-600 text-white flex items-center gap-1 disabled:opacity-40`}><Save size={12} />저장</button>}
                         {isAdmin && editing && <button onClick={cancelEdit} className={`${small} bg-slate-100 text-slate-600`}>취소</button>}
                     </span>
@@ -365,15 +365,15 @@ const AssetOfficeMap: React.FC<{ currentUser: User; onChanged?: () => void }> = 
             </div>
 
             {isAdmin && newRoom && (
-                <form onSubmit={createRoom} aria-label="새 방 추가" className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+                <form onSubmit={createRoom} aria-label="새 방 추가" className="rounded bg-slate-50 border border-slate-200 p-3 space-y-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
                         <input aria-label="새 방 이름" value={newRoom.name} onChange={(e) => setNewRoom({ ...newRoom, name: e.target.value })}
-                            placeholder="방 이름 (예: 상담실 2)" className={`${field} py-1.5 w-48`} autoFocus />
+                            placeholder="방 이름 (예: 상담실 2)" className={`${field} py-2 w-48`} autoFocus />
                         <label className="flex items-center gap-1 font-semibold">가로 <input aria-label="새 방 가로" type="number" min={ROOM_SIZE.min} max={ROOM_SIZE.max}
                             value={newRoom.width} onChange={(e) => setNewRoom({ ...newRoom, width: e.target.value })} className={`${field} w-16 py-1`} />칸</label>
                         <label className="flex items-center gap-1 font-semibold">세로 <input aria-label="새 방 세로" type="number" min={ROOM_SIZE.min} max={ROOM_SIZE.max}
                             value={newRoom.depth} onChange={(e) => setNewRoom({ ...newRoom, depth: e.target.value })} className={`${field} w-16 py-1`} />칸</label>
-                        <button type="submit" disabled={!newRoom.name.trim()} className={`${small} bg-orange-600 text-white disabled:opacity-40`}>방 만들기</button>
+                        <button type="submit" disabled={!newRoom.name.trim()} className={`${small} bg-teal-700 text-white disabled:opacity-40`}>방 만들기</button>
                         <button type="button" onClick={closeNewRoom} className={`${small} bg-white border border-slate-200 text-slate-600`}>닫기</button>
                     </div>
                     {roomError && <p className="text-xs font-semibold text-red-600" role="alert">{roomError}</p>}
@@ -381,18 +381,18 @@ const AssetOfficeMap: React.FC<{ currentUser: User; onChanged?: () => void }> = 
             )}
 
             {editing && (
-                <div className="rounded-xl bg-slate-50 p-2.5 space-y-1.5" aria-label="가구 넣기">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                <div className="rounded bg-slate-50 p-2 space-y-2" aria-label="가구 넣기">
+                    <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-bold text-slate-500">가구·기기 넣기 ({FURNITURE_KINDS.length}종)</span>
                         {GROUPS.map(name => (
                             <button key={name} onClick={() => { setGroup(name); setKindQuery(''); }} aria-pressed={!kindNeedle && group === name}
                                 className={`px-2 py-1 rounded-lg text-xs font-semibold ${!kindNeedle && group === name ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}>{name}</button>
                         ))}
-                        <input aria-label="가구 종류 검색" value={kindQuery} onChange={(e) => setKindQuery(e.target.value)} placeholder="종류 검색 (예: 듀얼)" className="px-2.5 py-1 border border-slate-300 rounded-lg text-xs bg-white w-36" />
+                        <input aria-label="가구 종류 검색" value={kindQuery} onChange={(e) => setKindQuery(e.target.value)} placeholder="종류 검색 (예: 듀얼)" className="px-2 py-1 border border-slate-300 rounded-lg text-xs bg-white w-36" />
                     </div>
-                    <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto" aria-label="가구 종류">
+                    <div className="flex flex-wrap gap-2 max-h-24 overflow-y-auto" aria-label="가구 종류">
                         {shownKinds.map(kind => (
-                            <button key={kind.kind} onClick={() => addFurniture(kind)} title={`${kind.name} 넣기`} className="w-20 rounded-xl bg-white border border-slate-200 hover:border-orange-400 px-1 py-1 flex flex-col items-center gap-0.5">
+                            <button key={kind.kind} onClick={() => addFurniture(kind)} title={`${kind.name} 넣기`} className="w-20 rounded bg-white border border-slate-200 hover:border-teal-700 px-1 py-1 flex flex-col items-center gap-1">
                                 <KindPicture kind={kind} />
                                 <span className="text-[11px] font-semibold text-slate-700 leading-tight text-center">{kind.name}</span>
                             </button>
@@ -404,7 +404,7 @@ const AssetOfficeMap: React.FC<{ currentUser: User; onChanged?: () => void }> = 
                         <label className="flex items-center gap-1">가로 <input type="number" min={ROOM_SIZE.min} max={ROOM_SIZE.max} value={grid.width} onChange={(e) => resizeRoom('width', Number(e.target.value))} className={`${field} w-20 py-1`} /></label>
                         <label className="flex items-center gap-1">세로 <input type="number" min={ROOM_SIZE.min} max={ROOM_SIZE.max} value={grid.depth} onChange={(e) => resizeRoom('depth', Number(e.target.value))} className={`${field} w-20 py-1`} /></label>
                         <span className="text-slate-400">가구를 누른 채 끌면 옮겨집니다. 책상을 고른 뒤 모니터·화분 같은 것을 넣으면 그 책상 위에 올라갑니다.</span>
-                        {objects.length === 0 && <button onClick={fillSample} className={`${small} bg-indigo-600 text-white flex items-center gap-1`}><Sparkles size={12} />샘플 배치 넣기</button>}
+                        {objects.length === 0 && <button onClick={fillSample} className={`${small} bg-teal-700 text-white flex items-center gap-1`}><Sparkles size={12} />샘플 배치 넣기</button>}
                     </div>
                 </div>
             )}
@@ -421,7 +421,7 @@ const AssetOfficeMap: React.FC<{ currentUser: User; onChanged?: () => void }> = 
                             </div>
                         </Suspense>
                     )}
-                    <div className="overflow-auto rounded-2xl border border-slate-200" style={{ background: 'linear-gradient(180deg,#eef2ff 0%,#f8fafc 60%)', maxHeight: '75vh', display: view === '2d' ? 'block' : 'none' }}>
+                    <div className="overflow-auto rounded-lg border border-slate-200" style={{ background: '#f8fafc', maxHeight: '75vh', display: view === '2d' ? 'block' : 'none' }}>
                         <svg ref={svgRef} viewBox={`0 0 ${scene.width} ${scene.height}`} style={{ width: `${zoom * 100}%`, display: 'block', margin: '0 auto', touchAction: editing ? 'none' : 'auto' }}
                             role="img" aria-label="사무실 배치도" onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp}>
                             <RoomShell scene={scene} grid={grid} />
@@ -463,23 +463,23 @@ const AssetOfficeMap: React.FC<{ currentUser: User; onChanged?: () => void }> = 
 
                     <aside className="space-y-3 text-sm" aria-label="자리 정보">
                         {!selected && (
-                            <div className="rounded-xl bg-slate-50 p-3 text-slate-500 space-y-2">
+                            <div className="rounded bg-slate-50 p-3 text-slate-500 space-y-2">
                                 <p>{objects.length === 0 ? '아직 놓인 가구가 없습니다.' : '가구를 누르면 그 자리에 있는 비품이 보입니다.'}</p>
                                 {objects.length === 0 && isAdmin && !editing && (
-                                    <button type="button" onClick={() => setEditing(true)} className={`${small} bg-orange-600 text-white flex items-center gap-1`}>
+                                    <button type="button" onClick={() => setEditing(true)} className={`${small} bg-teal-700 text-white flex items-center gap-1`}>
                                         <Pencil size={12} />배치 고치기
                                     </button>
                                 )}
                             </div>
                         )}
-                        {!selected && editing && error && <p className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700" role="alert">{error}</p>}
+                        {!selected && editing && error && <p className="rounded bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700" role="alert">{error}</p>}
                         {selected && (
-                            <div className="rounded-xl border border-slate-200 p-3 space-y-2">
+                            <div className="rounded border border-slate-200 p-3 space-y-2">
                                 {editing ? (
                                     <>
                                         <input aria-label="가구 이름" value={selected.label} onChange={(e) => change(objects.map(o => (o.id === selected.id ? { ...o, label: e.target.value } : o)))} className={`${field} w-full font-semibold`} />
                                         <label className="flex items-center gap-2 text-xs font-bold text-slate-600">자리 주인
-                                            <select aria-label="자리 주인" value={selected.userId || ''} onChange={(e) => seatOwner(e.target.value)} className={`${field} flex-1 min-w-0 py-1.5`}>
+                                            <select aria-label="자리 주인" value={selected.userId || ''} onChange={(e) => seatOwner(e.target.value)} className={`${field} flex-1 min-w-0 py-2`}>
                                                 <option value="">없음</option>
                                                 {staff.map(user => <option key={user.id} value={String(user.id)}>{user.name} ({user.team})</option>)}
                                             </select>
@@ -499,22 +499,22 @@ const AssetOfficeMap: React.FC<{ currentUser: User; onChanged?: () => void }> = 
                                             <label className="flex items-center gap-1 text-xs text-slate-600">가로 <input type="number" min={1} max={8} value={selected.width} onChange={(e) => update(selected.id, { width: Math.max(1, Number(e.target.value) || 1) })} className={`${field} w-14 py-1`} /></label>
                                             <label className="flex items-center gap-1 text-xs text-slate-600">세로 <input type="number" min={1} max={8} value={selected.depth} onChange={(e) => update(selected.id, { depth: Math.max(1, Number(e.target.value) || 1) })} className={`${field} w-14 py-1`} /></label>
                                         </div>
-                                        {error && <p className="rounded-lg bg-red-50 border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-700" role="alert">{error}</p>}
+                                        {error && <p className="rounded-lg bg-red-50 border border-red-200 px-2 py-2 text-xs font-semibold text-red-700" role="alert">{error}</p>}
                                     </>
                                 ) : (
-                                    <h3 className="font-bold text-slate-900">{selected.label} <span className="text-xs font-semibold text-slate-400">{furnitureKind(selected.kind).name}</span>{selected.userId && <span className="ml-2 text-xs font-black text-pink-600">{personOf(selected.userId).name} 자리</span>}</h3>
+                                    <h3 className="font-bold text-slate-900">{selected.label} <span className="text-xs font-semibold text-slate-400">{furnitureKind(selected.kind).name}</span>{selected.userId && <span className="ml-2 text-xs font-bold text-pink-600">{personOf(selected.userId).name} 자리</span>}</h3>
                                 )}
                                 <ul className="space-y-1" aria-label="이 자리에 있는 비품">
                                     {assetsOn(selected.furnitureId).map(asset => (
-                                        <li key={asset.id} className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2 py-1.5 ${foundHere?.assetId === asset.id ? 'bg-orange-100' : 'bg-slate-50'}`}>
+                                        <li key={asset.id} className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2 py-2 ${foundHere?.assetId === asset.id ? 'bg-teal-100' : 'bg-slate-50'}`}>
                                             <span className="font-semibold text-slate-800">{asset.name}</span>
-                                            <span className="font-mono text-[11px] text-slate-400">{asset.assetNumber}</span>
+                                            <span className="tabular-nums text-[11px] text-slate-400">{asset.assetNumber}</span>
                                             {canMoveAssets && !editing && <button onClick={() => moveAsset(asset.id, null)} className="ml-auto text-xs text-slate-400 hover:text-red-600">빼기</button>}
                                             {canMoveAssets && !editing
                                                 ? <input key={`${asset.id}:${asset.shelfSlot || ''}`} aria-label={`${asset.name} 칸 이름`} defaultValue={asset.shelfSlot || ''} placeholder="어느 칸? (예: 2번째 서랍)" maxLength={30}
                                                     onBlur={(e) => nameShelf(asset, e.target.value.trim())} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                                                     className="basis-full px-2 py-1 border border-slate-200 rounded-lg text-xs bg-white" />
-                                                : asset.shelfSlot && <span className="basis-full text-xs font-semibold text-orange-700">{asset.shelfSlot}</span>}
+                                                : asset.shelfSlot && <span className="basis-full text-xs font-semibold text-teal-800">{asset.shelfSlot}</span>}
                                         </li>
                                     ))}
                                     {assetsOn(selected.furnitureId).length === 0 && <li className="text-xs text-slate-400">이 자리에 등록된 비품이 없습니다.</li>}
@@ -525,19 +525,19 @@ const AssetOfficeMap: React.FC<{ currentUser: User; onChanged?: () => void }> = 
                                             <option value="">이 자리에 둘 비품 고르기</option>
                                             {placeable.map(asset => <option key={asset.id} value={asset.id}>{asset.name} ({asset.assetNumber}){asset.roomName ? ` · ${asset.roomName}` : ''}</option>)}
                                         </select>
-                                        <button disabled={!assetToPlace} onClick={() => moveAsset(assetToPlace, selected.furnitureId as string)} className={`${small} bg-orange-600 text-white disabled:opacity-40`}>두기</button>
+                                        <button disabled={!assetToPlace} onClick={() => moveAsset(assetToPlace, selected.furnitureId as string)} className={`${small} bg-teal-700 text-white disabled:opacity-40`}>두기</button>
                                     </div>
                                 )}
                                 {!selected.furnitureId && <p className="text-xs text-amber-700">저장한 뒤에 이 자리에 비품을 둘 수 있습니다.</p>}
                             </div>
                         )}
                         {looseAssets.length > 0 && (
-                            <div className="rounded-xl border border-slate-200 p-3">
+                            <div className="rounded border border-slate-200 p-3">
                                 <h3 className="text-xs font-bold text-slate-500">자리가 정해지지 않은 비품 ({looseAssets.length})</h3>
                                 <ul className="mt-1 space-y-1 max-h-48 overflow-y-auto">
                                     {looseAssets.map(asset => (
-                                        <li key={asset.id} className={`rounded-lg px-2 py-1 ${foundHere?.assetId === asset.id ? 'bg-orange-100' : ''}`}>
-                                            <span className="text-slate-800">{asset.name}</span> <span className="font-mono text-[11px] text-slate-400">{asset.assetNumber}</span>
+                                        <li key={asset.id} className={`rounded-lg px-2 py-1 ${foundHere?.assetId === asset.id ? 'bg-teal-100' : ''}`}>
+                                            <span className="text-slate-800">{asset.name}</span> <span className="tabular-nums text-[11px] text-slate-400">{asset.assetNumber}</span>
                                         </li>
                                     ))}
                                 </ul>

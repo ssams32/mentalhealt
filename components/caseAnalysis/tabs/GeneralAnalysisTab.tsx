@@ -82,16 +82,19 @@ const GeneralAnalysisTab: React.FC<GeneralAnalysisTabProps> = ({ data, dateRange
 
     const typeChartData = useMemo(() => {
         const t = totalStats.totals;
+        const values = [t.phone, t.visit, t.inOffice, t.online, t.emergency, t.message, t.other, t.mobile];
+        const maxVal = Math.max(...values, 0);
+        const topIdx = maxVal > 0 ? values.indexOf(maxVal) : -1;
         return {
             labels: ['유선', '방문', '내소', '온라인', '응급', '문자', '기타', '이동상담'],
             datasets: [{
                 label: '상담 유형',
-                data: [t.phone, t.visit, t.inOffice, t.online, t.emergency, t.message, t.other, t.mobile],
-                backgroundColor: ['#60a5fa', '#a78bfa', '#fb923c', '#2dd4bf', '#f87171', '#38bdf8', '#94a3b8', '#f472b6'],
-                borderRadius: 8,
+                data: values,
+                backgroundColor: values.map((_, idx) => (idx === topIdx ? '#0f766e' : '#cbd5e1')),
+                borderRadius: 4,
                 barPercentage: 0.6
             }]
-        }
+        };
     }, [totalStats]);
 
     const departmentData = useMemo(() => {
@@ -100,7 +103,7 @@ const GeneralAnalysisTab: React.FC<GeneralAnalysisTabProps> = ({ data, dateRange
             labels: Object.keys(grouped),
             datasets: [{
                 data: Object.values(grouped).map((g: any) => _.sumBy(g, 'totalGeneral')),
-                backgroundColor: ['#6366f1', '#f43f5e', '#10b981', '#f59e0b', '#8b5cf6'],
+                backgroundColor: ['#0f766e', '#14b8a6', '#0284c7', '#64748b', '#94a3b8'],
                 borderWidth: 0
             }]
         };
@@ -110,14 +113,14 @@ const GeneralAnalysisTab: React.FC<GeneralAnalysisTabProps> = ({ data, dateRange
         return {
             labels: processedData.map(d => d.counselorName),
             datasets: [
-                { label: '유선', data: processedData.map(d => d.phone), backgroundColor: '#60a5fa' },
-                { label: '방문', data: processedData.map(d => d.visit), backgroundColor: '#a78bfa' },
-                { label: '내소', data: processedData.map(d => d.inOffice), backgroundColor: '#fb923c' },
-                { label: '온라인', data: processedData.map(d => d.online), backgroundColor: '#2dd4bf' },
-                { label: '응급', data: processedData.map(d => d.emergency), backgroundColor: '#f87171' },
-                { label: '문자', data: processedData.map(d => d.message), backgroundColor: '#38bdf8' },
-                { label: '기타', data: processedData.map(d => d.other), backgroundColor: '#94a3b8' },
-                { label: '이동상담', data: processedData.map(d => d.mobile), backgroundColor: '#f472b6' },
+                { label: '유선', data: processedData.map(d => d.phone), backgroundColor: '#64748b' },
+                { label: '방문', data: processedData.map(d => d.visit), backgroundColor: '#14b8a6' },
+                { label: '내소', data: processedData.map(d => d.inOffice), backgroundColor: '#0f766e' },
+                { label: '온라인', data: processedData.map(d => d.online), backgroundColor: '#0284c7' },
+                { label: '응급', data: processedData.map(d => d.emergency), backgroundColor: '#e11d48' },
+                { label: '문자', data: processedData.map(d => d.message), backgroundColor: '#94a3b8' },
+                { label: '기타', data: processedData.map(d => d.other), backgroundColor: '#cbd5e1' },
+                { label: '이동상담', data: processedData.map(d => d.mobile), backgroundColor: '#d97706' },
             ]
         };
     }, [processedData]);
@@ -185,10 +188,9 @@ const GeneralAnalysisTab: React.FC<GeneralAnalysisTabProps> = ({ data, dateRange
     }), []);
 
     return (
-        <div className="space-y-[var(--space-7,34px)] animate-in fade-in slide-in-from-bottom-2 duration-500">
-            {/* Top Charts */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-[21px]">
-                <div className="h-[400px]">
+        <div className="space-y-5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="h-[380px]">
                     <AnalysisChart
                         title="상담 유형별 건수"
                         type="bar"
@@ -196,7 +198,7 @@ const GeneralAnalysisTab: React.FC<GeneralAnalysisTabProps> = ({ data, dateRange
                         options={typeChartOptions}
                     />
                 </div>
-                <div className="h-[400px]">
+                <div className="h-[380px]">
                     <AnalysisChart
                         title="부서별 일반상담 건수"
                         type="pie"
@@ -206,7 +208,6 @@ const GeneralAnalysisTab: React.FC<GeneralAnalysisTabProps> = ({ data, dateRange
                 </div>
             </div>
 
-            {/* Counselor Chart */}
             <div style={{ height: `${chartHeight}px` }}>
                 <AnalysisChart
                     title="상담사별 일반상담 실적"
@@ -216,55 +217,53 @@ const GeneralAnalysisTab: React.FC<GeneralAnalysisTabProps> = ({ data, dateRange
                 />
             </div>
 
-            {/* Detailed Table */}
-            <div className="bg-white rounded-[2rem] shadow-sm border border-slate-100 overflow-hidden">
-                <div className="px-6 py-5 border-b border-slate-100 flex items-center gap-2 bg-slate-50/50">
-                    <span className="w-1 h-4 bg-indigo-500 rounded-full"></span>
-                    <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide">상담사별 일반상담 상세 실적</h3>
+            <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                <div className="px-5 py-3 border-b border-slate-200 bg-slate-50">
+                    <h3 className="text-sm font-bold text-slate-900">상담사별 일반상담 상세 실적</h3>
                 </div>
 
                 <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-slate-100">
+                    <table className="min-w-full divide-y divide-slate-200 text-xs">
                         <thead className="bg-slate-50">
                             <tr>
-                                <th className="px-6 py-3 text-left text-[10px] font-black text-slate-400 uppercase tracking-wider">상담사</th>
-                                <th className="px-6 py-3 text-left text-[10px] font-black text-slate-400 uppercase tracking-wider">부서</th>
-                                <th className="px-6 py-3 text-right text-[10px] font-black text-slate-400 uppercase tracking-wider">총 건수</th>
-                                <th className="px-6 py-3 text-right text-[10px] font-black text-slate-400 uppercase tracking-wider">응급</th>
-                                <th className="px-6 py-3 text-right text-[10px] font-black text-slate-400 uppercase tracking-wider">유선</th>
-                                <th className="px-6 py-3 text-right text-[10px] font-black text-slate-400 uppercase tracking-wider">방문</th>
-                                <th className="px-6 py-3 text-right text-[10px] font-black text-slate-400 uppercase tracking-wider">내소</th>
-                                <th className="px-6 py-3 text-right text-[10px] font-black text-slate-400 uppercase tracking-wider">온라인</th>
+                                <th className="px-5 py-3 text-left font-semibold text-slate-600">상담사</th>
+                                <th className="px-5 py-3 text-left font-semibold text-slate-600">부서</th>
+                                <th className="px-5 py-3 text-right font-semibold text-slate-600">총 건수</th>
+                                <th className="px-5 py-3 text-right font-semibold text-slate-600">응급</th>
+                                <th className="px-5 py-3 text-right font-semibold text-slate-600">유선</th>
+                                <th className="px-5 py-3 text-right font-semibold text-slate-600">방문</th>
+                                <th className="px-5 py-3 text-right font-semibold text-slate-600">내소</th>
+                                <th className="px-5 py-3 text-right font-semibold text-slate-600">온라인</th>
                             </tr>
                         </thead>
-                        <tbody className="bg-white divide-y divide-slate-50">
+                        <tbody className="bg-white divide-y divide-slate-200 tabular-nums">
                             {processedData.map((d, idx) => (
-                                <tr key={idx} className="hover:bg-indigo-50/30 transition-colors group">
-                                    <td className="px-6 py-3.5 whitespace-nowrap text-xs font-bold text-slate-700 group-hover:text-indigo-700">{d.counselorName}</td>
-                                    <td className="px-6 py-3.5 whitespace-nowrap text-xs text-slate-500">{d.department}</td>
-                                    <td className="px-6 py-3.5 whitespace-nowrap text-xs font-black text-slate-800 text-right">{d.totalGeneral}</td>
-                                    <td className="px-6 py-3.5 whitespace-nowrap text-xs text-rose-500 text-right font-medium">{d.emergency || '-'}</td>
-                                    <td className="px-6 py-3.5 whitespace-nowrap text-xs text-slate-400 text-right">{d.phone || '-'}</td>
-                                    <td className="px-6 py-3.5 whitespace-nowrap text-xs text-slate-400 text-right">{d.visit || '-'}</td>
-                                    <td className="px-6 py-3.5 whitespace-nowrap text-xs text-slate-400 text-right">{d.inOffice || '-'}</td>
-                                    <td className="px-6 py-3.5 whitespace-nowrap text-xs text-slate-400 text-right">{d.online || '-'}</td>
+                                <tr key={idx} className="hover:bg-slate-50 transition-colors">
+                                    <td className="px-5 py-3 whitespace-nowrap font-semibold text-slate-800">{d.counselorName}</td>
+                                    <td className="px-5 py-3 whitespace-nowrap text-slate-500">{d.department}</td>
+                                    <td className="px-5 py-3 whitespace-nowrap font-bold text-slate-900 text-right">{d.totalGeneral}</td>
+                                    <td className="px-5 py-3 whitespace-nowrap text-rose-700 text-right font-semibold">{d.emergency || '-'}</td>
+                                    <td className="px-5 py-3 whitespace-nowrap text-slate-600 text-right">{d.phone || '-'}</td>
+                                    <td className="px-5 py-3 whitespace-nowrap text-slate-600 text-right">{d.visit || '-'}</td>
+                                    <td className="px-5 py-3 whitespace-nowrap text-slate-600 text-right">{d.inOffice || '-'}</td>
+                                    <td className="px-5 py-3 whitespace-nowrap text-slate-600 text-right">{d.online || '-'}</td>
                                 </tr>
                             ))}
                             {processedData.length === 0 && (
                                 <tr>
-                                    <td colSpan={8} className="px-6 py-8 text-center text-slate-400 font-medium">데이터가 없습니다.</td>
+                                    <td colSpan={8} className="px-5 py-8 text-center text-slate-400">데이터가 없습니다.</td>
                                 </tr>
                             )}
                         </tbody>
-                        <tfoot className="bg-slate-50 border-t border-slate-100 font-bold">
+                        <tfoot className="bg-slate-50 border-t border-slate-200 font-semibold tabular-nums">
                             <tr>
-                                <td colSpan={2} className="px-6 py-3.5 text-center text-xs text-slate-600">전체 평균 (1인당)</td>
-                                <td className="px-6 py-3.5 text-right text-xs text-indigo-600">{totalStats.averages.totalGeneral}</td>
-                                <td className="px-6 py-3.5 text-right text-xs text-indigo-600">{totalStats.averages.emergency}</td>
-                                <td className="px-6 py-3.5 text-right text-xs text-indigo-600">{totalStats.averages.phone}</td>
-                                <td className="px-6 py-3.5 text-right text-xs text-indigo-600">{totalStats.averages.visit}</td>
-                                <td className="px-6 py-3.5 text-right text-xs text-indigo-600">{totalStats.averages.inOffice}</td>
-                                <td className="px-6 py-3.5 text-right text-xs text-indigo-600">{totalStats.averages.online}</td>
+                                <td colSpan={2} className="px-5 py-3 text-center text-xs text-slate-700">전체 평균 (1인당)</td>
+                                <td className="px-5 py-3 text-right text-xs text-teal-700 font-bold">{totalStats.averages.totalGeneral}</td>
+                                <td className="px-5 py-3 text-right text-xs text-teal-700 font-bold">{totalStats.averages.emergency}</td>
+                                <td className="px-5 py-3 text-right text-xs text-teal-700 font-bold">{totalStats.averages.phone}</td>
+                                <td className="px-5 py-3 text-right text-xs text-teal-700 font-bold">{totalStats.averages.visit}</td>
+                                <td className="px-5 py-3 text-right text-xs text-teal-700 font-bold">{totalStats.averages.inOffice}</td>
+                                <td className="px-5 py-3 text-right text-xs text-teal-700 font-bold">{totalStats.averages.online}</td>
                             </tr>
                         </tfoot>
                     </table>

@@ -40,7 +40,7 @@ const RoomSpotMap: React.FC<{ roomId: string; marks: SpotMark[] }> = ({ roomId, 
     const spot = marked.find(mark => mark.tone === 'spot');
 
     return (
-        <div className="rounded-2xl border border-slate-200 overflow-hidden" style={{ background: 'linear-gradient(180deg,#eef2ff 0%,#f8fafc 60%)' }}>
+        <div className="rounded-lg border border-slate-200 overflow-hidden" style={{ background: '#f8fafc' }}>
             <svg viewBox={`0 0 ${scene.width} ${scene.height}`} style={{ width: '100%', display: 'block' }} role="img" aria-label={spot ? `사무실 그림: ${spot.object.label} 자리 표시` : '사무실 그림'}>
                 <RoomShell scene={scene} grid={{ width: room.gridWidth, depth: room.gridDepth }} />
                 {marked.map(({ furnitureId, tone, object, colors }) => (

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { Table, Tooltip, Select, Button, Badge, Tag, Input, Space } from 'antd';
+import { Table, Tooltip, Select, Button, Badge, Input } from 'antd';
 import { FileText, UserCheck, Activity, AlertCircle, CheckCircle2, XCircle, Search, RefreshCw, TrendingUp } from 'lucide-react';
 import { apiClient } from '../../../services/apiClient';
 import { getRecordKey } from '../../../utils/memberAnalysisKey';
@@ -648,64 +648,59 @@ const MemberAnalysisTab: React.FC<MemberAnalysisTabProps> = ({ data }) => {
         const formatCount = (val: number) => (val > 0 ? val : '-');
 
         return (
-            <div className="m-[21px] bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100 space-y-[var(--space-7,34px)]">
-                {/* Header Section */}
-                <div className="flex items-center justify-between">
+            <div className="m-4 bg-white p-5 rounded-lg border border-slate-200 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
-                        <div className="p-3 bg-indigo-50 rounded-2xl">
-                            <FileText className="w-5 h-5 text-indigo-500" />
+                        <div className="p-2 bg-slate-100 text-slate-700 rounded">
+                            <FileText className="w-4 h-4" />
                         </div>
                         <div>
-                            <h4 className="text-[16px] font-black text-slate-800 tracking-tight">
-                                {record.memberName} 회원 {year}년 상세 분석 리포트
+                            <h4 className="text-sm font-bold text-slate-900 tracking-tight">
+                                {record.memberName} 회원 {year}년 상세 분석
                             </h4>
-                            <p className="text-[10px] text-slate-400 font-medium uppercase tracking-wider">Granular Performance Analysis Matrix</p>
+                            <p className="text-xs text-slate-500">월별 개별상담, 자원조정 및 ISP 이행 현황</p>
                         </div>
                     </div>
-                    <div className="flex items-center gap-2 px-4 py-2 bg-slate-50 rounded-2xl border border-slate-100">
-                        <span className="text-[10px] font-black text-slate-400 uppercase mr-2">ISP 매칭</span>
+                    <div className="flex items-center gap-2 px-3 py-1 bg-slate-50 rounded border border-slate-200">
+                        <span className="text-xs font-semibold text-slate-600">ISP 매칭</span>
                         {renderIspMatchBadge(ispEvaluation)}
                     </div>
                 </div>
 
-                {/* Section 1: Counseling Performance Matrix (개별상담) */}
-                <div className="space-y-3">
-                    <div className="flex items-center gap-2 mb-1">
-                        <div className="w-1 h-3 bg-blue-500 rounded-full" />
-                        <span className="text-[16px] font-black text-slate-700">상담 실적 분석 (개별상담)</span>
-                    </div>
-                    <div className="overflow-x-auto rounded-2xl border border-slate-100">
-                        <table className="w-full text-[11px] border-collapse">
+                <div className="space-y-2">
+                    <div className="text-xs font-bold text-slate-900">상담 실적 분석 (개별상담)</div>
+                    <div className="overflow-x-auto rounded border border-slate-200">
+                        <table className="w-full text-xs border-collapse tabular-nums">
                             <thead>
-                                <tr className="bg-slate-50/50">
-                                    <th className="px-4 py-2 text-left font-black text-slate-400 border-b border-slate-100">구분</th>
+                                <tr className="bg-slate-50">
+                                    <th className="px-4 py-2 text-left font-semibold text-slate-600 border-b border-slate-200">구분</th>
                                     {months.map(m => (
-                                        <th key={m} className="px-2 py-2 text-center font-black text-slate-400 border-b border-slate-100">{m}월</th>
+                                        <th key={m} className="px-2 py-2 text-center font-semibold text-slate-600 border-b border-slate-200">{m}월</th>
                                     ))}
-                                    <th className="px-4 py-2 text-center font-black text-slate-600 border-b border-slate-100 bg-slate-100/50">합계</th>
+                                    <th className="px-4 py-2 text-center font-semibold text-slate-700 border-b border-slate-200 bg-slate-100">합계</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {counselingTypes.map(type => {
                                     let rowTotal = 0;
                                     return (
-                                        <tr key={type} className="hover:bg-slate-50/30 transition-colors">
-                                            <td className="px-4 py-2 font-bold text-slate-600 border-b border-slate-50">{type}</td>
+                                        <tr key={type} className="hover:bg-slate-50 transition-colors">
+                                            <td className="px-4 py-2 font-semibold text-slate-700 border-b border-slate-100">{type}</td>
                                             {months.map(m => {
                                                 const count = matrix.individual[type][m - 1];
                                                 rowTotal += count;
-                                                return <td key={m} className="px-2 py-2 text-center text-slate-400 border-b border-slate-50">{formatCount(count)}</td>
+                                                return <td key={m} className="px-2 py-2 text-center text-slate-500 border-b border-slate-100">{formatCount(count)}</td>
                                             })}
-                                            <td className="px-4 py-2 text-center font-bold text-slate-700 border-b border-slate-50 bg-slate-50/30">{formatCount(rowTotal)}</td>
+                                            <td className="px-4 py-2 text-center font-bold text-slate-800 border-b border-slate-100 bg-slate-50">{formatCount(rowTotal)}</td>
                                         </tr>
                                     );
                                 })}
-                                <tr className="bg-blue-50/30 font-black">
-                                    <td className="px-4 py-2 text-blue-700 border-t border-blue-100">개별상담 합계</td>
+                                <tr className="bg-teal-50/50 font-bold">
+                                    <td className="px-4 py-2 text-teal-800 border-t border-slate-200">개별상담 합계</td>
                                     {months.map(m => (
-                                        <td key={m} className="px-2 py-2 text-center text-blue-600 border-t border-blue-100">{formatCount(matrix.individualTotal[m-1])}</td>
+                                        <td key={m} className="px-2 py-2 text-center text-teal-700 border-t border-slate-200">{formatCount(matrix.individualTotal[m-1])}</td>
                                     ))}
-                                    <td className="px-4 py-2 text-center text-blue-800 border-t border-blue-100 bg-blue-100/20">
+                                    <td className="px-4 py-2 text-center text-teal-900 border-t border-slate-200 bg-teal-50">
                                         {formatCount(matrix.individualTotal.reduce((a, b) => a + b, 0))}
                                     </td>
                                 </tr>
@@ -714,123 +709,117 @@ const MemberAnalysisTab: React.FC<MemberAnalysisTabProps> = ({ data }) => {
                     </div>
                 </div>
 
-                {/* Section 2: Resource Coordination Matrix (자원조정) */}
-                <div className="space-y-3">
-                    <div className="flex items-center gap-2 mb-1">
-                        <div className="w-1 h-3 bg-purple-500 rounded-full" />
-                        <span className="text-[16px] font-black text-slate-700">자원조정 분석</span>
-                    </div>
-                    <div className="overflow-x-auto rounded-2xl border border-slate-100">
+                <div className="space-y-2">
+                    <div className="text-xs font-bold text-slate-900">자원조정 분석</div>
+                    <div className="overflow-x-auto rounded border border-slate-200">
                         {Object.keys(matrix.resourceRows).length > 0 ? (
-                            <table className="w-full text-[11px] border-collapse">
+                            <table className="w-full text-xs border-collapse tabular-nums">
                                 <thead>
-                                    <tr className="bg-slate-50/50">
-                                        <th className="px-4 py-2 text-left font-black text-slate-400 border-b border-slate-100">구분</th>
+                                    <tr className="bg-slate-50">
+                                        <th className="px-4 py-2 text-left font-semibold text-slate-600 border-b border-slate-200">구분</th>
                                         {months.map(m => (
-                                            <th key={m} className="px-2 py-2 text-center font-black text-slate-400 border-b border-slate-100">{m}월</th>
+                                            <th key={m} className="px-2 py-2 text-center font-semibold text-slate-600 border-b border-slate-200">{m}월</th>
                                         ))}
-                                        <th className="px-4 py-2 text-center font-black text-slate-600 border-b border-slate-100 bg-slate-100/50">합계</th>
+                                        <th className="px-4 py-2 text-center font-semibold text-slate-700 border-b border-slate-200 bg-slate-100">합계</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {Object.entries(matrix.resourceRows).map(([type, row], idx) => {
                                         let rowTotal = 0;
                                         return (
-                                            <tr key={idx} className="hover:bg-slate-50/30 transition-colors">
-                                                <td className="px-4 py-2 font-bold text-slate-600 border-b border-slate-50">{type}</td>
+                                            <tr key={idx} className="hover:bg-slate-50 transition-colors">
+                                                <td className="px-4 py-2 font-semibold text-slate-700 border-b border-slate-100">{type}</td>
                                                 {months.map(m => {
                                                     const count = row[m - 1];
                                                     rowTotal += count;
-                                                    return <td key={m} className="px-2 py-2 text-center text-slate-400 border-b border-slate-50">{formatCount(count)}</td>
+                                                    return <td key={m} className="px-2 py-2 text-center text-slate-500 border-b border-slate-100">{formatCount(count)}</td>
                                                 })}
-                                                <td className="px-4 py-2 text-center font-bold text-slate-700 border-b border-slate-50 bg-slate-50/30">{formatCount(rowTotal)}</td>
+                                                <td className="px-4 py-2 text-center font-bold text-slate-800 border-b border-slate-100 bg-slate-50">{formatCount(rowTotal)}</td>
                                             </tr>
                                         );
                                     })}
-                                    <tr className="bg-purple-50/30 font-black">
-                                        <td className="px-4 py-2 text-purple-700 border-t border-purple-100">자원조정 합계</td>
+                                    <tr className="bg-slate-50 font-bold">
+                                        <td className="px-4 py-2 text-slate-800 border-t border-slate-200">자원조정 합계</td>
                                         {months.map(m => (
-                                            <td key={m} className="px-2 py-2 text-center text-purple-600 border-t border-purple-100">{formatCount(matrix.resourceTotal[m-1])}</td>
+                                            <td key={m} className="px-2 py-2 text-center text-slate-700 border-t border-slate-200">{formatCount(matrix.resourceTotal[m-1])}</td>
                                         ))}
-                                        <td className="px-4 py-2 text-center text-purple-800 border-t border-purple-100 bg-purple-100/20">
+                                        <td className="px-4 py-2 text-center text-slate-900 border-t border-slate-200 bg-slate-100">
                                             {formatCount(matrix.resourceTotal.reduce((a, b) => a + b, 0))}
                                         </td>
                                     </tr>
                                 </tbody>
                             </table>
                         ) : (
-                            <div className="p-4 text-center bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
-                                <p className="text-[10px] text-slate-400 font-medium">자원조정 데이터가 없습니다.</p>
+                            <div className="p-4 text-center bg-slate-50">
+                                <p className="text-xs text-slate-500">자원조정 데이터가 없습니다.</p>
                             </div>
                         )}
                     </div>
                 </div>
 
-                {/* Section 3: ISP Performance Analysis Matrix */}
-                <div className="space-y-3">
-                    <div className="flex items-center gap-2 mb-1">
-                        <div className="w-1 h-3 bg-emerald-500 rounded-full" />
-                        <span className="text-[16px] font-black text-slate-700">ISP 실적 분석 Matrix</span>
-                        {!ispEvaluation && <span className="text-[10px] text-slate-400 font-medium ml-2">(데이터 로드 필요)</span>}
+                <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-slate-900">ISP 실적 분석</span>
+                        {!ispEvaluation && <span className="text-xs text-slate-500">(데이터 로드 필요)</span>}
                     </div>
-                    <div className="overflow-x-auto rounded-2xl border border-slate-100">
+                    <div className="overflow-x-auto rounded border border-slate-200">
                         {!ispEvaluation || ispEvaluation.ispMatchStatus === 'NOT_FOUND' ? (
-                            <div className="p-8 text-center bg-slate-50/30">
-                                <TrendingUp className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                                <p className="text-xs text-slate-500 font-bold">ISP 매칭 데이터가 존재하지 않습니다</p>
-                                <p className="text-[10px] text-slate-400 mt-1">이름 또는 등록번호와 매칭되는 ISP 수립 내역이 없습니다.</p>
+                            <div className="p-8 text-center bg-slate-50 text-slate-500">
+                                <TrendingUp className="w-6 h-6 mx-auto mb-2" />
+                                <p className="text-xs text-slate-700 font-bold">ISP 매칭 데이터가 존재하지 않습니다</p>
+                                <p className="text-xs text-slate-500 mt-1">이름 또는 등록번호와 매칭되는 ISP 수립 내역이 없습니다.</p>
                             </div>
                         ) : (
-                            <table className="w-full text-[11px] border-collapse">
+                            <table className="w-full text-xs border-collapse tabular-nums">
                                 <thead>
-                                    <tr className="bg-slate-50/50">
-                                        <th className="px-4 py-2 text-left font-black text-slate-400 border-b border-slate-100">분석 항목</th>
+                                    <tr className="bg-slate-50">
+                                        <th className="px-4 py-2 text-left font-semibold text-slate-600 border-b border-slate-200">분석 항목</th>
                                         {months.map(m => (
-                                            <th key={m} className="px-2 py-2 text-center font-black text-slate-400 border-b border-slate-100">{m}월</th>
+                                            <th key={m} className="px-2 py-2 text-center font-semibold text-slate-600 border-b border-slate-200">{m}월</th>
                                         ))}
-                                        <th className="px-4 py-2 text-center font-black text-slate-600 border-b border-slate-100 bg-slate-100/50">연간</th>
+                                        <th className="px-4 py-2 text-center font-semibold text-slate-700 border-b border-slate-200 bg-slate-100">연간</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr className="hover:bg-slate-50/30 transition-colors">
-                                        <td className="px-4 py-2 font-bold text-slate-600 border-b border-slate-50">관리구분</td>
+                                    <tr className="hover:bg-slate-50 transition-colors">
+                                        <td className="px-4 py-2 font-semibold text-slate-700 border-b border-slate-100">관리구분</td>
                                         {normalizedMonthly.map(d => (
-                                            <td key={d.month} className="px-2 py-2 text-center text-slate-500 border-b border-slate-50">{d.managementTypeSummary}</td>
+                                            <td key={d.month} className="px-2 py-2 text-center text-slate-600 border-b border-slate-100">{d.managementTypeSummary}</td>
                                         ))}
-                                        <td className="px-4 py-2 text-center font-bold text-slate-700 border-b border-slate-50 bg-slate-50/30">-</td>
+                                        <td className="px-4 py-2 text-center font-semibold text-slate-700 border-b border-slate-100 bg-slate-50">-</td>
                                     </tr>
-                                    <tr className="hover:bg-slate-50/30 transition-colors">
-                                        <td className="px-4 py-2 font-bold text-slate-600 border-b border-slate-50">목표횟수</td>
+                                    <tr className="hover:bg-slate-50 transition-colors">
+                                        <td className="px-4 py-2 font-semibold text-slate-700 border-b border-slate-100">목표횟수</td>
                                         {normalizedMonthly.map(d => (
-                                            <td key={d.month} className="px-2 py-2 text-center text-slate-400 border-b border-slate-50">{formatCount(d.targetCount)}</td>
+                                            <td key={d.month} className="px-2 py-2 text-center text-slate-500 border-b border-slate-100">{formatCount(d.targetCount)}</td>
                                         ))}
-                                        <td className="px-4 py-2 text-center font-bold text-slate-700 border-b border-slate-50 bg-slate-50/30">
+                                        <td className="px-4 py-2 text-center font-bold text-slate-800 border-b border-slate-100 bg-slate-50">
                                             {formatCount(normalizedMonthly.reduce((acc, d) => acc + d.targetCount, 0))}
                                         </td>
                                     </tr>
-                                    <tr className="hover:bg-slate-50/30 transition-colors">
-                                        <td className="px-4 py-2 font-bold text-slate-600 border-b border-slate-50">실적</td>
+                                    <tr className="hover:bg-slate-50 transition-colors">
+                                        <td className="px-4 py-2 font-semibold text-slate-700 border-b border-slate-100">실적</td>
                                         {normalizedMonthly.map(d => {
                                             return (
-                                                <td key={d.month} className="px-2 py-2 text-center font-bold border-b border-slate-50 text-slate-700">
+                                                <td key={d.month} className="px-2 py-2 text-center font-bold border-b border-slate-100 text-slate-800">
                                                     <Tooltip title={d.actualCount !== Number(d.actualCount || 0) ? `서버 데이터(${d.actualCount})와 화면 집계가 다를 수 있습니다.` : undefined}>
                                                         {formatCount(d.actualCount)}
                                                     </Tooltip>
                                                 </td>
                                             );
                                         })}
-                                        <td className="px-4 py-2 text-center font-bold text-slate-800 border-b border-slate-50 bg-slate-50/30">
+                                        <td className="px-4 py-2 text-center font-bold text-slate-900 border-b border-slate-100 bg-slate-50">
                                             {formatCount(normalizedMonthly.reduce((a, b) => a + b.actualCount, 0))}
                                         </td>
                                     </tr>
-                                    <tr className="hover:bg-slate-50/30 transition-colors">
-                                        <td className="px-4 py-2 font-bold text-slate-600 border-b border-slate-50 rounded-bl-2xl">개입평가</td>
+                                    <tr className="hover:bg-slate-50 transition-colors">
+                                        <td className="px-4 py-2 font-semibold text-slate-700">개입평가</td>
                                         {normalizedMonthly.map(d => (
-                                            <td key={d.month} className="px-2 py-2 text-center border-b border-slate-50">
+                                            <td key={d.month} className="px-2 py-2 text-center">
                                                 {renderEvaluationBadge(d.evaluationResult, d.evaluationLabel)}
                                             </td>
                                         ))}
-                                        <td className="px-4 py-2 text-center font-bold text-slate-700 border-b border-slate-50 bg-slate-50/30 rounded-br-2xl">-</td>
+                                        <td className="px-4 py-2 text-center font-semibold text-slate-700 bg-slate-50">-</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -856,60 +845,55 @@ const MemberAnalysisTab: React.FC<MemberAnalysisTabProps> = ({ data }) => {
         const status = member?.ispMatchStatus;
         const method = member?.ispMatchMethod;
 
-        // 1. 등록번호로 유일하게 매칭
         if (status === 'MATCHED' && method === 'NORMALIZED_MEMBER_REGISTRATION_NO') {
             return (
                 <Tooltip title="회원등록번호 기준으로 ISP수립내역을 매칭했습니다.">
-                    <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold bg-blue-50 text-blue-700 border-blue-200 cursor-help">
-                        <CheckCircle2 className="w-3 h-3 mr-1" />
-                        회원번호매칭
+                    <span className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold bg-teal-50 text-teal-800 border-teal-200 cursor-help">
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>회원번호매칭</span>
                     </span>
                 </Tooltip>
             );
         }
 
-        // 2. 이름으로 유일하게 매칭
         if (status === 'MATCHED') {
             return (
                 <Tooltip title="회원등록번호 대신 이름 기준으로 ISP 이력을 매칭했습니다.">
-                    <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold bg-cyan-50 text-cyan-700 border-cyan-200 cursor-help">
-                        <CheckCircle2 className="w-3 h-3 mr-1" />
-                        이름매칭
+                    <span className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold bg-teal-50 text-teal-800 border-teal-200 cursor-help">
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>이름매칭</span>
                     </span>
                 </Tooltip>
             );
         }
 
-        // 3. registrationNo 중복으로 자동매칭 차단
         if (status === 'DUPLICATE_REG_BLOCKED' || member?.ispMatchReason === 'DUPLICATE_REGISTRATION_NO') {
             return (
                 <Tooltip title="동일한 등록번호를 가진 회원이 있어 등록번호 단독 매칭을 차단했습니다.">
-                    <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold bg-orange-50 text-orange-700 border-orange-200 cursor-help">
-                        <AlertCircle className="w-3 h-3 mr-1" />
-                        식별자중복
+                    <span className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold bg-amber-50 text-amber-800 border-amber-200 cursor-help">
+                        <AlertCircle className="w-3 h-3" />
+                        <span>식별자중복</span>
                     </span>
                 </Tooltip>
             );
         }
 
-        // 4. 이름 중복
         if (status === 'AMBIGUOUS' || status === 'AMBIGUOUS_NAME_CANDIDATES') {
             return (
                 <Tooltip title="같은 이름 후보가 여러 명 있어 자동 매칭하지 않았습니다.">
-                    <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold bg-yellow-50 text-yellow-700 border-yellow-200 cursor-help">
-                        <AlertCircle className="w-3 h-3 mr-1" />
-                        이름중복
+                    <span className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold bg-amber-50 text-amber-800 border-amber-200 cursor-help">
+                        <AlertCircle className="w-3 h-3" />
+                        <span>이름중복</span>
                     </span>
                 </Tooltip>
             );
         }
 
-        // 5. 실제 ISP 수립내역 없음 (기본값)
         return (
             <Tooltip title="이름과 등록번호에 해당하는 ISP수립내역이 없습니다.">
-                <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold bg-slate-50 text-slate-500 border-slate-200 cursor-help">
-                    <XCircle className="w-3 h-3 mr-1" />
-                    매칭실패
+                <span className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold bg-slate-50 text-slate-600 border-slate-200 cursor-help">
+                    <XCircle className="w-3 h-3" />
+                    <span>매칭실패</span>
                 </span>
             </Tooltip>
         );
@@ -1035,9 +1019,9 @@ const MemberAnalysisTab: React.FC<MemberAnalysisTabProps> = ({ data }) => {
                 const displaySequence = getDisplaySequence(record, record._originalIndex ?? index);
                 const primaryStaffName = getPrimaryStaffName(record);
                 return (
-                    <div className="flex flex-col gap-0.5">
+                    <div className="flex flex-col gap-1">
                         <span className="font-semibold text-slate-900">{text}</span>
-                        <span className="text-xs text-slate-500">
+                        <span className="text-xs text-slate-500 tabular-nums">
                             연번: {displaySequence} · 담당자: {primaryStaffName}
                         </span>
                     </div>
@@ -1068,7 +1052,7 @@ const MemberAnalysisTab: React.FC<MemberAnalysisTabProps> = ({ data }) => {
                         <Button 
                             size="small" 
                             type="text"
-                            className="text-blue-600 hover:bg-blue-50"
+                            className="text-teal-700 hover:bg-teal-50 font-semibold"
                             loading={ispLoadingMap[ispKey]} 
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -1088,12 +1072,12 @@ const MemberAnalysisTab: React.FC<MemberAnalysisTabProps> = ({ data }) => {
                 const totalTarget = normalizedMonthly.reduce((acc, d) => acc + d.targetCount, 0);
 
                 return (
-                    <div className="flex items-center gap-2">
-                        <Tag color="blue" className="rounded-full px-3 py-1 border-none bg-blue-50 text-blue-600 font-bold">
+                    <div className="flex items-center gap-2 tabular-nums">
+                        <span className="inline-flex items-center rounded px-2 py-1 bg-teal-50 text-teal-800 border border-teal-200 text-xs font-semibold">
                             연간 실적 {totalActual}건 / 목표 {totalTarget}건
-                        </Tag>
+                        </span>
                         {totalTarget > 0 && (
-                            <span className="text-[10px] text-slate-400 font-medium">
+                            <span className="text-xs text-slate-500">
                                 (이행률 {Math.round((totalActual / totalTarget) * 100)}%)
                             </span>
                         )}
@@ -1157,27 +1141,27 @@ const MemberAnalysisTab: React.FC<MemberAnalysisTabProps> = ({ data }) => {
 
             if (isLoading) {
                 return (
-                    <div className="p-12 text-center bg-slate-50/50 rounded-xl m-4 border border-dashed border-slate-200">
-                        <RefreshCw className="w-8 h-8 text-blue-400 mx-auto mb-2 animate-spin" />
-                        <p className="text-xs text-slate-400 font-medium">분석 데이터를 불러오는 중입니다.</p>
+                    <div className="p-10 text-center bg-slate-50 rounded-lg m-4 border border-slate-200 text-slate-600">
+                        <RefreshCw className="w-6 h-6 mx-auto mb-2 animate-spin" />
+                        <p className="text-xs text-slate-600 font-medium">분석 데이터를 불러오는 중입니다.</p>
                     </div>
                 );
             }
 
             if (memberDataState?.error) {
                 return (
-                    <div className="p-12 text-center bg-red-50/50 rounded-xl m-4 border border-dashed border-red-200">
-                        <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-2" />
-                        <p className="text-xs text-red-500 font-medium">{memberDataState.error}</p>
+                    <div className="p-10 text-center bg-rose-50 rounded-lg m-4 border border-rose-200 text-rose-700">
+                        <AlertCircle className="w-6 h-6 mx-auto mb-2" />
+                        <p className="text-xs text-rose-700 font-semibold">{memberDataState.error}</p>
                     </div>
                 );
             }
 
             if (!memberDataState?.loaded) {
                 return (
-                    <div className="p-12 text-center bg-slate-50/50 rounded-xl m-4 border border-dashed border-slate-200">
-                        <Activity className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                        <p className="text-xs text-slate-400 font-medium">우측의 '분석 데이터 로드' 버튼을 클릭하여 데이터를 불러오세요.</p>
+                    <div className="p-10 text-center bg-slate-50 rounded-lg m-4 border border-slate-200 text-slate-500">
+                        <Activity className="w-6 h-6 mx-auto mb-2" />
+                        <p className="text-xs text-slate-600">우측의 '분석 데이터 로드' 단추를 눌러 데이터를 불러오세요.</p>
                     </div>
                 );
             }
@@ -1196,25 +1180,25 @@ const MemberAnalysisTab: React.FC<MemberAnalysisTabProps> = ({ data }) => {
     }), [selectedYear, ispEvaluationMap, ispLoadingMap, memberDataMap]);
 
     return (
-        <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-[21px] bg-white p-[21px] rounded-[24px] shadow-sm border border-slate-100">
-                <div className="flex items-center gap-4">
-                    <div className="p-3 bg-blue-50 rounded-2xl">
-                        <UserCheck className="w-6 h-6 text-blue-600" />
+        <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-5 rounded-lg border border-slate-200">
+                <div className="flex items-center gap-3">
+                    <div className="p-2 bg-slate-100 text-slate-700 rounded">
+                        <UserCheck className="w-5 h-5" />
                     </div>
                     <div>
-                        <h2 className="text-[21px] font-black text-slate-800">회원별 ISP 실적 분석</h2>
-                        <p className="text-[13px] text-slate-400 font-medium">ISP 수립 주기와 실제 개입 실적을 비교 분석합니다.</p>
+                        <h2 className="text-base font-bold text-slate-900">회원별 ISP 실적 분석</h2>
+                        <p className="text-xs text-slate-500 mt-1">ISP 수립 주기와 실제 개입 실적을 비교합니다.</p>
                     </div>
                 </div>
                 
-                <div className="flex items-center gap-[21px]">
-                    <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-2xl border border-slate-200 shadow-sm transition-all hover:border-blue-300 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-100">
-                        <Search className="w-4 h-4 text-slate-400" />
+                <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex items-center gap-2 bg-white px-3 py-1 rounded border border-slate-200 focus-within:border-teal-700 text-slate-600">
+                        <Search className="w-4 h-4 shrink-0" />
                         <Input 
                             placeholder="회원명, 등록번호, 상담자 검색" 
                             variant="borderless"
-                            className="text-[13px] font-bold w-48 sm:w-[340px] p-0"
+                            className="text-xs font-semibold w-48 sm:w-72 p-0"
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
                             allowClear
@@ -1224,7 +1208,7 @@ const MemberAnalysisTab: React.FC<MemberAnalysisTabProps> = ({ data }) => {
                             value={searchScope}
                             onChange={(val: any) => setSearchScope(val)}
                             variant="borderless"
-                            className="text-[13px] font-black text-blue-600 min-w-[100px]"
+                            className="text-xs font-semibold text-teal-800 min-w-[100px]"
                             options={[
                                 { value: 'ALL', label: '전체' },
                                 { value: 'MEMBER', label: '회원명' },
@@ -1235,16 +1219,16 @@ const MemberAnalysisTab: React.FC<MemberAnalysisTabProps> = ({ data }) => {
                         />
                     </div>
 
-                    <div className="flex items-center gap-3 bg-slate-50 p-1.5 rounded-2xl border border-slate-100">
-                        <span className="text-[13px] font-black text-slate-400 uppercase tracking-wider ml-2">분석 연도</span>
+                    <div className="flex items-center gap-2 bg-slate-50 px-3 py-1 rounded border border-slate-200">
+                        <span className="text-xs font-semibold text-slate-600">분석 연도</span>
                         <Select 
                             value={selectedYear} 
                             variant="borderless"
-                            className="text-[13px] font-bold text-slate-700"
+                            className="text-xs font-semibold text-slate-700 tabular-nums"
                             onChange={(val) => {
                                 setSelectedYear(val);
                             }}
-                            style={{ width: 110 }}
+                            style={{ width: 100 }}
                             options={[
                                 { value: '2025', label: '2025년' },
                                 { value: '2026', label: '2026년' },
@@ -1255,24 +1239,25 @@ const MemberAnalysisTab: React.FC<MemberAnalysisTabProps> = ({ data }) => {
                 </div>
             </div>
 
-            <div className="px-6 py-2 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                    <Badge count={filteredData.length} overflowCount={9999} color="#3b82f6" />
-                    <span className="text-xs font-bold text-slate-500">결과 표시 중 (총 {data.length}명)</span>
+            <div className="flex items-center justify-between px-1">
+                <div className="flex items-center gap-2 tabular-nums">
+                    <span className="px-2 py-1 rounded bg-teal-50 text-teal-800 border border-teal-200 text-xs font-semibold">
+                        {filteredData.length}명
+                    </span>
+                    <span className="text-xs font-medium text-slate-600">결과 표시 중 (총 {data.length}명)</span>
                 </div>
                 {searchTerm && (
-                    <Button 
-                        type="text" 
-                        size="small" 
+                    <button
+                        type="button"
                         onClick={() => setSearchTerm('')}
-                        className="text-[10px] font-bold text-blue-500 hover:text-blue-600 p-0 h-auto"
+                        className="text-xs font-semibold text-teal-700 hover:text-teal-900 px-2 py-1 rounded hover:bg-teal-50"
                     >
                         필터 초기화
-                    </Button>
+                    </button>
                 )}
             </div>
 
-            <div className="bg-white rounded-[2rem] shadow-sm border border-slate-100 overflow-hidden">
+            <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
                 <Table 
                     dataSource={filteredData} 
                     columns={columns} 

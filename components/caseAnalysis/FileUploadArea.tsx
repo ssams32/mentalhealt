@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-    FileUp,
     FileSpreadsheet,
     AlertCircle,
     AlertTriangle,
@@ -126,8 +125,8 @@ function getSessionAuthHeaders(): Record<string, string> {
 }
 
 const JOB_BADGE_STYLES: Record<MhisStatsJobStatus, string> = {
-    QUEUED: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-    IN_PROGRESS: 'bg-blue-50 text-blue-700 border-blue-200',
+    QUEUED: 'bg-teal-50 text-teal-800 border-teal-200',
+    IN_PROGRESS: 'bg-teal-50 text-teal-800 border-teal-200',
     COMPLETED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     PARTIAL_COMPLETED: 'bg-amber-50 text-amber-800 border-amber-300',
     FAILED: 'bg-rose-50 text-rose-700 border-rose-200',
@@ -446,66 +445,56 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
 
     return (
         <div
-            className={`
-                relative overflow-hidden rounded-[24px] border-2 transition-all duration-300 group
-                ${isDragging
-                    ? 'border-indigo-500 bg-indigo-50/50 scale-[1.01] shadow-xl'
-                    : 'border-slate-200 bg-white hover:border-indigo-200 hover:shadow-lg'
-                }
-            `}
+            className={`rounded-lg border transition-colors ${
+                isDragging
+                    ? 'border-teal-700 bg-teal-50/40'
+                    : 'border-slate-200 bg-white'
+            }`}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
         >
-            <div className="absolute inset-0 opacity-[0.03] pointer-events-none bg-[radial-gradient(#4f46e5_1px,transparent_1px)] [background-size:16px_16px]"></div>
-
-            <div className="relative z-10 p-[21px] space-y-5">
-                <div className="flex flex-col md:flex-row items-center justify-between gap-[21px]">
-                    <div className="flex-1 space-y-4">
-                        <div className="space-y-2">
-                            <div className="flex items-center gap-2 text-indigo-600 font-bold text-xs uppercase tracking-wider">
-                                <span className="px-2 py-1 bg-indigo-50 rounded-md">Analysis Engine</span>
-                                {isLoading && <span className="animate-pulse">Processing...</span>}
-                            </div>
-                            <h2 className="text-[21px] font-black text-slate-800 tracking-tight">
-                                {isLoading ? '데이터 분석 중...' : '데이터 업로드'}
+            <div className="p-5 space-y-5">
+                <div className="flex flex-col md:flex-row md:items-start justify-between gap-5">
+                    <div className="flex-1 space-y-3">
+                        <div className="space-y-1">
+                            <h2 className="text-base font-bold text-slate-900 tracking-tight">
+                                {isLoading ? '엑셀 파일 집계 중' : '통계 엑셀 파일 업로드'}
                             </h2>
-                            <p className="text-slate-500 font-medium text-[13px] leading-relaxed max-w-lg">
-                                분석할 엑셀 파일들을 이곳에 드래그하거나 선택해주세요.<br />
-                                <span className="text-slate-400 text-xs">개별상담내역, 자원조정내역, 일반상담(접수상담대장), ISP수립정보 + 등퇴록대장(선택 — 풀브리핑 퇴록자 제외용. MHIS에서 성인+아동청소년+기타를 모두 조회해 하나의 엑셀 파일로 합쳐서 첨부) (지원: .xlsx, .xls)<br />개별상담내역·자원조정내역은 양식이 바뀌기 전 파일과 바뀐 뒤 파일을 함께 올릴 수 있습니다. 기간이 겹쳐 두 파일에 똑같이 들어 있는 상담은 한 번만 셉니다.<br />팀구별 파일은 더 이상 필요 없습니다. 팀 구분은 아래 직원 설정(시스템 직원 명단 + 추가 직원) 기준입니다.</span>
+                            <p className="text-slate-600 text-xs leading-relaxed max-w-2xl">
+                                분석할 엑셀 파일을 이곳에 끌어놓거나 오른쪽에서 선택하세요. 개별상담내역, 자원조정내역, 일반상담(접수상담대장), ISP수립정보와 선택 항목인 등퇴록대장(성인·아동청소년·기타 통합본, 퇴록자 제외용)을 함께 올릴 수 있습니다. 양식 변경 전후 파일을 함께 올려도 중복 상담은 1회만 집계하며, 팀 구분은 아래 직원 명단을 기준으로 적용합니다.
                             </p>
                         </div>
 
                         <div className="flex flex-wrap gap-2">
                             {['개별상담내역', '자원조정내역', '일반상담', 'ISP수립정보', '등퇴록대장'].map((tag, i) => (
-                                <span key={i} className="px-2.5 py-1 bg-slate-100 text-slate-500 text-[10px] font-bold rounded-full border border-slate-200">
+                                <span key={i} className="px-2 py-1 bg-slate-100 text-slate-600 text-[11px] font-medium rounded border border-slate-200">
                                     {tag}
                                 </span>
                             ))}
                         </div>
 
-                        <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5">
-                            <AlertTriangle size={15} className="text-amber-500 shrink-0 mt-0.5" />
-                            <p className="text-[11px] leading-relaxed text-amber-800 font-medium">
-                                모든 엑셀 파일은 <span className="font-bold">Excel 통합 문서(*.xlsx)</span> 형식으로 저장한 뒤 업로드해 주세요.
-                                다른 형식(한셀·CSV 등)으로 저장된 파일은 분석이 되지 않거나 오류가 발생할 수 있습니다.
+                        <div className="flex items-start gap-2 rounded border border-slate-200 border-l-4 border-l-amber-500 bg-slate-50 px-3 py-2 text-amber-900">
+                            <AlertTriangle size={14} className="shrink-0 mt-1" />
+                            <p className="text-xs leading-relaxed font-medium">
+                                모든 파일은 <span className="font-bold">Excel 통합 문서(*.xlsx)</span> 형식으로 저장한 뒤 업로드해 주세요. 한셀·CSV 등 다른 형식은 집계 오류가 발생할 수 있습니다.
                             </p>
                         </div>
 
-                        <div className="flex items-center gap-3 pt-1">
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
                             <button
                                 type="button"
                                 onClick={downloadSampleExcelFiles}
-                                className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white text-xs font-bold rounded-full shadow-md shadow-indigo-200 hover:bg-indigo-700 transition-all"
+                                className="inline-flex items-center gap-2 px-3 py-2 bg-white border border-slate-300 text-slate-700 text-xs font-semibold rounded hover:bg-slate-50 transition-colors"
                             >
                                 <Download size={14} />
-                                샘플 양식 다운로드
+                                <span>샘플 양식 다운로드</span>
                             </button>
-                            <span className="text-[11px] text-slate-500 font-medium">처음 사용하시면 샘플 파일 6종을 내려받아 양식을 확인하세요.</span>
+                            <span className="text-xs text-slate-500">처음 사용할 때 샘플 파일 6종으로 열 구성을 확인할 수 있습니다.</span>
                         </div>
                     </div>
 
-                    <div className="shrink-0 relative">
+                    <div className="shrink-0">
                         <input
                             ref={fileInputRef}
                             type="file"
@@ -519,72 +508,62 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                             type="button"
                             onClick={() => fileInputRef.current?.click()}
                             disabled={isLoading}
-                            className={`
-                                relative overflow-hidden flex flex-col items-center justify-center w-40 h-40 rounded-2xl transition-all duration-300
-                                ${isLoading
-                                    ? 'bg-slate-100 cursor-not-allowed text-slate-400'
-                                    : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xl shadow-indigo-200 hover:scale-105 active:scale-95'
-                                }
-                            `}
+                            className={`flex flex-col items-center justify-center w-40 h-36 rounded-lg border transition-colors ${
+                                isLoading
+                                    ? 'bg-slate-100 border-slate-200 cursor-not-allowed text-slate-400'
+                                    : 'bg-teal-700 border-teal-700 hover:bg-teal-800 text-white'
+                            }`}
                         >
                             {isLoading ? (
                                 <>
-                                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-slate-400 mb-2"></div>
-                                    <span className="text-xs font-bold">분석 중</span>
+                                    <Loader2 size={24} className="animate-spin mb-2" />
+                                    <span className="text-xs font-semibold">분석 중</span>
                                 </>
                             ) : (
                                 <>
-                                    <div className="mb-3 p-3 bg-white/20 rounded-xl backdrop-blur-sm">
-                                        <FileSpreadsheet size={34} />
-                                    </div>
-                                    <span className="text-sm font-black">파일 선택</span>
-                                    <span className="text-[10px] opacity-70 mt-1 font-medium">또는 드래그 앤 드롭</span>
+                                    <FileSpreadsheet size={28} className="mb-2" />
+                                    <span className="text-sm font-bold">파일 선택</span>
+                                    <span className="text-[11px] opacity-85 mt-1">또는 끌어놓기</span>
                                 </>
                             )}
                         </button>
-
-                        {!isLoading && (
-                            <div className="absolute -top-3 -right-3 w-8 h-8 bg-indigo-100 rounded-full animate-bounce delay-700 flex items-center justify-center text-indigo-600">
-                                <FileUp size={14} />
-                            </div>
-                        )}
                     </div>
                 </div>
 
                 <div
                     data-mhis-stats-panel="true"
-                    className="rounded-2xl border border-indigo-100 bg-slate-50/90 p-4 space-y-3"
+                    className="border-t border-slate-200 pt-4 space-y-3"
                 >
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                        <div className="space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-xs font-black text-indigo-700">
-                                    MHIS 원큐 가져오기 (통계 5종)
-                                </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-bold text-slate-900">
+                                MHIS 통계 5종 자동 수집
+                            </span>
+                            <span
+                                data-mhis-login-badge="true"
+                                data-mhis-logged-in={isMhisLoggedIn ? 'true' : 'false'}
+                                className={`inline-flex items-center gap-2 px-2 py-1 rounded border text-[11px] font-semibold ${
+                                    isMhisLoggedIn
+                                        ? 'bg-teal-50 text-teal-800 border-teal-200'
+                                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                                }`}
+                            >
                                 <span
-                                    data-mhis-login-badge="true"
-                                    data-mhis-logged-in={isMhisLoggedIn ? 'true' : 'false'}
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${
-                                        isMhisLoggedIn
-                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                                    className={`w-2 h-2 rounded ${
+                                        isMhisLoggedIn ? 'bg-teal-700' : 'bg-amber-500'
                                     }`}
-                                >
-                                    <span
-                                        className={`w-1.5 h-1.5 rounded-full ${
-                                            isMhisLoggedIn ? 'bg-emerald-500' : 'bg-amber-500'
-                                        }`}
-                                    />
+                                />
+                                <span>
                                     {isMhisLoggedIn
                                         ? 'MHIS 로그인 확인됨'
                                         : agentState === 'LOGGED_OUT'
                                           ? 'MHIS 로그인 필요'
                                           : 'MHIS 미로그인 · 수집 프로그램 대기'}
                                 </span>
-                                <span className="text-[11px] text-slate-500 font-medium">
-                                    선택한 기간의 통계 5종을 PC 수집 프로그램을 통해 자동으로 가져옵니다.
-                                </span>
-                            </div>
+                            </span>
+                            <span className="text-xs text-slate-500">
+                                선택한 기간의 통계 5종을 PC 수집 프로그램으로 가져옵니다.
+                            </span>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
@@ -594,19 +573,19 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                                     data-mhis-collector-download-btn="true"
                                     onClick={handleDownloadCollector}
                                     disabled={isDownloadingCollector}
-                                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-200 bg-white text-indigo-700 text-xs font-bold hover:bg-indigo-50 transition-all disabled:opacity-60"
+                                    className="inline-flex items-center gap-2 px-3 py-2 rounded border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 transition-colors disabled:opacity-60"
                                 >
                                     {isDownloadingCollector ? (
                                         <Loader2 size={14} className="animate-spin" />
                                     ) : (
                                         <Download size={14} />
                                     )}
-                                    수집 프로그램 다운로드
+                                    <span>수집 프로그램 다운로드</span>
                                 </button>
                             )}
 
-                            <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5">
-                                <Calendar size={13} className="text-slate-400" />
+                            <div className="inline-flex items-center gap-2 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-slate-600">
+                                <Calendar size={13} className="shrink-0" />
                                 <label className="sr-only" htmlFor="mhis-stats-start-date">
                                     기간 시작일
                                 </label>
@@ -619,9 +598,9 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                                     onChange={(e) =>
                                         setPeriod((prev) => ({ ...prev, startDate: e.target.value }))
                                     }
-                                    className="text-xs font-bold text-slate-700 bg-transparent focus:outline-none disabled:opacity-60"
+                                    className="text-xs font-semibold text-slate-700 bg-transparent focus:outline-none disabled:opacity-60 tabular-nums"
                                 />
-                                <span className="text-xs text-slate-400 font-bold">~</span>
+                                <span className="text-xs text-slate-400 font-semibold">~</span>
                                 <label className="sr-only" htmlFor="mhis-stats-end-date">
                                     기간 종료일
                                 </label>
@@ -634,7 +613,7 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                                     onChange={(e) =>
                                         setPeriod((prev) => ({ ...prev, endDate: e.target.value }))
                                     }
-                                    className="text-xs font-bold text-slate-700 bg-transparent focus:outline-none disabled:opacity-60"
+                                    className="text-xs font-semibold text-slate-700 bg-transparent focus:outline-none disabled:opacity-60 tabular-nums"
                                 />
                             </div>
 
@@ -649,10 +628,10 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                                         ? '사무실 PC에서 MHIS에 로그인되어 있어야 합니다'
                                         : undefined
                                 }
-                                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                                className={`inline-flex items-center gap-2 px-4 py-2 rounded text-xs font-semibold transition-colors ${
                                     isImportDisabled
                                         ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                                        : 'bg-indigo-600 text-white shadow-sm shadow-indigo-200 hover:bg-indigo-700'
+                                        : 'bg-teal-700 text-white hover:bg-teal-800'
                                 }`}
                             >
                                 {isSubmittingJob || isJobActive ? (
@@ -660,7 +639,7 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                                 ) : (
                                     <RefreshCw size={14} />
                                 )}
-                                MHIS에서 가져오기
+                                <span>MHIS에서 가져오기</span>
                             </button>
 
                             {isJobActive && (
@@ -669,10 +648,10 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                                     data-mhis-cancel-btn="true"
                                     onClick={handleCancelMhisImport}
                                     disabled={isCancellingJob}
-                                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-rose-200 bg-white text-rose-600 text-xs font-bold hover:bg-rose-50 transition-all disabled:opacity-50"
+                                    className="inline-flex items-center gap-1 px-3 py-2 rounded border border-rose-200 bg-white text-rose-700 text-xs font-semibold hover:bg-rose-50 transition-colors disabled:opacity-50"
                                 >
                                     <XCircle size={14} />
-                                    취소
+                                    <span>취소</span>
                                 </button>
                             )}
                         </div>
@@ -682,9 +661,9 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                         <div
                             role="alert"
                             data-mhis-hands-off-notice="true"
-                            className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900"
+                            className="flex items-center gap-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900"
                         >
-                            <AlertTriangle size={15} className="shrink-0 text-amber-600" />
+                            <AlertTriangle size={14} className="shrink-0" />
                             <span>
                                 MHIS 창이 앞으로 올라옵니다. 끝날 때까지 마우스·키보드를 건드리지 마세요.
                             </span>
@@ -693,29 +672,24 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
 
                     <div
                         data-mhis-login-notice="true"
-                        className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-[11px] font-semibold ${
+                        className={`flex items-center gap-2 rounded border px-3 py-2 text-xs font-medium ${
                             isMhisLoggedIn
-                                ? 'border-indigo-200 bg-indigo-50/70 text-indigo-800'
-                                : 'border-amber-300 bg-amber-50 text-amber-800'
+                                ? 'border-slate-200 bg-slate-50 text-slate-700'
+                                : 'border-amber-200 bg-amber-50 text-amber-900'
                         }`}
                     >
-                        <AlertTriangle
-                            size={14}
-                            className={`shrink-0 ${
-                                isMhisLoggedIn ? 'text-indigo-500' : 'text-amber-500'
-                            }`}
-                        />
+                        <AlertTriangle size={14} className="shrink-0" />
                         <span>
                             사무실 PC에서 MHIS에 로그인되어 있어야 합니다.
                             {!isMhisLoggedIn &&
-                                ' (수집 프로그램에서 MHIS 로그인 상태가 확인되면 가져오기 버튼이 활성화됩니다.)'}
+                                ' 수집 프로그램에서 MHIS 로그인 상태가 확인되면 가져오기 단추가 활성화됩니다.'}
                         </span>
                     </div>
 
                     {mhisError && (
                         <div
                             data-mhis-error="true"
-                            className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700"
+                            className="flex items-center gap-2 rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"
                         >
                             <AlertCircle size={14} className="shrink-0" />
                             <span>{mhisError}</span>
@@ -725,35 +699,35 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                     {statsJob && (
                         <div
                             data-mhis-job-box={statsJob.queueId}
-                            className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-3"
+                            className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3"
                         >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex flex-wrap items-center gap-2">
                                     <span
                                         data-mhis-job-status={statsJob.status}
-                                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${
+                                        className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-xs font-semibold ${
                                             JOB_BADGE_STYLES[statsJob.status] ||
                                             'bg-slate-100 text-slate-700 border-slate-200'
                                         }`}
                                     >
                                         {(statsJob.status === 'QUEUED' ||
                                             statsJob.status === 'IN_PROGRESS') && (
-                                            <Loader2 size={11} className="animate-spin" />
+                                            <Loader2 size={12} className="animate-spin" />
                                         )}
-                                        {statsJob.status === 'COMPLETED' && <CheckCircle2 size={11} />}
-                                        상태: {statsJob.statusLabel}
+                                        {statsJob.status === 'COMPLETED' && <CheckCircle2 size={12} />}
+                                        <span>상태: {statsJob.statusLabel}</span>
                                     </span>
-                                    <span className="text-xs font-bold text-slate-700">
+                                    <span className="text-xs font-semibold text-slate-700 tabular-nums">
                                         기간: {statsJob.startDate} ~ {statsJob.endDate}
                                     </span>
-                                    <span className="text-[11px] text-slate-500 font-medium">
-                                        (성공 {statsJob.summary.successCount}/{statsJob.summary.totalSlots}
+                                    <span className="text-xs text-slate-500 tabular-nums">
+                                        성공 {statsJob.summary.successCount}/{statsJob.summary.totalSlots}
                                         {statsJob.summary.noDataCount > 0
                                             ? ` · 데이터 없음 ${statsJob.summary.noDataCount}`
                                             : ''}
                                         {statsJob.summary.failedCount > 0
                                             ? ` · 실패 ${statsJob.summary.failedCount}`
-                                            : ''})
+                                            : ''}
                                     </span>
                                 </div>
 
@@ -765,22 +739,24 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                                             data-mhis-apply-files-btn="true"
                                             disabled={isLoading || isLoadingFilesToParser}
                                             onClick={() => void applySucceededFilesToAnalysis(statsJob)}
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700 transition-all disabled:opacity-50"
+                                            className="inline-flex items-center gap-2 px-3 py-1 rounded bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 transition-colors disabled:opacity-50"
                                         >
                                             {isLoadingFilesToParser ? (
                                                 <Loader2 size={12} className="animate-spin" />
                                             ) : (
                                                 <Play size={12} />
                                             )}
-                                            {statsJob.status === 'PARTIAL_COMPLETED'
-                                                ? `성공한 파일(${statsJob.summary.successCount}종)로 분석하기`
-                                                : '가져온 파일 다시 분석하기'}
+                                            <span>
+                                                {statsJob.status === 'PARTIAL_COMPLETED'
+                                                    ? `성공한 파일(${statsJob.summary.successCount}종)로 분석하기`
+                                                    : '가져온 파일 다시 분석하기'}
+                                            </span>
                                         </button>
                                     )}
                             </div>
 
                             {statsJob.failureReason && (
-                                <div className="text-xs font-bold text-rose-600">
+                                <div className="text-xs font-semibold text-rose-700">
                                     실패 사유: {statsJob.failureReason}
                                 </div>
                             )}
@@ -791,14 +767,14 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                                         key={slotItem.slot}
                                         data-mhis-slot={slotItem.slot}
                                         data-mhis-slot-status={slotItem.status}
-                                        className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 space-y-1"
+                                        className="rounded border border-slate-200 bg-white p-3 space-y-1"
                                     >
                                         <div className="flex items-center justify-between gap-1">
-                                            <span className="text-xs font-bold text-slate-800 truncate">
+                                            <span className="text-xs font-semibold text-slate-800 truncate">
                                                 {slotItem.slot}
                                             </span>
                                             <span
-                                                className={`shrink-0 px-2 py-0.5 rounded-full border text-[10px] font-bold ${
+                                                className={`shrink-0 px-2 py-1 rounded border text-[11px] font-semibold ${
                                                     SLOT_BADGE_STYLES[slotItem.status] ||
                                                     SLOT_BADGE_STYLES.PENDING
                                                 }`}
@@ -808,19 +784,19 @@ const FileUploadArea: React.FC<FileUploadAreaProps> = ({
                                         </div>
 
                                         {slotItem.status === 'SUCCESS' && (
-                                            <div className="text-[10px] text-slate-500 font-medium truncate">
+                                            <div className="text-[11px] text-slate-500 truncate tabular-nums">
                                                 {slotItem.fileName} ({formatBytes(slotItem.sizeBytes)})
                                             </div>
                                         )}
 
                                         {slotItem.status === 'FAILED' && slotItem.failureReason && (
-                                            <div className="text-[10px] text-rose-600 font-bold break-words">
+                                            <div className="text-[11px] text-rose-600 font-semibold break-words">
                                                 {slotItem.failureReason}
                                             </div>
                                         )}
 
                                         {slotItem.status === 'NO_DATA' && (
-                                            <div className="text-[10px] text-amber-700 font-medium">
+                                            <div className="text-[11px] text-amber-700">
                                                 해당 기간 조회 결과 없음
                                             </div>
                                         )}

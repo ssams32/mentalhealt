@@ -14,24 +14,24 @@ interface AnalysisDataTableProps {
 }
 
 const AnalysisDataTable: React.FC<AnalysisDataTableProps> = ({ columns, data, title }) => (
-    <div className="bg-white p-6 rounded-xl shadow-md border border-gray-200">
-        {title && <h3 className="text-lg font-bold text-gray-800 mb-4">{title}</h3>}
+    <div className="bg-white p-5 rounded-lg border border-slate-200">
+        {title && <h3 className="text-sm font-bold text-slate-900 mb-3">{title}</h3>}
         <div className="overflow-x-auto max-h-96">
-            <table className="min-w-full divide-y divide-gray-200 text-sm">
-                <thead className="bg-gray-50 sticky top-0">
+            <table className="min-w-full divide-y divide-slate-200 text-xs">
+                <thead className="bg-slate-50 sticky top-0">
                     <tr>
                         {columns.map(col => (
-                            <th key={col.header} className={`px-4 py-3 text-left font-medium text-gray-600 whitespace-nowrap ${col.textAlign || ''}`}>
+                            <th key={col.header} className={`px-4 py-3 text-left font-semibold text-slate-600 whitespace-nowrap ${col.textAlign || ''}`}>
                                 {col.header}
                             </th>
                         ))}
                     </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-200">
+                <tbody className="divide-y divide-slate-200 tabular-nums">
                     {data.map((row, rowIndex) => (
-                        <tr key={rowIndex} className="hover:bg-gray-100">
+                        <tr key={rowIndex} className="hover:bg-slate-50">
                             {columns.map(col => (
-                                <td key={col.accessor} className={`px-4 py-3 text-gray-700 whitespace-nowrap ${col.textAlign || ''}`}>
+                                <td key={col.accessor} className={`px-4 py-3 text-slate-700 whitespace-nowrap ${col.textAlign || ''}`}>
                                     {row[col.accessor]}
                                 </td>
                             ))}

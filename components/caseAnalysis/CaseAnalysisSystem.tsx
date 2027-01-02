@@ -366,46 +366,40 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
 
 
     return (
-        <PageContainer title="사례 분석 시스템" subtitle="엑셀 데이터 리포트 및 심층 분석">
-            <div className="space-y-[var(--space-7,34px)] pb-20">
+        <PageContainer title="사례 분석 시스템" subtitle="상담·자원조정·ISP 엑셀 통계 집계">
+            <div className="space-y-5 pb-16">
 
-                <div className="animate-in fade-in slide-in-from-top-4 duration-500">
-                    <FileUploadArea
-                        onFilesUpload={handleFilesUpload}
-                        isLoading={isAnalyzing}
-                        isAdmin={currentUser?.role === 'admin'}
-                    />
-                </div>
+                <FileUploadArea
+                    onFilesUpload={handleFilesUpload}
+                    isLoading={isAnalyzing}
+                    isAdmin={currentUser?.role === 'admin'}
+                />
 
-                {/* 1-2. Staff Settings (team division roster) */}
-                <div className="animate-in fade-in slide-in-from-top-4 duration-500">
-                    <StaffSettingsPanel
-                        systemStaff={systemStaff}
-                        extraStaff={extraStaff}
-                        onExtraStaffChange={setExtraStaff}
-                    />
-                </div>
+                <StaffSettingsPanel
+                    systemStaff={systemStaff}
+                    extraStaff={extraStaff}
+                    onExtraStaffChange={setExtraStaff}
+                />
 
-                {/* Loading / Error States */}
                 {isAnalyzing && (
-                    <div className="flex flex-col items-center justify-center py-20 animate-pulse">
-                        <Loader2 className="animate-spin text-indigo-600 mb-4" size={48} />
-                        <p className="text-lg font-bold text-slate-700">데이터 구조 분석 중...</p>
-                        <p className="text-sm text-slate-400">파일 크기에 따라 시간이 소요될 수 있습니다.</p>
+                    <div className="bg-white rounded-lg border border-slate-200 flex flex-col items-center justify-center py-16 px-4">
+                        <Loader2 className="animate-spin mb-3" size={28} />
+                        <p className="text-sm font-bold text-slate-800">엑셀 데이터를 집계하는 중입니다.</p>
+                        <p className="text-xs text-slate-500 mt-1">파일 크기에 따라 시간이 걸릴 수 있습니다.</p>
                     </div>
                 )}
 
                 {analyzeError && (
-                    <div className="bg-rose-50 border border-rose-100 rounded-2xl p-6 flex items-start gap-4">
-                        <div className="p-2 bg-rose-100 text-rose-600 rounded-lg shrink-0">
-                            <AlertTriangle size={24} />
+                    <div className="bg-white border border-slate-200 border-l-4 border-l-rose-600 rounded-lg p-4 flex items-start gap-3">
+                        <div className="p-2 bg-rose-50 text-rose-700 rounded shrink-0">
+                            <AlertTriangle size={18} />
                         </div>
                         <div>
-                            <h3 className="text-lg font-bold text-rose-700 mb-1">분석 오류 발생</h3>
-                            <p className="text-sm text-rose-600 mb-4">{analyzeError}</p>
+                            <h3 className="text-sm font-bold text-rose-800 mb-1">분석 오류 발생</h3>
+                            <p className="text-xs text-slate-700 mb-3">{analyzeError}</p>
                             <button
                                 onClick={() => setAnalyzeError(null)}
-                                className="px-4 py-2 bg-white border border-rose-200 text-rose-600 rounded-lg text-xs font-bold hover:bg-rose-50"
+                                className="px-3 py-1 bg-white border border-slate-300 text-slate-700 rounded text-xs font-semibold hover:bg-slate-50"
                             >
                                 닫기
                             </button>
@@ -414,9 +408,9 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                 )}
 
                 {saveWarning && (
-                    <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-2 text-amber-800 text-xs font-bold">
-                            <AlertTriangle size={16} className="text-amber-600 shrink-0" />
+                    <div className="bg-white border border-slate-200 border-l-4 border-l-amber-500 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2 text-amber-900 text-xs font-semibold">
+                            <AlertTriangle size={16} className="shrink-0" />
                             <span>{saveWarning}</span>
                         </div>
                         <div className="flex items-center gap-2">
@@ -425,7 +419,7 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                                     type="button"
                                     onClick={handleRetrySave}
                                     disabled={isRetryingSave}
-                                    className="inline-flex items-center gap-1 px-3 py-1 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition-colors"
+                                    className="inline-flex items-center gap-1 px-3 py-1 bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white rounded text-xs font-semibold transition-colors"
                                 >
                                     <RotateCw size={12} className={isRetryingSave ? 'animate-spin' : ''} />
                                     <span>{isRetryingSave ? '저장 중...' : '다시 저장'}</span>
@@ -434,7 +428,7 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                             <button
                                 type="button"
                                 onClick={() => setSaveWarning(null)}
-                                className="text-xs font-bold text-amber-700 hover:text-amber-900"
+                                className="px-2 py-1 text-xs font-semibold text-slate-600 hover:text-slate-900"
                             >
                                 닫기
                             </button>
@@ -443,7 +437,7 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                 )}
 
                 {!isAnalyzing && filteredResults && (
-                    <div className="animate-in fade-in slide-in-from-bottom-8 duration-700 space-y-[var(--space-7,34px)]">
+                    <div className="space-y-5">
                         <FilterControls
                             departments={availableDepartments}
                             counselors={availableCounselors}
@@ -468,9 +462,9 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                 )}
 
                 {initialLoadStatus === 'loading' && !analysisResult && (
-                    <div className="flex flex-col items-center justify-center py-20 animate-pulse">
-                        <Loader2 className="animate-spin text-indigo-600 mb-4" size={48} />
-                        <p className="text-lg font-bold text-slate-700">기존 분석 데이터 불러오는 중...</p>
+                    <div className="bg-white rounded-lg border border-slate-200 flex flex-col items-center justify-center py-16 px-4 text-slate-700">
+                        <Loader2 className="animate-spin mb-3" size={28} />
+                        <p className="text-sm font-bold text-slate-800">기존 분석 데이터를 불러오는 중입니다.</p>
                     </div>
                 )}
 
@@ -478,15 +472,15 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                     <div
                         role="alert"
                         data-testid="analysis-load-error"
-                        className="bg-rose-50 border border-rose-200 rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                        className="bg-white border border-slate-200 border-l-4 border-l-rose-600 rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                     >
-                        <div className="flex items-start gap-4">
-                            <div className="p-2.5 bg-rose-100 text-rose-600 rounded-xl shrink-0">
-                                <AlertTriangle size={24} />
+                        <div className="flex items-start gap-3">
+                            <div className="p-2 bg-rose-50 text-rose-700 rounded shrink-0">
+                                <AlertTriangle size={20} />
                             </div>
                             <div>
-                                <h3 className="text-lg font-black text-rose-800 mb-1">저장된 분석 결과를 불러오지 못했습니다</h3>
-                                <p className="text-sm font-medium text-rose-700">
+                                <h3 className="text-base font-bold text-slate-900 mb-1">저장된 분석 결과를 불러오지 못했습니다</h3>
+                                <p className="text-xs font-medium text-slate-600">
                                     {initialLoadError || '서버 응답이 지연되었거나 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.'}
                                 </p>
                             </div>
@@ -494,26 +488,23 @@ const CaseAnalysisSystem: React.FC<CaseAnalysisSystemProps> = ({ currentUser }) 
                         <button
                             type="button"
                             onClick={loadGlobalData}
-                            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-sm font-black shadow-sm transition-colors shrink-0"
+                            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded text-xs font-semibold transition-colors shrink-0"
                         >
-                            <RotateCw size={16} />
+                            <RotateCw size={14} />
                             <span>다시 시도</span>
                         </button>
                     </div>
                 )}
 
                 {initialLoadStatus === 'ready' && !isAnalyzing && !analyzeError && !analysisResult && (
-                    <div className="flex justify-center animate-in fade-in duration-1000 delay-300">
-                        <div className="text-center py-12 px-4 max-w-lg">
-                            <div className="w-20 h-20 bg-indigo-50 rounded-full flex items-center justify-center mx-auto mb-6">
-                                <FileSpreadsheet size={32} className="text-indigo-600" />
-                            </div>
-                            <h3 className="text-xl font-black text-slate-800 mb-2">저장된 분석 결과가 없습니다</h3>
-                            <p className="text-sm text-slate-500 font-medium">
-                                상단의 파일 업로드 영역에 엑셀 데이터를 드래그하여 드롭하면, <br />
-                                데이터를 분석하여 리포트를 생성하고 <strong className="text-indigo-600">자동으로 시스템에 영구 저장</strong>합니다.
-                            </p>
+                    <div className="bg-white rounded-lg border border-slate-200 py-12 px-6 text-center">
+                        <div className="w-12 h-12 bg-slate-100 text-slate-600 rounded-lg flex items-center justify-center mx-auto mb-4">
+                            <FileSpreadsheet size={24} />
                         </div>
+                        <h3 className="text-base font-bold text-slate-900 mb-1">저장된 분석 결과가 없습니다</h3>
+                        <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                            상단 업로드 영역에 엑셀 파일을 올리면 상담·ISP 실적을 집계하고 서버에 자동 저장합니다.
+                        </p>
                     </div>
                 )}
 

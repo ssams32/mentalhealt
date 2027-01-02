@@ -364,70 +364,62 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
     };
 
     return (
-        <div ref={rootRef} className={`space-y-4 text-[#1E2A33] font-sans ${isFullscreen ? 'bg-[#F3F1EC] p-4 overflow-y-auto min-h-screen w-full' : ''}`}>
-            {/* 1. 상단 요약 바 (시안 v4 스타일: 가운데 정렬, 상단 색상 바 띠) */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3" style={isFullscreen ? { gap: '13px' } : undefined}>
-                {/* 1) 브리핑 대상자 */}
-                <div className="bg-white border border-[#E4E1D9] border-t-4 border-t-[#0E5E7E] rounded-xl p-3 text-center shadow-xs" style={isFullscreen ? { padding: '21px' } : undefined}>
-                    <span className="block text-2xl font-black text-[#0E5E7E] tracking-tight" style={isFullscreen ? { fontSize: '34px', lineHeight: '1.1' } : undefined}>{summaryStats.total}명</span>
-                    <span className="block text-xs font-bold text-[#5C6B76] mt-1">브리핑 대상자</span>
+        <div ref={rootRef} className={`space-y-4 text-slate-800 font-sans ${isFullscreen ? 'bg-slate-50 p-4 overflow-y-auto min-h-screen w-full' : ''}`}>
+            <div className="bg-white rounded-lg border border-slate-200 overflow-hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+                <div className="p-4 text-left" style={isFullscreen ? { padding: '20px' } : undefined}>
+                    <span className="block text-2xl font-bold text-slate-900 tabular-nums tracking-tight" style={isFullscreen ? { fontSize: '32px', lineHeight: '1.1' } : undefined}>{summaryStats.total}명</span>
+                    <span className="block text-xs font-semibold text-slate-600 mt-1">브리핑 대상자</span>
                 </div>
 
-                {/* 2) 적정 */}
-                <div className="bg-white border border-[#E4E1D9] border-t-4 border-t-[#17705A] rounded-xl p-3 text-center shadow-xs" style={isFullscreen ? { padding: '21px' } : undefined}>
-                    <span className="block text-2xl font-black text-[#17705A] tracking-tight" style={isFullscreen ? { fontSize: '34px', lineHeight: '1.1' } : undefined}>{summaryStats.good}명</span>
-                    <span className="block text-xs font-bold text-[#5C6B76] mt-1">적정</span>
+                <div className="p-4 text-left" style={isFullscreen ? { padding: '20px' } : undefined}>
+                    <span className="block text-2xl font-bold text-teal-700 tabular-nums tracking-tight" style={isFullscreen ? { fontSize: '32px', lineHeight: '1.1' } : undefined}>{summaryStats.good}명</span>
+                    <span className="block text-xs font-semibold text-slate-600 mt-1">적정</span>
                 </div>
 
-                {/* 3) 부족 */}
-                <div className="bg-white border border-[#E4E1D9] border-t-4 border-t-[#A96F14] rounded-xl p-3 text-center shadow-xs" style={isFullscreen ? { padding: '21px' } : undefined}>
-                    <span className="block text-2xl font-black text-[#A96F14] tracking-tight" style={isFullscreen ? { fontSize: '34px', lineHeight: '1.1' } : undefined}>{summaryStats.warn}명</span>
-                    <span className="block text-xs font-bold text-[#5C6B76] mt-1">부족</span>
+                <div className="p-4 text-left" style={isFullscreen ? { padding: '20px' } : undefined}>
+                    <span className="block text-2xl font-bold text-amber-700 tabular-nums tracking-tight" style={isFullscreen ? { fontSize: '32px', lineHeight: '1.1' } : undefined}>{summaryStats.warn}명</span>
+                    <span className="block text-xs font-semibold text-slate-600 mt-1">부족</span>
                 </div>
 
-                {/* 4) 개입 없음 */}
-                <div className="bg-white border border-[#E4E1D9] border-t-4 border-t-[#B3402C] rounded-xl p-3 text-center shadow-xs" style={isFullscreen ? { padding: '21px' } : undefined}>
-                    <span className="block text-2xl font-black text-[#B3402C] tracking-tight" style={isFullscreen ? { fontSize: '34px', lineHeight: '1.1' } : undefined}>{summaryStats.none}명</span>
-                    <span className="block text-xs font-bold text-[#5C6B76] mt-1">개입 없음</span>
+                <div className="p-4 text-left" style={isFullscreen ? { padding: '20px' } : undefined}>
+                    <span className="block text-2xl font-bold text-rose-700 tabular-nums tracking-tight" style={isFullscreen ? { fontSize: '32px', lineHeight: '1.1' } : undefined}>{summaryStats.none}명</span>
+                    <span className="block text-xs font-semibold text-slate-600 mt-1">개입 없음</span>
                 </div>
 
-                {/* 5) ISP 재수립 도래 */}
-                <div className="bg-white border border-[#E4E1D9] border-t-4 border-t-[#8C6A1D] rounded-xl p-3 text-center shadow-xs" style={isFullscreen ? { padding: '21px' } : undefined}>
-                    <span className="block text-2xl font-black text-[#8C6A1D] tracking-tight" style={isFullscreen ? { fontSize: '34px', lineHeight: '1.1' } : undefined}>{summaryStats.due}명</span>
-                    <span className="block text-xs font-bold text-[#5C6B76] mt-1">ISP 재수립 도래</span>
+                <div className="p-4 text-left" style={isFullscreen ? { padding: '20px' } : undefined}>
+                    <span className="block text-2xl font-bold text-amber-700 tabular-nums tracking-tight" style={isFullscreen ? { fontSize: '32px', lineHeight: '1.1' } : undefined}>{summaryStats.due}명</span>
+                    <span className="block text-xs font-semibold text-slate-600 mt-1">ISP 재수립 도래</span>
                 </div>
 
-                {/* 6) 엑셀 다운로드 (재수립 도래 오른쪽 배치) */}
-                <button
-                    type="button"
-                    onClick={handleExcelDownload}
-                    className="flex items-center justify-center gap-2.5 bg-[#14663C] hover:bg-[#0f5230] text-white rounded-xl p-3 text-left shadow-xs transition-colors cursor-pointer group"
-                    style={isFullscreen ? { padding: '21px' } : undefined}
-                    title="현재 검색·필터 적용 대상자 목록을 엑셀로 내려받습니다 (수퍼비전 내용 포함)"
-                >
-                    <FileSpreadsheet size={24} className="text-white/90 group-hover:scale-105 transition-transform shrink-0" />
-                    <div>
-                        <span className="block text-xs font-black leading-tight text-white">엑셀 다운로드</span>
-                        <span className="block text-[10px] font-semibold text-[#BFE3CF] mt-0.5">수퍼비전 포함</span>
-                    </div>
-                </button>
+                <div className="p-3 flex items-center justify-center bg-slate-50">
+                    <button
+                        type="button"
+                        onClick={handleExcelDownload}
+                        className="w-full h-full flex items-center justify-center gap-2 bg-teal-700 hover:bg-teal-800 text-white rounded px-3 py-2 text-left transition-colors cursor-pointer"
+                        title="현재 검색·필터 적용 대상자 목록을 엑셀로 내려받습니다 (수퍼비전 내용 포함)"
+                    >
+                        <FileSpreadsheet size={18} className="shrink-0" />
+                        <div>
+                            <span className="block text-xs font-bold leading-tight text-white">엑셀 다운로드</span>
+                            <span className="block text-[11px] font-medium text-teal-100 mt-1">수퍼비전 포함</span>
+                        </div>
+                    </button>
+                </div>
             </div>
 
-            {/* 구버전 저장본 안내 배지 */}
             {isLegacySavedData && (
-                <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-800">
-                    <AlertCircle size={15} className="text-amber-600 shrink-0" />
+                <div className="flex items-center gap-2 rounded-lg border border-slate-200 border-l-4 border-l-amber-500 bg-white px-4 py-3 text-xs font-semibold text-amber-900">
+                    <AlertCircle size={15} className="shrink-0" />
                     <span>풀브리핑 상세 데이터가 없는 이전 저장본입니다. 엑셀 파일을 다시 업로드해 주세요.</span>
                 </div>
             )}
 
-            {/* 안내 뱃지 / 알림 */}
-            <div className="flex flex-wrap items-center justify-between text-xs text-[#5C6B76] bg-[#F7F6F2] px-3.5 py-2 rounded-lg border border-[#E4E1D9]">
-                <div className="flex items-center gap-2">
-                    <span className="font-bold text-[#0E5E7E]">회의 기준:</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 bg-slate-50 px-4 py-2 rounded-lg border border-slate-200">
+                <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-900">회의 기준:</span>
                     <span>개별상담+자원조정 합산 (집중 월 4회 / 유지·일시 월 1회, 노쇼 건 제외). 등퇴록대장을 첨부하면 퇴록자는 목록에서 제외됩니다.</span>
                     {(analysisResult?.deregisteredRegNos?.length || 0) > 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-[#FDECEC] text-[#B3261E] font-bold">
+                        <span className="px-2 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200 font-semibold tabular-nums">
                             등퇴록대장 적용 중 · 퇴록자 {countDeregisteredExclusions(analysisResult?.ispPlans || [], analysisResult?.deregisteredRegNos)}명 제외됨
                         </span>
                     )}
@@ -436,86 +428,82 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                     <button
                         type="button"
                         onClick={toggleFullscreen}
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-[#0E5E7E] hover:bg-[#0c4e69] text-white text-[11px] font-extrabold rounded-lg transition-colors cursor-pointer shrink-0"
+                        className="flex items-center gap-2 px-3 py-1 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded transition-colors cursor-pointer shrink-0"
                     >
                         {isFullscreen ? <Minimize size={13} /> : <Maximize size={13} />}
-                        {isFullscreen ? '전체 화면 종료' : '전체 화면'}
+                        <span>{isFullscreen ? '전체 화면 종료' : '전체 화면'}</span>
                     </button>
-                    <div className="text-[11px] text-[#8C6A1D]">
-                        * 재수립 도래는 오늘 기준(수립+180일) 산정이며 선택 기간 필터와 무관합니다.
+                    <div className="text-[11px] text-slate-500">
+                        재수립 도래는 오늘 기준(수립+180일) 산정이며 선택 기간 필터와 무관합니다.
                     </div>
                 </div>
             </div>
 
-            {/* 2. 본문 2단 구성 (한 화면 2단 레이아웃) */}
             <div
                 className={`grid items-start ${isFullscreen ? '' : 'grid-cols-1 lg:grid-cols-12 gap-4'}`}
                 style={
                     isFullscreen
                         ? {
                               gridTemplateColumns: listCollapsed ? 'minmax(0, 1fr)' : `${listWidth}px minmax(0, 1fr)`,
-                              gap: '21px'
+                              gap: '20px'
                           }
                         : undefined
                 }
             >
-                {/* [좌측 패널]: 검색·필터 + 대상자 목록 (4칸 또는 350px) */}
-                <div className={`${isFullscreen ? 'col-span-1' : 'lg:col-span-3'} bg-white border border-[#E4E1D9] rounded-2xl flex flex-col shadow-xs overflow-hidden ${isFullscreen && listCollapsed ? 'hidden' : ''}`}>
-                    {/* 상단 검색 및 칩 */}
-                    <div className="p-3.5 border-b border-[#EFEEE8] space-y-2.5 bg-[#FAF9F5]" style={isFullscreen ? { padding: '21px' } : undefined}>
+                <div className={`${isFullscreen ? 'col-span-1' : 'lg:col-span-4'} bg-white border border-slate-200 rounded-lg flex flex-col overflow-hidden ${isFullscreen && listCollapsed ? 'hidden' : ''}`}>
+                    <div className="p-4 border-b border-slate-200 space-y-3 bg-slate-50" style={isFullscreen ? { padding: '20px' } : undefined}>
                         {isFullscreen && (
                             <div className="flex justify-end">
                                 <button
                                     type="button"
                                     onClick={() => setListCollapsed(true)}
-                                    className="flex items-center gap-1 text-[10px] font-bold text-[#5C6B76] hover:text-[#0E5E7E] cursor-pointer"
+                                    className="flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-teal-700 cursor-pointer"
                                 >
-                                    <PanelLeftClose size={13} /> 목록 접기
+                                    <PanelLeftClose size={13} />
+                                    <span>목록 접기</span>
                                 </button>
                             </div>
                         )}
-                        {/* 검색창 */}
-                        <div className="relative flex items-center">
-                            <Search size={15} className="absolute left-3 text-[#9AA7AF]" />
+                        <div className="relative flex items-center text-slate-500">
+                            <Search size={14} className="absolute left-3" />
                             <input
                                 type="text"
                                 value={searchQuery}
                                 onChange={e => setSearchQuery(e.target.value)}
                                 placeholder="대상자명·담당자명·등록번호 검색"
-                                className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-[#E4E1D9] rounded-lg focus:outline-none focus:border-[#0E5E7E] placeholder:text-[#9AA7AF]"
+                                className="w-full pl-8 pr-7 py-2 text-xs bg-white border border-slate-200 rounded text-slate-800 focus:outline-none focus:border-teal-700 placeholder:text-slate-400"
                             />
                             {searchQuery && (
                                 <button
+                                    type="button"
                                     onClick={() => setSearchQuery('')}
-                                    className="absolute right-2.5 text-[#9AA7AF] hover:text-[#5C6B76]"
+                                    className="absolute right-2 text-slate-400 hover:text-slate-700"
                                 >
                                     <X size={13} />
                                 </button>
                             )}
                         </div>
 
-                        {/* 필터 칩 */}
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1">
                             {(['전체', '개입없음', '부족', '적정', '판정제외', ...(hasAmbiguousHomonyms ? (['동명이인_확인필요'] as const) : [])] as const).map(f => (
                                 <button
                                     key={f}
                                     type="button"
                                     onClick={() => setSuitabilityFilter(f)}
-                                    className={`px-2.5 py-1 text-[11px] font-extrabold rounded-full transition-colors cursor-pointer ${
+                                    className={`px-2 py-1 text-[11px] font-semibold rounded border transition-colors cursor-pointer ${
                                         suitabilityFilter === f
-                                            ? 'bg-[#E7F0F4] text-[#0E5E7E] border border-[#BFD9E4]'
-                                            : 'bg-[#F0EFE9] text-[#5C6B76] border border-transparent hover:bg-[#EAE8E0]'
+                                            ? 'bg-teal-700 text-white border-teal-700'
+                                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                                     }`}
                                 >
                                     {f === '개입없음' ? '개입 없음' : f === '동명이인_확인필요' ? '동명이인 확인필요' : f}
                                 </button>
                             ))}
 
-                            {/* 부서 선택 */}
                             <select
                                 value={departmentFilter}
                                 onChange={e => setDepartmentFilter(e.target.value)}
-                                className="ml-auto text-[11px] font-bold text-[#5C6B76] bg-transparent border-none focus:outline-none cursor-pointer"
+                                className="ml-auto text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded px-2 py-1 focus:outline-none focus:border-teal-700 cursor-pointer"
                             >
                                 {departments.map(d => (
                                     <option key={d} value={d}>부서: {d}</option>
@@ -524,79 +512,72 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                         </div>
                     </div>
 
-                    {/* 대상자 목록 (스크롤 가능) */}
-                    <div className="overflow-y-auto max-h-[660px] p-2 space-y-1.5 custom-scrollbar">
+                    <div className="overflow-y-auto max-h-[660px] divide-y divide-slate-200 custom-scrollbar">
                         {filteredMembers.length === 0 ? (
-                            <div className="py-12 text-center text-xs text-[#9AA7AF]">
+                            <div className="py-12 text-center text-xs text-slate-400">
                                 조건에 일치하는 대상자가 없습니다.
                             </div>
                         ) : (
                             filteredMembers.map(member => {
                                 const isSelected = member.id === selectedMemberId;
 
-                                // 배지 스타일
-                                let suitBadgeBg = 'bg-[#F9E0D9] text-[#9C3524]'; // none
-                                if (member.suitability === '적정') suitBadgeBg = 'bg-[#DDF0E4] text-[#175C40]';
-                                else if (member.suitability === '부족') suitBadgeBg = 'bg-[#F9E7D8] text-[#9A5410]';
-                                else if (member.suitability === '판정제외') suitBadgeBg = 'bg-[#F0EFE9] text-[#5C6B76]';
-
-                                let catBadgeBg = 'bg-[#E7F0F4] text-[#0E5E7E]';
-                                if (member.normalizedCategory === '유지관리') catBadgeBg = 'bg-[#DDF0E4] text-[#175C40]';
-                                else if (member.normalizedCategory === '일시관리') catBadgeBg = 'bg-[#F7EBCB] text-[#7A5A10]';
+                                let suitBadgeBg = 'bg-rose-50 text-rose-700 border-rose-200';
+                                if (member.suitability === '적정') suitBadgeBg = 'bg-teal-50 text-teal-800 border-teal-200';
+                                else if (member.suitability === '부족') suitBadgeBg = 'bg-amber-50 text-amber-800 border-amber-200';
+                                else if (member.suitability === '판정제외') suitBadgeBg = 'bg-slate-100 text-slate-600 border-slate-200';
 
                                 return (
                                     <div
                                         key={member.id}
                                         onClick={() => setSelectedMemberId(member.id)}
-                                        className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
+                                        className={`px-4 py-3 border-l-4 transition-colors cursor-pointer ${
                                             isSelected
-                                                ? 'bg-[#E7F0F4] border-[#BFD9E4] shadow-xs'
-                                                : 'bg-white border-transparent hover:bg-[#FAF9F5] hover:border-[#EFEEE8]'
+                                                ? 'bg-teal-50/50 border-l-teal-700'
+                                                : 'bg-white border-l-transparent hover:bg-slate-50'
                                         }`}
                                     >
-                                        {/* 1행: 이름, 등록번호 뒷자리, 관리구분, 적절성 배지 */}
-                                        <div className="flex items-center gap-1.5">
-                                            <span className="font-extrabold text-sm text-[#1E2A33]">{member.memberName}</span>
+                                        <div className="flex items-center gap-2">
+                                            <span className="font-bold text-sm text-slate-900">{member.memberName}</span>
                                             {member.maskedRegNo && (
-                                                <span className="text-[10px] text-[#9AA7AF] font-mono">{member.maskedRegNo}</span>
+                                                <span className="text-[11px] text-slate-400 tabular-nums">{member.maskedRegNo}</span>
                                             )}
-                                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${catBadgeBg}`}>
+                                            <span className="text-[11px] font-medium px-2 py-1 rounded bg-slate-100 text-slate-700">
                                                 {member.managementCategory}
                                             </span>
-                                            <span className={`ml-auto text-[10px] font-extrabold px-2 py-0.5 rounded-full ${suitBadgeBg}`}>
+                                            <span className={`ml-auto text-[11px] font-semibold px-2 py-1 rounded border ${suitBadgeBg}`}>
                                                 {member.suitability}
                                             </span>
                                         </div>
 
-                                        {/* 2행: 담당/부서, 개별/자원 건수, 최근 개입일 */}
-                                        <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] text-[#5C6B76]">
+                                        <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-slate-600 tabular-nums">
                                             <span>
-                                                담당 <b>{member.counselor}</b> · {member.department}
+                                                담당 <b className="text-slate-800">{member.counselor}</b> · {member.department}
                                             </span>
-                                            <span className="text-[#9AA7AF]">|</span>
+                                            <span className="text-slate-300">|</span>
                                             <span>
                                                 개별 {member.individualCount} · 자원 {member.resourceCount}
                                             </span>
                                             {member.latestSessionDate && (
-                                                <span className="ml-auto text-[10px] text-[#0E5E7E] font-medium">
+                                                <span className="ml-auto text-[11px] text-slate-500">
                                                     최근 {member.latestSessionDate.slice(5)}
                                                 </span>
                                             )}
                                         </div>
 
-                                        {/* 재수립 도래 / 동명이인 확인필요 표시 (해당 시) */}
                                         {member.joinStatus === '동명이인_확인필요' && (
-                                            <div className="mt-1 text-[10px] font-bold text-[#9A5410] flex items-center gap-1">
-                                                <AlertCircle size={11} />
-                                                동명이인 확인필요
+                                            <div className="mt-1 text-[11px] font-semibold text-amber-700 flex items-center gap-1">
+                                                <AlertCircle size={12} />
+                                                <span>동명이인 확인필요</span>
                                             </div>
                                         )}
                                         {member.isExpiring && (
-                                            <div className="mt-1 text-[10px] font-bold text-[#B3402C] flex items-center gap-1">
-                                                <Clock size={11} />
-                                                {member.daysUntilReview < 0
-                                                    ? `ISP 재수립 ${Math.abs(member.daysUntilReview)}일 경과`
-                                                    : `ISP 재수립 D-${member.daysUntilReview}`}
+                                            <div className="mt-1 text-[11px] font-semibold text-rose-700 flex items-center gap-1 tabular-nums">
+                                                <Clock size={12} />
+                                                <span>
+                                                    {member.daysUntilReview < 0
+                                                        ? `ISP 재수립 ${Math.abs(member.daysUntilReview)}일 경과`
+                                                        : `ISP 재수립 D-${member.daysUntilReview}`}
+                                                </span>
                                             </div>
                                         )}
                                     </div>
@@ -606,104 +587,100 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                     </div>
                 </div>
 
-                {/* [우측 패널]: 대상자 상세 (8칸) */}
-                <div className={`${isFullscreen ? 'col-span-1' : (listCollapsed ? 'lg:col-span-12' : 'lg:col-span-9')} bg-white border border-[#E4E1D9] rounded-2xl flex flex-col shadow-xs overflow-hidden`}>
+                <div className={`${isFullscreen ? 'col-span-1' : (listCollapsed ? 'lg:col-span-12' : 'lg:col-span-8')} bg-white border border-slate-200 rounded-lg flex flex-col overflow-hidden`}>
                     {selectedMember ? (
                         <>
-                            {/* 상세 헤더 (dhead) */}
-                            <div className="p-4 border-b border-[#EFEEE8] bg-[#FAF9F5] flex flex-wrap items-center gap-2.5" style={isFullscreen ? { padding: '21px' } : undefined}>
+                            <div className="p-4 border-b border-slate-200 bg-white flex flex-wrap items-center gap-2" style={isFullscreen ? { padding: '20px' } : undefined}>
                                 {isFullscreen && listCollapsed && (
                                     <button
                                         type="button"
                                         onClick={() => setListCollapsed(false)}
-                                        className="flex items-center gap-1 text-[11px] font-bold text-[#0E5E7E] hover:underline cursor-pointer"
+                                        className="flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
                                     >
-                                        <PanelLeftOpen size={14} /> 목록 펼치기
+                                        <PanelLeftOpen size={14} />
+                                        <span>목록 펼치기</span>
                                     </button>
                                 )}
-                                <span className="text-xl font-black tracking-tight text-[#1E2A33]" style={isFullscreen ? { fontSize: '21px', lineHeight: '1.2' } : undefined}>
+                                <span className="text-lg font-bold tracking-tight text-slate-900" style={isFullscreen ? { fontSize: '20px', lineHeight: '1.2' } : undefined}>
                                     {selectedMember.memberName}
                                 </span>
 
-                                <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-[#DCE9F5] text-[#17557E]">
+                                <span className="text-xs font-semibold px-2 py-1 rounded bg-slate-100 text-slate-700 border border-slate-200">
                                     {selectedMember.managementCategory}
                                 </span>
 
-                                <span className={`text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
+                                <span className={`text-xs font-semibold px-2 py-1 rounded border ${
                                     selectedMember.suitability === '적정'
-                                        ? 'bg-[#DDF0E4] text-[#175C40]'
+                                        ? 'bg-teal-50 text-teal-800 border-teal-200'
                                         : selectedMember.suitability === '부족'
-                                            ? 'bg-[#F9E7D8] text-[#9A5410]'
-                                            : 'bg-[#F9E0D9] text-[#9C3524]'
+                                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                            : 'bg-rose-50 text-rose-700 border-rose-200'
                                 }`}>
                                     {selectedMember.suitability}
                                 </span>
 
                                 {selectedMember.hasHighSuicideRisk && (
-                                    <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
+                                    <span className="text-xs font-semibold px-2 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200">
                                         자살 고위험 신호
                                     </span>
                                 )}
 
-                                <div className="ml-auto flex flex-wrap items-center gap-3 text-xs text-[#5C6B76]">
-                                    <span>담당 <b>{selectedMember.counselor}</b> {selectedMember.registrant && selectedMember.registrant !== selectedMember.counselor && `(등록자 ${selectedMember.registrant})`}</span>
+                                <div className="ml-auto flex flex-wrap items-center gap-3 text-xs text-slate-600 tabular-nums">
+                                    <span>담당 <b className="text-slate-900">{selectedMember.counselor}</b> {selectedMember.registrant && selectedMember.registrant !== selectedMember.counselor && `(등록자 ${selectedMember.registrant})`}</span>
                                     {selectedMember.counselorChanged && (
-                                        <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                        <span className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-1 rounded font-semibold">
                                             담당 변경 가능
                                         </span>
                                     )}
-                                    <span>수립 <b>{selectedMember.establishedDate || '기록 없음'}</b></span>
+                                    <span>수립 <b className="text-slate-900">{selectedMember.establishedDate || '기록 없음'}</b></span>
                                     {selectedMember.reviewDueDate && (
-                                        <span className={selectedMember.isExpiring ? 'text-[#B3402C] font-bold' : ''}>
+                                        <span className={selectedMember.isExpiring ? 'text-rose-700 font-bold' : ''}>
                                             재수립 <b>{selectedMember.reviewDueDate} {selectedMember.daysUntilReview < 0 ? '경과' : `(D-${selectedMember.daysUntilReview})`}</b>
                                         </span>
                                     )}
                                     {selectedMember.diagnosis && (
-                                        <span>진단 <b>{selectedMember.diagnosis}</b></span>
+                                        <span>진단 <b className="text-slate-900">{selectedMember.diagnosis}</b></span>
                                     )}
                                 </div>
                             </div>
 
-                            {/* 상세 본문 (2단 서브 그리드: 좌=ISP/욕구/코멘트, 우=타임라인/판정) */}
                             <div
-                                className={`grid divide-y md:divide-y-0 md:divide-x divide-[#EFEEE8] ${isFullscreen ? '' : 'grid-cols-1 md:grid-cols-2 p-4 gap-4'}`}
+                                className={`grid divide-y md:divide-y-0 md:divide-x divide-slate-200 ${isFullscreen ? '' : 'grid-cols-1 md:grid-cols-2 p-4 gap-4'}`}
                                 style={
                                     isFullscreen
                                         ? {
                                               gridTemplateColumns: isRightClamped
                                                   ? 'minmax(0, 1fr) 340px'
-                                                  : 'calc((100% - 21px) * 0.618034) calc((100% - 21px) * 0.381966)',
-                                              gap: '21px',
-                                              padding: '21px'
+                                                  : 'calc((100% - 20px) * 0.618034) calc((100% - 20px) * 0.381966)',
+                                              gap: '20px',
+                                              padding: '20px'
                                           }
                                         : undefined
                                 }
                             >
-                                {/* 좌측 컬럼: 욕구, ISP 결과, 장단기 목표, 수퍼비전 코멘트 */}
-                                <div className={`${isFullscreen ? 'space-y-[13px]' : 'space-y-3.5'} pr-0 md:pr-1`}>
-                                    {/* 0) 수립 이력 칩 — 과거 수립 바로 보기 */}
+                                <div className="space-y-4 pr-0 md:pr-2">
                                     {planHistory.length > 1 && (
-                                        <div className="bg-white rounded-xl p-3 border border-[#E4E1D9]" style={isFullscreen ? { padding: '21px' } : undefined}>
+                                        <div className="bg-white rounded-lg p-3 border border-slate-200" style={isFullscreen ? { padding: '20px' } : undefined}>
                                             <div className="flex items-center justify-between mb-2">
-                                                <span className="text-xs font-black tracking-wider text-[#5C6B76]">
-                                                    수립 이력 · 총 {planHistory.length}건
+                                                <span className="text-xs font-bold text-slate-800 tabular-nums">
+                                                    수립 이력 ({planHistory.length}건)
                                                 </span>
                                                 {planIdx > 0 && (
-                                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                                                    <span className="text-[11px] font-semibold px-2 py-1 rounded bg-amber-50 text-amber-800 border border-amber-200">
                                                         과거 수립 보는 중 · 판정은 최근 기준
                                                     </span>
                                                 )}
                                             </div>
-                                            <div className="flex flex-wrap gap-1.5">
+                                            <div className="flex flex-wrap gap-2">
                                                 {planHistory.map((plan, i) => (
                                                     <button
                                                         key={i}
                                                         type="button"
                                                         onClick={() => setSelectedPlanIdx(i)}
-                                                        className={`px-2.5 py-1.5 text-[11px] font-bold rounded-lg border transition-colors cursor-pointer ${
+                                                        className={`px-2 py-1 text-xs font-semibold rounded border transition-colors cursor-pointer tabular-nums ${
                                                             i === planIdx
-                                                                ? 'bg-[#0E5E7E] text-white border-[#0E5E7E]'
-                                                                : 'bg-[#F7F6F2] text-[#5C6B76] border-[#E4E1D9] hover:bg-[#E7F0F4]'
+                                                                ? 'bg-teal-700 text-white border-teal-700'
+                                                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                                                         }`}
                                                     >
                                                         {i === 0 ? '최근 · ' : ''}{plan.establishedDate || '날짜 없음'} · {plan.registrant || '등록자 없음'} · {plan.managementCategory}
@@ -713,50 +690,47 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                         </div>
                                     )}
 
-                                    {/* 3) 장단기 목표 · Q열 */}
-                                    <div className="bg-[#EBF2F5] rounded-xl p-3 border border-[#D5E4EC]" style={isFullscreen ? { padding: '21px' } : undefined}>
-                                        <div className="text-xs font-black tracking-wider text-[#0E5E7E] mb-1.5">
-                                            장단기 목표 · Q열
+                                    <div className="bg-white rounded-lg p-4 border border-slate-200 space-y-2" style={isFullscreen ? { padding: '20px' } : undefined}>
+                                        <div className="text-xs font-bold text-slate-900">
+                                            장단기 목표 (Q열)
                                         </div>
                                         {goalSplit ? (
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                                <div className="bg-white border border-[#D8E5EB] rounded-lg p-2.5 text-xs text-[#33424E] leading-relaxed">
-                                                    <div className="text-[10px] font-black text-[#0E5E7E] mb-1">장기목표</div>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                <div className="bg-slate-50 border border-slate-200 rounded p-3 text-xs text-slate-700 leading-relaxed">
+                                                    <div className="text-[11px] font-bold text-teal-800 mb-1">장기목표</div>
                                                     <div className="whitespace-pre-wrap">{goalLong}</div>
                                                 </div>
-                                                <div className="bg-white border border-[#D8E5EB] rounded-lg p-2.5 text-xs text-[#33424E] leading-relaxed">
-                                                    <div className="text-[10px] font-black text-[#0E5E7E] mb-1">단기목표</div>
+                                                <div className="bg-slate-50 border border-slate-200 rounded p-3 text-xs text-slate-700 leading-relaxed">
+                                                    <div className="text-[11px] font-bold text-teal-800 mb-1">단기목표</div>
                                                     <div className="whitespace-pre-wrap">{goalShort}</div>
                                                 </div>
                                             </div>
                                         ) : (
-                                            <div className="bg-white border border-[#D8E5EB] rounded-lg p-2.5 text-xs text-[#33424E] leading-relaxed whitespace-pre-wrap max-h-28 overflow-y-auto custom-scrollbar">
+                                            <div className="bg-slate-50 border border-slate-200 rounded p-3 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap max-h-28 overflow-y-auto custom-scrollbar">
                                                 {goalRaw || '기록된 목표가 없습니다.'}
                                             </div>
                                         )}
                                     </div>
 
-                                    {/* 2) ISP 결과 · P열 원문 전체 표시 */}
-                                    <div className="bg-[#F8F4E9] rounded-xl p-3 border border-[#EFE8D3]" style={isFullscreen ? { padding: '21px' } : undefined}>
-                                        <div className="text-xs font-black tracking-wider text-[#8A6D1F] mb-1.5">
-                                            ISP 결과 · P열 원문
+                                    <div className="bg-white rounded-lg p-4 border border-slate-200 space-y-2" style={isFullscreen ? { padding: '20px' } : undefined}>
+                                        <div className="text-xs font-bold text-slate-900">
+                                            ISP 결과 (P열 원문)
                                         </div>
-                                        <div className="bg-white border border-[#EAE4D2] rounded-lg p-2.5 text-xs text-[#4A5860] leading-relaxed max-h-32 overflow-y-auto whitespace-pre-wrap custom-scrollbar">
+                                        <div className="bg-slate-50 border border-slate-200 rounded p-3 text-xs text-slate-700 leading-relaxed max-h-32 overflow-y-auto whitespace-pre-wrap custom-scrollbar">
                                             {dispIspText || '기록된 ISP 결과 내용이 없습니다.'}
                                         </div>
                                     </div>
 
-                                    {/* 1) 미충족 욕구 (상태평가 1점 이상) */}
-                                    <div className="bg-[#FAF1ED] rounded-xl p-3 border border-[#F3DFD8]" style={isFullscreen ? { padding: '21px' } : undefined}>
-                                        <div className="flex items-center justify-between mb-2">
-                                            <span className="text-xs font-black tracking-wider text-[#9C4A38]">
-                                                미충족 욕구 · 상태평가 1점 이상
+                                    <div className="bg-white rounded-lg p-4 border border-slate-200 space-y-2" style={isFullscreen ? { padding: '20px' } : undefined}>
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-xs font-bold text-slate-900">
+                                                미충족 욕구 (상태평가 1점 이상)
                                             </span>
                                             {dispZeroNeeds.length > 0 && (
                                                 <button
                                                     type="button"
                                                     onClick={() => setShowZeroNeeds(!showZeroNeeds)}
-                                                    className="text-[10px] font-bold text-[#9C4A38] hover:underline cursor-pointer"
+                                                    className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer tabular-nums"
                                                 >
                                                     {showZeroNeeds ? '0점 영역 접기' : `0점 영역 (${dispZeroNeeds.length}) 보기`}
                                                 </button>
@@ -764,15 +738,15 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                         </div>
 
                                         {dispNeeds.length === 0 ? (
-                                            <div className="text-xs text-[#8A7A76] py-1">
+                                            <div className="text-xs text-slate-500 py-1">
                                                 상태평가 기록이 없거나 1점 이상 항목이 없습니다.
                                             </div>
                                         ) : (
-                                            <div className="flex flex-wrap gap-1.5">
+                                            <div className="flex flex-wrap gap-2">
                                                 {dispNeeds.map((item, idx) => (
                                                     <span
                                                         key={idx}
-                                                        className="bg-white border border-[#EBCFC6] text-[#9C4A38] text-[11px] font-bold px-2.5 py-1 rounded-full shadow-2xs"
+                                                        className="bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold px-2 py-1 rounded tabular-nums"
                                                     >
                                                         {item.label} ({item.score})
                                                     </span>
@@ -780,13 +754,12 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                             </div>
                                         )}
 
-                                        {/* 0점 영역 토글 노출 */}
                                         {showZeroNeeds && dispZeroNeeds.length > 0 && (
-                                            <div className="mt-2.5 pt-2 border-t border-[#EBCFC6]/60 flex flex-wrap gap-1">
+                                            <div className="mt-2 pt-2 border-t border-slate-200 flex flex-wrap gap-1">
                                                 {dispZeroNeeds.map((item, idx) => (
                                                     <span
                                                         key={idx}
-                                                        className="bg-white/80 border border-slate-200 text-slate-500 text-[10px] font-medium px-2 py-0.5 rounded-full"
+                                                        className="bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-medium px-2 py-1 rounded tabular-nums"
                                                     >
                                                         {item.label} (0)
                                                     </span>
@@ -796,22 +769,20 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                     </div>
                                 </div>
 
-                                {/* 우측 컬럼: 개입 내역 타임라인 + 적절성 판정 */}
-                                <div className={`${isFullscreen ? 'space-y-[13px]' : 'space-y-3.5'} pl-0 md:pl-1`}>
-                                    {/* 5) 개입 내역 타임라인 (제목만 표시, 상세는 버튼 토글) */}
-                                    <div className="bg-[#EEF3F7] rounded-xl p-3 border border-[#D7E3EC]" style={isFullscreen ? { padding: '21px' } : undefined}>
-                                        <div className="flex items-center justify-between mb-2">
-                                            <span className="text-xs font-black tracking-wider text-[#33566B]">
-                                                개입 내역 · 개별상담 + 자원조정
+                                <div className="space-y-4 pl-0 md:pl-4 pt-4 md:pt-0">
+                                    <div className="bg-white rounded-lg p-4 border border-slate-200 space-y-2" style={isFullscreen ? { padding: '20px' } : undefined}>
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-xs font-bold text-slate-900">
+                                                개입 내역 (개별상담 + 자원조정)
                                             </span>
-                                            <span className="text-[11px] font-bold text-[#5C6B76]">
+                                            <span className="text-xs font-semibold text-slate-600 tabular-nums">
                                                 총 {selectedMember.totalInterventionCount}건 (개별 {selectedMember.individualCount} · 자원 {selectedMember.resourceCount})
                                             </span>
                                         </div>
 
-                                        <div className="space-y-1.5 max-h-[360px] overflow-y-auto custom-scrollbar">
+                                        <div className="divide-y divide-slate-200 border border-slate-200 rounded max-h-[360px] overflow-y-auto custom-scrollbar">
                                             {selectedMember.filteredSessions.length === 0 ? (
-                                                <div className="bg-white rounded-lg p-4 text-center text-xs text-[#9AA7AF] border border-[#D8E5EB]">
+                                                <div className="bg-slate-50 p-4 text-center text-xs text-slate-500">
                                                     선택 기간 내 개입 내역이 없습니다 (개입 없음).
                                                 </div>
                                             ) : (
@@ -822,73 +793,71 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                                     return (
                                                         <div
                                                             key={idx}
-                                                            className={`bg-white rounded-lg p-2 border transition-all ${
+                                                            className={`p-3 transition-colors ${
                                                                 isAbsent
-                                                                    ? 'opacity-65 border-dashed border-[#D5DEE4] bg-[#FAF9F7]'
-                                                                    : 'border-[#D8E5EB] shadow-2xs'
+                                                                    ? 'bg-slate-50 text-slate-500'
+                                                                    : 'bg-white'
                                                             }`}
                                                         >
-                                                            {/* 타임라인 요약 행 */}
                                                             <div className="flex items-center gap-2 text-xs">
-                                                                <span className="font-extrabold text-[#33424E] w-[75px] shrink-0 font-mono text-[11px]">
+                                                                <span className="font-semibold text-slate-800 w-20 shrink-0 tabular-nums">
                                                                     {session.date}
                                                                 </span>
 
-                                                                <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                                                                <span className={`text-[11px] font-semibold px-2 py-1 rounded ${
                                                                     session.category === 'individual'
-                                                                        ? 'bg-[#DCE9F5] text-[#17557E]'
-                                                                        : 'bg-[#E4EFE6] text-[#2F6B4F]'
+                                                                        ? 'bg-teal-50 text-teal-800'
+                                                                        : 'bg-slate-100 text-slate-700'
                                                                 }`}>
                                                                     {session.category === 'individual' ? '개별' : '자원'}
                                                                 </span>
 
-                                                                <span className="text-[11px] text-[#5C6B76] shrink-0">
+                                                                <span className="text-xs text-slate-600 shrink-0">
                                                                     {session.rawType || session.type}
                                                                 </span>
 
                                                                 {isAbsent && (
-                                                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">
+                                                                    <span className="text-[11px] font-semibold px-2 py-1 rounded bg-slate-200 text-slate-700">
                                                                         부재
                                                                     </span>
                                                                 )}
 
                                                                 {session.emergency && (
-                                                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">
+                                                                    <span className="text-[11px] font-semibold px-2 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200">
                                                                         응급
                                                                     </span>
                                                                 )}
 
-                                                                <span className="text-xs text-[#4A5860] truncate flex-1" title={session.topic}>
+                                                                <span className="text-xs text-slate-700 truncate flex-1" title={session.topic}>
                                                                     {session.topic || '상담 진행'}
                                                                 </span>
 
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => toggleSessionDetail(idx)}
-                                                                    className={`shrink-0 text-[10px] font-extrabold px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                                                                    className={`shrink-0 text-[11px] font-semibold px-2 py-1 rounded border transition-colors cursor-pointer ${
                                                                         isDetailOpen
-                                                                            ? 'bg-[#0E5E7E] text-white border-[#0E5E7E]'
-                                                                            : 'bg-white text-[#0E5E7E] border-[#BFD9E4] hover:bg-[#E7F0F4]'
+                                                                            ? 'bg-teal-700 text-white border-teal-700'
+                                                                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                                                                     }`}
                                                                 >
                                                                     {isDetailOpen ? '상세 닫기' : '상세 보기'}
                                                                 </button>
                                                             </div>
 
-                                                            {/* 펼침 상세 영역 */}
                                                             {isDetailOpen && (
-                                                                <div className="mt-2 pt-2 border-t border-[#D8E5EB] text-[11px] text-[#4A5860] space-y-1 bg-[#FAFBFD] p-2 rounded">
+                                                                <div className="mt-2 pt-2 border-t border-slate-200 text-xs text-slate-600 space-y-1 bg-slate-50 p-3 rounded">
                                                                     {session.content && (
                                                                         <div>
-                                                                            <span className="font-extrabold text-[#33424E]">상담내용: </span>
+                                                                            <span className="font-bold text-slate-800">상담내용: </span>
                                                                             <span className="whitespace-pre-wrap">{session.content}</span>
                                                                         </div>
                                                                     )}
-                                                                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[#5C6B76]">
+                                                                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-slate-600">
                                                                         {session.problemArea && <span><b>문제영역:</b> {session.problemArea}</span>}
                                                                         {session.needItem && <span><b>욕구항목:</b> {session.needItem}</span>}
                                                                         <span><b>상담자:</b> {session.counselor}</span>
-                                                                        {isAbsent && <span className="text-amber-700 font-bold">* 부재(노쇼) 건은 건수에 포함되며, 적절성 판정에서는 제외됩니다.</span>}
+                                                                        {isAbsent && <span className="text-amber-800 font-semibold">부재(노쇼) 건은 건수에 포함되며 적절성 판정에서는 제외됩니다.</span>}
                                                                     </div>
                                                                 </div>
                                                             )}
@@ -899,39 +868,37 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                         </div>
                                     </div>
 
-                                    {/* 6) 적절성 판정 박스 (설계서 §3.3 5, §6) */}
-                                    <div className="bg-[#FAF2E4] rounded-xl p-3 border border-[#EDDCB8] space-y-2" style={isFullscreen ? { padding: '21px' } : undefined}>
+                                    <div className="bg-white rounded-lg p-4 border border-slate-200 space-y-2" style={isFullscreen ? { padding: '20px' } : undefined}>
                                         <div className="flex items-center justify-between">
-                                            <span className="text-xs font-black tracking-wider text-[#96690F]">
+                                            <span className="text-xs font-bold text-slate-900">
                                                 적절성 판정
                                             </span>
                                             {selectedMember.isExcessive && (
-                                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                                                <span className="text-[11px] font-semibold px-2 py-1 rounded bg-amber-50 text-amber-800 border border-amber-200">
                                                     과다 개입 (참고)
                                                 </span>
                                             )}
                                         </div>
 
-                                        <div className="bg-white border border-[#EDDCB8] rounded-lg p-3 text-xs text-[#6B5312] leading-relaxed">
+                                        <div className="bg-slate-50 border border-slate-200 rounded p-3 text-xs text-slate-700 leading-relaxed">
                                             <p>{selectedMember.suitabilityEval.verdictText}</p>
 
-                                            {/* 월별 달성 현황 미니 바 */}
                                             {selectedMember.suitabilityEval.monthlyAchievements.length > 0 && (
-                                                <div className="mt-2.5 pt-2 border-t border-[#EDDCB8]/60">
-                                                    <span className="block text-[10px] font-extrabold text-[#96690F] mb-1">
-                                                        월별 개입 달성 현황 (목표 월 {selectedMember.suitabilityEval.targetMonthly}회):
+                                                <div className="mt-3 pt-2 border-t border-slate-200">
+                                                    <span className="block text-xs font-bold text-slate-800 mb-2 tabular-nums">
+                                                        월별 개입 달성 현황 (목표 월 {selectedMember.suitabilityEval.targetMonthly}회)
                                                     </span>
-                                                    <div className="flex flex-wrap gap-1.5">
+                                                    <div className="flex flex-wrap gap-2 tabular-nums">
                                                         {selectedMember.suitabilityEval.monthlyAchievements.map(m => (
                                                             <div
                                                                 key={m.yearMonth}
-                                                                className={`px-2 py-1 rounded text-[10px] font-bold border ${
+                                                                className={`px-2 py-1 rounded text-[11px] font-semibold border ${
                                                                     m.achieved
-                                                                        ? 'bg-[#DDF0E4] text-[#175C40] border-[#B8DEC3]'
-                                                                        : 'bg-[#F9E7D8] text-[#9A5410] border-[#F2CFB3]'
+                                                                        ? 'bg-teal-50 text-teal-800 border-teal-200'
+                                                                        : 'bg-amber-50 text-amber-800 border-amber-200'
                                                                 }`}
                                                             >
-                                                                {m.yearMonth.slice(5)}월: {m.actual}회 {m.achieved ? '✓' : '✗'}
+                                                                {m.yearMonth.slice(5)}월: {m.actual}회 ({m.achieved ? '달성' : '미달'})
                                                             </div>
                                                         ))}
                                                     </div>
@@ -942,135 +909,128 @@ export const BriefingTab: React.FC<BriefingTabProps> = ({
                                 </div>
                             </div>
 
-                            {/* 수퍼비전 (전체 폭 섹션) */}
-                            <div className="px-4 pb-4" style={isFullscreen ? { padding: '0 21px 21px 21px' } : undefined}>
-                                    {/* 4) 수퍼비전 코멘트 (설계서 §3.3 6, §4.5) */}
-                                    <div className="bg-[#EDF4EE] rounded-xl p-3 border border-[#D5E6D8] space-y-2.5" style={isFullscreen ? { padding: '21px' } : undefined}>
-                                        <div className="text-xs font-black tracking-wider text-[#2F6B4F]">
-                                            수퍼비전 코멘트
-                                        </div>
+                            <div className="px-4 pb-4" style={isFullscreen ? { padding: '0 20px 20px 20px' } : undefined}>
+                                <div className="bg-slate-50 rounded-lg p-4 border border-slate-200 space-y-3" style={isFullscreen ? { padding: '20px' } : undefined}>
+                                    <div className="text-xs font-bold text-slate-900">
+                                        수퍼비전 코멘트
+                                    </div>
 
-                                        {/* 기존 코멘트 목록 (이력) */}
-                                        <div className="space-y-2 max-h-64 overflow-y-auto custom-scrollbar">
-                                            {currentMemberComments.length === 0 ? (
-                                                <div className="text-[11px] text-[#7A8A7E] py-1 bg-white/70 p-2 rounded-lg border border-[#D5E4D9]">
-                                                    등록된 수퍼비전 코멘트가 없습니다. 회의 중 논의 내용을 작성하세요.
-                                                </div>
-                                            ) : (
-                                                currentMemberComments.map(c => {
-                                                    const isAuthor = Boolean(currentUser && c.authorId && c.authorId === currentUser.id);
-                                                    const isEditing = editingCommentId === c.id;
+                                    <div className="space-y-2 max-h-64 overflow-y-auto custom-scrollbar">
+                                        {currentMemberComments.length === 0 ? (
+                                            <div className="text-xs text-slate-500 bg-white p-3 rounded border border-slate-200">
+                                                등록된 수퍼비전 코멘트가 없습니다. 회의 중 논의 내용을 작성하세요.
+                                            </div>
+                                        ) : (
+                                            currentMemberComments.map(c => {
+                                                const isAuthor = Boolean(currentUser && c.authorId && c.authorId === currentUser.id);
+                                                const isEditing = editingCommentId === c.id;
 
-                                                    return (
-                                                        <div key={c.id} className="bg-white border border-[#D5E4D9] rounded-lg p-2.5 text-xs text-[#33424E] space-y-1">
-                                                            <div className="flex items-center justify-between text-[10px] text-[#9AA7AF]">
-                                                                <span className="font-extrabold text-[#2F6B4F]">{c.author}</span>
-                                                                <span>{c.createdAt ? c.createdAt.slice(0, 16).replace('T', ' ') : ''}</span>
+                                                return (
+                                                    <div key={c.id} className="bg-white border border-slate-200 rounded p-3 text-xs text-slate-700 space-y-1">
+                                                        <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+                                                            <span className="font-bold text-slate-800">{c.author}</span>
+                                                            <span>{c.createdAt ? c.createdAt.slice(0, 16).replace('T', ' ') : ''}</span>
+                                                        </div>
+
+                                                        {isEditing ? (
+                                                            <div className="space-y-2 pt-1">
+                                                                <textarea
+                                                                    value={editingText}
+                                                                    onChange={e => setEditingText(e.target.value)}
+                                                                    className="w-full text-xs p-2 border border-slate-300 rounded focus:outline-none focus:border-teal-700"
+                                                                    rows={2}
+                                                                />
+                                                                <div className="flex justify-end gap-2">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleUpdateComment(c.id)}
+                                                                        className="px-3 py-1 bg-teal-700 text-white text-xs font-semibold rounded"
+                                                                    >
+                                                                        수정완료
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setEditingCommentId(null)}
+                                                                        className="px-3 py-1 bg-slate-200 text-slate-700 text-xs font-semibold rounded"
+                                                                    >
+                                                                        취소
+                                                                    </button>
+                                                                </div>
                                                             </div>
-
-                                                            {isEditing ? (
-                                                                <div className="space-y-1.5 pt-1">
-                                                                    <textarea
-                                                                        value={editingText}
-                                                                        onChange={e => setEditingText(e.target.value)}
-                                                                        className="w-full text-xs p-1.5 border border-[#BFD9C8] rounded focus:outline-none focus:border-[#0E5E7E]"
-                                                                        rows={2}
-                                                                    />
-                                                                    <div className="flex justify-end gap-1">
+                                                        ) : (
+                                                            <div className="flex items-start justify-between gap-2">
+                                                                <p className="whitespace-pre-wrap leading-relaxed flex-1">{c.text}</p>
+                                                                {(isAuthor || currentUser?.role === 'admin') && (
+                                                                    <div className="flex items-center gap-2 shrink-0">
                                                                         <button
                                                                             type="button"
-                                                                            onClick={() => handleUpdateComment(c.id)}
-                                                                            className="px-2 py-0.5 bg-[#0E5E7E] text-white text-[10px] font-bold rounded"
+                                                                            onClick={() => {
+                                                                                setEditingCommentId(c.id);
+                                                                                setEditingText(c.text);
+                                                                            }}
+                                                                            className="text-slate-500 hover:text-teal-700"
+                                                                            title="수정"
                                                                         >
-                                                                            수정완료
+                                                                            <Edit3 size={12} />
                                                                         </button>
                                                                         <button
                                                                             type="button"
-                                                                            onClick={() => setEditingCommentId(null)}
-                                                                            className="px-2 py-0.5 bg-slate-200 text-slate-700 text-[10px] font-bold rounded"
+                                                                            onClick={() => handleDeleteComment(c.id)}
+                                                                            className="text-slate-500 hover:text-rose-600"
+                                                                            title="삭제"
                                                                         >
-                                                                            취소
+                                                                            <Trash2 size={12} />
                                                                         </button>
                                                                     </div>
-                                                                </div>
-                                                            ) : (
-                                                                <div className="flex items-start justify-between gap-2">
-                                                                    <p className="whitespace-pre-wrap leading-relaxed flex-1">{c.text}</p>
-                                                                    {(isAuthor || currentUser?.role === 'admin') && (
-                                                                        <div className="flex items-center gap-1 shrink-0 opacity-70 hover:opacity-100">
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => {
-                                                                                    setEditingCommentId(c.id);
-                                                                                    setEditingText(c.text);
-                                                                                }}
-                                                                                className="text-slate-500 hover:text-[#0E5E7E]"
-                                                                                title="수정"
-                                                                            >
-                                                                                <Edit3 size={11} />
-                                                                            </button>
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => handleDeleteComment(c.id)}
-                                                                                className="text-slate-500 hover:text-rose-600"
-                                                                                title="삭제"
-                                                                            >
-                                                                                <Trash2 size={11} />
-                                                                            </button>
-                                                                        </div>
-                                                                    )}
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    );
-                                                })
-                                            )}
-                                        </div>
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })
+                                        )}
+                                    </div>
 
-                                        <div className="pt-1 space-y-2">
-                                            {commentError && (
-                                                <div role="alert" className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
-                                                    {commentError}
-                                                </div>
-                                            )}
-                                            <textarea
-                                                value={commentInput}
-                                                onChange={e => setCommentInput(e.target.value)}
-                                                onKeyDown={e => {
-                                                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                                                        e.preventDefault();
-                                                        handleSaveComment();
-                                                    }
-                                                }}
-                                                placeholder="회의 중 논의 내용을 바로 적어주세요… (Ctrl+Enter로 저장)"
-                                                rows={5}
-                                                style={isFullscreen ? { height: '233px' } : undefined}
-                                                className="w-full bg-white border border-[#BFD9C8] rounded-lg p-3 text-sm leading-relaxed focus:outline-none focus:border-[#0E5E7E] placeholder:text-[#9AA7AF]"
-                                            />
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-[11px] text-[#7A8A7E]">
-                                                    {commentInput.length}자 · 저장 없이 대상자를 바꿔도 내용이 유지됩니다
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    onClick={handleSaveComment}
-                                                    disabled={isSavingComment || !commentInput.trim()}
-                                                    className={`font-extrabold text-sm px-5 py-2.5 rounded-lg shrink-0 transition-colors cursor-pointer ${
-                                                        savedFlash
-                                                            ? 'bg-[#17705A] text-white'
-                                                            : 'bg-[#0E5E7E] hover:bg-[#0c4e69] disabled:bg-slate-300 text-white'
-                                                    }`}
-                                                >
-                                                    {isSavingComment ? '저장 중…' : savedFlash ? '저장됨 ✓' : '수퍼비전 저장'}
-                                                </button>
+                                    <div className="pt-1 space-y-2">
+                                        {commentError && (
+                                            <div role="alert" className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded px-3 py-2">
+                                                {commentError}
                                             </div>
+                                        )}
+                                        <textarea
+                                            value={commentInput}
+                                            onChange={e => setCommentInput(e.target.value)}
+                                            onKeyDown={e => {
+                                                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                                                    e.preventDefault();
+                                                    handleSaveComment();
+                                                }
+                                            }}
+                                            placeholder="회의 중 논의 내용을 적어 주세요 (Ctrl+Enter로 저장)"
+                                            rows={4}
+                                            style={isFullscreen ? { height: '220px' } : undefined}
+                                            className="w-full bg-white border border-slate-300 rounded p-3 text-xs leading-relaxed focus:outline-none focus:border-teal-700 placeholder:text-slate-400"
+                                        />
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-xs text-slate-500 tabular-nums">
+                                                {commentInput.length}자 · 저장 없이 대상자를 바꿔도 작성 중인 내용은 유지됩니다
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={handleSaveComment}
+                                                disabled={isSavingComment || !commentInput.trim()}
+                                                className="font-semibold text-xs px-4 py-2 rounded shrink-0 transition-colors cursor-pointer bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white"
+                                            >
+                                                {isSavingComment ? '저장 중...' : savedFlash ? '저장됨' : '수퍼비전 저장'}
+                                            </button>
                                         </div>
                                     </div>
+                                </div>
                             </div>
                         </>
                     ) : (
-                        <div className="py-24 text-center text-sm text-[#9AA7AF]">
-                            좌측 목록에서 브리핑할 대상자를 선택해주세요.
+                        <div className="py-24 text-center text-xs text-slate-500">
+                            좌측 목록에서 브리핑할 대상자를 선택하세요.
                         </div>
                     )}
                 </div>

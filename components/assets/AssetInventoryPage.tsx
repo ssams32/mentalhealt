@@ -197,11 +197,11 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
     const shown = targets.filter(t => (filter === 'all' || groupOf(t) === filter) && inRoomShown(t)
         && (!needle || `${t.asset?.name} ${t.asset?.assetNumber}`.toLowerCase().includes(needle)));
     const donePercent = targets.length ? Math.round(((targets.length - waitingCount) / targets.length) * 100) : 0;
-    const field = 'px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white';
+    const field = 'px-3 py-2 border border-slate-300 rounded text-sm bg-white';
     const FILTERS: Array<[Filter, string]> = [['waiting', '아직 못 찾음'], ['review', '관리자 확인 필요'], ['done', '확인 끝'], ['all', '전체']];
 
     return (
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                     <h2 className="font-bold text-slate-900">재물조사</h2>
@@ -218,7 +218,7 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
             {message && <p className="text-sm text-green-700" role="status">{message}</p>}
 
             {!plan && (isAdmin ? (
-                <div className="rounded-xl bg-slate-50 p-4 flex flex-wrap items-end gap-3">
+                <div className="rounded bg-slate-50 p-4 flex flex-wrap items-end gap-3">
                     <label className="text-sm text-slate-700">조사 이름
                         <input value={name} onChange={(e) => setName(e.target.value)} className={`${field} mt-1 block w-64`} />
                     </label>
@@ -228,7 +228,7 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
                             {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
                         </select>
                     </label>
-                    <button onClick={start} disabled={!name.trim()} className="px-5 py-2 rounded-xl bg-orange-600 text-white text-sm font-semibold flex items-center gap-1 disabled:opacity-50">
+                    <button onClick={start} disabled={!name.trim()} className="px-5 py-2 rounded bg-teal-700 text-white text-sm font-semibold flex items-center gap-1 disabled:opacity-50">
                         <ClipboardCheck size={16} />재물조사 시작
                     </button>
                 </div>
@@ -236,34 +236,34 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
 
             {plan && (
                 <>
-                    <div className="rounded-xl bg-slate-50 p-4 space-y-2">
+                    <div className="rounded bg-slate-50 p-4 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-bold text-slate-900">{plan.name} <span className="ml-1 text-xs font-semibold text-slate-500">{PLAN_STATUS_LABEL[plan.status] || plan.status}</span></span>
                             <span className="text-sm font-bold text-slate-700">확인 {targets.length - waitingCount} / 전체 {targets.length} ({donePercent}%)</span>
                         </div>
-                        <div className="h-3 rounded-full bg-slate-200 overflow-hidden" role="progressbar" aria-valuenow={donePercent} aria-valuemin={0} aria-valuemax={100}>
+                        <div className="h-3 rounded bg-slate-200 overflow-hidden" role="progressbar" aria-valuenow={donePercent} aria-valuemin={0} aria-valuemax={100}>
                             <div className="h-full bg-emerald-500" style={{ width: `${donePercent}%` }} />
                         </div>
                         <div className="flex flex-wrap gap-2 pt-1">
-                            <button onClick={() => run(async () => { await loadPlan(plan.id); return ''; })} className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 text-xs font-semibold flex items-center gap-1"><RefreshCw size={12} />새로 고침</button>
-                            <button onClick={() => window.print()} className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 text-xs font-semibold flex items-center gap-1"><Printer size={12} />결과표 인쇄</button>
-                            {isAdmin && running && <button onClick={finish} className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold">조사 끝내기</button>}
-                            {isAdmin && running && <button onClick={cancel} className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-500 text-xs font-semibold">조사 취소</button>}
+                            <button onClick={() => run(async () => { await loadPlan(plan.id); return ''; })} className="px-3 py-2 rounded bg-white border border-slate-200 text-slate-600 text-xs font-semibold flex items-center gap-1"><RefreshCw size={12} />새로 고침</button>
+                            <button onClick={() => window.print()} className="px-3 py-2 rounded bg-white border border-slate-200 text-slate-600 text-xs font-semibold flex items-center gap-1"><Printer size={12} />결과표 인쇄</button>
+                            {isAdmin && running && <button onClick={finish} className="px-3 py-2 rounded bg-slate-900 text-white text-xs font-semibold">조사 끝내기</button>}
+                            {isAdmin && running && <button onClick={cancel} className="px-3 py-2 rounded bg-white border border-slate-200 text-slate-500 text-xs font-semibold">조사 취소</button>}
                         </div>
                     </div>
 
                     {roomProgress.length > 0 && (
                         <div className="space-y-2" aria-label="사무실별 진행">
                             <div className="flex flex-wrap gap-2">
-                                <button onClick={() => setRoomShown(undefined)} aria-pressed={roomShown === undefined} className={`px-3 py-2 rounded-xl text-sm font-semibold ${roomShown === undefined ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>모든 사무실</button>
+                                <button onClick={() => setRoomShown(undefined)} aria-pressed={roomShown === undefined} className={`px-3 py-2 rounded text-sm font-semibold ${roomShown === undefined ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>모든 사무실</button>
                                 {roomProgress.map(room => (
                                     <button key={room.roomId || 'none'} onClick={() => setRoomShown(room.roomId)} aria-pressed={roomShown === room.roomId}
-                                        className={`px-3 py-2 rounded-xl text-left text-sm font-semibold border ${roomShown === room.roomId ? 'border-slate-900 bg-white' : 'border-slate-200 bg-white'}`}>
+                                        className={`px-3 py-2 rounded text-left text-sm font-semibold border ${roomShown === room.roomId ? 'border-slate-900 bg-white' : 'border-slate-200 bg-white'}`}>
                                         <span className="flex items-center gap-2">
                                             {room.room}
-                                            <span className={`text-xs font-bold ${room.waiting ? 'text-orange-700' : 'text-emerald-700'}`}>{room.waiting ? `${room.waiting}개 남음` : '끝'}</span>
+                                            <span className={`text-xs font-bold ${room.waiting ? 'text-teal-800' : 'text-emerald-700'}`}>{room.waiting ? `${room.waiting}개 남음` : '끝'}</span>
                                         </span>
-                                        <span className="mt-1 block h-1.5 w-32 rounded-full bg-slate-200 overflow-hidden">
+                                        <span className="mt-1 block h-1.5 w-32 rounded bg-slate-200 overflow-hidden">
                                             <span className="block h-full bg-emerald-500" style={{ width: `${Math.round(((room.total - room.waiting) / room.total) * 100)}%` }} />
                                         </span>
                                         <span className="text-[11px] font-medium text-slate-500">확인 {room.total - room.waiting} / {room.total}</span>
@@ -282,19 +282,19 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
                     <div className="flex flex-wrap items-center gap-2">
                         {FILTERS.map(([key, label]) => (
                             <button key={key} onClick={() => setFilter(key)} aria-pressed={filter === key}
-                                className={`px-3 py-1.5 rounded-xl text-sm font-semibold ${filter === key ? 'bg-orange-600 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                                className={`px-3 py-2 rounded text-sm font-semibold ${filter === key ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-700'}`}>
                                 {label} {targets.filter(t => inRoomShown(t) && (key === 'all' || groupOf(t) === key)).length}
                             </button>
                         ))}
                         <input aria-label="비품 검색" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="품명·자산번호 검색" className={`${field} flex-1 min-w-[10rem]`} />
                     </div>
 
-                    <ul className="max-h-[32rem] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl" aria-label="조사 대상">
+                    <ul className="max-h-[32rem] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded" aria-label="조사 대상">
                         {shown.map(target => (
                             <li key={target.id} className="p-3 space-y-2">
                                 <div className="flex flex-wrap items-center gap-2">
                                     <span className="font-semibold text-slate-900">{target.asset?.name || '삭제된 비품'}</span>
-                                    <span className="font-mono text-xs text-slate-400">{target.asset?.assetNumber}</span>
+                                    <span className="tabular-nums text-xs text-slate-400">{target.asset?.assetNumber}</span>
                                     <span className="text-xs text-slate-500">· {roomName(target.registeredLocation?.roomId)}</span>
                                     <span className="ml-auto flex items-center gap-2">
                                         {groupOf(target) === 'done' && (
@@ -302,8 +302,8 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
                                         )}
                                         {isWaiting(target) && running && canSubmit && problemFor !== target.id && (
                                             <>
-                                                <button onClick={() => submit(target, { isLocationMatched: true, resultStatus: 'NORMAL' })} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">확인</button>
-                                                <button onClick={() => setProblemFor(target.id)} className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">문제</button>
+                                                <button onClick={() => submit(target, { isLocationMatched: true, resultStatus: 'NORMAL' })} className="px-3 py-2 rounded bg-emerald-600 text-white text-xs font-bold">확인</button>
+                                                <button onClick={() => setProblemFor(target.id)} className="px-3 py-2 rounded bg-slate-100 text-slate-700 text-xs font-bold">문제</button>
                                             </>
                                         )}
                                     </span>
@@ -312,8 +312,8 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
                                     <AssetProblemForm rooms={rooms} registeredRoomId={target.registeredLocation?.roomId} onCancel={() => setProblemFor(null)} onSubmit={(input) => submit(target, input)} />
                                 )}
                                 {needsReview(target) && target.check && (
-                                    <div className="rounded-xl bg-amber-50 p-2 flex flex-wrap items-center gap-2 text-xs">
-                                        <span className="font-black text-amber-800">{RESULT_LABEL[target.check.resultStatus] || target.check.resultStatus}</span>
+                                    <div className="rounded bg-amber-50 p-2 flex flex-wrap items-center gap-2 text-xs">
+                                        <span className="font-bold text-amber-800">{RESULT_LABEL[target.check.resultStatus] || target.check.resultStatus}</span>
                                         {target.check.actualRoomId && <span className="text-amber-800">지금 있는 곳: {roomName(target.check.actualRoomId)}</span>}
                                         {target.check.memo && <span className="text-amber-700">"{target.check.memo}"</span>}
                                         {isAdmin && (
@@ -336,7 +336,7 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
             )}
 
             {isAdmin && staff.length > 0 && (
-                <details className="rounded-xl border border-slate-200 p-3">
+                <details className="rounded border border-slate-200 p-3">
                     <summary className="text-sm font-semibold text-slate-700 cursor-pointer">재물조사에 참여할 직원 지정</summary>
                     <label className="mt-2 flex items-center gap-2 text-sm font-semibold text-slate-800">
                         <input type="checkbox" checked={settings.allStaffCanSubmit} onChange={toggleAllStaff} />모든 직원이 참여 (한 명씩 지정하지 않아도 됨)
@@ -344,7 +344,7 @@ const AssetInventoryPage: React.FC<{ currentUser: User }> = ({ currentUser }) =>
                     <p className="text-xs text-slate-500 mt-2">관리자와 팀장은 항상 참여할 수 있습니다. 한 명씩 지정한 직원은 다시 로그인해야 적용됩니다.</p>
                     <div className="flex flex-wrap gap-3 mt-2">
                         {staff.map(user => (
-                            <label key={user.id} className={`text-sm flex items-center gap-1.5 ${settings.allStaffCanSubmit ? 'text-slate-400' : 'text-slate-700'}`}>
+                            <label key={user.id} className={`text-sm flex items-center gap-2 ${settings.allStaffCanSubmit ? 'text-slate-400' : 'text-slate-700'}`}>
                                 <input type="checkbox" disabled={settings.allStaffCanSubmit} checked={settings.allStaffCanSubmit || hasAuditFlag(user)} onChange={() => toggleStaff(user)} />{user.name} <span className="text-xs text-slate-400">{user.team}</span>
                             </label>
                         ))}
